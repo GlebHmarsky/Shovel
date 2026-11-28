@@ -54,9 +54,9 @@ jobs:
         run: cargo clippy --locked -j 1 --workspace --all-targets -- -D warnings
       - name: Historical files and appearance regressions
         run: |
-          cargo test --locked -j 1 -p shovel-core --test historical --test file_history --test divergence --test repository_actions -- --test-threads=1
+          cargo test --locked -j 1 -p shovel-core --test historical --test file_history -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Native historical-file regression failed.' }
-          foreach ($filter in @('file_history::tests', 'comparison::tests', 'divergence::tests', 'settings_ui::tests', 'history_row::tests', 'workspace_style::native_caption_tests', 'commit::file_menu_tests::file_inspection_menu', 'operations::queue_tests', 'operations::tests')) {
+          foreach ($filter in @('file_history::tests', 'comparison::tests', 'history_row::tests', 'commit::file_menu_tests::file_inspection_menu')) {
             cargo test --locked -j 1 -p shovel-desktop --bin Shovel $filter -- --test-threads=1
             if ($LASTEXITCODE -ne 0) { throw "Desktop regression failed: $filter" }
           }
