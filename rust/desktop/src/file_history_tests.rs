@@ -10,6 +10,20 @@ struct Harness {
     view: Inspector,
 }
 impl Harness {
+    fn revision_menu(&mut self, subject: &str) -> Vec<String> {
+        let out = self.render(vec![], egui::vec2(1400., 1000.));
+        let bounds = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .filter(|(_, n)| n.label() == Some(subject)).filter_map(|(_, n)| n.bounds())
+            .max_by(|a,b| a.y0.total_cmp(&b.y0)).unwrap();
+        let point = egui::pos2((bounds.x0 + bounds.x1) as f32 / 2., (bounds.y0 + bounds.y1) as f32 / 2.);
+        out.drop_without_applying_deltas();
+        for pressed in [true, false] {
+            self.render(vec![egui::Event::PointerMoved(point), egui::Event::PointerButton { pos: point, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() }], egui::vec2(1400., 1000.)).drop_without_applying_deltas();
+        }
+        let out = self.render(vec![], egui::vec2(1400., 1000.));
+        let labels = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect();
+        out.drop_without_applying_deltas(); labels
+    }
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
@@ -118,6 +132,36 @@ impl Harness {
             .drop_without_applying_deltas();
         }
     }
+}
+#[test]
+fn revision_menu_opens_independent_history_and_restores_only_the_reviewed_working_file() {
+    let mut h = Harness::new();
+    h.until(|v| v.page.is_some() && !v.busy && !v.comparison.is_loading());
+    let labels = h.revision_menu("change both files");
+    for key in ["HistoricalSeparate", "HistoricalReveal", "FileMenuOpen", "FileMenuExplorer", "HistoricalRestoreAt", "HistoricalSave", "HistoryCopySha", "HistoryCopyInfo"] {
+        assert!(labels.contains(&text(key)), "missing {key}: {labels:?}");
+    }
+    h.click(&text("HistoricalSeparate"));
+    h.until(|v| !v.comparison.actions.windows.is_empty());
+    let child = &h.view.comparison.actions.windows[0];
+    assert!(child.open && h.view.open && child.id != h.view.id);
+    assert_eq!(child.context.repository.head, h.view.selected);
+    h.view.comparison.actions.windows.clear();
+    h.render(vec![], egui::vec2(1400., 1000.)).drop_without_applying_deltas();
+    h.revision_menu("change both files");
+    h.click(&text("HistoricalRestoreAt"));
+    h.until(|v| v.comparison.actions.modal());
+    let root = h.view.context.repository.worktree.clone();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    h.click(&text("ActionCancel"));
+    assert!(!h.view.comparison.actions.modal());
+    assert_eq!(fs::read(root.join("tracked.txt")).unwrap(), b"uncommitted edit\n");
+    h.revision_menu("change both files"); h.click(&text("HistoricalRestoreAt"));
+    h.until(|v| v.comparison.actions.modal());
+    h.click(&text("HistoricalRestoreButton"));
+    h.until(|v| v.comparison.actions.busy == 0 && !v.comparison.actions.modal());
+    assert_eq!(fs::read(root.join("tracked.txt")).unwrap(), b"intended committed content\n");
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
 }
 #[test]
 fn inspector_windows_restore_independent_sizes_and_keep_normal_bounds() {

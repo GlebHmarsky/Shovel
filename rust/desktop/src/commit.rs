@@ -132,6 +132,7 @@ pub struct Editor {
     patch_picking: bool,
     shell_launcher: crate::file_shell::Launcher,
     pub(super) inspector: Option<crate::file_history::Inspector>,
+    pub(super) additional_inspectors: Vec<crate::file_history::Inspector>,
     patch_picker: Arc<dyn Fn(rfd::FileDialog) -> Option<PathBuf> + Send + Sync>,
 }
 impl Editor {
@@ -224,6 +225,7 @@ impl Editor {
             patch_picking: false,
             shell_launcher: Arc::new(crate::file_shell::launch),
             inspector: None,
+            additional_inspectors: Vec::new(),
             patch_picker: Arc::new(|dialog| dialog.save_file()),
         }
     }
@@ -233,6 +235,7 @@ impl Editor {
             && !self.blocks_exit()
             && !self.has_prompt()
             && !self.inspector.as_ref().is_some_and(|v| v.open || v.busy)
+            && !self.additional_inspectors.iter().any(|v| v.open || v.busy)
     }
     pub fn current_context(&self) -> Option<&Context> {
         self.context
@@ -1228,6 +1231,10 @@ impl Editor {
         let inspector_input = enabled && !self.has_prompt();
         if let Some(inspector) = &mut self.inspector {
             let launcher = crate::native_windows::handle(ctx, id);
+            inspector.show(ctx, launcher, inspector_input);
+        }
+        let launcher = crate::native_windows::handle(ctx, id);
+        for inspector in &mut self.additional_inspectors {
             inspector.show(ctx, launcher, inspector_input);
         }
         if !self.open || self.inline {

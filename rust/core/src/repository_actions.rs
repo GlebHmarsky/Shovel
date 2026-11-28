@@ -12,6 +12,7 @@ use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
 #[derive(Debug)]
 pub enum Action {
+    HistoricalRestore(Box<crate::historical::Restore>),
     BranchAt {
         name: String,
         target: String,
@@ -76,6 +77,15 @@ impl Git {
         auth: Option<&authentication::Session>,
         progress: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
     ) -> Result<Completed, Error> {
+        if let Action::HistoricalRestore(review) = action {
+            self.restore_historical(review)?;
+            return Ok(Completed {
+                commands: vec![], output: review.destination.clone(), output_truncated: false,
+                message: None, warning: None, has_conflicts: false, preserves_worktree: false,
+                unchanged: false, updated: self.inspect(&review.source.repository.worktree, &Cancellation::default()).map_err(Error::from),
+                related: vec![], authentication_failure: None,
+            });
+        }
         let _gate = MutationGate::acquire(&reviewed.common_directory, false)?;
         let cancel = Cancellation::default();
         let root = &reviewed.worktree;
@@ -176,7 +186,7 @@ impl Git {
                 args.extend([path.as_os_str().to_owned(), revision(target)?.into()]);
                 args
             }
-            Action::ExportPatch { .. } => unreachable!("patch export handled before Git mutations"),
+            Action::ExportPatch { .. } | Action::HistoricalRestore(_) => unreachable!("file actions handled before Git mutations"),
             Action::Patch(path) => {
                 if !path.is_absolute() || !path.is_file() {
                     return Err(Error::Code("RepositoryPatchMissing"));

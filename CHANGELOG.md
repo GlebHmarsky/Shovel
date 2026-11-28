@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.55.0 - 2026-11-28
+
+- Commit files start collapsed, show colored status badges and expand their diff directly below the selected row.
+- Historical-file menus open immutable content, launch configured external comparisons, reveal files in Explorer, review worktree-only resets to the selected or previous state, open History/Blame and the file tree, export files, and copy paths. LFS locking is excluded.
+- File History supports independent modeless windows, a revision timeline, author/date/SHA/status/path rows, the selected file diff, and revision actions including separate windows, Reveal in Shovel, Open, Explorer, Reset, Save as and commit copying.
+- Retain the pending appearance accent, incoming-commit classification, network checkbox styling and default Pull auto-stash improvements.
+
 ## Rust 0.54.0 - 2026-11-26
 
 - Review Reset Branch to Here in one dialog with the destination commit and Soft, Mixed or Hard choices. Mixed is selected initially. The dialog explains what Hard can discard and asks before running Git.

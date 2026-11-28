@@ -796,7 +796,7 @@ fn initializing_pull_and_push_options_keep_their_order_and_original_repository()
         snapshot.worktree
     );
     click_label(&ctx, &mut app, &text("CancelOperation"));
-    assert!(Options::load(&app.settings, &snapshot, Kind::Pull).auto_stash);
+    assert!(!Options::load(&app.settings, &snapshot, Kind::Pull).auto_stash);
     assert!(!snapshot.git_directory.join("FETCH_HEAD").exists());
     wait(|| {
         app.receive(&ctx);

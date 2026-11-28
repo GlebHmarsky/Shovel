@@ -1,5 +1,11 @@
 # Requirements and acceptance
 
+## Historical file acceptance (0.55.0)
+
+Commit file lists initially show no diff and perform no automatic file-diff read. File clicks expand/collapse the exact row with a status symbol; Changes retains separate file/diff panes. Context menus construct from captured repository/commit/parent/path data without Git or filesystem preparation. Open/export/diff/history/tree preparation runs on workers. File History remains modeless and supports multiple independent windows with revision menus and selected-file comparisons.
+
+Historical worktree resets require an owner-modal review and revalidate repository identity, HEAD, index, configuration and destination contents before writing. Preserve the real index and unrelated files, use native content filters, reject unsupported trees/symlinks and linked destinations, handle rename source paths and absent states explicitly, and preserve existing exports on read/filter/write failure. Accepted work uses the scheduler and survives closing its view. Physical Windows presentation, configured third-party tools and installed update acceptance remain distinct from headless/native Git checks.
+
 **2026-11-16 migration:** The owner approved Rust replacing C# on master. Current build commands and GitHub automation are in [README](../README.md). Earlier C# paths/branch policies describe the historical baseline, archived at codex/csharp-archive-0.47.0. Unchecked parity and verification requirements remain open.
 
 ## Confirmation copy

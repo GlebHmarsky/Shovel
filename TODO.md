@@ -1,5 +1,12 @@
 # Implementation checklist
 
+## Historical files — 0.55.0
+
+- [x] Collapsed Commit file rows, status badges and inline diff expansion; preserve the Changes split layout.
+- [x] Captured historical-file Open/External Diff/Explorer/Reset at or before commit/Blame/History/File Tree/Save as/Copy actions; omit LFS locks.
+- [x] Independent modeless file-history windows with timeline, commit metadata/status/path rows, selected revision diff and revision context actions.
+- [ ] Verify these workflows in the installed Beta with physical keyboard/pointer input, multiple monitors, actual configured external tools and large LFS files. Broader R65/R66 acceptance remains open.
+
 Updated 2026-11-26. Single prioritized task list; [roadmap](docs/roadmap.md) holds completed milestones/evidence. P0 = correctness prerequisite; P1 = next delivery; P2 = later. Later user requests can change order without reapproving a whole historical phase.
 
 ## Local Changes follow-ups
@@ -306,7 +313,7 @@ Current partial implementation includes selected submodule Open/Update/Sync with
 - [ ] **R64** External merge tool saved/default/named/path/custom command chooser, no selection mutation/discovery, per-process overrides/native shell variables, exact unresolved-index verification, retained errors/backups and detaching-tool limits.
   **Audit Partial:** conflicts.rs/conflict.rs/settings_ui.rs implement saved/default/named/custom tools with native override tests. Inventory wording about absent preferences is stale; native tool input/backups/detachment acceptance remains. Inventory routing: 7 baseline files.
 - [ ] **R65** Historical file menu Open/External Diff/Explorer/Reset File To/Blame/History/File Tree/LFS/Save as/Copy paths; immutable selected commit/explicit parent/HEAD sources including rename/delete; confirmed worktree-only restore, native filtered export up to 64 MiB, index/unrelated preservation.
-  **Audit Missing:** comparison.rs has file comparison, but the baseline historical-file action menu is absent. Reuse local file helpers only with immutable source/parent-specific export/restore/tree semantics and real entry points. Inventory routing: 2 baseline files.
+  **0.55.0 implementation:** historical-file menus now use immutable commit/parent/path sources for Open, configured External Diff, Explorer, reviewed worktree-only restore, History/Blame, actual file-tree browsing, filtered atomic Save as and Copy. Restore reviews retain index/configuration/content/HEAD checks; ordinary restore execution uses Activity and the repository scheduler. Physical desktop/tool/LFS and broader failure acceptance remain open. Inventory routing: 2 baseline files.
 - [ ] **R66** First-parent file History with rename following and 200-row pages, real selected file comparisons, captured-tip Refresh; committed Blame/Timeline fields and content, bounded binary/unsupported/missing states, no network and retained failure rows.
   **Audit Partial:** file_history.rs core/desktop plus native/headless tests cover captured-tip rename paging and committed blame. Historical menu access, geometry/culture/encoding/shallow cases and native interaction remain. Inventory routing: 6 baseline files.
 - [ ] **R67** Selected submodule Open/Update/Sync actual indexed target/config, dirty overwrite/native authentication protections, no force/recursion/remote-latest/add/remove/deinit; parent/child ownership and useful outcomes.

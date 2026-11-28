@@ -66,7 +66,8 @@ impl Inspector {
 
     pub fn new(context: Arc<Context>, entry: Change, git: Arc<Git>, blame: bool) -> Self {
         let (sender, receiver) = mpsc::channel();
-        let comparison = comparison::Pane::new(context.repository.worktree.clone(), git.clone());
+        let mut comparison = comparison::Pane::new(context.repository.worktree.clone(), git.clone());
+        comparison.actions.snapshot = Some(context.repository.clone());
         Self {
             read_workers: Default::default(),
             context,
@@ -94,6 +95,10 @@ impl Inspector {
             ),
         }
     }
+    pub(super) fn configure(&mut self, scheduler: shovel_core::scheduler::Scheduler, sender: Option<Sender<crate::Event>>) {
+        self.comparison.actions.configure(self.context.repository.clone(), scheduler, sender);
+    }
+    pub(super) fn take_windows(&mut self) -> Vec<Self> { std::mem::take(&mut self.comparison.actions.windows) }
     fn offset(&self) -> usize {
         self.page.as_ref().map_or(0, |p| p.offset)
     }
@@ -227,56 +232,67 @@ impl Inspector {
     fn history(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let mut chosen = None;
-        egui::Panel::top("file_history_rows")
-            .default_size(250.)
-            .min_size(100.)
+        egui::Panel::top("file_history_timeline").show(ui, |ui| {
+            let Some(page) = &self.page else { return; };
+            let Some(first) = page.entries.first() else { return; };
+            let last = page.entries.last().unwrap();
+            let minimum = last.commit.committed.timestamp();
+            let maximum = first.commit.committed.timestamp().max(minimum + 1);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 25.), egui::Sense::hover());
+            let palette = crate::workspace_style::Palette::current(ui);
+            ui.painter().line_segment([rect.left_center(), rect.right_center()], egui::Stroke::new(1., palette.muted));
+            for (index, entry) in page.entries.iter().enumerate() {
+                let fraction = ((entry.commit.committed.timestamp() - minimum) as f64 / (maximum - minimum) as f64).clamp(0., 1.) as f32;
+                let x = egui::lerp((rect.left() + 6.)..=(rect.right() - 6.).max(rect.left() + 6.), fraction);
+                let selected = self.selected.as_ref() == Some(&entry.commit.hash);
+                let marker = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::vec2(8., 22.));
+                ui.painter().line_segment([marker.center_top(), marker.center_bottom()], egui::Stroke::new(if selected { 3. } else { 1. }, if selected { palette.text } else { palette.muted }));
+                let response = ui.interact(marker, ui.scope_id().with(("revision", index)), egui::Sense::click());
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, entry.commit.subject()));
+                if response.on_hover_text(format!("{}\n{}", crate::dates::local(ui.ctx(), &entry.commit.committed), entry.commit.subject())).clicked() { chosen = Some(index); }
+            }
+            ui.horizontal(|ui| {
+                ui.label(crate::dates::local(ui.ctx(), &last.commit.committed));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.label(crate::dates::local(ui.ctx(), &first.commit.committed)); });
+            });
+        });
+        egui::Panel::left("file_history_rows")
+            .default_size(340.)
+            .min_size(180.)
             .resizable(true)
             .show(ui, |ui| {
-                let width = (ui.available_width() - 430.).max(100.);
-                ui.horizontal(|ui| {
-                    for (key, w) in [
-                        ("HistoryDescription", width),
-                        ("HistoryAuthor", 145.),
-                        ("HistoryDate", 170.),
-                        ("HistoryHash", 85.),
-                    ] {
-                        ui.add_sized([w, 22.], egui::Label::new(text(key)));
-                    }
-                });
+                let width = ui.available_width().max(100.);
                 if let Some(page) = &self.page {
-                    egui::ScrollArea::both().show_rows(ui, 22., page.entries.len(), |ui, range| {
+                    egui::ScrollArea::vertical().show_rows(ui, 78., page.entries.len(), |ui, range| {
                         for i in range {
                             let entry = &page.entries[i];
                             let commit = &entry.commit;
-                            let row = ui.horizontal(|ui| {
-                                let selected = self.selected.as_ref() == Some(&commit.hash);
-                                if ui
-                                    .add_sized(
-                                        [width, 22.],
-                                        egui::Button::selectable(selected, commit.subject()),
-                                    )
-                                    .on_hover_text(&commit.message)
-                                    .clicked()
-                                {
-                                    chosen = Some(i);
-                                }
-                                ui.add_sized(
-                                    [145., 22.],
-                                    egui::Label::new(&commit.author).truncate(),
-                                )
-                                .on_hover_text(&commit.email);
-                                ui.add_sized(
-                                    [170., 22.],
-                                    egui::Label::new(crate::dates::local(ui.ctx(), &commit.committed))
-                                        .truncate(),
-                                )
-                                .on_hover_text(commit.committed.to_rfc3339());
-                                ui.add_sized([85., 22.], egui::Label::new(&commit.hash[..8]))
-                                    .on_hover_text(&commit.hash);
-                            });
-                            if row.response.interact(egui::Sense::click()).clicked() {
-                                chosen = Some(i);
-                            }
+                            let selected = self.selected.as_ref() == Some(&commit.hash);
+                            let response = ui.add_sized([width, 74.], egui::Button::selectable(selected, ""));
+                            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, commit.subject()));
+                            let rect = response.rect.shrink(5.);
+                            let palette = crate::workspace_style::Palette::current(ui);
+                            let color = if selected { palette.selection_text } else { palette.text };
+                            let font = egui::FontId::proportional(12.);
+                            let avatar = egui::Rect::from_min_size(rect.min, egui::vec2(19., 19.));
+                            crate::history_row::paint_avatar(ui, avatar, commit, &palette, &self.context.repository.worktree);
+                            let author = egui::Rect::from_min_max(rect.min + egui::vec2(24., 0.), egui::pos2(rect.right() - 155., rect.top() + 20.));
+                            crate::history_row::text(ui, author, &commit.author, font.clone(), color);
+                            let date = egui::Rect::from_min_max(egui::pos2((rect.right() - 153.).max(rect.left()), rect.top()), egui::pos2(rect.right(), rect.top() + 20.));
+                            let stamp = format!("{}  {}", commit.committed.format("%d %b %Y"), &commit.hash[..8]);
+                            crate::history_row::text(ui, date, &stamp, font.clone(), color);
+                            let subject = egui::Rect::from_min_size(rect.min + egui::vec2(0., 22.), egui::vec2(rect.width(), 20.));
+                            crate::history_row::text(ui, subject, commit.subject(), egui::FontId::proportional(14.), color);
+                            let badge = egui::Rect::from_min_size(rect.min + egui::vec2(0., 46.), egui::vec2(16., 16.));
+                            let fill = crate::workspace_style::Palette::change_status(entry.code, ui.visuals().dark_mode);
+                            ui.painter().rect_filled(badge, 3., if palette.high_contrast { palette.canvas } else { fill });
+                            ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, if entry.code == 'A' { "+".into() } else { entry.code.to_string() }, font.clone(), if palette.high_contrast { color } else { egui::Color32::BLACK });
+                            let path = egui::Rect::from_min_size(rect.min + egui::vec2(22., 44.), egui::vec2((rect.width()-22.).max(0.), 20.));
+                            crate::history_row::text(ui, path, &entry.path, font, color);
+                            if response.clicked() { chosen = Some(i); }
+                            let response = response.on_hover_text(format!("{}\n{} <{}>\n{}\n{}", commit.hash, commit.author, commit.email, commit.message, entry.path));
+                            let mut file = self.entry.clone(); file.path = entry.path.clone(); file.code = entry.code; file.original = entry.original.clone();
+                            self.comparison.actions.menu_response(response, commit, &file, commit.parents.first().map(String::as_str), true);
                         }
                     });
                 }
@@ -324,7 +340,7 @@ impl Inspector {
         if let Some(i) = chosen {
             self.select(i, &ctx);
         }
-        egui::CentralPanel::default().show(ui, |ui| self.comparison.show(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.comparison.show_selected_diff(ui));
     }
     fn blame(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -377,11 +393,15 @@ impl Inspector {
                 visible = ui.is_visible();
                 let ctx = ui.ctx().clone();
                 self.layout.observe(&ctx, class);
+                let had_review = self.comparison.actions.modal();
+                self.comparison.actions.show(&ctx, enabled, &self.read_workers);
+                if self.comparison.actions.modal() { ui.disable(); }
+                if let Some(status) = &self.comparison.actions.status { ui.label(status); }
                 let close = ctx.input(|i| i.viewport().close_requested());
                 if close {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
-                if enabled && (close || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+                if enabled && !had_review && !self.comparison.actions.modal() && self.comparison.actions.busy == 0 && (close || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
                     self.close();
                     return;
                 }

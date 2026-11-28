@@ -1,5 +1,15 @@
 # Roadmap and decision register
 
+## Historical files and independent file history in Rust 0.55.0 — 2026-11-28
+
+Commit files now start collapsed, carry status badges and expand their comparisons inline. The Changes layout remains split. Historical menus provide immutable Open, configured parent/working-file External Diff, Explorer, reviewed worktree-only Reset at/before commit, History/Blame, actual historical tree browsing, atomic filtered Save as and path copying. Modeless history windows show author/date/SHA/subject/status/path rows, a page timeline, the selected file diff and revision actions. New history windows move into workspace ownership so tab navigation does not hide them. LFS locking is excluded.
+
+The restore review records the current HEAD, semantic index, effective configuration and working-file bytes. Submission checks them again under the common-directory mutation lock. Native filters produce file contents; index and unrelated paths remain unchanged. Missing states remove only the reviewed file. Renames preserve the parent-side source path. Unsupported modes and linked destinations fail explicitly. Ordinary restores use the existing Activity/scheduler flow; exports and handoffs retain accepted scheduler lifetimes.
+
+Local verification passed five headless File History checks (including real revision-menu, separate-window, Cancel and confirmed restore input), two comparison/menu/inline-expansion checks, five settings, three shared-style and five history-row checks, captured local-file History/Blame entry points, and native history/restore/export/tree/differential preservation fixtures. Native filter success/failure passed outside the sandbox before the final version bump. The final core run passed seven tests across historical preservation, four file-history cases, divergence and repository actions; its filter case was excluded from that sandboxed rerun. Local desktop clone/push-hook cases were blocked by Windows sandbox shell permissions. The Windows workflow now runs the complete focused native-file and affected desktop suites before packaging, without those exclusions.
+
+All-target Clippy and release policy passed. The final 18-check smoke passed outside the sandbox in 31.58 seconds, with source fingerprint `066172F51EDB7A13F056D7BCE27E8F8481A6D87B5E113F15EF61CF7EBF038C06`. The first sandboxed smoke stopped on its local-clone fixture; no checks or deadlines were removed or expanded. The pending accent/incoming-classification/checkbox/Pull-default changes were retained for this delivery. Physical desktop presentation, configured third-party tool handoffs, large LFS exports, mixed DPI and installed-update acceptance remain open. No visible desktop launch or installation was performed in this task.
+
 ## New-file diffs, History Home, and conflict summaries in Rust 0.52.8
 
 New files display a green plus, added text uses the existing added-line style, and added binaries show one New preview. Modified LFS files retain both previews. Home returns the focused History list to its newest commit from any page.

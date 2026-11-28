@@ -567,6 +567,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
         tab_drag: None,
         scheduler: h.editor.scheduler.clone(),
         editors: vec![h.editor],
+        file_windows: vec![],
         draft_store: None,
         operations: Default::default(),
         branches: Default::default(),

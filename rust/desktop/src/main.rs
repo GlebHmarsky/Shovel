@@ -22,6 +22,7 @@ mod history_review;
 use history_menu::HistoryMenu;
 mod history_row;
 mod history_view;
+mod historical_files;
 mod numbers;
 mod operations;
 mod path_text;
@@ -98,6 +99,8 @@ use std::{
 };
 
 enum Event {
+    RestoreHistorical(Box<shovel_core::historical::Restore>),
+    RevealFile(PathBuf, String),
     Initialized(
         Box<Settings>,
         Box<SettingsStore>,
@@ -177,6 +180,7 @@ struct Workspace {
     tab_drag: Option<(u64, Vec<u64>)>,
     scheduler: shovel_core::scheduler::Scheduler,
     editors: Vec<commit::Editor>,
+    file_windows: Vec<file_history::Inspector>,
     draft_store: Option<shovel_core::drafts::Store>,
     operations: operations::Controller,
     branches: branches::Dialogs,
@@ -195,7 +199,7 @@ impl Workspace {
         let (sender, receiver) = mpsc::channel();
         let output = sender.clone();
         let ctx = context.egui_ctx.clone();
-        theme(&ctx, false);
+        theme(&ctx, &Settings::default());
         let font_ctx = ctx.clone();
         let read_workers = read_workers::Workers::default();
         avatars::install(&ctx, read_workers.clone());
@@ -259,6 +263,7 @@ impl Workspace {
             tab_drag: None,
             scheduler: Default::default(),
             editors: vec![],
+            file_windows: vec![],
             draft_store: None,
             operations: Default::default(),
             branches: Default::default(),
@@ -774,6 +779,18 @@ impl Workspace {
                         self.apply_preferences(ctx);
                     }
                 }
+                Event::RevealFile(path, hash) => {
+                    self.open(path, ctx);
+                    if let Some(tab) = self.tabs.get_mut(self.selected) {
+                        tab.view.pending_file_reveal = Some(hash);
+                    }
+                }
+                Event::RestoreHistorical(review) => {
+                    if let Some(git) = &self.git {
+                        let snapshot = review.source.repository.clone();
+                        self.operations.submit_repository_action("HistoricalRestore", shovel_core::repository_actions::Action::HistoricalRestore(review), &snapshot, git.clone(), &self.scheduler, ctx);
+                    }
+                }
                 Event::Initialized(settings, store, git, notice) => {
                     self.settings = *settings;
                     self.refresh_avatar_sources(ctx);
@@ -789,13 +806,7 @@ impl Workspace {
                     self.notice = notice;
                     ui_scale::set(ctx, self.settings.ui_scale() as f32);
                     self.restore_window_layout = true;
-                    theme(
-                        ctx,
-                        self.settings
-                            .get("Appearance")
-                            .and_then(serde_json::Value::as_u64)
-                            == Some(1),
-                    );
+                    theme(ctx, &self.settings);
                     match git {
                         Ok(git) => self.git = Some(Arc::new(git)),
                         Err(error) => self.notice = Some(error),
@@ -1401,9 +1412,17 @@ impl Workspace {
         }
         self.prune_retained_tabs();
         self.evict_closed_history();
+        if let Some(tab) = self.tabs.get_mut(self.selected)
+            && !tab.loading && !tab.view.stale
+            && let Some(hash) = tab.view.pending_file_reveal.take()
+        {
+            self.locate(hash, ctx);
+        }
         for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
             if let Some(pane) = &mut tab.comparison {
                 pane.poll(ctx);
+                pane.actions.poll();
+                self.file_windows.append(&mut pane.actions.windows);
             }
         }
         let pending = self
@@ -1785,10 +1804,7 @@ impl Workspace {
     fn apply_preferences(&mut self, ctx: &egui::Context) {
         self.refresh_avatar_sources(ctx);
         ui_scale::set(ctx, self.settings.ui_scale() as f32);
-        theme(
-            ctx,
-            self.settings.get("Appearance").and_then(|v| v.as_u64()) == Some(1),
-        );
+        theme(ctx, &self.settings);
         for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
             if let Some(pane) = &mut tab.comparison {
                 pane.view.side_by_side = self
@@ -1895,9 +1911,10 @@ fn error_text(error: shovel_core::git::Error) -> String {
         _ => strings::text("HistoryFailed"),
     }
 }
-fn theme(ctx: &egui::Context, light: bool) {
+fn theme(ctx: &egui::Context, settings: &Settings) {
     ui_scale::install(ctx);
-    workspace_style::apply(ctx, light);
+    let light = settings.get("Appearance").and_then(|v| v.as_u64()) == Some(1);
+    workspace_style::apply_accent(ctx, light, workspace_style::AccentPreset::from_settings(settings));
 }
 fn prime_comparison(tab: &mut Tab, git: &Arc<Git>, settings: &Settings, workers: &read_workers::Workers, ctx: &egui::Context) {
     if tab.comparison.is_some() {
@@ -1943,6 +1960,8 @@ impl eframe::App for Workspace {
             || inline_prompt
             || self.updater.open
             || stash_confirmation;
+        let file_review = self.tabs.iter().any(|tab| tab.comparison.as_ref().is_some_and(|pane| pane.actions.modal()));
+        let workspace_modal = workspace_modal || file_review;
         if !workspace_modal && !self.repository_form_open() {
             self.repository_shortcuts(&ctx);
         }
@@ -2020,13 +2039,7 @@ impl eframe::App for Workspace {
             dates::invalidate(&ctx);
         }
         if system_changed || focused {
-            theme(
-                &ctx,
-                self.settings
-                    .get("Appearance")
-                    .and_then(serde_json::Value::as_u64)
-                    == Some(1),
-            );
+            theme(&ctx, &self.settings);
         }
         if !shortcuts_blocked && !self.tabs.is_empty() {
             if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::W)) {
@@ -2145,7 +2158,7 @@ impl eframe::App for Workspace {
                                     .clicked()
                                 {
                                     self.settings.set("Appearance", serde_json::json!(value));
-                                    theme(&ctx, value == 1);
+                                    theme(&ctx, &self.settings);
                                     self.preferences_dirty = true;
                                     ui.close();
                                 }
@@ -3213,6 +3226,9 @@ impl eframe::App for Workspace {
                         prime_comparison(tab, git, &self.settings, &self.read_workers, &ctx);
                     }
                     if let Some(pane) = &mut tab.comparison {
+                        if let Some(history) = &tab.history {
+                            pane.actions.configure(history.snapshot.clone(), self.scheduler.clone(), Some(self.sender.clone()));
+                        }
                         pane.view.font_size = self
                             .settings
                             .get("DiffFontSize")
@@ -3309,6 +3325,11 @@ impl eframe::App for Workspace {
                     .iter()
                     .find(|e| Some(&e.commit.hash) == tab.selected.as_ref())
                     .map(|e| (&e.commit.author, &e.commit.email));
+                let current_ref = tab
+                    .history
+                    .as_ref()
+                    .and_then(|history| history.snapshot.branch.as_deref())
+                    .map(|branch| format!("refs/heads/{branch}"));
                 let lanes = page
                     .entries
                     .iter()
@@ -3361,6 +3382,8 @@ impl eframe::App for Workspace {
                                             incoming: tab
                                                 .divergence
                                                 .is_incoming(&entry.commit.hash),
+                                            current_ref: current_ref.as_deref(),
+                                            current_lane_color: tab.view.current_lane_color,
                                         },
                                         &palette,
                                     )
@@ -3513,6 +3536,15 @@ impl eframe::App for Workspace {
             || self.operations.active_modal_open() || self.branches.is_open() || self.remotes.is_open()
             || self.repository_dialog.is_some() || self.updater.open;
         let stash_input = !forms_open && !native_editor && !inline_prompt;
+        let root_owner = crate::native_windows::handle(&ctx, egui::ViewportId::ROOT);
+        let mut more_windows = vec![];
+        for inspector in &mut self.file_windows {
+            inspector.configure(self.scheduler.clone(), Some(self.sender.clone()));
+            inspector.show(&ctx, root_owner, !forms_open && !authenticating && !shutdown_prompt);
+            more_windows.append(&mut inspector.take_windows());
+        }
+        self.file_windows.retain(|window| window.open);
+        self.file_windows.append(&mut more_windows);
         let mut native_owner_blocks = false;
         self.sync_inspector_layouts(false);
         for view in &mut self.stash_views {
@@ -3526,6 +3558,9 @@ impl eframe::App for Workspace {
             })
         });
         for (index, editor) in self.editors.iter_mut().enumerate() {
+            for inspector in editor.inspector.iter_mut().chain(editor.additional_inspectors.iter_mut()) {
+                inspector.configure(self.scheduler.clone(), Some(self.sender.clone()));
+            }
             let open = editor.open;
             let enabled = (!forms_open || editor.exit_prompt_open() || editor.native_picker_open())
                 && !stash_confirmation && !authenticating && !shutdown_prompt;
@@ -3543,6 +3578,9 @@ impl eframe::App for Workspace {
                     }
                 },
             );
+            for inspector in editor.inspector.iter_mut().chain(editor.additional_inspectors.iter_mut()) {
+                self.file_windows.append(&mut inspector.take_windows());
+            }
             native_owner_blocks |= enabled && editor.native_modal_visible(&ctx);
             if open && !editor.open {
                 editor.save_layout(&mut self.settings);
@@ -3668,6 +3706,7 @@ mod tests {
             tab_drag: None,
             scheduler: Default::default(),
             editors: vec![],
+            file_windows: vec![],
             draft_store: None,
             operations: Default::default(),
             branches: Default::default(),
@@ -3769,6 +3808,7 @@ mod tests {
             tab_drag: None,
             scheduler: Default::default(),
             editors: vec![],
+            file_windows: vec![],
             draft_store: Some(shovel_core::drafts::Store {
                 directory: temporary.path().join("drafts"),
                 legacy_directory: None,

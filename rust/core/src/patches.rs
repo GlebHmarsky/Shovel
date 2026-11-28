@@ -237,7 +237,7 @@ impl Git {
             .map_err(|_| Error::Code("RustPatchWriteFailed"))?;
         Ok(bytes.len())
     }
-    fn write_patch(&self, target: &Path, bytes: &[u8]) -> Result<(), Error> {
+    pub(crate) fn write_patch(&self, target: &Path, bytes: &[u8]) -> Result<(), Error> {
         let parent = target.parent().ok_or(Error::Code("FilePatchDestination"))?;
         let mut temporary = tempfile::Builder::new()
             .prefix(".shovel-patch-")

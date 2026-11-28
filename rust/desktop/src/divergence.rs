@@ -93,7 +93,8 @@ impl Counter {
         ctx: &egui::Context,
         workers: &crate::read_workers::Workers,
     ) {
-        if self.owner == snapshot.identity.fingerprint && self.fingerprint == snapshot.fingerprint
+        if self.owner == snapshot.identity.fingerprint
+            && self.fingerprint == snapshot.fingerprint
             && (self.busy || self.error.is_none())
         {
             self.stale = false;
@@ -233,7 +234,9 @@ mod tests {
         git.environment
             .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         let root = temp.path().join("repository");
+        let remote = temp.path().join("remote.git");
         fs::create_dir(&root).unwrap();
+        fs::create_dir(&remote).unwrap();
         let cmd = |root: &Path, args: &[&str]| {
             let result = shovel_core::process::run(
                 &git.request(
@@ -253,24 +256,21 @@ mod tests {
                 .to_owned()
         };
         cmd(&root, &["init", "--initial-branch=master"]);
+        cmd(&remote, &["init", "--bare"]);
         cmd(&root, &["commit", "--allow-empty", "-m", "base"]);
         let base = cmd(&root, &["rev-parse", "HEAD"]);
         cmd(&root, &["commit", "--allow-empty", "-m", "local"]);
-        cmd(
-            &root,
-            &[
-                "remote",
-                "add",
-                "team",
-                "https://example.invalid/never-contact",
-            ],
-        );
+        cmd(&root, &["remote", "add", "team", remote.to_str().unwrap()]);
         let tree = cmd(&root, &["rev-parse", "HEAD^{tree}"]);
         let incoming = cmd(
             &root,
             &["commit-tree", &tree, "-p", &base, "-m", "incoming"],
         );
-        cmd(&root, &["update-ref", "refs/remotes/team/topic", &incoming]);
+        cmd(
+            &root,
+            &["push", "team", &format!("{incoming}:refs/heads/topic")],
+        );
+        cmd(&root, &["update-ref", "refs/remotes/team/topic", &base]);
         cmd(
             &root,
             &[
@@ -294,17 +294,36 @@ mod tests {
         ctx.enable_accesskit();
         app.open(root, &ctx);
         let start = Instant::now();
+        loop {
+            app.receive(&ctx);
+            let tab = &app.tabs[0];
+            if !tab.loading
+                && tab.history.is_some()
+                && tab.divergence.state
+                    == (State::Available {
+                        ahead: 1,
+                        behind: 0,
+                    })
+            {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20));
+            thread::sleep(Duration::from_millis(10));
+        }
+        let local = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
+        app.tabs[0].selected = Some(base.clone());
+        app.operations
+            .fetch_remote("team", &local, Arc::new(git.clone()), &app.scheduler, &ctx);
+        let start = Instant::now();
         let incoming_label = loop {
             app.receive(&ctx);
-            if app.tabs[0].history.is_some() {
-                app.tabs[0].selected = Some(base.clone());
-            }
             let output = frame(&ctx, &mut app, vec![]);
-            if app.tabs[0].divergence.state
-                == (State::Available {
-                    ahead: 1,
-                    behind: 1,
-                })
+            if !app.tabs[0].loading
+                && app.tabs[0].divergence.state
+                    == (State::Available {
+                        ahead: 1,
+                        behind: 1,
+                    })
             {
                 let labels = output
                     .platform_output
@@ -325,8 +344,20 @@ mod tests {
                 })
                 };
                 assert!(has_text_color("local", palette.history_text));
-                assert!(has_text_color("master", palette.diff_added_text));
-                assert!(has_text_color("team/topic", palette.muted.lerp_to_gamma(palette.canvas, 0.16)));
+                let (accent, accent_text) =
+                    palette.accent_control(ctx.global_style().visuals.dark_mode);
+                assert!(has_text_color("master", accent_text));
+                assert!(has_text_color(
+                    "incoming",
+                    palette.muted.lerp_to_gamma(palette.canvas, 0.16)
+                ));
+                assert!(has_text_color(
+                    "team/topic",
+                    palette.muted.lerp_to_gamma(palette.canvas, 0.16)
+                ));
+                assert!(output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Circle(node) if node.radius == 3.3 && node.fill == accent)
+                }));
                 output.drop_without_applying_deltas();
                 assert!(app.tabs[0].history.is_some());
                 assert!(!app.tabs[0].loading);

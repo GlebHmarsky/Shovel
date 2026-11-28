@@ -2,7 +2,7 @@
 use crate::{
     git::{Error, Git, Snapshot},
     identity,
-    process::Cancellation,
+    process::{self, Cancellation, Lifetime},
 };
 use std::collections::HashSet;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,28 +99,36 @@ impl Git {
         let state = parse(&output.stdout)?;
         let incoming = if include_incoming && matches!(state, State::Available { behind: 1.., .. })
         {
-            // Counts remain useful if the bounded optional walk cannot publish its full result.
-            self.read(
+            // Compare against the checked-out branch, even when another local
+            // branch already contains an incoming commit.
+            let mut request = self.request(
                 &snapshot.worktree,
-                ["rev-list", "--right-only", &range, "--"],
-                cancel,
+                ["rev-list", "--stdin", "--"],
+                Lifetime::Read,
                 4 * 1024 * 1024,
-            )
-            .ok()
-            .and_then(|result| {
-                let text = std::str::from_utf8(&result.stdout).ok()?;
-                let hashes = text.lines().map(str::to_owned).collect::<HashSet<_>>();
-                let State::Available { behind, .. } = state else {
-                    return None;
-                };
-                (hashes.len() as u64 == behind
-                    && hashes.iter().all(|hash| {
-                        hash.len() == head.len()
-                            && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    }))
-                .then_some(hashes)
-            })
-            .unwrap_or_default()
+            );
+            request.input.extend_from_slice(upstream.hash.as_bytes());
+            request.input.push(b'\n');
+            request.input.push(b'^');
+            request.input.extend_from_slice(head.as_bytes());
+            request.input.push(b'\n');
+            process::run(&request, cancel, None)
+                .ok()
+                .filter(|result| result.success())
+                .and_then(|result| {
+                    let text = std::str::from_utf8(&result.stdout).ok()?;
+                    let hashes = text.lines().map(str::to_owned).collect::<HashSet<_>>();
+                    let State::Available { behind, .. } = state else {
+                        return None;
+                    };
+                    (hashes.len() as u64 <= behind
+                        && hashes.iter().all(|hash| {
+                            hash.len() == head.len()
+                                && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        }))
+                    .then_some(hashes)
+                })
+                .unwrap_or_default()
         } else {
             HashSet::new()
         };

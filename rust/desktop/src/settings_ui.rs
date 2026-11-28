@@ -1,5 +1,5 @@
 use crate::strings::text;
-use crate::workspace_style::Palette;
+use crate::workspace_style::{ACCENT_SETTING, AccentPreset, Palette};
 use eframe::egui;
 use serde_json::json;
 #[cfg(test)]
@@ -11,6 +11,7 @@ use shovel_core::{
 };
 pub const KEYS: &[&str] = &[
     "Appearance",
+    ACCENT_SETTING,
     "UiScale",
     "CommitInWorkspace",
     "HistoryRefsOnRight",
@@ -369,6 +370,19 @@ fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
         });
     });
     values.set("Appearance", json!(u64::from(light)));
+    let mut accent = AccentPreset::from_settings(values);
+    form_row(ui, "SettingsAccent", |ui, label| {
+        egui::ComboBox::from_id_salt("appearance-accent")
+            .selected_text(text(accent.label()))
+            .show_ui(ui, |ui| {
+                for preset in AccentPreset::ALL {
+                    ui.selectable_value(&mut accent, preset, text(preset.label()));
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+    values.set(ACCENT_SETTING, json!(accent.id()));
     let mut scale = (values.ui_scale() * 100.).round();
     form_row(ui, "SettingsScale", |ui, label| {
         ui.add(

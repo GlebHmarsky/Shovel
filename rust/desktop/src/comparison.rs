@@ -28,6 +28,7 @@ enum Event {
     Diff(u64, String, String, Result<FileDiff, working::Error>),
 }
 pub struct Pane {
+    pub(super) actions: crate::historical_files::Actions,
     pub(super) read_workers: crate::read_workers::Workers,
     path: PathBuf,
     git: Arc<Git>,
@@ -58,6 +59,7 @@ impl Pane {
     pub fn new(path: PathBuf, git: Arc<Git>) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
+            actions: crate::historical_files::Actions::new(git.clone()),
             read_workers: Default::default(),
             path,
             git,
@@ -92,6 +94,7 @@ impl Pane {
             return;
         }
         self.selected = Some(commit.clone());
+        self.selected_file = None;
         self.parent = 0;
         self.worktree = None;
         self.load_files(ctx);
@@ -111,11 +114,12 @@ impl Pane {
             .as_ref()
             .is_some_and(|old| old.hash == commit.hash && old.parents == commit.parents);
         let changed = self.selected_file.as_deref() != Some(path);
-        self.selected_file = Some(path.to_owned());
         if same && (changed || self.error.is_some()) {
+            self.selected_file = Some(path.to_owned());
             self.load_files(ctx);
         } else {
             self.select(commit, ctx);
+            self.selected_file = Some(path.to_owned());
         }
     }
     pub fn cancel(&mut self) {
@@ -220,7 +224,6 @@ impl Pane {
                                         &e.path == path || e.original.as_ref() == Some(path)
                                     })
                                 })
-                                .or_else(|| comparison.entries.first())
                                 .map(|e| e.path.clone());
                             self.comparison_is_worktree = self.worktree.is_some();
                             self.comparison = Some(Arc::new(comparison));
@@ -254,12 +257,27 @@ impl Pane {
         self.show_in(ui, None);
     }
 
+    pub(super) fn show_selected_diff(&mut self, ui: &mut egui::Ui) {
+        self.poll(ui.ctx());
+        if let Some(error) = &self.error { ui.colored_label(ui.visuals().error_fg_color, error); }
+        if self.loading { ui.label(text("CommitFilesLoading")); }
+        if let Some(diff) = &self.diff {
+            ui.label(RichText::new(&self.displayed_file).strong());
+            self.view.show(ui, diff);
+        } else {
+            ui.label(text("DiffChooseFile"));
+        }
+    }
+
     pub fn show_history(&mut self, ui: &mut egui::Ui, settings: &mut Settings) -> bool {
         self.show_in(ui, Some(settings))
     }
 
     fn show_in(&mut self, ui: &mut egui::Ui, settings: Option<&mut Settings>) -> bool {
         let ctx = ui.ctx().clone();
+        self.actions.show(&ctx, ui.is_enabled() || self.actions.modal(), &self.read_workers);
+        if self.actions.modal() { ui.disable(); }
+        if let Some(status) = &self.actions.status { ui.label(status); }
         self.poll(&ctx);
         ui.horizontal(|ui| {
             for (index, key) in [(0, "Commit"), (1, "ChangedFiles")] {
@@ -368,7 +386,7 @@ impl Pane {
                     .resizable(true)
             };
             let files = panel.show(ui, |ui| {
-                if let Some(comparison) = &self.comparison {
+                if let Some(comparison) = self.comparison.clone() {
                     let ready = comparison.commit == commit.hash
                         && self.comparison_is_worktree == self.worktree.is_some()
                         && (self.comparison_is_worktree || comparison.parent == commit.parents.get(self.parent).cloned());
@@ -393,9 +411,11 @@ impl Pane {
                                             selected,
                                             enabled: ready,
                                         };
-                                        if file_row(ui, entry, kind) {
+                                        let response = file_row(ui, entry, kind, &self.path);
+                                        if response.clicked() {
                                             chosen = Some(entry.path.clone());
                                         }
+                                        self.actions.menu_response(response, &commit, entry, comparison.parent.as_deref(), false);
                                     }
                                     chosen
                                 },
@@ -433,14 +453,13 @@ impl Pane {
         .inner
     }
 
-    fn show_summary(&self, ui: &mut egui::Ui, commit: &Commit) {
+    fn show_summary(&mut self, ui: &mut egui::Ui, commit: &Commit) {
         egui::ScrollArea::vertical()
             .id_salt("commit_summary")
             .auto_shrink([false, false])
-            .show_viewport(ui, |ui, viewport| {
-                let top = ui.next_widget_position().y;
+            .show(ui, |ui| {
                 metadata(ui, commit, &self.path);
-                let Some(comparison) = self.comparison.as_ref().filter(|c| c.commit == commit.hash)
+                let Some(comparison) = self.comparison.clone().filter(|c| c.commit == commit.hash)
                 else {
                     return;
                 };
@@ -450,35 +469,43 @@ impl Pane {
                 ui.separator();
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.;
-                    let file_top = ui.next_widget_position().y - top;
-                    let len = comparison.entries.len();
-                    let start =
-                        (((viewport.min.y - file_top) / FILE_ROW_HEIGHT).floor() as usize).min(len);
-                    let end = (((viewport.max.y - file_top) / FILE_ROW_HEIGHT).ceil() as usize)
-                        .clamp(start, len);
-                    ui.add_space(start as f32 * FILE_ROW_HEIGHT);
-                    for entry in &comparison.entries[start..end] {
-                        file_row(ui, entry, RowKind::Summary);
+                    for entry in &comparison.entries {
+                        let expanded = self.selected_file.as_deref() == Some(&entry.path);
+                        let response = file_row(ui, entry, RowKind::Summary { expanded }, &self.path);
+                        if response.clicked() {
+                            if expanded {
+                                self.selected_file = None;
+                            } else {
+                                self.load_diff(&entry.path, ui.ctx());
+                            }
+                        }
+                        self.actions.menu_response(response, commit, entry, comparison.parent.as_deref(), false);
+                        if expanded && self.displayed_commit == commit.hash
+                            && self.displayed_file == entry.path
+                            && let Some(diff) = &self.diff
+                        {
+                            self.view.show(ui, diff);
+                        }
                     }
-                    ui.add_space((len - end) as f32 * FILE_ROW_HEIGHT);
                 });
             });
     }
+
 }
 
 const FILE_ROW_HEIGHT: f32 = 22.;
 
 #[derive(Clone, Copy)]
 enum RowKind {
-    Summary,
     Diff { selected: bool, enabled: bool },
+    Summary { expanded: bool },
 }
 
-fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind) -> bool {
+fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &std::path::Path) -> egui::Response {
     let palette = Palette::current(ui);
     let (selected, enabled) = match kind {
-        RowKind::Summary => (false, false),
         RowKind::Diff { selected, enabled } => (selected, enabled && ui.is_enabled()),
+        RowKind::Summary { expanded } => (expanded, ui.is_enabled()),
     };
     let sense = if enabled {
         egui::Sense::click()
@@ -494,8 +521,7 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind) -> bool {
         .map(|p| crate::path_text::PathText::new(ui.ctx(), p));
     let label = format!("{} {}", entry.code, path.spoken());
     response.widget_info(|| match kind {
-        RowKind::Summary => egui::WidgetInfo::labeled(egui::Role::Label, true, &label),
-        RowKind::Diff { .. } => {
+        RowKind::Diff { .. } | RowKind::Summary { .. } => {
             egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &label)
         }
     });
@@ -524,30 +550,35 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind) -> bool {
         );
     }
     let font = egui::FontId::proportional(13.);
-    let x = rect.left() + 6.;
+    let mut x = rect.left() + 6.;
+    if let RowKind::Summary { expanded } = kind {
+        ui.painter().text(egui::pos2(x + 5., rect.center().y), egui::Align2::CENTER_CENTER, if expanded { "⌄" } else { "›" }, font.clone(), palette.muted);
+        x += 18.;
+    }
     let mut path_rect = rect;
-    if matches!(kind, RowKind::Diff { .. }) {
+    {
         let mut badge = rect;
         badge.min.x = x;
         badge.max.x = x + 18.;
+        let fill = Palette::change_status(entry.code, ui.visuals().dark_mode);
+        ui.painter().rect_filled(badge.shrink2(egui::vec2(1., 3.)), 3., if palette.high_contrast { palette.canvas } else { fill });
+        let label = if entry.code == 'A' { "+".to_owned() } else { entry.code.to_string() };
         row_text(
             ui,
             badge,
-            entry.code.encode_utf8(&mut [0; 4]),
+            &label,
             font.clone(),
             if palette.high_contrast {
                 color
             } else {
-                Palette::change_status(entry.code, ui.visuals().dark_mode || highlighted)
+                egui::Color32::BLACK
             },
         );
         path_rect.min.x = badge.max.x;
-    } else {
-        path_rect.min.x = x;
     }
     path_rect.max.x = (path_rect.max.x - 6.).max(path_rect.min.x);
     row_text(ui, path_rect, path.visual(), font, color);
-    response.on_hover_text(tooltip).clicked()
+    response.on_hover_text(tooltip)
 }
 
 impl Drop for Pane {
@@ -700,7 +731,9 @@ mod tests {
         };
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
+        let snapshot = git.inspect(&root, &Cancellation::default()).unwrap();
         let mut pane = Pane::new(root, Arc::new(git));
+        pane.actions.snapshot = Some(snapshot);
         pane.select(&commit, &ctx);
         let settle = |pane: &mut Pane| {
             let start = Instant::now();
@@ -712,14 +745,8 @@ mod tests {
         };
         settle(&mut pane);
         assert!(pane.error.is_none(), "{:?}", pane.error);
-        assert!(
-            pane.diff
-                .as_ref()
-                .unwrap()
-                .lines
-                .iter()
-                .any(|l| l.text == "immutable text")
-        );
+        assert!(pane.diff.is_none());
+        assert!(pane.selected_file.is_none());
         let settings = std::cell::RefCell::new(Settings::default());
         let frame = |pane: &mut Pane, size: [f32; 2], events| {
             ctx.run_ui(
@@ -733,7 +760,7 @@ mod tests {
                 },
             )
         };
-        let click = |pane: &mut Pane, label: &str| {
+        let click_with = |pane: &mut Pane, label: &str, button| {
             let size = [1200., 500.];
             let output = frame(pane, size, vec![]);
             let bounds = output
@@ -761,7 +788,7 @@ mod tests {
                     size,
                     vec![egui::Event::PointerButton {
                         pos,
-                        button: egui::PointerButton::Primary,
+                        button,
                         pressed,
                         modifiers: egui::Modifiers::NONE,
                     }],
@@ -769,6 +796,7 @@ mod tests {
                 .drop_without_applying_deltas();
             }
         };
+        let click = |pane: &mut Pane, label: &str| click_with(pane, label, egui::PointerButton::Primary);
         let output = frame(&mut pane, [1200., 500.], vec![]);
         let paints = |label| {
             output.shapes.iter().any(|shape| {
@@ -783,7 +811,24 @@ mod tests {
         }
         output.drop_without_applying_deltas();
 
+        click_with(&mut pane, "A file.txt", egui::PointerButton::Secondary);
+        let menu = frame(&mut pane, [1200., 500.], vec![]);
+        let labels = menu.platform_output.accesskit_update.as_ref().unwrap().nodes.iter().filter_map(|(_, node)| node.label()).collect::<Vec<_>>();
+        for key in ["FileMenuOpen", "FileExternalDiff", "FileMenuExplorer", "HistoricalRestore", "FileBlameMenu", "FileHistoryMenu", "HistoricalTree", "HistoricalSave", "FileMenuCopy", "FileMenuCopyFull"] {
+            assert!(labels.contains(&text(key).as_str()), "missing {key}: {labels:?}");
+        }
+        menu.drop_without_applying_deltas();
+        frame(&mut pane, [1200., 500.], vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]).drop_without_applying_deltas();
+
+        click(&mut pane, "A file.txt");
+        settle(&mut pane);
+        assert!(pane.diff.as_ref().unwrap().lines.iter().any(|l| l.text == "immutable text"));
+        click(&mut pane, "A file.txt");
+        assert!(pane.selected_file.is_none());
+
         click(&mut pane, "Changed files");
+        click(&mut pane, "A file.txt");
+        settle(&mut pane);
         assert_eq!(pane.details_index, 1);
         for size in [[1200., 500.], [760., 320.]] {
             let output = frame(&mut pane, size, vec![]);
@@ -800,7 +845,7 @@ mod tests {
             };
             let path_column = text_left("file.txt");
             assert_eq!(text_left(other_file), path_column);
-            assert!(text_left("A") < path_column);
+            assert!(text_left("+") < path_column);
             output.drop_without_applying_deltas();
         }
         let size = [1200., 500.];

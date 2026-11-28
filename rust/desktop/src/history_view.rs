@@ -88,9 +88,11 @@ pub(super) struct State {
     pub external_history_change: bool,
     pub stash_selection: stashes::SidebarSelection,
     pub pending_stash_reveal: Option<String>,
+    pub pending_file_reveal: Option<String>,
     pub offset: egui::Vec2,
     pub restore_offset: Option<egui::Vec2>,
     pub home_requested: bool,
+    pub current_lane_color: Option<usize>,
     views: BTreeMap<usize, SavedView>,
 }
 impl State {
@@ -417,6 +419,13 @@ impl Tab {
     }
 
     fn replace_history_page(&mut self, history: History, page: Page, first: bool) {
+        self.view.current_lane_color = history
+            .snapshot
+            .branch
+            .as_ref()
+            .and(history.snapshot.head.as_deref())
+            .and_then(|head| page.entries.iter().find(|entry| entry.commit.hash == head))
+            .map(|entry| entry.graph.color);
         let anchored_offset = (!first).then(|| {
             let old = self.page.as_ref()?;
             let offset = self.view.offset;

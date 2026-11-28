@@ -114,6 +114,23 @@ fn native_counts_follow_captured_pull_upstream_and_preserve_repository_state() {
             "head":head,"upstream":upstream,"config":hex(&config),"headFile":hex(&head_before),"status":status,"indexExists":false}));
     }
     let captured = git.inspect(&root, &cancel).unwrap();
+    command(&git, &root, &["update-ref", "refs/heads/reviewed", &right]);
+    let local_copy = git.inspect(&root, &cancel).unwrap();
+    let (state, incoming) = git.divergence_with_incoming(&local_copy, &cancel).unwrap();
+    assert_eq!(
+        state,
+        State::Available {
+            ahead: 2,
+            behind: 1
+        }
+    );
+    assert!(incoming.contains(&right));
+    assert!(
+        git.divergence_with_incoming(&captured, &cancel)
+            .unwrap()
+            .1
+            .contains(&right)
+    );
     command(
         &git,
         &root,

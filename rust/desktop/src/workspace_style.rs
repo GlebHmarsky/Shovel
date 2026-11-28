@@ -1,5 +1,60 @@
 //! Workspace roles from the C# DarkPalette and LightPalette resources.
 use eframe::egui::{self, Color32, Stroke};
+use shovel_core::settings::Settings;
+
+pub const ACCENT_SETTING: &str = "AccentPreset";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccentPreset {
+    #[default]
+    Orange,
+    Blue,
+    Teal,
+    Purple,
+}
+
+impl AccentPreset {
+    pub const ALL: [Self; 4] = [Self::Orange, Self::Blue, Self::Teal, Self::Purple];
+
+    pub fn from_settings(settings: &Settings) -> Self {
+        let saved = settings
+            .get(ACCENT_SETTING)
+            .and_then(|value| value.as_str());
+        Self::ALL
+            .into_iter()
+            .find(|preset| Some(preset.id()) == saved)
+            .unwrap_or_default()
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Orange => "orange",
+            Self::Blue => "blue",
+            Self::Teal => "teal",
+            Self::Purple => "purple",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Orange => "SettingsAccentOrange",
+            Self::Blue => "SettingsAccentBlue",
+            Self::Teal => "SettingsAccentTeal",
+            Self::Purple => "SettingsAccentPurple",
+        }
+    }
+
+    fn color(self, dark: bool) -> Color32 {
+        let (bright, deep) = match self {
+            Self::Orange => (0xf08060, 0xa0391d),
+            Self::Blue => (0x79b8ff, 0x255a99),
+            Self::Teal => (0x65d4c9, 0x14665f),
+            Self::Purple => (0xc6a1ff, 0x68439e),
+        };
+        let rgb = if dark { bright } else { deep };
+        Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    }
+}
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub high_contrast: bool,
@@ -50,7 +105,7 @@ impl Palette {
                 selected: Color32::from_rgb(74, 74, 74),
                 active_selection: Color32::from_rgb(36, 101, 170),
                 selection_text: Color32::from_rgb(255, 255, 255),
-                accent: Color32::from_rgb(240, 128, 96),
+                accent: AccentPreset::Orange.color(true),
                 focus: Color32::from_rgb(123, 183, 245),
                 author_peer: Color32::from_rgb(56, 54, 34),
                 diff_added_background: Color32::from_rgb(33, 58, 43),
@@ -78,7 +133,7 @@ impl Palette {
                 selected: Color32::from_rgb(73, 102, 131),
                 active_selection: Color32::from_rgb(36, 101, 170),
                 selection_text: Color32::from_rgb(255, 255, 255),
-                accent: Color32::from_rgb(160, 57, 29),
+                accent: AccentPreset::Orange.color(false),
                 focus: Color32::from_rgb(36, 95, 156),
                 author_peer: Color32::from_rgb(255, 243, 191),
                 diff_added_background: Color32::from_rgb(224, 241, 228),
@@ -91,6 +146,21 @@ impl Palette {
 }
 
 impl Palette {
+    fn with_accent(mut self, preset: AccentPreset, dark: bool) -> Self {
+        self.accent = preset.color(dark);
+        self
+    }
+
+    pub fn accent_control(&self, dark: bool) -> (Color32, Color32) {
+        if self.high_contrast {
+            (self.active_selection, self.selection_text)
+        } else if dark {
+            (self.accent, self.chrome)
+        } else {
+            (self.accent, self.selection_text)
+        }
+    }
+
     pub fn change_status(code: char, on_dark: bool) -> Color32 {
         let (light, dark) = match code {
             'D' => (0xFF8A8A, 0xA42532),
@@ -167,8 +237,13 @@ impl Palette {
         self
     }
 }
+#[cfg(test)]
 pub fn apply(ctx: &egui::Context, light: bool) {
-    let p = Palette::for_mode(!light);
+    apply_accent(ctx, light, AccentPreset::default());
+}
+
+pub fn apply_accent(ctx: &egui::Context, light: bool, preset: AccentPreset) {
+    let p = Palette::for_mode(!light).with_accent(preset, !light);
     #[cfg(windows)]
     let p = p.with_system_contrast();
     apply_palette(ctx, light, p);
@@ -203,13 +278,8 @@ pub fn dialog_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: String) -> 
     );
     let (fill, tick) = if !enabled {
         (p.raised, p.disabled)
-    } else if p.high_contrast {
-        (p.active_selection, p.selection_text)
     } else {
-        (
-            Palette::for_mode(true).accent,
-            Color32::from_rgb(32, 32, 32),
-        )
+        p.accent_control(ui.visuals().dark_mode)
     };
     painter.rect(
         square,
@@ -270,67 +340,70 @@ pub fn show_closable_window(
 
 fn dialog_heading(ui: &mut egui::Ui, title: &str, dismissible: bool) -> bool {
     let closed = ui
-        .horizontal(|ui| {
-            let close_width = 28.;
-            let palette = Palette::current(ui);
-            let width = (ui.available_width() - close_width - ui.spacing().item_spacing.x).max(0.);
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, 28.),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(title).heading())
-                            .truncate()
-                            .selectable(false),
-                    );
-                },
-            );
-            let (rect, response) = ui
-                .add_enabled_ui(dismissible, |ui| {
-                    ui.allocate_exact_size(egui::vec2(close_width, 28.), egui::Sense::click())
-                })
-                .inner;
-            let label = crate::strings::text("WindowClose");
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), &label)
-            });
-            let response = response.on_hover_text(label);
-            let painter = ui.painter();
-            let foreground = if response.enabled()
-                && (response.hovered() || response.is_pointer_button_down_on())
-            {
-                let (fill, foreground) = if palette.high_contrast {
-                    (palette.active_selection, palette.selection_text)
-                } else if response.is_pointer_button_down_on() {
-                    (Color32::from_rgb(154, 32, 25), Color32::WHITE)
+        .allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 28.),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let close_width = 28.;
+                let palette = Palette::current(ui);
+                let (rect, response) = ui
+                    .add_enabled_ui(dismissible, |ui| {
+                        ui.allocate_exact_size(egui::vec2(close_width, 28.), egui::Sense::click())
+                    })
+                    .inner;
+                let label = crate::strings::text("WindowClose");
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), &label)
+                });
+                let response = response.on_hover_text(label);
+                let painter = ui.painter();
+                let foreground = if response.enabled()
+                    && (response.hovered() || response.is_pointer_button_down_on())
+                {
+                    let (fill, foreground) = if palette.high_contrast {
+                        (palette.active_selection, palette.selection_text)
+                    } else if response.is_pointer_button_down_on() {
+                        (Color32::from_rgb(154, 32, 25), Color32::WHITE)
+                    } else {
+                        (Color32::from_rgb(196, 43, 28), Color32::WHITE)
+                    };
+                    painter.rect_filled(rect, 4., fill);
+                    foreground
+                } else if response.enabled() {
+                    painter.rect_filled(rect, 4., palette.raised);
+                    palette.text
                 } else {
-                    (Color32::from_rgb(196, 43, 28), Color32::WHITE)
+                    palette.disabled
                 };
-                painter.rect_filled(rect, 4., fill);
-                foreground
-            } else if response.enabled() {
-                painter.rect_filled(rect, 4., palette.raised);
-                palette.text
-            } else {
-                palette.disabled
-            };
-            if response.has_focus() {
-                painter.rect_stroke(
-                    rect,
-                    4.,
-                    Stroke::new(1.5, palette.focus),
-                    egui::StrokeKind::Inside,
+                if response.has_focus() {
+                    painter.rect_stroke(
+                        rect,
+                        4.,
+                        Stroke::new(1.5, palette.focus),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let center = rect.center();
+                for direction in [egui::vec2(4.5, 4.5), egui::vec2(4.5, -4.5)] {
+                    painter.line_segment(
+                        [center - direction, center + direction],
+                        Stroke::new(1.5, foreground),
+                    );
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 28.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(title).heading())
+                                .truncate()
+                                .selectable(false),
+                        );
+                    },
                 );
-            }
-            let center = rect.center();
-            for direction in [egui::vec2(4.5, 4.5), egui::vec2(4.5, -4.5)] {
-                painter.line_segment(
-                    [center - direction, center + direction],
-                    Stroke::new(1.5, foreground),
-                );
-            }
-            response.clicked()
-        })
+                response.clicked()
+            },
+        )
         .inner;
     ui.separator();
     closed
@@ -834,6 +907,33 @@ pub fn avatar_bold_font(ctx: &egui::Context, size: f32) -> Option<egui::FontId> 
 #[cfg(test)]
 mod native_caption_tests {
     use super::*;
+
+    #[test]
+    fn accent_presets_keep_control_text_legible_and_semantic_colors_unchanged() {
+        let luminance = |color: Color32| {
+            let linear = egui::Rgba::from(color);
+            0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+        };
+        for dark in [true, false] {
+            let base = Palette::for_mode(dark);
+            for preset in AccentPreset::ALL {
+                let palette = base.with_accent(preset, dark);
+                let (fill, text) = palette.accent_control(dark);
+                let light = luminance(fill).max(luminance(text));
+                let shade = luminance(fill).min(luminance(text));
+                assert!((light + 0.05) / (shade + 0.05) >= 4.5, "{preset:?}");
+                assert_eq!(fill, palette.accent);
+                assert_eq!(palette.diff_added_text, base.diff_added_text);
+                assert_eq!(palette.diff_removed_text, base.diff_removed_text);
+                let mut contrast = palette;
+                contrast.high_contrast = true;
+                assert_eq!(
+                    contrast.accent_control(dark),
+                    (base.active_selection, base.selection_text)
+                );
+            }
+        }
+    }
 
     #[test]
     fn app_dialog_close_highlights_the_hit_target_and_keeps_disabled_close_inert() {

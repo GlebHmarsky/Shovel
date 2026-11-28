@@ -62,6 +62,7 @@ pub(super) fn workspace() -> Workspace {
         tab_drag: None,
         scheduler: Default::default(),
         editors: vec![],
+        file_windows: vec![],
         draft_store: None,
         operations: Default::default(),
         branches: Default::default(),

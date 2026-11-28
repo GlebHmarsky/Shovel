@@ -1,10 +1,20 @@
 # Product
 
+## Historical files and file history (0.55.0)
+
+The Commit tab lists changed files with status badges and collapsed diffs. Click a file to expand its comparison beneath the row; click again to collapse it. The Changes tab retains its file-list and comparison layout.
+
+Right-click a historical file for Open, configured External Diff against its parent or working file, Show in File Explorer, Reset File To its state at or before the commit, Blame/Timeline, History, Show in File Tree, Save as, and path copying. Open exports an immutable read-only temporary copy. Save as uses a bounded native-filtered export. Reset reviews the actual destination and immutable revision, changes only that working file, and preserves staged and unrelated work. A changed review must be opened again. A state where the file is absent removes the reviewed working file. Rename comparisons use the original parent-side path. No LFS lock/unlock commands are added.
+
+File History windows browse independently of the workspace and each other. Commits appear on the left with author, date, SHA, subject, path and status; the chosen file revision appears on the right. The timeline selects revisions on the current page. Revision menus open another history window, reveal the commit in Shovel, open immutable content or Explorer, reset the working file, save a copy and copy commit identifiers/details. Existing captured-tip rename-following, paging and committed Blame remain in use.
+
 **2026-11-16 migration:** The owner approved Rust replacing C# on master. Current build commands and GitHub automation are in [README](../README.md). Earlier C# paths/branch policies describe the historical baseline, archived at codex/csharp-archive-0.47.0. Unchecked parity and verification requirements remain open.
 
 ## History navigation and stash actions (0.53.0)
 
 History selects the newest visible commit for a new view. Press Up or Down in History to select a commit on the current page and update its details. Left and Right switch to adjacent repository tabs and keep each tab's history position. Home returns to the first page. Focused text inputs retain their own arrow behavior.
+
+Commits reachable from the current branch's configured upstream but not from the current branch use muted gray graph markers and text, including when another local branch contains them. The current local branch uses the selected appearance accent. In Settings → Appearance, choose Orange, Blue, Teal or Purple. Orange is the default. The accent also applies to checked network options and the primary network action. Windows high contrast uses system colors.
 
 Reachable stashes have gray commit-sized markers in a separate full-width lane to the right. Stashes with the same base keep their own markers and link to that base. Right-click a stash in History for Apply, Pop or Drop. Drop asks for confirmation of the clicked stash.
 
@@ -71,6 +81,8 @@ Pull and Push badges keep the last verified counts for the same branch and upstr
 Fetch, Pull and Push each open their options the first time you use the main button in a repository. Click the named action in the dialog to run Git and confirm the saved options. Later clicks run directly with those choices. Use the arrow or Repository menu to reopen options. Closing the dialog saves edits, and the first-use prompt stays active until you submit the action.
 
 The toolbar accepts requests while a repository tab loads. Requests use the original repository's branch and remote choices when ready. Closing the tab keeps the request.
+
+Pull enables automatic stash by default for repositories with no saved choice. An explicit saved choice takes precedence.
 
 In 0.53.0, Fetch, Pull and Push show aligned destination fields before the operation options. Pull lists cached branches for the selected remote and shows the current local destination. The branch dropdown also accepts a branch name. The action button starts focused when Git is available. Enter activates the focused control. Cancel closes the form and remembers changes without starting Git. Close buttons in Shovel's in-app dialogs highlight on hover.
 

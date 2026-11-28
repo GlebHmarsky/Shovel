@@ -117,7 +117,7 @@ impl Options {
             remote,
             branch: destination,
             strategy: Strategy::Rebase,
-            auto_stash: false,
+            auto_stash: kind == Kind::Pull,
             all_remotes: false,
             all_tags: false,
             set_upstream: false,
@@ -131,7 +131,7 @@ impl Options {
             } else {
                 Strategy::Rebase
             };
-            options.auto_stash = saved["AutoStash"].as_bool().unwrap_or(false);
+            options.auto_stash = saved["AutoStash"].as_bool().unwrap_or(options.auto_stash);
             options.all_remotes = saved["AllRemotes"].as_bool().unwrap_or(false);
             options.all_tags = saved["AllTags"].as_bool().unwrap_or(false);
             options.set_upstream = saved["SetUpstream"].as_bool().unwrap_or(false);
@@ -827,13 +827,7 @@ impl Controller {
                 let mut primary = egui::Button::new(RichText::new(text(kind.key())).strong())
                     .min_size(button_size);
                 if git.is_some() {
-                    let (fill, foreground) = if palette.high_contrast {
-                        (palette.active_selection, palette.selection_text)
-                    } else if ui.visuals().dark_mode {
-                        (palette.accent, palette.chrome)
-                    } else {
-                        (palette.accent, palette.selection_text)
-                    };
+                    let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
                     primary = egui::Button::new(
                         RichText::new(text(kind.key())).strong().color(foreground),
                     )
@@ -2456,10 +2450,13 @@ mod tests {
         let stash = rect(&output, "ActionAutoStash", false);
         let primary = rect(&output, "Pull", false);
         let cancel = rect(&output, "CancelOperation", false);
+        let close = rect(&output, "WindowClose", false);
         assert!(remote.top() < branch.top() && branch.bottom() <= into.top());
         assert!(into.bottom() <= rebase.top() && rebase.bottom() <= stash.top());
         assert!((remote.left() - branch.left()).abs() < 1.);
         assert!(primary.right() <= cancel.left() && primary.left() > screen.center().x);
+        assert!(close.bottom() <= remote.top() && (close.right() - cancel.right()).abs() < 2.);
+        assert!(controller.options.as_ref().unwrap().0.auto_stash);
         let tree = output.platform_output.accesskit_update.as_ref().unwrap();
         assert!(
             tree.nodes

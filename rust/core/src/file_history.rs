@@ -21,6 +21,8 @@ pub struct Cursor {
 pub struct Entry {
     pub commit: Commit,
     pub path: String,
+    pub code: char,
+    pub original: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub struct Page {
@@ -195,6 +197,8 @@ fn parse_history(bytes: &[u8], relative: &str, offset: usize) -> Result<Page, Er
         entries.push(Entry {
             commit,
             path: relative.clone(),
+            code: 'M',
+            original: None,
         });
         while i < fields.len() && !oid(fields[i]) {
             let status = fields[i].trim_start_matches('\n');
@@ -211,6 +215,9 @@ fn parse_history(bytes: &[u8], relative: &str, offset: usize) -> Result<Page, Er
             if first.is_empty() {
                 return Err(invalid());
             }
+            if first == relative {
+                entries.last_mut().unwrap().code = code as char;
+            }
             if code == b'R' || code == b'C' {
                 let second = fields.get(i).ok_or_else(invalid)?;
                 i += 1;
@@ -218,6 +225,9 @@ fn parse_history(bytes: &[u8], relative: &str, offset: usize) -> Result<Page, Er
                     return Err(invalid());
                 }
                 if relative == *second {
+                    let entry = entries.last_mut().unwrap();
+                    entry.code = code as char;
+                    entry.original = Some(first.into());
                     relative = first.into();
                 }
             }

@@ -3,7 +3,10 @@
 use crate::{strings, workspace_style::Palette};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Ui};
 use sha2::{Digest, Sha256};
-use shovel_core::{git::{Commit, Entry}, graph::StashLink};
+use shovel_core::{
+    git::{Commit, Entry},
+    graph::StashLink,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn text(ui: &Ui, rect: Rect, label: &str, font: FontId, color: Color32) {
@@ -59,10 +62,12 @@ pub(super) struct Style<'a> {
     pub selected: bool,
     pub peer: bool,
     pub incoming: bool,
+    pub current_ref: Option<&'a str>,
+    pub current_lane_color: Option<usize>,
     pub refs_right: bool,
 }
 
-fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, incoming: bool) {
+fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, style: &Style<'_>) {
     let colors = if ui.visuals().dark_mode {
         [0xdba24a, 0xd78279, 0x82b787, 0x7eabe0, 0xb398d5]
     } else {
@@ -70,8 +75,10 @@ fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, i
     };
     let lane_color = |i: usize| {
         let value = colors[i % colors.len()];
-        if p.high_contrast || incoming {
+        if p.high_contrast || (style.incoming && i == entry.graph.color) {
             foreground
+        } else if style.current_lane_color == Some(i) {
+            p.accent_control(ui.visuals().dark_mode).0
         } else {
             Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
         }
@@ -115,7 +122,9 @@ fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, i
                 stash_stroke,
             );
         }
-        Some(StashLink::Base { lane, shared }) => curve(rail(lane, 0., shared), center, stash_stroke),
+        Some(StashLink::Base { lane, shared }) => {
+            curve(rail(lane, 0., shared), center, stash_stroke)
+        }
         None => {}
     }
     for line in &entry.graph.lines {
@@ -149,7 +158,9 @@ pub fn show(
         selected,
         peer,
         incoming,
+        current_ref,
         refs_right,
+        ..
     } = style;
     let graph_width = lanes as f32 * 16.;
     let width = ui.available_width().max(graph_width + 599.);
@@ -197,10 +208,14 @@ pub fn show(
     } else {
         p.canvas
     };
-    let fg = if selected || response.hovered() {
+    let fg = if incoming && !p.high_contrast {
+        if selected || response.hovered() {
+            Color32::from_gray(235)
+        } else {
+            p.muted.lerp_to_gamma(p.canvas, 0.16)
+        }
+    } else if selected || response.hovered() {
         p.selection_text
-    } else if incoming && !p.high_contrast {
-        p.muted.lerp_to_gamma(p.canvas, 0.16)
     } else {
         p.history_text
     };
@@ -216,7 +231,7 @@ pub fn show(
     let column = |x: f32, w: f32| {
         Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()))
     };
-    graph(ui, entry, column(rect.left(), graph_width), p, fg, incoming);
+    graph(ui, entry, column(rect.left(), graph_width), p, fg, &style);
     let hash = column(rect.right() - 76., 72.);
     let date = column(hash.left() - 154., 150.);
     let author = column(date.left() - 134., 130.);
@@ -270,6 +285,9 @@ pub fn show(
         }
         let (badge_fg, badge_bg) = if p.high_contrast || incoming || entry.graph.is_stash() {
             (fg, None)
+        } else if current_ref == Some(r.name.as_str()) {
+            let (fill, foreground) = p.accent_control(ui.visuals().dark_mode);
+            (foreground, Some(fill))
         } else if r.name.starts_with("refs/heads/") {
             (p.diff_added_text, Some(p.diff_added_background))
         } else if r.name.starts_with("refs/remotes/") {
@@ -411,7 +429,11 @@ fn initials(author: &str) -> String {
             initials.push_str(upper);
         }
     }
-    if initials.is_empty() { "?".into() } else { initials }
+    if initials.is_empty() {
+        "?".into()
+    } else {
+        initials
+    }
 }
 
 fn paint_avatar_gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
@@ -419,7 +441,10 @@ fn paint_avatar_gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
     let radius = 4.0_f32.min(rect.width().min(rect.height()) / 2.);
     let corners = [
         (rect.left_top() + egui::vec2(radius, radius), PI),
-        (rect.right_top() + egui::vec2(-radius, radius), PI + FRAC_PI_2),
+        (
+            rect.right_top() + egui::vec2(-radius, radius),
+            PI + FRAC_PI_2,
+        ),
         (rect.right_bottom() - egui::vec2(radius, radius), 0.),
         (rect.left_bottom() + egui::vec2(radius, -radius), FRAC_PI_2),
     ];
@@ -486,7 +511,13 @@ mod tests {
         let ctx = egui::Context::default();
         let out = ctx.run_ui(Default::default(), |ui| {
             let (avatar, _) = ui.allocate_exact_size(egui::vec2(24., 24.), egui::Sense::hover());
-            paint_avatar(ui, avatar, &entry.commit, &Palette::current(ui), std::path::Path::new(""));
+            paint_avatar(
+                ui,
+                avatar,
+                &entry.commit,
+                &Palette::current(ui),
+                std::path::Path::new(""),
+            );
         });
         assert!(out.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Mesh(mesh) if {
@@ -549,12 +580,49 @@ mod tests {
                         selected,
                         peer: false,
                         incoming: false,
+                        current_ref: None,
+                        current_lane_color: None,
                         refs_right: false,
                     },
                     &palette,
                 );
             });
             assert!(out.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Circle(node) if (node.radius-3.3).abs()<0.01 && node.fill==expected)));
+            out.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn selected_incoming_row_keeps_muted_text_and_graph_marker() {
+        let entry = entry();
+        let ctx = egui::Context::default();
+        for dark in [false, true] {
+            let out = ctx.run_ui(Default::default(), |ui| {
+                show(
+                    ui,
+                    &entry,
+                    1,
+                    Style {
+                        list_focused: true,
+                        worktree: std::path::Path::new(""),
+                        selected: true,
+                        peer: false,
+                        incoming: true,
+                        current_ref: None,
+                        current_lane_color: None,
+                        refs_right: false,
+                    },
+                    &Palette::for_mode(dark),
+                );
+            });
+            let muted = Color32::from_gray(235);
+            assert!(out.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Circle(node) if node.radius == 3.3 && node.fill == muted)
+            }));
+            assert!(out.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "First"
+                    && text.galley.job.sections.iter().any(|section| section.format.color == muted))
+            }));
             out.drop_without_applying_deltas();
         }
     }
@@ -583,6 +651,8 @@ mod tests {
                         selected: false,
                         peer: true,
                         incoming: true,
+                        current_ref: None,
+                        current_lane_color: None,
                         refs_right: false,
                     },
                     &Palette::for_mode(dark),

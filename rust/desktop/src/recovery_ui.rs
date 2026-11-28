@@ -77,13 +77,7 @@ impl Workspace {
                         ));
                         match conflicts {
                             Some(true) => {
-                                let (fill, text) = if palette.high_contrast {
-                                    (palette.active_selection, palette.selection_text)
-                                } else if ui.visuals().dark_mode {
-                                    (palette.accent, palette.chrome)
-                                } else {
-                                    (palette.accent, palette.selection_text)
-                                };
+                                let (fill, text) = palette.accent_control(ui.visuals().dark_mode);
                                 resolve = ui
                                     .add_enabled(
                                         self.git.is_some() && self.draft_store.is_some(),

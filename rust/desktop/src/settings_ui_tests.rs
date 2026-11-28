@@ -72,6 +72,45 @@ fn painted(out: &egui::FullOutput, predicate: impl Fn(&str) -> bool) -> &egui::e
 }
 
 #[test]
+fn accent_preset_is_a_settings_draft_with_a_safe_fallback() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let size = egui::vec2(1000., 720.);
+    let mut saved = Settings::default();
+    saved.set(ACCENT_SETTING, json!("future-color"));
+    assert_eq!(AccentPreset::from_settings(&saved), AccentPreset::Orange);
+    let mut dialog = Dialog::new(&saved);
+    let open = settled(&ctx, &mut dialog, size);
+    let orange = painted(&open, |label| label == text("SettingsAccentOrange"));
+    let point = orange.pos + orange.galley.size() / 2.;
+    open.drop_without_applying_deltas();
+    click(&ctx, &mut dialog, size, point);
+    let open = settled(&ctx, &mut dialog, size);
+    let teal = bounds(&open, &text("SettingsAccentTeal")).center();
+    open.drop_without_applying_deltas();
+    click(&ctx, &mut dialog, size, teal);
+    assert_eq!(
+        AccentPreset::from_settings(&dialog.values),
+        AccentPreset::Teal
+    );
+    assert_eq!(AccentPreset::from_settings(&saved), AccentPreset::Orange);
+    dialog.merge(&mut saved);
+    assert_eq!(AccentPreset::from_settings(&saved), AccentPreset::Teal);
+    assert_eq!(
+        AccentPreset::from_settings(&Dialog::new(&saved).values),
+        AccentPreset::Teal
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = shovel_core::settings::SettingsStore::new(directory.path().to_owned());
+    store.load().unwrap();
+    store.save(&saved).unwrap();
+    assert_eq!(
+        AccentPreset::from_settings(&store.load().unwrap()),
+        AccentPreset::Teal
+    );
+}
+
+#[test]
 fn vertical_categories_publish_linked_tabs_and_keep_arrow_navigation_inside_the_rail() {
     use egui::accesskit::{Action, NodeId, Orientation, TreeUpdate};
 

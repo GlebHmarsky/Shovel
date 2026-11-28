@@ -112,9 +112,6 @@ impl InspectorLayout {
             .with_maximized(self.maximized)
             .with_minimize_button(false)
     }
-    pub fn new_viewport(&mut self) {
-        self.geometry = Geometry::default();
-    }
     pub fn observe(&mut self, ctx: &egui::Context, class: egui::ViewportClass) {
         if class == egui::ViewportClass::EmbeddedWindow {
             return;
@@ -168,6 +165,9 @@ impl InspectorLayout {
 
 impl crate::Workspace {
     pub(super) fn sync_inspector_layouts(&mut self, exiting: bool) {
+        for inspector in &mut self.file_windows {
+            self.preferences_dirty |= inspector.layout.sync(&mut self.settings, inspector.open, exiting);
+        }
         for view in &mut self.stash_views {
             self.preferences_dirty |= view.layout.sync(&mut self.settings, view.open, exiting);
         }
@@ -180,6 +180,12 @@ impl crate::Workspace {
                 inspector
                     .layout
                     .sync(&mut self.settings, inspector.open, exiting);
+        }
+        for editor in &mut self.editors {
+            for inspector in &mut editor.additional_inspectors {
+                self.preferences_dirty |= inspector.layout.sync(&mut self.settings, inspector.open, exiting);
+            }
+            editor.additional_inspectors.retain(|inspector| inspector.open || inspector.busy);
         }
     }
     pub(super) fn restore_main_window_layout(&mut self, ctx: &egui::Context) {
