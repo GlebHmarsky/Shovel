@@ -32,8 +32,14 @@ pub(super) fn workspace() -> Workspace {
             comparison: None,
         })
         .collect();
+    // Workspace tests drive the separate Pull and Push buttons; Sync has its own tests.
+    let mut settings = Settings::default();
+    settings.set(
+        shovel_core::settings::NETWORK_BUTTONS,
+        serde_json::json!(shovel_core::settings::SEPARATE_BUTTONS),
+    );
     Workspace {
-        settings: Settings::default(),
+        settings,
         store: None,
         git: None,
         git_selection: Default::default(),

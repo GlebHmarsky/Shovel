@@ -31,7 +31,10 @@ mod activity_view;
 mod operation_admission;
 #[path = "operation_submission.rs"]
 mod operation_submission;
+#[path = "sync_button.rs"]
+mod sync_button;
 use network_forms::Options;
+use sync_button::SyncForms;
 use operation_admission::{PendingNetwork, RequestKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +69,8 @@ enum Event {
     Removed(u64, Outcome, Option<&'static str>),
     /// The worker resolved the target Git will use (default Push).
     Target(u64, String),
+    /// A sync finished; whether its push was rejected, for the button color.
+    SyncRejected(PathBuf, bool),
     OptionsReady(u64, Box<ReadyOptions>),
     OptionsClosed(u64),
 }
@@ -131,6 +136,7 @@ impl DialogLease {
 }
 struct ReadyOptions {
     options: Option<Options>,
+    sync: Option<SyncForms>,
     snapshot: Snapshot,
     lease: DialogLease,
 }
@@ -141,6 +147,9 @@ pub struct Controller {
     refresh_paths: Vec<PathBuf>,
     stash_conflicts: VecDeque<Arc<shovel_core::stashes::ConflictOrigin>>,
     options: Option<(Options, Snapshot)>,
+    sync_options: Option<(SyncForms, Snapshot)>,
+    /// Repositories whose last sync's push was rejected.
+    push_rejected: Vec<PathBuf>,
     options_opened: bool,
     ready_options: VecDeque<ReadyOptions>,
     options_hold: Option<DialogLease>,
@@ -166,6 +175,8 @@ impl Default for Controller {
             refresh_paths: vec![],
             stash_conflicts: VecDeque::new(),
             options: None,
+            sync_options: None,
+            push_rejected: vec![],
             options_opened: false,
             ready_options: VecDeque::new(),
             options_hold: None,
@@ -223,7 +234,7 @@ impl Controller {
         self.helper = Some(helper);
     }
     pub fn active_modal_open(&self) -> bool {
-        self.authentication_open() || self.options.is_some()
+        self.authentication_open() || self.options.is_some() || self.sync_options.is_some()
     }
     pub fn authentication_open(&self) -> bool {
         !self.prompts.is_empty()
@@ -237,7 +248,7 @@ impl Controller {
             && self
                 .ready_options
                 .front()
-                .is_some_and(|ready| ready.options.is_none())
+                .is_some_and(|ready| ready.options.is_none() && ready.sync.is_none())
         {
             let ready = self.ready_options.pop_front().unwrap();
             branches.create_queued(&ready.snapshot, ready.lease);
@@ -391,6 +402,7 @@ impl Controller {
                         run.status = text("RustOptionsClosed");
                     }
                 }
+                Event::SyncRejected(path, rejected) => self.record_push_rejected(path, rejected),
                 Event::Target(id, target) => {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
                         run.target = Some(target);

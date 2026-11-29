@@ -484,6 +484,10 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
     };
     let scheduler = Scheduler::default();
     let mut settings = Settings::default();
+    settings.set(
+        shovel_core::settings::NETWORK_BUTTONS,
+        serde_json::json!(shovel_core::settings::SEPARATE_BUTTONS),
+    );
     Options::load(&settings, &snapshot, Kind::Push).save(&mut settings, &snapshot, true);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
