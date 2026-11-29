@@ -62,6 +62,8 @@ mod selected_stash;
 pub mod settings;
 #[cfg(windows)]
 pub mod stashes;
+#[cfg(windows)]
+pub mod sync;
 pub mod updates;
 #[cfg(windows)]
 pub mod working;

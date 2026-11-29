@@ -53,6 +53,12 @@ impl LocalAction {
     }
 }
 
+/// What an accepted network job runs once its repository is validated.
+enum Work {
+    Network { action: Action, resolve_push: bool },
+    Sync(Box<shovel_core::sync::Plan>),
+}
+
 impl Controller {
     pub(super) fn submit(
         &mut self,
@@ -104,13 +110,63 @@ impl Controller {
         scheduler: &Scheduler,
         ctx: &egui::Context,
     ) {
-        let action = options.action();
-        if let Some(run) = self.runs.iter_mut().find(|run| run.sequence == sequence) {
-            run.target = options.header_target(snapshot);
-        }
+        let target = options.header_target(snapshot);
         // A default Push resolves its remote and branch from configuration the snapshot does not
         // cache; the worker names them once Git has read it.
         let resolve_push = options.kind == Kind::Push && !options.explicit;
+        let work = Work::Network { action: options.action(), resolve_push };
+        self.activate_work((request, sequence), target, work, snapshot, git, scheduler, ctx);
+    }
+
+    pub(super) fn submit_sync(
+        &mut self,
+        forms: SyncForms,
+        snapshot: &Snapshot,
+        git: Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) -> Option<u64> {
+        let common = shovel_core::case::path_key(&snapshot.common_directory);
+        let ticket = self.reserve_run(
+            RequestKind::Sync,
+            &snapshot.worktree,
+            (&snapshot.identity.fingerprint, &common),
+            forms.queue_key(snapshot),
+            scheduler,
+            ctx,
+        )?;
+        self.activate_sync(ticket, forms, snapshot, git, scheduler, ctx);
+        Some(ticket.0)
+    }
+
+    pub(super) fn activate_sync(
+        &mut self,
+        ticket: (u64, u64),
+        forms: SyncForms,
+        snapshot: &Snapshot,
+        git: Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        let target = forms.pull.header_target(snapshot);
+        self.activate_work(ticket, target, Work::Sync(Box::new(forms.plan())), snapshot, git, scheduler, ctx);
+    }
+
+    /// One accepted network job: Fetch, Pull or Push, or a whole Sync.
+    #[allow(clippy::too_many_arguments)]
+    fn activate_work(
+        &mut self,
+        (request, sequence): (u64, u64),
+        target: Option<String>,
+        work: Work,
+        snapshot: &Snapshot,
+        git: Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        if let Some(run) = self.runs.iter_mut().find(|run| run.sequence == sequence) {
+            run.target = target;
+        }
         let captured = snapshot.clone();
         let helper = self.helper.clone();
         let sender = self.sender.clone();
@@ -146,18 +202,44 @@ impl Controller {
                 {
                     return Err(text("ActionChanged"));
                 }
-                if resolve_push
-                    && let Ok(target) = git.default_push(&review, &Cancellation::default())
-                {
-                    let destination = target.destination;
-                    let _ = sender.send(Event::Target(
-                        sequence,
-                        format!("{}/{}", destination.remote, destination.branch),
-                    ));
-                    ctx.request_repaint();
+                match &work {
+                    Work::Network { action, resolve_push } => {
+                        if *resolve_push
+                            && let Ok(target) = git.default_push(&review, &Cancellation::default())
+                        {
+                            let destination = target.destination;
+                            let _ = sender.send(Event::Target(
+                                sequence,
+                                format!("{}/{}", destination.remote, destination.branch),
+                            ));
+                            ctx.request_repaint();
+                        }
+                        git.execute_network(&review, action, Some(&auth), Some(progress))
+                            .map_err(|e| error_log(&e))
+                    }
+                    Work::Sync(plan) => {
+                        let synced = git
+                            .execute_sync(&review, plan, Some(&auth), Some(progress))
+                            .map_err(|e| error_log(&e))?;
+                        let _ = sender.send(Event::SyncRejected(
+                            captured.worktree.clone(),
+                            synced.push_rejected,
+                        ));
+                        let mut completed = synced.completed;
+                        let summary = if synced.steps == [shovel_core::sync::Step::Fetch]
+                            && completed.succeeded()
+                        {
+                            text("SyncSummaryNothing")
+                        } else {
+                            strings::format(
+                                "SyncSummarySteps",
+                                &[&synced.incoming.to_string(), &synced.outgoing.to_string()],
+                            )
+                        };
+                        completed.output = format!("{summary}\n{}", completed.output);
+                        Ok(completed)
+                    }
                 }
-                git.execute_network(&review, &action, Some(&auth), Some(progress))
-                    .map_err(|e| error_log(&e))
             })();
             let outcome = match &result {
                 Ok(result) if result.succeeded() => Outcome::Succeeded,

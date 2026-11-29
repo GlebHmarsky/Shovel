@@ -12,6 +12,11 @@ use std::{
 use thiserror::Error;
 
 const MAX_BYTES: u64 = 64 * 1024;
+pub const NETWORK_BUTTONS: &str = "NetworkButtons";
+pub const SYNC_BUTTON: &str = "Sync";
+pub const SEPARATE_BUTTONS: &str = "Separate";
+/// Set once the one-time switch to the Sync button has happened.
+pub const SYNC_MIGRATION: &str = "SyncButtonMigration";
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -48,6 +53,10 @@ impl Settings {
     }
     pub fn commit_in_workspace(&self) -> bool {
         self.get("CommitInWorkspace").and_then(Value::as_bool) == Some(true)
+    }
+    /// Settings → Git → Network buttons: one Sync button (the default) or separate Pull and Push.
+    pub fn sync_button(&self) -> bool {
+        self.get(NETWORK_BUTTONS).and_then(Value::as_str) != Some(SEPARATE_BUTTONS)
     }
     pub fn repositories(&self) -> Vec<PathBuf> {
         self.get("RepositoryPaths")
@@ -114,6 +123,18 @@ impl Settings {
             }),
         );
         self.set("AutoFetchCadenceRevision", json!(1));
+        // The release that added Sync switched every profile to it once. The marker keeps a
+        // later "Separate Pull and Push" choice from ever being reset.
+        if self.get(SYNC_MIGRATION).and_then(Value::as_u64) != Some(1) {
+            self.set(NETWORK_BUTTONS, json!(SYNC_BUTTON));
+            self.set(SYNC_MIGRATION, json!(1));
+        }
+        if !matches!(
+            self.get(NETWORK_BUTTONS).and_then(Value::as_str),
+            Some(SYNC_BUTTON | SEPARATE_BUTTONS)
+        ) {
+            self.set(NETWORK_BUTTONS, json!(SYNC_BUTTON));
+        }
         let appearance = self
             .get("Appearance")
             .and_then(Value::as_u64)
@@ -414,5 +435,34 @@ mod tests {
         settings.set_channel(Channel::Stable);
         settings.normalize();
         assert_eq!(settings.channel(), Channel::Stable);
+    }
+    #[test]
+    fn sync_button_is_the_default_and_the_one_time_switch_never_repeats() {
+        assert!(Settings::default().sync_button());
+        // A Beta profile from before Sync, with Separate saved by any earlier means, switches once.
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::new(temp.path().into());
+        fs::write(
+            store.path(),
+            format!(
+                r#"{{"SchemaVersion":6,"Product":"{PRODUCT}","RustProfileVersion":1,"NetworkButtons":"Separate"}}"#
+            ),
+        )
+        .unwrap();
+        let mut settings = store.load().unwrap();
+        assert!(settings.sync_button());
+        assert_eq!(settings.get(SYNC_MIGRATION), Some(&json!(1)));
+        // The user then picks Separate; no later load or save brings Sync back.
+        settings.set(NETWORK_BUTTONS, json!(SEPARATE_BUTTONS));
+        store.save(&settings).unwrap();
+        for _ in 0..2 {
+            let mut store = SettingsStore::new(temp.path().into());
+            let reloaded = store.load().unwrap();
+            assert!(!reloaded.sync_button());
+            store.save(&reloaded).unwrap();
+        }
+        settings.set(NETWORK_BUTTONS, json!("Unknown"));
+        settings.normalize();
+        assert!(settings.sync_button());
     }
 }

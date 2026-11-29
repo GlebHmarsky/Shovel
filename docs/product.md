@@ -16,7 +16,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - On launch Shovel shows the last saved history page right away and labels it until live data arrives. Restored tabs warm in the background one at a time.
 - External file and Git changes refresh the affected repository automatically.
 - The compact header shows the repository, branch and current operation with its target ("Pulling origin/master…"). Click it to toggle the movable Activity window, which lists runs with their full output. It filters All, User or Background runs, for this or all repositories, and removes a selected waiting request, including a waiting automatic fetch; started commands always finish. Its first background entry names the graphics adapter; if the default renderer fails to start, Shovel starts once more with DX12 or OpenGL, preferring the Windows software renderer, and records why.
-- Toolbar: Fetch, Pull and Push (with ahead/behind badges), Commit, Open In, and Console (Git Bash). Each Open In or Console start is an Activity entry; a Git Bash console stays open there until it closes, and a closing tool refreshes its repository.
+- Toolbar: Fetch and Sync (or Pull and Push with ahead/behind badges, Settings → Git → Network buttons), Commit, Open In, and Console (Git Bash). Each Open In or Console start is an Activity entry; a Git Bash console stays open there until it closes, and a closing tool refreshes its repository.
 - Menus: File (recent repositories, Settings), Repository, View, Window, Help (shortcuts, release notes, updates).
 - The Repository menu covers stash, branch, tag, worktree, Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5) and Undo Last Commit.
 
@@ -38,7 +38,8 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 
 ## Network
 
-- Fetch, Pull and Push open their options the first time per repository, then run directly with the remembered choices. The arrow button reopens the options.
+- Fetch, Pull, Push and Sync open their options the first time per repository, then run directly with the remembered choices. The arrow button reopens the options.
+- Sync (the default; existing profiles were switched once) fetches, pulls incoming commits with the Pull options, then pushes outgoing ones with the Push options, skipping idle steps. It never pushes after a failed or paused pull and never forces. Its icon is green in sync, yellow with commits to pull or push or after a rejected push, red during a paused merge or rebase, gray when unknown, and spins while running; a "↓2 ↑1" counter shows nonzero counts. Its menu offers Pull only, Push only and Sync options (Pull and Push forms side by side). Without an upstream it reads Publish and pushes with Set upstream.
 - Pull options: rebase or merge, with automatic stash on by default.
 - Automatic fetch is optional (10–3600 s) and never touches the worktree.
 - Sign-in uses Shovel's own askpass prompts, Git Credential Manager and SSH agents.

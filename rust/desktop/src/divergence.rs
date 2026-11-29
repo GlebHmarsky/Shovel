@@ -19,6 +19,10 @@ pub struct Display {
     pub ahead: Option<String>,
     pub behind: Option<String>,
     pub help: String,
+    /// The cached comparison the Sync button colors itself from.
+    pub state: State,
+    /// Upstream the counts compare against ("refs/remotes/origin/main").
+    pub upstream: String,
 }
 impl Default for Display {
     fn default() -> Self {
@@ -26,6 +30,8 @@ impl Default for Display {
             ahead: None,
             behind: None,
             help: text("DivergencePending"),
+            state: State::Pending,
+            upstream: String::new(),
         }
     }
 }
@@ -188,6 +194,8 @@ impl Counter {
                 help,
                 ahead: (ahead > 0).then(|| ahead.to_string()),
                 behind: (behind > 0).then(|| behind.to_string()),
+                state: self.state,
+                upstream: self.upstream.clone(),
             };
         }
         let key = match self.state {
@@ -206,6 +214,8 @@ impl Counter {
         }
         Display {
             help,
+            state: self.state,
+            upstream: self.upstream.clone(),
             ..Default::default()
         }
     }

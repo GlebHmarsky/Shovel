@@ -8,6 +8,10 @@ pub(super) enum RequestKind {
     Network(Kind),
     Options(Kind),
     NewBranch,
+    /// Sync before the repository has loaded: runs or opens the dialog once bound.
+    SyncToolbar,
+    Sync,
+    SyncOptions,
 }
 impl RequestKind {
     fn for_worktree(self, settings: &Settings, worktree: &Path) -> Self {
@@ -16,6 +20,8 @@ impl RequestKind {
                 Self::Network(kind)
             }
             Self::Toolbar(kind) => Self::Options(kind),
+            Self::SyncToolbar if SyncForms::confirmed(settings, worktree) => Self::Sync,
+            Self::SyncToolbar => Self::SyncOptions,
             action => action,
         }
     }
@@ -26,6 +32,8 @@ impl RequestKind {
             Self::Options(Kind::Pull) => "PullOptions",
             Self::Options(Kind::Push) => "PushOptions",
             Self::NewBranch => "ActionTitleNewBranch",
+            Self::SyncToolbar | Self::Sync => "Sync",
+            Self::SyncOptions => "SyncOptions",
         }
     }
     fn lane(self) -> Lane {
@@ -134,6 +142,9 @@ impl Controller {
                     .expect("saved network preferences are JSON");
                 format!("{action:?}:pending:{:x}", Sha256::digest(saved))
             }
+            RequestKind::SyncToolbar | RequestKind::Sync => {
+                format!("{action:?}:pending:{}", SyncForms::saved_key(settings, path))
+            }
             _ => format!("dialog:{action:?}"),
         };
         if let Some((request, sequence)) =
@@ -179,6 +190,7 @@ impl Controller {
                     RequestKind::Network(kind) => {
                         Options::load(&p.settings, snapshot, kind).queue_key(snapshot)
                     }
+                    RequestKind::Sync => SyncForms::load(&p.settings, snapshot).queue_key(snapshot),
                     action => format!("dialog:{action:?}"),
                 };
                 p.bound = Some((
@@ -261,6 +273,15 @@ impl Controller {
                             scheduler,
                             ctx,
                         );
+                    } else if action == RequestKind::Sync {
+                        self.activate_sync(
+                            (request.request, request.sequence),
+                            SyncForms::load(&request.settings, snapshot),
+                            snapshot,
+                            git.clone(),
+                            scheduler,
+                            ctx,
+                        );
                     } else {
                         let sender = self.sender.clone();
                         let ctx = ctx.clone();
@@ -273,6 +294,8 @@ impl Controller {
                                 } else {
                                     None
                                 },
+                                sync: (action == RequestKind::SyncOptions)
+                                    .then(|| SyncForms::load(&request.settings, &snapshot)),
                                 snapshot,
                                 lease: DialogLease {
                                     request: request.request,

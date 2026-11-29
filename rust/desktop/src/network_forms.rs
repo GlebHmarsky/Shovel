@@ -14,6 +14,9 @@ pub(super) struct Options {
     pub(super) set_upstream: bool,
     pub(super) explicit: bool,
     pub(super) remember: bool,
+    /// Publish: a Push that names the remote and current branch and sets the upstream.
+    /// Saving keeps the user's own Set upstream choice for later pushes.
+    pub(super) publish: bool,
 }
 impl Options {
     pub(super) fn saved<'a>(settings: &'a Settings, path: &Path, kind: Kind) -> Option<&'a serde_json::Value> {
@@ -79,6 +82,7 @@ impl Options {
             set_upstream: false,
             explicit: false,
             remember: true,
+            publish: false,
         };
         let saved = Self::saved(settings, &snapshot.worktree, kind);
         if let Some(saved) = saved {
@@ -110,6 +114,9 @@ impl Options {
     }
     pub(super) fn save(&self, settings: &mut Settings, snapshot: &Snapshot, confirmed_now: bool) {
         let confirmed = confirmed_now || Self::confirmed(settings, &snapshot.worktree, self.kind);
+        let saved_upstream = Self::saved(settings, &snapshot.worktree, self.kind)
+            .and_then(|entry| entry["SetUpstream"].as_bool())
+            .unwrap_or(false);
         let mut entries = settings
             .get("NetworkActions")
             .and_then(serde_json::Value::as_array)
@@ -135,7 +142,7 @@ impl Options {
                 "AutoStash": self.auto_stash,
                 "AllRemotes": self.all_remotes,
                 "AllTags": self.all_tags,
-                "SetUpstream": self.set_upstream,
+                "SetUpstream": if self.publish { saved_upstream } else { self.set_upstream },
                 "ExplicitTarget": self.explicit,
                 "Confirmed": confirmed,
             }),
@@ -360,7 +367,13 @@ impl Controller {
         scheduler: &Scheduler,
     ) {
         let available = path.is_some() && git.is_some() && !self.active_modal_open();
-        for kind in [Kind::Fetch, Kind::Pull, Kind::Push] {
+        // With the Sync button, Fetch stays and Sync replaces Pull and Push.
+        let kinds: &[Kind] = if settings.sync_button() {
+            &[Kind::Fetch]
+        } else {
+            &[Kind::Fetch, Kind::Pull, Kind::Push]
+        };
+        for &kind in kinds {
             ui.push_id(kind.number(), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.;
                 let count = match kind {
@@ -392,33 +405,40 @@ impl Controller {
                 if (main_clicked || options_clicked)
                     && let (Some(path), Some(git)) = (path, git)
                 {
-                    if options_clicked {
-                        self.open_network_options(
-                            kind,
-                            path,
-                            snapshot,
-                            settings,
-                            scheduler,
-                            ui.ctx(),
-                        );
-                    } else if let Some(snapshot) = snapshot {
-                        let options = Options::load(settings, snapshot, kind);
-                        if Options::confirmed(settings, &snapshot.worktree, kind) {
-                            self.submit(options, snapshot, git.clone(), scheduler, ui.ctx());
-                        } else {
-                            self.options = Some((options, snapshot.clone()));
-                        }
-                    } else {
-                        self.defer(
-                            RequestKind::Toolbar(kind),
-                            path,
-                            settings,
-                            scheduler,
-                            ui.ctx(),
-                        );
-                    }
+                    let ctx = ui.ctx().clone();
+                    self.network_clicked(kind, options_clicked, path, snapshot, settings, git, scheduler, &ctx);
                 }
             });
+        }
+        if settings.sync_button() {
+            self.sync_toolbar(ui, settings, path, snapshot, git, scheduler, available);
+        }
+    }
+
+    /// A toolbar or Sync menu Fetch, Pull or Push: the options on first use per repository.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn network_clicked(
+        &mut self,
+        kind: Kind,
+        options: bool,
+        path: &Path,
+        snapshot: Option<&Snapshot>,
+        settings: &Settings,
+        git: &Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        if options {
+            self.open_network_options(kind, path, snapshot, settings, scheduler, ctx);
+        } else if let Some(snapshot) = snapshot {
+            let options = Options::load(settings, snapshot, kind);
+            if Options::confirmed(settings, &snapshot.worktree, kind) {
+                self.submit(options, snapshot, git.clone(), scheduler, ctx);
+            } else {
+                self.options = Some((options, snapshot.clone()));
+            }
+        } else {
+            self.defer(RequestKind::Toolbar(kind), path, settings, scheduler, ctx);
         }
     }
 
@@ -493,6 +513,12 @@ impl Controller {
         git: Option<&Arc<Git>>,
         scheduler: &Scheduler,
     ) -> bool {
+        if self.sync_options.is_some()
+            || self.options.is_none()
+                && self.ready_options.front().is_some_and(|ready| ready.sync.is_some())
+        {
+            return self.sync_options_dialog(ctx, settings, git, scheduler);
+        }
         if self.options.is_none()
             && self
                 .ready_options
@@ -511,7 +537,8 @@ impl Controller {
         let already_confirmed = Options::confirmed(settings, &snapshot.worktree, kind);
         let mut confirmed_now = false;
         let mut close = false;
-        let title = strings::format("RustNetworkOptions", &[&text(kind.key())]);
+        let primary_key = if options.publish { "Publish" } else { kind.key() };
+        let title = strings::format("RustNetworkOptions", &[&text(primary_key)]);
         let (_, dismissed) = crate::workspace_style::show_dialog(
             ctx, egui::Id::unique("network-options"), &title, 442., true, true, |ui| {
             use crate::workspace_style::Palette;
@@ -565,12 +592,12 @@ impl Controller {
                 ui.add_space(
                     ui.available_width() - button_size.x * 2. - ui.spacing().item_spacing.x,
                 );
-                let mut primary = egui::Button::new(RichText::new(text(kind.key())).strong())
+                let mut primary = egui::Button::new(RichText::new(text(primary_key)).strong())
                     .min_size(button_size);
                 if git.is_some() {
                     let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
                     primary = egui::Button::new(
-                        RichText::new(text(kind.key())).strong().color(foreground),
+                        RichText::new(text(primary_key)).strong().color(foreground),
                     )
                     .min_size(button_size)
                     .fill(fill);
