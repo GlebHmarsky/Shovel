@@ -291,3 +291,25 @@ fn retained_operation_output_does_not_push_down_repository_tabs() {
     app.activity_open = true;
     assert_eq!(tab_y(&mut app), after);
 }
+
+#[test]
+fn header_block_clears_the_repository_tabs_and_its_corner_menu_opens_activity() {
+    use crate::workspace_interaction_tests::sidebar_click;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    let output = frame(&ctx, &mut app, vec![]);
+    let bounds = |label: &str| {
+        output.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .filter(|(_, n)| n.label() == Some(label))
+            .find_map(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let (block, tab, menu) = (bounds(&text("ActivityTitle")), bounds("Bravo"), bounds(&text("ActivityMenu")));
+    output.drop_without_applying_deltas();
+    assert!(tab.y0 - block.y1 >= f64::from(crate::workspace_style::CONTROL_GAP), "{block:?} touches {tab:?}");
+    assert!(menu.x1 <= block.x1 && menu.y0 >= block.y0 && menu.x0 > (block.x0 + block.x1) / 2., "{menu:?} outside {block:?}");
+    sidebar_click(&ctx, &mut app, &text("ActivityMenu"), egui::PointerButton::Primary);
+    assert!(app.activity_open);
+    assert!(app.operations.runs.is_empty(), "the menu opens Activity only");
+}

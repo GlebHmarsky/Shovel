@@ -869,6 +869,30 @@ pub fn options_menu(
     response.on_hover_text(label)
 }
 
+/// Size of the three-line menu button in a header block's corner.
+pub const CORNER_MENU_SIZE: f32 = 18.;
+
+/// Three-line menu button in `rect`, drawn over whatever is there, with hover, pressed and focus states.
+pub fn corner_menu(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, label: &str) -> egui::Response {
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let p = Palette::current(ui);
+    let painter = ui.painter();
+    if ui.is_enabled() && (response.is_pointer_button_down_on() || response.hovered()) {
+        let fill = if response.is_pointer_button_down_on() { p.selected } else { p.hover };
+        painter.rect_filled(rect, 4., fill);
+    }
+    let color = if ui.is_enabled() { p.text } else { p.disabled };
+    let center = rect.center();
+    for dy in [-4., 0., 4.] {
+        painter.hline((center.x - 5.)..=(center.x + 5.), center.y + dy, Stroke::new(1.5, color));
+    }
+    if response.has_focus() {
+        painter.rect_stroke(rect, 4., Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    response.on_hover_text(label)
+}
+
 pub fn install_windows_font(ctx: &egui::Context) {
     let Some(system) = std::env::var_os("SystemRoot") else {
         return;

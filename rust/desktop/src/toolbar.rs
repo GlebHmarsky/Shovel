@@ -1,12 +1,21 @@
 //! Toolbar with network, branch and stash actions, plus the Activity popup anchored to it.
 use super::*;
 
+/// Horizontal padding of the header block: its text clears the corner menu on either side.
+const CONTEXT_MARGIN: f32 = 6. + workspace_style::CORNER_MENU_SIZE;
+
 impl Workspace {
     pub(super) fn show_toolbar(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
         let FrameFlags { activity_was_open, sidebar_commit, modal_open, palette, .. } = flags;
         let mut activity_anchor = None;
         egui::Panel::top("toolbar")
-            .frame(workspace_style::pane(palette.chrome, 6, 0))
+            // The bottom gap keeps the header block off the repository tabs below it.
+            .frame(workspace_style::pane(palette.chrome, 6, 0).inner_margin(egui::Margin {
+                left: 6,
+                right: 6,
+                top: 0,
+                bottom: workspace_style::CONTROL_GAP as i8,
+            }))
             .show(ui, |ui| {
                 if modal_open {
                     ui.disable();
@@ -304,9 +313,10 @@ impl Workspace {
                             .fill(palette.raised)
                             .stroke(egui::Stroke::new(1., palette.border))
                             .corner_radius(6)
-                            .inner_margin(egui::Margin::symmetric(10, 0))
+                            // Room for the corner menu on both sides keeps the text centered.
+                            .inner_margin(egui::Margin::symmetric(CONTEXT_MARGIN as i8, 0))
                             .show(ui, |ui| {
-                                ui.set_width((context_width - 22.).max(1.));
+                                ui.set_width((context_width - 2. * CONTEXT_MARGIN - 2.).max(1.));
                                 ui.spacing_mut().item_spacing.y = 1.;
                                 ui.vertical_centered(|ui| {
                                     if let Some(tab) = self.tabs.get(self.selected) {
@@ -423,7 +433,13 @@ impl Workspace {
                                 &activity_title,
                             )
                         });
-                        if activity.on_hover_text(activity_title).clicked() {
+                        let corner = egui::Rect::from_min_size(
+                            egui::pos2(rect.right() - workspace_style::CORNER_MENU_SIZE - 3., rect.top() + 3.),
+                            egui::Vec2::splat(workspace_style::CORNER_MENU_SIZE),
+                        );
+                        let menu_label = strings::text("ActivityMenu");
+                        let menu = workspace_style::corner_menu(ui, corner, ui.scope_id().with("activity-menu"), &menu_label);
+                        if activity.on_hover_text(activity_title).clicked() || menu.clicked() {
                             self.activity_open = !self.activity_open;
                         }
                         if self.branches.toolbar(
