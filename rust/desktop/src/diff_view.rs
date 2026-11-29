@@ -84,7 +84,63 @@ fn align(lines: &[Line]) -> Vec<Pair> {
     pairs
 }
 impl View {
+    /// A diff under a bar with its summary and change navigation (callers that show the file name themselves).
     pub fn show(&mut self, ui: &mut egui::Ui, diff: &FileDiff) {
+        if diff.kind == Kind::Text {
+            self.bar(ui, Some(diff), None, None);
+        }
+        self.body(ui, diff);
+    }
+    /// A diff under a fixed-height bar naming the file. The bar stays while the diff loads or fails,
+    /// so a status message never moves the content below it.
+    pub fn show_titled(
+        &mut self,
+        ui: &mut egui::Ui,
+        diff: Option<&FileDiff>,
+        title: &str,
+        status: Option<egui::WidgetText>,
+    ) {
+        self.bar(ui, diff, Some(title), status);
+        if let Some(diff) = diff {
+            self.body(ui, diff);
+        }
+    }
+    fn bar(&mut self, ui: &mut egui::Ui, diff: Option<&FileDiff>, title: Option<&str>, status: Option<egui::WidgetText>) {
+        let palette = crate::workspace_style::Palette::current(ui);
+        let text_diff = diff.filter(|diff| diff.kind == Kind::Text);
+        let hunks = text_diff.map(|diff| {
+            let lines = body_lines(&diff.lines);
+            let pairs = self.side_by_side.then(|| align(lines));
+            hunk_rows(lines, pairs.as_deref())
+        }).unwrap_or_default();
+        let frame = egui::Frame::new().fill(palette.panel).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.set_height(BAR_HEIGHT);
+                if let Some(title) = title {
+                    file_icon(ui, &palette);
+                    ui.add(egui::Label::new(RichText::new(title).strong()).truncate()).on_hover_text(title);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // One hunk needs no navigation; keep the bar simple for it.
+                    if hunks.len() > 1 {
+                        self.navigation_buttons(ui, &hunks);
+                    }
+                    if let Some(diff) = text_diff {
+                        ui.label(RichText::new(strings::format(
+                            "DiffSummaryText",
+                            &[&size(&diff.old), &size(&diff.new), &diff.added.to_string(), &diff.removed.to_string()],
+                        )).small().color(palette.muted));
+                    }
+                    if let Some(status) = status {
+                        ui.add(egui::Label::new(status).truncate());
+                    }
+                });
+            });
+        });
+        ui.painter().hline(frame.response.rect.x_range(), frame.response.rect.bottom(), egui::Stroke::new(1., palette.border));
+    }
+    fn body(&mut self, ui: &mut egui::Ui, diff: &FileDiff) {
         if diff.kind == Kind::Binary {
             if diff.old.absent && !diff.new.absent {
                 card(ui, false, &diff.new, diff.new_extension.as_deref());
@@ -120,28 +176,9 @@ impl View {
                 &[&size(&diff.old), &size(&diff.new)],
             ));
         }
-        let pairs = (diff.kind == Kind::Text && self.side_by_side).then(|| align(&diff.lines));
-        let hunks = hunk_rows(&diff.lines, pairs.as_deref());
-        if diff.kind == Kind::Text {
-            ui.horizontal(|ui| {
-                ui.label(strings::format(
-                    "DiffSummaryText",
-                    &[
-                        &size(&diff.old),
-                        &size(&diff.new),
-                        &diff.added.to_string(),
-                        &diff.removed.to_string(),
-                    ],
-                ));
-                // One hunk needs no navigation; keep the simple pane for it.
-                if hunks.len() > 1 {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.navigation_buttons(ui, &hunks);
-                    });
-                }
-            });
-        }
-        if diff.lines.is_empty() {
+        let lines = body_lines(&diff.lines);
+        let pairs = (diff.kind == Kind::Text && self.side_by_side).then(|| align(lines));
+        if lines.is_empty() {
             if diff.kind == Kind::Text {
                 ui.label(text("DiffNoTextChanges"));
             }
@@ -151,14 +188,15 @@ impl View {
         let spacing = ui.spacing().item_spacing;
         let height = font + 6.;
         let width = ui.available_width().max(250.);
+        let digits = lines.iter().filter_map(|line| line.old.max(line.new)).max().unwrap_or(0).to_string().len().max(2);
         let half = if pairs.is_some() {
-            let chars = diff.lines.iter().map(|line| line.text.len()).max().unwrap_or(0) + 12;
+            let chars = lines.iter().map(|line| line.text.len()).max().unwrap_or(0) + digits + 6;
             let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&egui::FontId::monospace(font), '0'));
             ((width - spacing.x) / 2.).max(chars as f32 * advance + 8.)
         } else {
             0.
         };
-        let rows = pairs.as_ref().map_or(diff.lines.len(), Vec::len);
+        let rows = pairs.as_ref().map_or(lines.len(), Vec::len);
         let mut scroll = egui::ScrollArea::both().id_salt("diff_rows");
         if let Some(row) = self.navigation.scroll_to.take() {
             // show_rows lays rows out at their height plus the vertical item spacing.
@@ -167,17 +205,20 @@ impl View {
         scroll.show_rows(ui, height, rows, |ui, range| {
             self.navigation.visible = range.clone();
             for index in range {
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // A fixed row box: a horizontal layout given the whole remaining height would
+                // centre each row in it and open large gaps between rows.
+                let size = egui::vec2(ui.available_width(), height);
+                ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let Some(pair) = pairs.as_ref().map(|pairs| &pairs[index]) else {
-                        row(ui, &diff.lines[index], None, font, width);
+                        row(ui, &lines[index], None, font, width, digits);
                         return;
                     };
                     if pair.shared {
-                        row(ui, &diff.lines[pair.old.unwrap()], None, font, width);
+                        row(ui, &lines[pair.old.unwrap()], None, font, width, digits);
                     } else {
                         for (side, line) in [(false, pair.old), (true, pair.new)] {
                             if let Some(i) = line {
-                                row(ui, &diff.lines[i], Some(side), font, half);
+                                row(ui, &lines[i], Some(side), font, half, digits);
                             } else {
                                 ui.allocate_space(egui::vec2(half, height));
                             }
@@ -341,8 +382,25 @@ fn card(ui: &mut egui::Ui, old: bool, summary: &Summary, extension: Option<&str>
         }
     });
 }
-fn row(ui: &mut egui::Ui, line: &Line, side: Option<bool>, font: f32, width: f32) {
-    let (label, color, fill) = line_style(ui, line, side, 6);
+const BAR_HEIGHT: f32 = 20.;
+
+/// The lines a reader needs: Git's file header (`diff --git`, `index`, `---`, `+++`) is dropped
+/// before the first hunk. A diff without hunks (a mode change) keeps its header lines.
+fn body_lines(lines: &[Line]) -> &[Line] {
+    lines.iter().position(|line| line.kind == LineKind::Hunk).map_or(lines, |start| &lines[start..])
+}
+
+fn file_icon(ui: &mut egui::Ui, palette: &crate::workspace_style::Palette) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10., 13.), egui::Sense::hover());
+    let o = rect.min;
+    let p = |x: f32, y: f32| o + egui::vec2(x, y);
+    let stroke = egui::Stroke::new(1., palette.muted);
+    ui.painter().add(egui::Shape::line(vec![p(0.5, 0.5), p(6.5, 0.5), p(9.5, 3.5), p(9.5, 12.5), p(0.5, 12.5), p(0.5, 0.5)], stroke));
+    ui.painter().add(egui::Shape::line(vec![p(6.5, 0.5), p(6.5, 3.5), p(9.5, 3.5)], stroke));
+}
+
+fn row(ui: &mut egui::Ui, line: &Line, side: Option<bool>, font: f32, width: f32, digits: usize) {
+    let (label, color, fill) = line_style(ui, line, side, digits);
     let galley = ui.painter().layout_no_wrap(label, egui::FontId::monospace(font), color);
     let width = if side.is_none() { width.max(galley.size().x + 8.) } else { width };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, font + 6.), egui::Sense::hover());
@@ -363,7 +421,7 @@ fn line_style(
     let (color, fill) = match line.kind {
         LineKind::Added => (p.diff_added_text, p.diff_added_background),
         LineKind::Removed => (p.diff_removed_text, p.diff_removed_background),
-        LineKind::Hunk => (p.focus, p.raised),
+        LineKind::Hunk => (p.muted, p.raised),
         _ => (p.text, Color32::TRANSPARENT),
     };
     let old = line.old.map(|n| n.to_string()).unwrap_or_default();

@@ -2,10 +2,6 @@
 
 Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (status badges, no layout jumps, modals) are in [../style-guide.md](../style-guide.md). Rows marked **ask the owner** need the owner's answer before building.
 
-## Local Changes diff layout (critical)
-
-- [ ] **P0** The Local Changes text diff shows raw Git headers (`diff --git`, `index`, `---`, `+++`) in large empty gaps, the changes start far down the pane, and the "1 added · 1 removed · sizes" summary floats alone. Target (Fork): a thin header bar with file icon, name, the small summary and compact view toggles; diff content top-aligned under it; each hunk starts with its `@@ … @@` line in a subtle color; a compact two-column line-number gutter; red/green lines in monospace at normal line height. Done when a headless test shows the first hunk line within one line height of the pane top and no `diff --git`/`index` lines.
-
 ## Local Changes and commit editor
 
 - [ ] **P1** Remove the Untracked subgroup inside Unstaged: new files join the one Unstaged list with modified and deleted files, marked only by their badge, sorted by path.

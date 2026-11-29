@@ -1947,6 +1947,32 @@ fn text_diff_opens_during_status_scan_and_paints_from_the_left() {
 }
 
 #[test]
+fn local_changes_diff_starts_under_its_header_without_git_headers() {
+    let mut h = Harness::new();
+    h.click("Unstaged · Modified · one.txt");
+    h.until(|e| e.diff_current && !e.loading);
+    let output = h.render(vec![]);
+    let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Text(label) => Some((label.galley.text().to_owned(), egui::Rect::from_min_size(label.pos, label.galley.size()))),
+        _ => None,
+    }).collect::<Vec<_>>();
+    output.drop_without_applying_deltas();
+    for header in ["diff --git", "index ", "--- a/", "+++ b/"] {
+        assert!(!texts.iter().any(|(text, _)| text.contains(header)), "Git header {header:?} was painted: {texts:?}");
+    }
+    let hunk = texts.iter().find(|(text, _)| text.contains("@@ -1")).expect("hunk line").1;
+    // The file name in the diff header bar, not the file-list row on the left.
+    let title = texts.iter().filter(|(text, _)| text == "one.txt").map(|(_, rect)| *rect)
+        .max_by(|a, b| a.left().total_cmp(&b.left())).expect("file name in the diff header bar");
+    assert!(title.left() > 300., "header bar title sits over the diff: {title:?}");
+    let gap = hunk.top() - title.bottom();
+    assert!((0. ..=18. + 4.).contains(&gap), "first hunk line starts {gap} px under the header bar");
+    let removed = texts.iter().find(|(text, _)| text.ends_with(" - base")).expect("removed line").1;
+    let step = removed.top() - hunk.top();
+    assert!((17. ..=18. + 6.).contains(&step), "rows are {step} px apart instead of one row height");
+}
+
+#[test]
 fn previous_and_next_change_move_between_hunks() {
     let mut h = Harness::new();
     // Three hunks, each taller than the pane, so one header is on screen at a time.

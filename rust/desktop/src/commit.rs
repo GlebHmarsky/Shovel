@@ -1683,30 +1683,27 @@ impl Editor {
                 }
                 return;
             }
-            ui.horizontal(|ui| {
-                ui.set_min_height(22.);
-                if let Some(error) = &self.diff_error {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(text("CommitDiffUnavailable"))
-                                .color(ui.visuals().error_fg_color),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(error);
-                } else if self.diff.is_some() && !self.diff_current {
-                    ui.weak(text(if self.focused.is_none() {
-                        "DiffNoLongerChanged"
-                    } else {
-                        "CommitDiffPrevious"
-                    }));
-                } else if self.diff.is_none() && self.focused.is_some() {
-                    ui.weak(text("DiffLoading"));
-                }
-            });
-            if let Some(diff) = &self.diff {
+            let status: Option<egui::WidgetText> = if self.diff_error.is_some() {
+                Some(egui::RichText::new(text("CommitDiffUnavailable")).color(ui.visuals().error_fg_color).into())
+            } else if self.diff.is_some() && !self.diff_current {
+                Some(egui::RichText::new(text(if self.focused.is_none() {
+                    "DiffNoLongerChanged"
+                } else {
+                    "CommitDiffPrevious"
+                })).weak().into())
+            } else if self.diff.is_none() && self.focused.is_some() {
+                Some(egui::RichText::new(text("DiffLoading")).weak().into())
+            } else {
+                None
+            };
+            let title = self.displayed_file.as_ref().map(|(_, path)| path.clone())
+                .or_else(|| self.focused.as_ref().map(|entry| entry.path.clone()));
+            if let Some(title) = title {
                 ui.push_id(("local-diff", self.displayed_file.as_ref().map(|(_, path)| path.as_str())), |ui| {
-                    self.diff_view.show(ui, diff);
+                    let response = ui.scope(|ui| self.diff_view.show_titled(ui, self.diff.as_ref(), &title, status)).response;
+                    if let Some(error) = &self.diff_error {
+                        response.on_hover_text(error);
+                    }
                 });
             }
         });
