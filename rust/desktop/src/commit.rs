@@ -79,6 +79,8 @@ pub struct Editor {
     pub size: egui::Vec2,
     geometry: crate::window_geometry::Geometry,
     files_width: f32,
+    /// Height of the commit message panel in the last frame.
+    pub(super) message_height: f32,
     pub external_merge_tool: shovel_core::conflicts::ToolSettings,
     stash_conflict: Option<Arc<shovel_core::stashes::ConflictOrigin>>,
     git: Arc<Git>,
@@ -172,6 +174,7 @@ impl Editor {
             size: egui::vec2(1200., 800.),
             geometry: Default::default(),
             files_width: 380.,
+            message_height: 0.,
             external_merge_tool: Default::default(),
             stash_conflict: None,
             git,
@@ -1341,12 +1344,12 @@ impl Editor {
                 });
             });
         }
-        egui::Panel::bottom(if self.inline {
+        // Sized to its fields and buttons, so no empty band is left under the Commit button.
+        let message = egui::Panel::bottom(if self.inline {
             "inline_commit_message"
         } else {
             "commit_message"
         })
-        .exact_size(220.)
         .resizable(false)
         .show(ui, |ui| {
             if let Some(error) = &self.draft_error {
@@ -1453,6 +1456,7 @@ impl Editor {
                 }
             });
         });
+        self.message_height = message.response.rect.height();
         if !self.operation_output.is_empty() {
             egui::Panel::bottom("commit-output").show(ui, |ui| {
                 egui::CollapsingHeader::new(text("ActionOutput")).show(ui, |ui| {

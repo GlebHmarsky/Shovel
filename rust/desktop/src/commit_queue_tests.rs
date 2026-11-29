@@ -128,27 +128,33 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         ctx.set_zoom_factor(zoom);
-        let mut top = 0.;
-        let mut render = |events| {
+        let render = |h: &mut Harness, events| {
             ctx.run_ui(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             }, |ui| {
-                top = ui.available_rect_before_wrap().bottom() - 220.;
                 h.editor.show_inline(ui, true);
             })
         };
-        render(vec![]).drop_without_applying_deltas();
-        let output = render(vec![]);
+        render(&mut h, vec![]).drop_without_applying_deltas();
+        let output = render(&mut h, vec![]);
+        // The editor is sized to its content: the Commit button ends within normal padding of its bottom.
+        let editor = h.editor.message_height;
+        assert!((100. ..200.).contains(&editor), "commit editor is {editor} px tall");
+        let commit = output.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .find(|(_, node)| node.label() == Some(text("Commit").as_str()) && node.role() == egui::Role::Button)
+            .and_then(|(_, node)| node.bounds()).expect("Commit button");
+        let gap = size.y - commit.y1 as f32;
+        assert!((0. ..=16.).contains(&gap), "{gap} px of empty space under the Commit button");
         let nodes = &output.platform_output.accesskit_update.as_ref().unwrap().nodes;
         let mut splitters = nodes.iter().filter(|(_, node)| node.role() == egui::Role::Splitter);
         let bounds = splitters.next().unwrap().1.bounds().unwrap();
         assert!(splitters.next().is_none());
         let x = ((bounds.x0 + bounds.x1) / 2.) as f32;
         output.drop_without_applying_deltas();
-        let mut render_at = |y| render(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
-        let boundary = size.y - 220.;
+        let mut render_at = |y| render(&mut h, vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+        let boundary = size.y - editor;
         let above = render_at(boundary - 12.);
         assert_eq!(above.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
         assert!(above.shapes.iter().any(|shape| matches!(&shape.shape,
@@ -161,7 +167,7 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
         let below = render_at(boundary + 12.);
         assert_ne!(below.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
         below.drop_without_applying_deltas();
-        assert_eq!(top, boundary);
+        assert!(boundary > 0.);
     }
 }
 

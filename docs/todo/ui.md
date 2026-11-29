@@ -2,10 +2,6 @@
 
 Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (status badges, no layout jumps, modals) are in [../style-guide.md](../style-guide.md). Rows marked **ask the owner** need the owner's answer before building.
 
-## Local Changes and commit editor
-
-- [ ] **P1** The commit message editor leaves a large empty gray area (about 200 px) below the Commit button. End the block with normal padding in sidebar Local Changes and the Commit window at several heights; add a layout assertion.
-
 ## File status badges
 
 - [ ] **P1** One shared status badge component (see the style guide), used in Local Changes, Commit details, the Changes tab, the Stashes inspector and File History. Today Local Changes shows a plain `M`/`+` and Commit details a misaligned green `+`.
