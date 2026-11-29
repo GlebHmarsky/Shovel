@@ -82,7 +82,7 @@ pub(super) fn frame(
     app: &mut Workspace,
     events: Vec<egui::Event>,
 ) -> egui::FullOutput {
-    ctx.run_ui(
+    let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -92,7 +92,11 @@ pub(super) fn frame(
             ..Default::default()
         },
         |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()),
-    )
+    );
+    // Headless frames apply no textures. Without pending deltas, a frame still alive
+    // when an assertion fails unwinds instead of panicking again and aborting the run.
+    output.textures_delta.clear();
+    output
 }
 fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
@@ -991,108 +995,115 @@ pub(super) fn sidebar_click(
     }
 }
 
+fn conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified_merge(inline: bool) {
+    use shovel_core::process::{self, Lifetime};
+    // `main` ("current") is mid-merge with a conflicting `incoming` in `file`.
+    let fixture = RepositoryFixture::from("workspace-conflict", |fixture, dir| {
+        let file = fixture.root.join("file");
+        fixture.command(&["switch", "-c", "incoming"]);
+        std::fs::write(&file, b"incoming\n").unwrap();
+        fixture.command(&["commit", "-am", "incoming"]);
+        fixture.command(&["switch", "main"]);
+        std::fs::write(&file, b"current\n").unwrap();
+        fixture.command(&["commit", "-am", "current"]);
+        let merge = fixture.git.request(
+            &fixture.root,
+            ["merge", "--no-edit", "incoming"],
+            Lifetime::AcceptedCommand,
+            65536,
+        );
+        assert!(
+            !process::run(&merge, &Cancellation::default(), None)
+                .unwrap()
+                .success()
+        );
+        record(dir, "original", &fixture.command(&["rev-parse", "HEAD"]));
+    });
+    let file = fixture.root.join("file");
+    let original = fixture.recorded("original");
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.set_embed_viewports(true);
+    let mut app = fixture.workspace();
+    app.settings
+        .set("CommitInWorkspace", serde_json::json!(inline));
+    app.draft_store = Some(shovel_core::drafts::Store {
+        directory: fixture._temp.path().join("drafts"),
+    });
+    app.open(fixture.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| {
+        app.tab_markers.verified_conflicts(&app.tabs[0]) == Some(true)
+    });
+    let continue_label = recovery_ui::continue_label(shovel_core::recovery::Kind::Merge);
+    assert!(sidebar_point(&ctx, &mut app, &continue_label).is_none());
+    assert!(sidebar_point(&ctx, &mut app, &strings::text("ActionTitleSkip")).is_none());
+    let resolve_label = strings::text("ConflictResolve");
+    let (resolve, disabled) = sidebar_point(&ctx, &mut app, &resolve_label).unwrap();
+    assert!(resolve.x > 250. && !disabled);
+    sidebar_click(&ctx, &mut app, &resolve_label, egui::PointerButton::Primary);
+    assert_eq!(app.tabs[0].local_changes, inline);
+    assert!(
+        app.editors
+            .iter()
+            .any(|editor| editor.open && editor.inline == inline)
+    );
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    until(&mut app, &ctx, |app| {
+        app.editors[0].current_context().is_some()
+    });
+    assert!(sidebar_point(&ctx, &mut app, &continue_label).is_none());
+    assert!(fixture.root.join(".git/MERGE_HEAD").exists());
+
+    fixture.command(&["checkout", "--ours", "--", "file"]);
+    fixture.command(&["add", "file"]);
+    app.editors[0].request_refresh(&ctx);
+    until(&mut app, &ctx, |app| {
+        app.editors[0]
+            .current_context()
+            .is_some_and(|c| c.group(shovel_core::working::Group::Conflicted).is_empty())
+    });
+    if inline {
+        sidebar_click(
+            &ctx,
+            &mut app,
+            &continue_label,
+            egui::PointerButton::Primary,
+        );
+    } else {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            }],
+        )
+        .drop_without_applying_deltas();
+    }
+    until(&mut app, &ctx, |app| {
+        !app.scheduler.has_accepted_work() && !app.operations.has_pending(&fixture.root)
+    });
+    assert!(
+        !fixture.root.join(".git/MERGE_HEAD").exists(),
+        "inline={inline}, scheduler={:?}",
+        app.scheduler.records()
+    );
+    assert_ne!(fixture.command(&["rev-parse", "HEAD"]), original);
+    assert_eq!(std::fs::read(&file).unwrap(), b"current\n");
+}
+
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified_merge() {
-    use shovel_core::process::{self, Lifetime};
-    for inline in [true, false] {
-        // `main` ("current") is mid-merge with a conflicting `incoming` in `file`.
-        let fixture = RepositoryFixture::from("workspace-conflict", |fixture, dir| {
-            let file = fixture.root.join("file");
-            fixture.command(&["switch", "-c", "incoming"]);
-            std::fs::write(&file, b"incoming\n").unwrap();
-            fixture.command(&["commit", "-am", "incoming"]);
-            fixture.command(&["switch", "main"]);
-            std::fs::write(&file, b"current\n").unwrap();
-            fixture.command(&["commit", "-am", "current"]);
-            let merge = fixture.git.request(
-                &fixture.root,
-                ["merge", "--no-edit", "incoming"],
-                Lifetime::AcceptedCommand,
-                65536,
-            );
-            assert!(
-                !process::run(&merge, &Cancellation::default(), None)
-                    .unwrap()
-                    .success()
-            );
-            record(dir, "original", &fixture.command(&["rev-parse", "HEAD"]));
-        });
-        let file = fixture.root.join("file");
-        let original = fixture.recorded("original");
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        ctx.set_embed_viewports(true);
-        let mut app = fixture.workspace();
-        app.settings
-            .set("CommitInWorkspace", serde_json::json!(inline));
-        app.draft_store = Some(shovel_core::drafts::Store {
-            directory: fixture._temp.path().join("drafts"),
-        });
-        app.open(fixture.root.clone(), &ctx);
-        until(&mut app, &ctx, |app| {
-            app.tab_markers.verified_conflicts(&app.tabs[0]) == Some(true)
-        });
-        let continue_label = recovery_ui::continue_label(shovel_core::recovery::Kind::Merge);
-        assert!(sidebar_point(&ctx, &mut app, &continue_label).is_none());
-        assert!(sidebar_point(&ctx, &mut app, &strings::text("ActionTitleSkip")).is_none());
-        let resolve_label = strings::text("ConflictResolve");
-        let (resolve, disabled) = sidebar_point(&ctx, &mut app, &resolve_label).unwrap();
-        assert!(resolve.x > 250. && !disabled);
-        sidebar_click(&ctx, &mut app, &resolve_label, egui::PointerButton::Primary);
-        assert_eq!(app.tabs[0].local_changes, inline);
-        assert!(
-            app.editors
-                .iter()
-                .any(|editor| editor.open && editor.inline == inline)
-        );
-        frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
-        until(&mut app, &ctx, |app| {
-            app.editors[0].current_context().is_some()
-        });
-        assert!(sidebar_point(&ctx, &mut app, &continue_label).is_none());
-        assert!(fixture.root.join(".git/MERGE_HEAD").exists());
-
-        fixture.command(&["checkout", "--ours", "--", "file"]);
-        fixture.command(&["add", "file"]);
-        app.editors[0].request_refresh(&ctx);
-        until(&mut app, &ctx, |app| {
-            app.editors[0]
-                .current_context()
-                .is_some_and(|c| c.group(shovel_core::working::Group::Conflicted).is_empty())
-        });
-        if inline {
-            sidebar_click(
-                &ctx,
-                &mut app,
-                &continue_label,
-                egui::PointerButton::Primary,
-            );
-        } else {
-            frame(
-                &ctx,
-                &mut app,
-                vec![egui::Event::Key {
-                    key: egui::Key::Enter,
-                    physical_key: Some(egui::Key::Enter),
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::CTRL,
-                }],
-            )
-            .drop_without_applying_deltas();
-        }
-        until(&mut app, &ctx, |app| {
-            !app.scheduler.has_accepted_work() && !app.operations.has_pending(&fixture.root)
-        });
-        assert!(
-            !fixture.root.join(".git/MERGE_HEAD").exists(),
-            "inline={inline}, scheduler={:?}",
-            app.scheduler.records()
-        );
-        assert_ne!(fixture.command(&["rev-parse", "HEAD"]), original);
-        assert_eq!(std::fs::read(&file).unwrap(), b"current\n");
-    }
+fn conflict_banner_opens_the_inline_editor_and_footer_continues_the_verified_merge() {
+    conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified_merge(true);
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn conflict_banner_opens_the_commit_window_and_ctrl_enter_continues_the_verified_merge() {
+    conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified_merge(false);
 }
 
 #[test]
@@ -2018,106 +2029,113 @@ fn shutdown_failed_save_stay_open_and_retry_preserve_competing_profile() {
     );
 }
 
+fn shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent(discard: bool) {
+    let fixture = RepositoryFixture::with_remote();
+    let script = fixture._temp.path().join("held-upload-pack.sh");
+    let marker = fixture._temp.path().join("fetch-started");
+    let marker_shell = marker.to_string_lossy().replace('\\', "/");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{marker_shell}'\nsleep 60\nexit 1\n"),
+    )
+    .unwrap();
+    let upload = format!("sh '{}'", script.to_string_lossy().replace('\\', "/"));
+    fixture.command(&["config", "remote.origin.uploadpack", &upload]);
+    let ctx = egui::Context::default();
+    let mut app = fixture.workspace();
+    app.open(fixture.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| !app.tabs[0].loading);
+    let profile = fixture._temp.path().join("profile");
+    let mut store = SettingsStore::new(profile.clone());
+    store.load().unwrap();
+    store.save(&app.settings).unwrap();
+    app.store = Some(store);
+    app.settings
+        .set("AutoFetchEnabled", serde_json::json!(true));
+    app.auto_fetch.due_now(fixture.root.clone());
+    until(&mut app, &ctx, |_| marker.exists());
+    assert!(!app.auto_fetch.drained());
+    if !discard {
+        use shovel_core::{
+            scheduler::{Lane, Outcome},
+            working::Action,
+        };
+        std::fs::write(fixture.root.join("during-fetch"), b"staged while fetching\n").unwrap();
+        let review = fixture.git.working_copy(&fixture.root, &Cancellation::default()).unwrap();
+        let entry = review.entries.iter().find(|e| e.path == "during-fetch").unwrap().clone();
+        let git = fixture.git.clone();
+        let (sent, staged) = mpsc::channel();
+        app.scheduler.submit(
+            review.repository.identity.fingerprint.clone(),
+            shovel_core::case::path_key(&review.repository.common_directory),
+            "fixture stage during automatic fetch".into(),
+            Lane::WorkingCopy,
+            move || {
+                let completed = git
+                    .execute_working(&review, &Action::Stage(vec![entry]), None)
+                    .unwrap();
+                sent.send(completed.succeeded()).unwrap();
+                Outcome::Succeeded
+            },
+            |_| panic!("stage was removed"),
+        );
+        // A hang guard like the others: 10 s tripped while the machine was loaded.
+        assert!(staged.recv_timeout(std::time::Duration::from_secs(60)).unwrap());
+        assert_eq!(fixture.command(&["show", ":during-fetch"]), b"staged while fetching\n");
+        assert!(app.scheduler.active_records().iter().any(|r| r.running && r.lane == Lane::Fetch));
+    }
+    let original_head = fixture.command(&["rev-parse", "HEAD"]);
+    let original_index = fixture.command(&["ls-files", "--stage", "-z"]);
+    let foreign = b"other writer; exit without saving must preserve this";
+    if discard {
+        std::fs::write(profile.join("settings.json"), foreign).unwrap();
+        app.confirm_exit_without_save = true;
+        app.exit_without_saving(&ctx);
+    } else {
+        app.close(&ctx);
+    }
+    assert!(app.pending_exit && !app.exit_ready && !app.closing);
+    assert_eq!(app.discard_settings_on_exit, discard);
+    assert_eq!(app.notice, Some(strings::text("RustShutdownBackground")));
+    let started = std::time::Instant::now();
+    until(&mut app, &ctx, |app| app.exit_ready);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "automatic fetch cancellation must drain instead of waiting for the 60-second transport"
+    );
+    assert!(app.auto_fetch.drained());
+    assert!(!app.scheduler.has_accepted_work());
+    assert_eq!(
+        app.operations.background_count(),
+        1,
+        "shutdown must not start another automatic fetch"
+    );
+    assert_eq!(fixture.command(&["rev-parse", "HEAD"]), original_head);
+    assert_eq!(
+        fixture.command(&["ls-files", "--stage", "-z"]),
+        original_index
+    );
+    assert_eq!(std::fs::read(fixture.root.join("file")).unwrap(), b"base\n");
+    if discard {
+        assert_eq!(
+            std::fs::read(profile.join("settings.json")).unwrap(),
+            foreign
+        );
+    } else {
+        let saved = SettingsStore::new(profile).load().unwrap();
+        assert_eq!(saved.repositories(), vec![fixture.root.clone()]);
+    }
+}
+
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent() {
-    for discard in [false, true] {
-        let fixture = RepositoryFixture::with_remote();
-        let script = fixture._temp.path().join("held-upload-pack.sh");
-        let marker = fixture._temp.path().join("fetch-started");
-        let marker_shell = marker.to_string_lossy().replace('\\', "/");
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\ntouch '{marker_shell}'\nsleep 60\nexit 1\n"),
-        )
-        .unwrap();
-        let upload = format!("sh '{}'", script.to_string_lossy().replace('\\', "/"));
-        fixture.command(&["config", "remote.origin.uploadpack", &upload]);
-        let ctx = egui::Context::default();
-        let mut app = fixture.workspace();
-        app.open(fixture.root.clone(), &ctx);
-        until(&mut app, &ctx, |app| !app.tabs[0].loading);
-        let profile = fixture._temp.path().join("profile");
-        let mut store = SettingsStore::new(profile.clone());
-        store.load().unwrap();
-        store.save(&app.settings).unwrap();
-        app.store = Some(store);
-        app.settings
-            .set("AutoFetchEnabled", serde_json::json!(true));
-        app.auto_fetch.due_now(fixture.root.clone());
-        until(&mut app, &ctx, |_| marker.exists());
-        assert!(!app.auto_fetch.drained());
-        if !discard {
-            use shovel_core::{
-                scheduler::{Lane, Outcome},
-                working::Action,
-            };
-            std::fs::write(fixture.root.join("during-fetch"), b"staged while fetching\n").unwrap();
-            let review = fixture.git.working_copy(&fixture.root, &Cancellation::default()).unwrap();
-            let entry = review.entries.iter().find(|e| e.path == "during-fetch").unwrap().clone();
-            let git = fixture.git.clone();
-            let (sent, staged) = mpsc::channel();
-            app.scheduler.submit(
-                review.repository.identity.fingerprint.clone(),
-                shovel_core::case::path_key(&review.repository.common_directory),
-                "fixture stage during automatic fetch".into(),
-                Lane::WorkingCopy,
-                move || {
-                    let completed = git
-                        .execute_working(&review, &Action::Stage(vec![entry]), None)
-                        .unwrap();
-                    sent.send(completed.succeeded()).unwrap();
-                    Outcome::Succeeded
-                },
-                |_| panic!("stage was removed"),
-            );
-            // A hang guard like the others: 10 s tripped while the machine was loaded.
-            assert!(staged.recv_timeout(std::time::Duration::from_secs(60)).unwrap());
-            assert_eq!(fixture.command(&["show", ":during-fetch"]), b"staged while fetching\n");
-            assert!(app.scheduler.active_records().iter().any(|r| r.running && r.lane == Lane::Fetch));
-        }
-        let original_head = fixture.command(&["rev-parse", "HEAD"]);
-        let original_index = fixture.command(&["ls-files", "--stage", "-z"]);
-        let foreign = b"other writer; exit without saving must preserve this";
-        if discard {
-            std::fs::write(profile.join("settings.json"), foreign).unwrap();
-            app.confirm_exit_without_save = true;
-            app.exit_without_saving(&ctx);
-        } else {
-            app.close(&ctx);
-        }
-        assert!(app.pending_exit && !app.exit_ready && !app.closing);
-        assert_eq!(app.discard_settings_on_exit, discard);
-        assert_eq!(app.notice, Some(strings::text("RustShutdownBackground")));
-        let started = std::time::Instant::now();
-        until(&mut app, &ctx, |app| app.exit_ready);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "automatic fetch cancellation must drain instead of waiting for the 60-second transport"
-        );
-        assert!(app.auto_fetch.drained());
-        assert!(!app.scheduler.has_accepted_work());
-        assert_eq!(
-            app.operations.background_count(),
-            1,
-            "shutdown must not start another automatic fetch"
-        );
-        assert_eq!(fixture.command(&["rev-parse", "HEAD"]), original_head);
-        assert_eq!(
-            fixture.command(&["ls-files", "--stage", "-z"]),
-            original_index
-        );
-        assert_eq!(std::fs::read(fixture.root.join("file")).unwrap(), b"base\n");
-        if discard {
-            assert_eq!(
-                std::fs::read(profile.join("settings.json")).unwrap(),
-                foreign
-            );
-        } else {
-            let saved = SettingsStore::new(profile).load().unwrap();
-            assert_eq!(saved.repositories(), vec![fixture.root.clone()]);
-        }
-    }
+fn shutdown_drains_real_automatic_fetch_then_saves_on_close() {
+    shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent(false);
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn shutdown_drains_real_automatic_fetch_then_exits_without_saving() {
+    shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent(true);
 }
 
 #[test]
