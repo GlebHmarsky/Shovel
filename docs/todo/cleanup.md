@@ -17,6 +17,4 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Disk (owner's computer, not Git)
 
-- [ ] **P0** Delete leftover C# build output under `src/` (`GitGui.*` `bin/` and `obj/`).
-- [ ] **P0** Clear `Build/` except the newest release verification folder: old payloads, `.exe` copies, logs, fixtures, one-off promotion scripts and `shovel-accidental-format.patch`. The 0.51.8 and 0.54.0 approval records are now in `distribution/`.
-- [ ] **P1** Prune local C# branches and refs (`git branch -D`, `git remote prune`) and leave the GitHub branch alone. Check `artifacts/` and `target/` size; `cargo clean` if large.
+- [ ] **P1** Prune local C# branches and refs (`git branch -D`, `git remote prune`) and leave the GitHub branch alone. `target/` was 98 GB on 2026-11-29; `cargo clean` with the owner's agreement.
