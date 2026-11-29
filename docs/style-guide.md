@@ -24,6 +24,16 @@ Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reus
 - Pull-specific default: automatic stash starts checked when no choice is saved. An explicit saved choice wins, including off. Opening or dismissing a network form can retain choices without running Git. Only submitting executes the action. The [network form implementation](../rust/desktop/src/operations.rs) owns these behaviors.
 - Use short, localized copy. Name the branch, remote, repository or paths affected. Add a concrete consequence when the target and action alone do not explain it. Keep full identifiers, supplemental explanations and verbose operation output in tooltips, details or bounded reading areas as appropriate.
 
+## Layout stability and messages
+
+- Messages never shift or resize the layout: no layout jumps, and no animation. Show something new that needs attention in a modal (`show_dialog` with the close button, Escape and OK), never as inline text that pushes other controls.
+- The one allowed animation is the header's idle/busy roll: it stays inside its fixed, clipped block, so nothing else moves. Honor Windows "reduce animations" there too.
+
+## File status badges
+
+- Every file list uses the one shared badge: a small rounded square with a centered glyph, the same size and baseline everywhere, centered at 100% and 150%, with an accessible name ("Modified").
+- Modified `M` yellow, Added `+` green, Deleted `−` red, Renamed `R` and Copied `C` blue, Type change `T` gray. Conflict is a different shape, an orange warning triangle with `!`. Badge colors are fixed status colors, independent of the Appearance accent.
+
 ## Commit targets and destructive actions
 
 - For a commit review, show the subject and about eight characters of the SHA, plus the shared author picture or initials and author name when available. Include the date when it distinguishes results. Keep the exact SHA in the captured request and expose it on demand. Leave the body for commit details unless it is essential to the decision. Use the [shared avatar presentation](../rust/desktop/src/avatars.rs).
@@ -34,7 +44,7 @@ Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reus
 ## History and conflict resolution
 
 - Keep History keyboard commands local to its focused list. Up and Down select a commit and immediately refresh its details. Left and Right switch adjacent repository tabs while preserving History context. Home moves to the newest page. Respect text fields and other focused controls.
-- Keep verified incoming-only commit markers and text muted gray, including on hover and selection. Apply the Appearance accent to the active local branch, preserving other graph tracks and branch labels. Classify against the configured upstream and local branch ancestry after Fetch while retaining the current selection and scroll position.
+- Keep verified incoming-only commit markers and text muted gray, including on hover and selection. Apply the Appearance accent to the current branch's graph line only, never to ref labels. Local branch labels, including the current one, are green; remote branch labels have a red outline; tags use a muted blue-violet; stashes a neutral gray. Classify against the configured upstream and local branch ancestry after Fetch while retaining the current selection and scroll position.
 - Show a reachable stash as a distinct gray graph point attached to its actual base, normally on a full-width side lane. A sole stash on the newest base extends its lane vertically. Older bases and multiple stashes keep independent leaves. The History context menu applies to the exact selected stash. Sidebar-only stashes stay available in the inspector.
 - Place the recovery banner above History inside the central workspace, outside the repository sidebar. With unresolved conflicts, emphasize **Resolve**, opening the configured Local Changes view or Commit window. If conflict state is unknown, show that it is being checked. Once verified clear, offer the operation-specific **Continue** in the banner and Commit footer. Keep Abort's separate confirmation. Skip is omitted from the banner. A standalone Stash Apply or Pop does not create a Continue action.
 - In the conflict summary, show the file path and two compact cards with verified source identities and available commit metadata. Preserve meaningful roles across rebase and stash. Put a checkbox at the inward edge of each card and highlight only the selected connector paths toward the action. One side offers its corresponding resolution, and both sides offer Merge with the configured external tool when available. Keep file contents, conflict markers and the optional internal editor out of the summary. See [conflict presentation](../rust/desktop/src/conflict.rs) and [recovery presentation](../rust/desktop/src/recovery_ui.rs).

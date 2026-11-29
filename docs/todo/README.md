@@ -12,6 +12,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | --- | --- | --- |
 | [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P1: trim C#-era CHANGELOG entries |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | P2: split `operations.rs` queue |
+| [ui.md](ui.md) | Owner-reported layout, header, labels, badges, icons and settings | P0: Local Changes diff layout |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P1: conflict editor encodings |
 | [platform.md](platform.md) | DPI, accessibility, idle CPU | P1: idle CPU |
 | [testing.md](testing.md) | Test speed and suite size | P1: full desktop suite under 10 minutes |
