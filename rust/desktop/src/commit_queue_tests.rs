@@ -1948,6 +1948,63 @@ fn text_diff_opens_during_status_scan_and_paints_from_the_left() {
 }
 
 #[test]
+fn previous_and_next_change_move_between_hunks() {
+    let mut h = Harness::new();
+    // Three hunks, each taller than the pane, so one header is on screen at a time.
+    let lines = |changed: &[std::ops::RangeInclusive<usize>]| {
+        (1..=300)
+            .map(|n| if changed.iter().any(|r| r.contains(&n)) { format!("changed {n}\n") } else { format!("line {n}\n") })
+            .collect::<String>()
+    };
+    fs::write(h.editor.path.join("long.txt"), lines(&[])).unwrap();
+    h.git(&["add", "long.txt"]);
+    h.git(&["commit", "-m", "long"]);
+    fs::write(h.editor.path.join("long.txt"), lines(&[5..=60, 120..=175, 240..=295])).unwrap();
+    h.refresh();
+    h.until(|e| !e.loading && e.current_context().is_some_and(|c| c.change(Group::Unstaged, "long.txt").is_some()));
+    h.click("Unstaged · Modified · long.txt");
+    h.until(|editor| editor.diff_current);
+    // Which hunk headers are painted, by their old start line.
+    let headers = |h: &mut Harness| {
+        let output = h.render(vec![]);
+        let found = ["@@ -2,", "@@ -117,", "@@ -237,"]
+            .map(|header| output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(label) if label.galley.text().contains(header))
+            }));
+        output.drop_without_applying_deltas();
+        found
+    };
+    let key = |h: &mut Harness, shift: bool| {
+        let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+        h.modifiers = modifiers;
+        for pressed in [true, false] {
+            h.render(vec![egui::Event::Key {
+                key: egui::Key::F7,
+                physical_key: Some(egui::Key::F7),
+                pressed,
+                repeat: false,
+                modifiers,
+            }])
+            .drop_without_applying_deltas();
+        }
+        h.modifiers = egui::Modifiers::NONE;
+        h.render(vec![]).drop_without_applying_deltas();
+    };
+    // The first header sits below the file's metadata rows yet counts as the current hunk.
+    assert_eq!(headers(&mut h), [true, false, false]);
+    key(&mut h, false);
+    assert_eq!(headers(&mut h), [false, true, false], "F7 moves to the second hunk, not past it");
+    h.click(&text("DiffNextHunk"));
+    h.render(vec![]).drop_without_applying_deltas();
+    assert_eq!(headers(&mut h), [false, false, true]);
+    key(&mut h, true);
+    assert_eq!(headers(&mut h), [false, true, false], "Shift+F7 returns to the previous hunk");
+    h.click(&text("DiffPreviousHunk"));
+    h.render(vec![]).drop_without_applying_deltas();
+    assert_eq!(headers(&mut h), [true, false, false]);
+}
+
+#[test]
 fn shift_selects_a_file_range_and_window_focus_controls_its_color() {
     let mut h = Harness::new();
     for file in ["new.txt", "z-last.txt"] {

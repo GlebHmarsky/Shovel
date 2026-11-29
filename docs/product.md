@@ -26,6 +26,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - The sidebar has Branches, Remotes, Tags, Stashes and Submodules. Clicking an entry finds it in history across pages.
 - The context menu offers copy SHA, checkout, new branch or tag, cherry-pick (reviewed), revert, and Reset Branch to Here (one review with Soft, Mixed or Hard; Mixed is the default).
 - The lower pane has Commit (metadata, message, collapsed file rows with inline diffs) and Changes (file list plus diff).
+- Every text diff with more than one hunk has Previous change and Next change buttons (Shift+F7 and F7). A header near the top of the view counts as the current hunk.
 
 ## Local Changes and commit
 

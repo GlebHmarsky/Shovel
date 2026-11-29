@@ -6,15 +6,44 @@ use shovel_core::diff::{FileDiff, Kind, Line, LineKind, Summary};
 pub struct View {
     pub side_by_side: bool,
     pub font_size: f32,
+    navigation: Navigation,
 }
 impl Default for View {
     fn default() -> Self {
         Self {
             side_by_side: false,
             font_size: 12.,
+            navigation: Navigation::default(),
         }
     }
 }
+/// Previous/Next Change state, in display rows (paired rows differ from line indices).
+#[derive(Default)]
+struct Navigation {
+    /// Rows painted in the last frame; the position when the user scrolled themself.
+    visible: std::ops::Range<usize>,
+    /// Hunk row reached by the last jump and its layout; wins while still visible,
+    /// so a jump near the end, where the header cannot reach the top, still advances.
+    cursor: Option<(usize, bool)>,
+    scroll_to: Option<usize>,
+}
+impl Navigation {
+    fn target(&self, hunks: &[usize], side_by_side: bool, next: bool) -> Option<usize> {
+        // Without a visible jump cursor, a header in the top quarter of the view
+        // (such as the first one, below the file's metadata rows) is the current hunk.
+        let (at, slack) = match self.cursor {
+            Some((row, paired)) if paired == side_by_side && self.visible.contains(&row) => (row, 0),
+            _ => (self.visible.start, self.visible.len() / 4),
+        };
+        if next {
+            hunks.iter().copied().find(|row| *row > at + slack)
+        } else {
+            hunks.iter().copied().rev().find(|row| *row < at)
+        }
+    }
+}
+const NEXT_CHANGE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::F7);
+const PREVIOUS_CHANGE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::F7);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Pair {
     old: Option<usize>,
@@ -55,7 +84,7 @@ fn align(lines: &[Line]) -> Vec<Pair> {
     pairs
 }
 impl View {
-    pub fn show(&self, ui: &mut egui::Ui, diff: &FileDiff) {
+    pub fn show(&mut self, ui: &mut egui::Ui, diff: &FileDiff) {
         if diff.kind == Kind::Binary {
             if diff.old.absent && !diff.new.absent {
                 card(ui, false, &diff.new, diff.new_extension.as_deref());
@@ -91,16 +120,26 @@ impl View {
                 &[&size(&diff.old), &size(&diff.new)],
             ));
         }
+        let pairs = (diff.kind == Kind::Text && self.side_by_side).then(|| align(&diff.lines));
+        let hunks = hunk_rows(&diff.lines, pairs.as_deref());
         if diff.kind == Kind::Text {
-            ui.label(strings::format(
-                "DiffSummaryText",
-                &[
-                    &size(&diff.old),
-                    &size(&diff.new),
-                    &diff.added.to_string(),
-                    &diff.removed.to_string(),
-                ],
-            ));
+            ui.horizontal(|ui| {
+                ui.label(strings::format(
+                    "DiffSummaryText",
+                    &[
+                        &size(&diff.old),
+                        &size(&diff.new),
+                        &diff.added.to_string(),
+                        &diff.removed.to_string(),
+                    ],
+                ));
+                // One hunk needs no navigation; keep the simple pane for it.
+                if hunks.len() > 1 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.navigation_buttons(ui, &hunks);
+                    });
+                }
+            });
         }
         if diff.lines.is_empty() {
             if diff.kind == Kind::Text {
@@ -112,7 +151,6 @@ impl View {
         let spacing = ui.spacing().item_spacing;
         let height = font + 6.;
         let width = ui.available_width().max(250.);
-        let pairs = self.side_by_side.then(|| align(&diff.lines));
         let half = if pairs.is_some() {
             let chars = diff.lines.iter().map(|line| line.text.len()).max().unwrap_or(0) + 12;
             let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&egui::FontId::monospace(font), '0'));
@@ -121,7 +159,13 @@ impl View {
             0.
         };
         let rows = pairs.as_ref().map_or(diff.lines.len(), Vec::len);
-        egui::ScrollArea::both().id_salt("diff_rows").show_rows(ui, height, rows, |ui, range| {
+        let mut scroll = egui::ScrollArea::both().id_salt("diff_rows");
+        if let Some(row) = self.navigation.scroll_to.take() {
+            // show_rows lays rows out at their height plus the vertical item spacing.
+            scroll = scroll.vertical_scroll_offset(row as f32 * (height + spacing.y));
+        }
+        scroll.show_rows(ui, height, rows, |ui, range| {
+            self.navigation.visible = range.clone();
             for index in range {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let Some(pair) = pairs.as_ref().map(|pairs| &pairs[index]) else {
@@ -142,6 +186,40 @@ impl View {
                 });
             }
         });
+    }
+}
+impl View {
+    fn navigation_buttons(&mut self, ui: &mut egui::Ui, hunks: &[usize]) {
+        let paired = self.side_by_side;
+        // Right to left: Next is laid out first so Previous reads first.
+        let mut jump = None;
+        for (next, key, shortcut) in [(true, "DiffNextHunk", NEXT_CHANGE), (false, "DiffPreviousHunk", PREVIOUS_CHANGE)] {
+            let target = self.navigation.target(hunks, paired, next);
+            // F7 means nothing to the message fields, so it works while they have focus.
+            let pressed = ui.is_enabled()
+                && target.is_some()
+                && ui.input_mut(|input| input.consume_shortcut(&shortcut));
+            let clicked = ui
+                .add_enabled(target.is_some(), egui::Button::new(text(key)).small())
+                .on_hover_text(ui.ctx().format_shortcut(&shortcut))
+                .clicked();
+            if pressed || clicked {
+                jump = target;
+            }
+        }
+        if let Some(row) = jump {
+            self.navigation.cursor = Some((row, paired));
+            self.navigation.scroll_to = Some(row);
+            ui.ctx().request_repaint();
+        }
+    }
+}
+/// Display rows that start a hunk, in the unified or paired layout.
+fn hunk_rows(lines: &[Line], pairs: Option<&[Pair]>) -> Vec<usize> {
+    let hunk = |line: Option<usize>| line.is_some_and(|i| lines[i].kind == LineKind::Hunk);
+    match pairs {
+        Some(pairs) => pairs.iter().enumerate().filter(|(_, p)| p.shared && hunk(p.old)).map(|(row, _)| row).collect(),
+        None => (0..lines.len()).filter(|i| hunk(Some(*i))).collect(),
     }
 }
 fn size(summary: &Summary) -> String {
@@ -374,6 +452,32 @@ pub(super) fn settings_preview(ui: &mut egui::Ui, paired: bool, font: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_starts_from_the_visible_rows_and_stops_at_the_ends() {
+        let hunks = [4, 40, 90];
+        let mut nav = Navigation { visible: 0..30, ..Default::default() };
+        assert_eq!(nav.target(&hunks, false, true), Some(40), "the first hunk is already near the top");
+        assert_eq!(nav.target(&hunks, false, false), None);
+        nav.visible = 50..80;
+        assert_eq!(nav.target(&hunks, false, false), Some(40), "Previous returns to the hunk above the view");
+        // The last header cannot scroll to the top; the jump cursor still counts as the position.
+        nav.visible = 70..100;
+        nav.cursor = Some((90, false));
+        assert_eq!(nav.target(&hunks, false, true), None);
+        assert_eq!(nav.target(&hunks, false, false), Some(40));
+        assert_eq!(nav.target(&hunks, true, false), Some(40), "a cursor from the other layout is ignored");
+        nav.visible = 0..30;
+        assert_eq!(nav.target(&hunks, false, true), Some(40), "after the user scrolls away the view wins");
+    }
+    #[test]
+    fn paired_hunk_rows_follow_padded_rows() {
+        let lines = shovel_core::diff::parse_lines(
+            "@@ -1,2 +1,3 @@\n-old\n+new one\n+new two\n same\n@@ -9,1 +10,1 @@\n-x\n+y\n",
+        )
+        .unwrap();
+        assert_eq!(hunk_rows(&lines, None), vec![0, 5]);
+        assert_eq!(hunk_rows(&lines, Some(&align(&lines))), vec![0, 4]);
+    }
     #[test]
     fn unequal_replacements_keep_numbered_context_and_padding() {
         let lines = shovel_core::diff::parse_lines(

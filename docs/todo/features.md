@@ -4,7 +4,7 @@ Existing features that are broken or incomplete. Optional new features are in [b
 
 ## Bugs
 
-- [ ] **P0** Diff **Previous/Next Change** does not move to the previous or next hunk. The controls were removed from the diff pane until fixed. Repair the navigation, add a headless test, then restore the buttons and shortcuts.
+None open.
 
 ## Gaps
 
