@@ -74,11 +74,6 @@ impl Workspace {
                     .iter()
                     .find(|e| Some(&e.commit.hash) == tab.selected.as_ref())
                     .map(|e| (&e.commit.author, &e.commit.email));
-                let current_ref = tab
-                    .history
-                    .as_ref()
-                    .and_then(|history| history.snapshot.branch.as_deref())
-                    .map(|branch| format!("refs/heads/{branch}"));
                 let lanes = page
                     .entries
                     .iter()
@@ -131,7 +126,6 @@ impl Workspace {
                                             incoming: tab
                                                 .divergence
                                                 .is_incoming(&entry.commit.hash),
-                                            current_ref: current_ref.as_deref(),
                                             current_lane_color: tab.view.current_lane_color,
                                         },
                                         &palette,

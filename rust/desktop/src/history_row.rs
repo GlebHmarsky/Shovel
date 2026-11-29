@@ -26,6 +26,36 @@ pub(super) fn text(ui: &Ui, rect: Rect, label: &str, font: FontId, color: Color3
 
 pub(super) const HEIGHT: f32 = 23.;
 
+/// Muted blue-violet for tags, distinct from green local, red remote and gray stash labels.
+fn tag_colors(dark: bool) -> (Color32, Color32) {
+    if dark {
+        (Color32::from_rgb(0xBC, 0xB6, 0xF2), Color32::from_rgb(0x3B, 0x38, 0x5E))
+    } else {
+        (Color32::from_rgb(0x55, 0x4F, 0x9E), Color32::from_rgb(0xE9, 0xE7, 0xF8))
+    }
+}
+
+/// Ref label text centred in its chip: across by width, down by the capital height, so
+/// labels with and without descenders sit on one line and never touch the border.
+fn label_text(ui: &Ui, chip: Rect, label: &str, font: FontId, color: Color32) {
+    let inner = chip.shrink2(egui::vec2(4., 0.));
+    if inner.width() <= 0. {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font.clone(), color);
+    job.wrap.max_width = inner.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let capital = ui.painter().layout_no_wrap("H".to_owned(), font, color);
+    let lift = capital.mesh_bounds.center().y - capital.size().y / 2.;
+    let left = (chip.center().x - galley.size().x / 2.).max(inner.left());
+    let top = chip.center().y - galley.size().y / 2. - lift;
+    ui.painter()
+        .with_clip_rect(ui.clip_rect().intersect(chip))
+        .galley(egui::pos2(left, top).round(), galley, color);
+}
+
 pub(super) fn author_details(ctx: &egui::Context, commit: &Commit) -> String {
     strings::format(
         "RustCommitAuthorDetails",
@@ -62,7 +92,6 @@ pub(super) struct Style<'a> {
     pub selected: bool,
     pub peer: bool,
     pub incoming: bool,
-    pub current_ref: Option<&'a str>,
     pub current_lane_color: Option<usize>,
     pub refs_right: bool,
 }
@@ -158,7 +187,6 @@ pub fn show(
         selected,
         peer,
         incoming,
-        current_ref,
         refs_right,
         ..
     } = style;
@@ -285,13 +313,14 @@ pub fn show(
         }
         let (badge_fg, badge_bg) = if p.high_contrast || incoming || entry.graph.is_stash() {
             (fg, None)
-        } else if current_ref == Some(r.name.as_str()) {
-            let (fill, foreground) = p.accent_control(ui.visuals().dark_mode);
-            (foreground, Some(fill))
         } else if r.name.starts_with("refs/heads/") {
+            // Every local branch, the current one included: the accent belongs to its graph line only.
             (p.diff_added_text, Some(p.diff_added_background))
         } else if r.name.starts_with("refs/remotes/") {
             (p.diff_removed_text, Some(p.diff_removed_background))
+        } else if r.name.starts_with("refs/tags/") {
+            let (text, fill) = tag_colors(ui.visuals().dark_mode);
+            (text, Some(fill))
         } else {
             (fg, None)
         };
@@ -314,13 +343,7 @@ pub fn show(
             Stroke::new(1., badge_bg.map_or(secondary, |_| badge_fg)),
             egui::StrokeKind::Inside,
         );
-        text(
-            ui,
-            badge.shrink2(egui::vec2(4., 0.)),
-            name,
-            FontId::proportional(11.),
-            badge_fg,
-        );
+        label_text(ui, badge, name, FontId::proportional(11.), badge_fg);
         x += width + 4.;
     }
     if refs_right {
@@ -500,6 +523,52 @@ mod tests {
     }
 
     #[test]
+    fn ref_labels_keep_their_kind_colors_and_center_their_text() {
+        let mut entry = entry();
+        let hash = entry.references[0].hash.clone();
+        for name in ["refs/remotes/origin/topic", "refs/tags/V1"] {
+            entry.references.push(shovel_core::git::Reference { name: name.into(), hash: hash.clone(), upstream: None });
+        }
+        for (dark, zoom) in [(false, 1.), (true, 1.5)] {
+            let ctx = egui::Context::default();
+            ctx.set_zoom_factor(zoom);
+            ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+            let palette = Palette::for_mode(dark);
+            let out = ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(900.);
+                show(ui, &entry, 1, Style {
+                    list_focused: false,
+                    worktree: std::path::Path::new(""),
+                    selected: false,
+                    peer: false,
+                    incoming: false,
+                    current_lane_color: None,
+                    refs_right: false,
+                }, &palette);
+            });
+            let chip = |fill: Color32| out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.height() == 17. => Some(rect.rect),
+                _ => None,
+            });
+            let local = chip(palette.diff_added_background);
+            let remote = chip(palette.diff_removed_background);
+            let tag = chip(tag_colors(dark).1);
+            let ink = out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "V1" => {
+                    Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            });
+            out.drop_without_applying_deltas();
+            assert!(local.is_some() && remote.is_some(), "local green and remote red labels");
+            let (tag, ink) = (tag.expect("blue-violet tag label"), ink.expect("tag text"));
+            let off = ink.center() - tag.center();
+            assert!(off.x.abs() <= 0.75 && off.y.abs() <= 0.75, "tag text is {off:?} off its chip centre at {zoom}");
+            assert!(ink.left() - tag.left() >= 3. && tag.right() - ink.right() >= 3., "tag text touches its border");
+        }
+    }
+
+    #[test]
     fn fallback_avatar_uses_the_first_two_words_and_a_color_gradient() {
         assert_eq!(initials("Gleb"), "G");
         assert_eq!(initials("Konstantinos Xenitidis"), "KX");
@@ -580,7 +649,6 @@ mod tests {
                         selected,
                         peer: false,
                         incoming: false,
-                        current_ref: None,
                         current_lane_color: None,
                         refs_right: false,
                     },
@@ -608,7 +676,6 @@ mod tests {
                         selected: true,
                         peer: false,
                         incoming: true,
-                        current_ref: None,
                         current_lane_color: None,
                         refs_right: false,
                     },
@@ -651,7 +718,6 @@ mod tests {
                         selected: false,
                         peer: true,
                         incoming: true,
-                        current_ref: None,
                         current_lane_color: None,
                         refs_right: false,
                     },
