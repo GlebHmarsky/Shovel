@@ -371,7 +371,10 @@ impl Pane {
                         let code = error.code();
                         let retry = matches!(
                             code.as_str(),
-                            "ConflictMarkersRemain" | "ConflictTextLimit" | "ConflictToolMissing"
+                            "ConflictMarkersRemain"
+                                | "ConflictTextLimit"
+                                | "ConflictEncodingUnrepresentable"
+                                | "ConflictToolMissing"
                         );
                         let updated = (!retry).then(|| {
                             git.working_copy(
@@ -416,17 +419,7 @@ impl Pane {
             .as_ref()
             .and_then(|p| p.working.as_ref().map(|content| content.encoding));
         encoding
-            .map(|value| {
-                strings::format(
-                    "ConflictResultEncoding",
-                    &[&text(match value {
-                        Encoding::Utf8 => "ConflictEncodingUtf8",
-                        Encoding::Utf8Bom => "ConflictEncodingUtf8Bom",
-                        Encoding::Utf16LittleEndianBom => "ConflictEncodingUtf16LittleEndianBom",
-                        Encoding::Utf16BigEndianBom => "ConflictEncodingUtf16BigEndianBom",
-                    })],
-                )
-            })
+            .map(|value| strings::format("ConflictResultEncoding", &[&encoding_label(value)]))
             .unwrap_or_else(|| text("ConflictResult"))
     }
     fn merge_blocker(&self, preview: &Preview) -> Option<&'static str> {
@@ -732,6 +725,27 @@ impl Pane {
 
 const SOURCE_HEIGHT: f32 = 126.;
 
+fn encoding_label(encoding: Encoding) -> String {
+    match encoding {
+        Encoding::Utf8 => text("ConflictEncodingUtf8"),
+        Encoding::Utf8Bom => text("ConflictEncodingUtf8Bom"),
+        Encoding::Utf16LittleEndianBom => text("ConflictEncodingUtf16LittleEndianBom"),
+        Encoding::Utf16BigEndianBom => text("ConflictEncodingUtf16BigEndianBom"),
+        Encoding::Utf16LittleEndian => text("ConflictEncodingUtf16LittleEndian"),
+        Encoding::Utf16BigEndian => text("ConflictEncodingUtf16BigEndian"),
+        Encoding::CodePage(page @ (874 | 1250..=1258)) => {
+            strings::format("ConflictEncodingWindows", &[&page.to_string()])
+        }
+        Encoding::CodePage(page @ (28591..=28599 | 28603 | 28605)) => {
+            strings::format("ConflictEncodingIso8859", &[&(page - 28590).to_string()])
+        }
+        Encoding::CodePage(20866) => text("ConflictEncodingKoi8R"),
+        Encoding::CodePage(21866) => text("ConflictEncodingKoi8U"),
+        Encoding::CodePage(page) => {
+            strings::format("ConflictEncodingCodePage", &[&page.to_string()])
+        }
+    }
+}
 fn source_role(preview: &Preview, index: usize) -> &'static str {
     let operation = preview
         .context

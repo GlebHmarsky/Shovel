@@ -21,6 +21,10 @@ struct Harness {
 }
 impl Harness {
     fn new() -> Self {
+        Self::with_files("", [b"base\n", b"incoming\n", b"current\n"])
+    }
+    /// `contents` are the base, incoming and current working-tree bytes.
+    fn with_files(attributes: &str, contents: [&[u8]; 3]) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
         fs::create_dir(&root).unwrap();
@@ -32,15 +36,18 @@ impl Harness {
         git.environment
             .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         ok(&git, &root, &["init", "--initial-branch=main"]);
-        fs::write(root.join("conflict.txt"), "base\n").unwrap();
+        if !attributes.is_empty() {
+            fs::write(root.join(".gitattributes"), attributes).unwrap();
+        }
+        fs::write(root.join("conflict.txt"), contents[0]).unwrap();
         fs::write(root.join("other.txt"), "keep\n").unwrap();
-        ok(&git, &root, &["add", "conflict.txt", "other.txt"]);
+        ok(&git, &root, &["add", "--all"]);
         ok(&git, &root, &["commit", "-m", "base"]);
         ok(&git, &root, &["switch", "-c", "side"]);
-        fs::write(root.join("conflict.txt"), "incoming\n").unwrap();
+        fs::write(root.join("conflict.txt"), contents[1]).unwrap();
         ok(&git, &root, &["commit", "-am", "incoming"]);
         ok(&git, &root, &["switch", "main"]);
-        fs::write(root.join("conflict.txt"), "current\n").unwrap();
+        fs::write(root.join("conflict.txt"), contents[2]).unwrap();
         ok(&git, &root, &["commit", "-am", "current"]);
         assert!(!command(&git, &root, &["merge", "--no-edit", "side"]).success());
         fs::write(root.join("other.txt"), "keep changed\n").unwrap();
@@ -154,9 +161,13 @@ impl Harness {
     }
     fn edit(&mut self, value: &str) {
         self.click(&text("ConflictShowEditor"));
+        self.replace("<<<<<<<", value);
+    }
+    /// Replaces the shown editor text that contains `current`.
+    fn replace(&mut self, current: &str, value: &str) {
         let point = self.point(|n| {
             n.role() == egui::Role::MultilineTextInput
-                && n.value().is_some_and(|v| v.contains("<<<<<<<"))
+                && n.value().is_some_and(|v| v.contains(current))
         });
         self.at(point);
         let ctrl = egui::Modifiers {
@@ -351,6 +362,43 @@ fn checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
         fs::read_to_string(h.editor.path.join("other.txt")).unwrap(),
         "keep changed\n"
     );
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn legacy_encoded_result_shows_code_page_refuses_unrepresentable_text_and_saves_exact_bytes() {
+    // Windows-1251 working files ("база", "входящий", "текущий"); Git keeps
+    // UTF-8 in the index through working-tree-encoding.
+    let mut h = Harness::with_files(
+        "conflict.txt working-tree-encoding=cp1251\n",
+        [
+            b"\xe1\xe0\xe7\xe0\n",
+            b"\xe2\xf5\xee\xe4\xff\xf9\xe8\xe9\n",
+            b"\xf2\xe5\xea\xf3\xf9\xe8\xe9\n",
+        ],
+    );
+    h.open();
+    let conflicted = fs::read(h.editor.path.join("conflict.txt")).unwrap();
+    h.edit("решено 日本\n");
+    let label = strings::format("ConflictResultEncoding", &["Windows-1251"]);
+    h.point(|n| n.role() == egui::Role::Label && n.value() == Some(label.as_str()));
+    h.click(&text("ConflictStageEdited"));
+    h.until(|e| {
+        e.conflict
+            .as_ref()
+            .is_some_and(|p| !p.busy && p.status == text("ConflictEncodingUnrepresentable"))
+    });
+    assert_eq!(fs::read(h.editor.path.join("conflict.txt")).unwrap(), conflicted);
+    h.replace("日本", "решено\r\n");
+    h.click(&text("ConflictStageEdited"));
+    h.until(|e| e.conflict.is_none());
+    assert_eq!(h.editor.status, Some(text("ConflictResolved")));
+    assert_eq!(
+        fs::read(h.editor.path.join("conflict.txt")).unwrap(),
+        b"\xf0\xe5\xf8\xe5\xed\xee\r\n"
+    );
+    let staged = command(&h.editor.git, &h.editor.path, &["show", ":conflict.txt"]);
+    assert_eq!(staged.stdout, "решено\r\n".as_bytes());
 }
 
 #[test]
