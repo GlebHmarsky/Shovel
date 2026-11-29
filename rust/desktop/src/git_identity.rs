@@ -13,8 +13,20 @@ struct Identity {
     name: Option<String>,
     email: Option<String>,
 }
-type Completed = Result<(Identity, bool), String>;
+type Completed = Result<Identity, String>;
 
+/// What a background identity job does with its result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Job {
+    /// Fill the fields from global Git configuration (when the page first opens).
+    Load,
+    /// Re-read only the reviewed values after a failed save, keeping what the user typed.
+    Review,
+    Save,
+}
+
+/// Settings > Git identity: the global `user.name` and `user.email`, loaded when the page
+/// opens and written by the dialog's Save only when they changed.
 pub struct Editor {
     pub busy: bool,
     name: String,
@@ -22,6 +34,11 @@ pub struct Editor {
     reviewed: Option<Identity>,
     status: String,
     rx: Option<mpsc::Receiver<Completed>>,
+    job: Job,
+    loaded: bool,
+    review_pending: bool,
+    /// Outcome of the last save, for the dialog's Save to continue or stop.
+    saved: Option<bool>,
 }
 impl Default for Editor {
     fn default() -> Self {
@@ -30,8 +47,12 @@ impl Default for Editor {
             name: String::new(),
             email: String::new(),
             reviewed: None,
-            status: text("SettingsIdentityLoadHelp"),
+            status: String::new(),
             rx: None,
+            job: Job::Load,
+            loaded: false,
+            review_pending: false,
+            saved: None,
         }
     }
 }
@@ -121,24 +142,58 @@ impl Editor {
         self.busy = false;
         self.rx = None;
         match result {
-            Ok((value, applied)) => {
-                self.name = value.name.clone().unwrap_or_default();
-                self.email = value.email.clone().unwrap_or_default();
+            Ok(value) => {
+                match self.job {
+                    Job::Load => self.status = text("SettingsIdentityLoaded"),
+                    Job::Save => {
+                        self.status = text("SettingsIdentitySaved");
+                        self.saved = Some(true);
+                    }
+                    Job::Review => {}
+                }
+                if self.job != Job::Review {
+                    self.name = value.name.clone().unwrap_or_default();
+                    self.email = value.email.clone().unwrap_or_default();
+                }
                 self.reviewed = Some(value);
-                self.status = text(if applied {
-                    "SettingsIdentitySaved"
-                } else {
-                    "SettingsIdentityLoaded"
-                });
             }
             Err(error) => {
                 self.status = error;
                 self.reviewed = None;
+                if self.job == Job::Save {
+                    self.saved = Some(false);
+                    self.review_pending = true;
+                }
             }
         }
     }
 
-    fn submit(&mut self, git: Arc<Git>, save: bool, ctx: &egui::Context) {
+    /// The fields differ from the reviewed global identity.
+    pub fn dirty(&self) -> bool {
+        self.reviewed.as_ref().is_some_and(|reviewed| {
+            reviewed.name.as_deref().unwrap_or("") != self.name
+                || reviewed.email.as_deref().unwrap_or("") != self.email
+        })
+    }
+
+    /// Starts writing the fields to global Git configuration; false when they are invalid.
+    pub fn save(&mut self, git: Arc<Git>, ctx: &egui::Context) -> bool {
+        self.saved = None;
+        self.submit(git, Job::Save, ctx);
+        self.busy
+    }
+
+    /// The last save's outcome, taken once.
+    pub fn take_saved(&mut self) -> Option<bool> {
+        self.saved.take()
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    fn submit(&mut self, git: Arc<Git>, job: Job, ctx: &egui::Context) {
+        let save = job == Job::Save;
         let next = Identity {
             name: Some(self.name.clone()),
             email: Some(self.email.clone()),
@@ -148,7 +203,10 @@ impl Editor {
             return;
         }
         self.busy = true;
-        self.status = text("SettingsIdentityWorking");
+        self.job = job;
+        if job != Job::Review {
+            self.status = text("SettingsIdentityWorking");
+        }
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         let expected = self.reviewed.clone();
@@ -165,7 +223,7 @@ impl Editor {
                 }
             }))
             .unwrap_or_else(|_| Err(text("SettingsIdentityResultLost")));
-            let _ = tx.send(result.map(|value| (value, save)));
+            let _ = tx.send(result);
             ctx.request_repaint();
         });
         if worker.is_err() {
@@ -175,6 +233,17 @@ impl Editor {
 
     pub fn show(&mut self, ui: &mut egui::Ui, git: Option<Arc<Git>>) {
         self.poll();
+        if !self.busy
+            && let Some(git) = &git
+        {
+            if !self.loaded {
+                self.loaded = true;
+                self.submit(git.clone(), Job::Load, ui.ctx());
+            } else if self.review_pending {
+                self.review_pending = false;
+                self.submit(git.clone(), Job::Review, ui.ctx());
+            }
+        }
         crate::settings_ui::section(ui, "SettingsGlobalIdentity");
         crate::settings_ui::note(ui, "SettingsIdentityHelp");
         ui.add_enabled_ui(!self.busy, |ui| {
@@ -193,25 +262,6 @@ impl Editor {
                         .char_limit(512),
                 )
                 .labelled_by(label);
-            });
-            ui.horizontal_wrapped(|ui| {
-                let load = ui
-                    .add_enabled(
-                        git.is_some(),
-                        egui::Button::new(text("SettingsIdentityLoad")),
-                    )
-                    .clicked();
-                let save = ui
-                    .add_enabled(
-                        git.is_some() && self.reviewed.is_some(),
-                        egui::Button::new(text("SettingsIdentityApply")),
-                    )
-                    .clicked();
-                if (load || save)
-                    && let Some(git) = git
-                {
-                    self.submit(git, save, ui.ctx());
-                }
             });
         });
         ui.label(&self.status);
@@ -258,13 +308,13 @@ mod tests {
             reviewed: Some(old.clone()),
             ..Default::default()
         };
-        editor.submit(git.clone(), true, &ctx);
+        editor.submit(git.clone(), Job::Save, &ctx);
         assert!(!editor.busy && editor.reviewed.as_ref() == Some(&old));
         assert_eq!(editor.status, text("SettingsIdentityInvalid"));
         assert_eq!(std::fs::read_to_string(path).unwrap(), CONFIG);
 
         editor.email = "edited@example.invalid".into();
-        editor.submit(git.clone(), true, &ctx);
+        editor.submit(git.clone(), Job::Save, &ctx);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while editor.busy {
             editor.poll();
@@ -348,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_loads_and_applies_with_selected_git_before_cancel_discards_only_preferences() {
+    fn settings_loads_the_identity_on_open_and_save_writes_it_before_the_preferences() {
         use crate::workspace_interaction_tests::{frame, workspace};
         use egui::accesskit::{Action, ActionRequest};
 
@@ -359,6 +409,9 @@ mod tests {
         let mut app = workspace();
         app.tabs.clear();
         app.git = Some(git.clone());
+        let mut store = shovel_core::settings::SettingsStore::new(_temp.path().join("profile"));
+        store.load().unwrap();
+        app.store = Some(store);
         app.settings.set("DiffFontSize", serde_json::json!(12));
         let mut dialog = crate::settings_ui::Dialog::new(&app.settings);
         dialog.values.set("DiffFontSize", serde_json::json!(21));
@@ -400,48 +453,43 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         };
+        // Opening the page loads the global identity without a button.
         click(&mut app, "SettingsPageIdentity");
-        click(&mut app, "SettingsIdentityLoad");
+        frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
         wait(&mut app);
         let editor = &mut app.settings_dialog.as_mut().unwrap().identity;
         assert_eq!(editor.name, "Original");
         assert_eq!(editor.email, "old@example.invalid");
-        let edit = |app: &mut crate::Workspace| {
-            let editor = &mut app.settings_dialog.as_mut().unwrap().identity;
-            editor.name = "Applied Name".into();
-            editor.email = "applied@example.invalid".into();
-        };
-        edit(&mut app);
+        editor.name = "Applied Name".into();
+        editor.email = "applied@example.invalid".into();
+        // Save while Git's config lock is held: the dialog stays open with the error and the typing.
         let lock = path.with_extension("lock");
         std::fs::write(&lock, b"held by another Git process").unwrap();
-        click(&mut app, "SettingsIdentityApply");
+        click(&mut app, "SettingsSave");
         wait(&mut app);
-        let editor = &app.settings_dialog.as_ref().unwrap().identity;
-        assert_eq!(editor.status, text("SettingsIdentitySaveFailed"));
-        assert_eq!(editor.name, "Applied Name");
-        assert_eq!(editor.email, "applied@example.invalid");
-        assert!(editor.reviewed.is_none());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), CONFIG);
-        assert_eq!(
-            std::fs::read(&lock).unwrap(),
-            b"held by another Git process"
-        );
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+        }
+        wait(&mut app);
+        let dialog = app.settings_dialog.as_ref().expect("a failed identity save keeps Settings open");
+        assert_eq!(dialog.error.as_deref(), Some(text("SettingsIdentitySaveFailed").as_str()));
+        assert_eq!(dialog.identity.name, "Applied Name");
+        assert_eq!(dialog.identity.email, "applied@example.invalid");
+        assert!(dialog.identity.reviewed.is_some(), "the failed save re-reads the reviewed values");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), CONFIG);
+        assert_eq!(std::fs::read(&lock).unwrap(), b"held by another Git process");
+        assert_eq!(app.settings.get("DiffFontSize"), Some(&serde_json::json!(12)));
         std::fs::remove_file(lock).unwrap();
-        click(&mut app, "SettingsIdentityLoad");
-        wait(&mut app);
-        edit(&mut app);
-        click(&mut app, "SettingsIdentityApply");
-        wait(&mut app);
-        assert_eq!(
-            app.settings_dialog.as_ref().unwrap().identity.status,
-            text("SettingsIdentitySaved")
-        );
-        click(&mut app, "Cancel");
-        assert!(app.settings_dialog.is_none());
-        assert_eq!(
-            app.settings.get("DiffFontSize"),
-            Some(&serde_json::json!(12))
-        );
+        // Save again: the identity is written, then the preferences, and Settings closes.
+        click(&mut app, "SettingsSave");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.settings_dialog.is_some() {
+            app.receive(&ctx);
+            frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+            assert!(std::time::Instant::now() < deadline, "Settings did not close after saving");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(app.settings.get("DiffFontSize").and_then(serde_json::Value::as_f64), Some(21.));
         let saved = read(&git).unwrap();
         assert_eq!(saved.name.as_deref(), Some("Applied Name"));
         assert_eq!(saved.email.as_deref(), Some("applied@example.invalid"));

@@ -35,6 +35,8 @@ pub struct Dialog {
     page: Page,
     pub saving: bool,
     pub error: Option<String>,
+    /// Save pressed while the identity is being written; preferences follow when it succeeds.
+    identity_then_save: bool,
 }
 impl Dialog {
     pub fn new(settings: &Settings) -> Self {
@@ -44,6 +46,7 @@ impl Dialog {
             page: Page::Appearance,
             saving: false,
             error: None,
+            identity_then_save: false,
         }
     }
     pub fn merge(&self, target: &mut Settings) {
@@ -77,7 +80,7 @@ impl Dialog {
                     egui::Panel::bottom("settings-footer")
                         .resizable(false)
                         .frame(egui::Frame::new().fill(p.panel).inner_margin(9))
-                        .show(ui, |ui| result = self.footer(ui));
+                        .show(ui, |ui| result = self.footer(ui, git.clone()));
                     let active_tab = egui::Panel::left("settings-categories")
                         .exact_size(nav_width)
                         .resizable(false)
@@ -192,9 +195,18 @@ impl Dialog {
         tabs[active].id
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
+    fn footer(&mut self, ui: &mut egui::Ui, git: Option<std::sync::Arc<shovel_core::git::Git>>) -> (bool, bool) {
         let p = Palette::current(ui);
         let mut result = (false, false);
+        if self.identity_then_save && !self.identity.busy {
+            self.identity_then_save = false;
+            if self.identity.take_saved() == Some(true) {
+                self.values.normalize();
+                result.0 = true;
+            } else {
+                self.error = Some(self.identity.status().to_owned());
+            }
+        }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
@@ -207,6 +219,13 @@ impl Dialog {
                         .min_size(egui::vec2(76., 28.));
                 if ui.add(save).clicked() {
                     match self.validate() {
+                        Ok(()) if self.identity.dirty() => {
+                            self.error = None;
+                            match git {
+                                Some(git) if self.identity.save(git.clone(), ui.ctx()) => self.identity_then_save = true,
+                                _ => self.error = Some(self.identity.status().to_owned()),
+                            }
+                        }
                         Ok(()) => {
                             self.values.normalize();
                             result.0 = true;
