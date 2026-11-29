@@ -1,0 +1,263 @@
+//! Opens repositories, tabs, stashes and Local Changes, and hands repositories to external tools.
+use super::*;
+
+impl Workspace {
+    pub(super) fn open(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let index = self.ensure_tab(path);
+        if self.tabs[index].view.identity_blocked {
+            let path = self.tabs[index].path.clone();
+            self.forget_identity(&path);
+            self.tabs[index].owner_snapshot = None;
+        }
+        self.tabs[index].view.identity_blocked = false;
+        self.select_tab(index, ctx);
+    }
+
+    pub(super) fn ensure_tab(&mut self, path: PathBuf) -> usize {
+        if let Some(index) = self.tabs.iter().position(|t| t.matches_path(&path)) {
+            return index;
+        }
+        if let Some(index) = self
+            .retained_tabs
+            .iter()
+            .position(|t| t.matches_path(&path))
+        {
+            let mut owner = self.retained_tabs.remove(index);
+            if owner.view.watch.as_ref().is_none_or(|watch| !watch.available())
+                && !owner.view.identity_blocked
+            {
+                // The cached page can display immediately while observation resumes.
+                owner.view.stale = owner.history.is_some();
+            }
+            self.tabs.push(owner);
+            self.update_tab_names();
+            return self.tabs.len() - 1;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tabs.push(Tab {
+            id,
+            path,
+            qualified_name: None,
+            local_changes: false,
+            history: None,
+            owner_snapshot: None,
+            divergence: Default::default(),
+            remotes: Default::default(),
+            sidebar: Default::default(),
+            page: None,
+            selected: None,
+            previous: vec![],
+            view: Default::default(),
+            loading: false,
+            refresh_again: false,
+            locating: None,
+            locate_cancel: Cancellation::default(),
+            scroll_selected: false,
+            error: None,
+            comparison: None,
+        });
+        self.update_tab_names();
+        self.tabs.len() - 1
+    }
+
+    pub(super) fn pick_repository(&mut self, ctx: &egui::Context) {
+        let picker = file_picker::owned(rfd::FileDialog::new());
+        self.begin_repository_picker(ctx, move || picker.pick_folder());
+    }
+
+    pub(super) fn begin_repository_picker(
+        &mut self,
+        ctx: &egui::Context,
+        pick: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) {
+        if self.repository_picker.is_some() || self.closing || self.pending_exit {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.repository_picker = Some(receiver);
+        let lease = self.read_workers.start_required();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _lease = lease;
+            let _ = sender.send(pick());
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn begin_tool_handoff(
+        &self,
+        ctx: &egui::Context,
+        launch: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
+        let lease = self.read_workers.start_required();
+        let tx = self.sender.clone();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _lease = lease;
+            let _ = tx.send(Event::ToolFinished(launch()));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn open_stashes(&mut self, selected: Option<String>) {
+        let Some(git) = self.git.clone() else {
+            return;
+        };
+        let Some(history) = self
+            .tabs
+            .get(self.selected)
+            .and_then(|t| t.history.as_ref())
+        else {
+            return;
+        };
+        let snapshot = history.snapshot.clone();
+        let mut view = if let Some(index) = self
+            .stash_views
+            .iter()
+            .position(|v| v.path == snapshot.worktree)
+        {
+            let mut view = self.stash_views.remove(index);
+            view.activate(&snapshot);
+            view
+        } else {
+            stashes::View::new(snapshot, git).with_read_workers(self.read_workers.clone())
+        };
+        if let Some(hash) = selected {
+            view.focus(hash);
+        }
+        self.stash_views.push(view);
+        for view in self.stash_views.iter_mut().rev().skip(3) {
+            view.release_cache();
+        }
+    }
+
+    pub(super) fn reopen_failed_commit(&mut self, path: PathBuf, owner: String, ctx: &egui::Context) {
+        if self.git.is_none() || self.closing || self.pending_exit || self.confirm_exit_without_save
+        {
+            return;
+        }
+        if self.tabs.len() >= 20 && !self.tabs.iter().any(|tab| tab.matches_path(&path)) {
+            self.notice = Some(strings::text("TooManyRepositories"));
+            return;
+        }
+        if self.tabs.iter().chain(&self.retained_tabs).any(|tab| {
+            tab.matches_path(&path)
+                && (tab.view.identity_blocked
+                    || tab.observed_snapshot().is_some_and(|snapshot| {
+                        !snapshot.identity.matches_recorded_fingerprint(&owner)
+                    }))
+        }) {
+            self.notice = Some(strings::text("FailedCommitOwnerUnavailable"));
+            return;
+        }
+        let index = self.ensure_tab(path);
+        self.tabs[index].view.reopen_commit_owner = Some(owner);
+        self.select_tab(index, ctx);
+    }
+
+    pub(super) fn open_commit(&mut self) {
+        let Some(tab) = self.tabs.get(self.selected) else {
+            return;
+        };
+        if tab.view.identity_blocked {
+            self.notice = tab.error.clone();
+            return;
+        }
+        let expected = tab
+            .observed_snapshot()
+            .map(|s| s.identity.fingerprint.clone())
+            .or_else(|| self.known_identity(&tab.path));
+        let tab = &mut self.tabs[self.selected];
+        let inline = self.settings.commit_in_workspace();
+        let observed_recently = tab
+            .view
+            .watch
+            .as_ref()
+            .is_some_and(|watch| watch.available())
+            && tab
+                .view
+                .validated
+                .is_some_and(|time| time.elapsed().as_secs() < 30);
+        self.editors.retain(|editor| {
+            !(tab.matches_path(&editor.path)
+                && !editor.matches_owner(expected.as_deref())
+                && editor.can_retire())
+        });
+        // A draft from the old repository can remain open for copying. A
+        // deliberately reopened replacement receives its own editor and draft.
+        for editor in &mut self.editors {
+            if tab.matches_path(&editor.path) && !editor.matches_owner(expected.as_deref()) {
+                editor.block_repository(&strings::text("IdentityChanged"));
+                editor.detach_replaced();
+            }
+        }
+        if let Some(editor) = self.editors.iter_mut().find(|editor| {
+            tab.matches_path(&editor.path) && editor.matches_owner(expected.as_deref())
+        }) {
+            if inline && !editor.open && (!observed_recently || editor.current_context().is_none()) {
+                editor.external_changed();
+            }
+            tab.local_changes = inline;
+            editor.inline = inline;
+            editor.activate();
+            return;
+        }
+        if let (Some(git), Some(store)) = (&self.git, &self.draft_store) {
+            let mut editor = commit::Editor::new(
+                tab.path.clone(),
+                git.clone(),
+                self.scheduler.clone(),
+                store.clone(),
+            );
+            tab.local_changes = inline;
+            editor.inline = inline;
+            editor.read_workers = self.read_workers.clone();
+            editor.owner_fingerprint = expected;
+            if let Some(rows) = self.tab_markers.preview_rows(tab) {
+                editor.seed_preview(rows);
+            }
+            editor.authentication = Some(self.operations.external_authentication());
+            editor.restore_layout(&self.settings);
+            editor.apply_preferences(&self.settings);
+            self.editors.push(editor);
+        }
+    }
+
+    pub(super) fn inline_editor(&self) -> Option<usize> {
+        let tab = self
+            .tabs
+            .get(self.selected)
+            .filter(|tab| tab.local_changes)?;
+        self.editors
+            .iter()
+            .position(|editor| editor.inline && editor.open && tab.owns_editor(editor))
+    }
+
+    pub(super) fn show_history(&mut self, ctx: &egui::Context) {
+        if let Some(tab) = self.tabs.get_mut(self.selected) {
+            tab.view.reopen_commit_owner = None;
+            if std::mem::take(&mut tab.local_changes) {
+                self.sync_inline_editor(ctx);
+            }
+        }
+    }
+
+    pub(super) fn sync_inline_editor(&mut self, ctx: &egui::Context) {
+        let target = self.tabs.get(self.selected).filter(|tab| tab.local_changes);
+        for editor in &mut self.editors {
+            if editor.inline
+                && editor.open
+                && !editor.exit_prompt_open()
+                && target.is_none_or(|tab| !tab.owns_editor(editor))
+            {
+                editor.suspend(ctx);
+                editor.save_layout(&mut self.settings);
+                self.preferences_dirty = true;
+            }
+        }
+        if target.is_some() && self.inline_editor().is_none() {
+            self.open_commit();
+        }
+    }
+}

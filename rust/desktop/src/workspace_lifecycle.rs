@@ -1,0 +1,280 @@
+//! Exit, close and preference saving for the workspace.
+use super::*;
+
+impl Workspace {
+    // Recheck immediately before every final close: saving settings yields to
+    // other views and must never turn a previously safe exit into a command kill.
+    pub(super) fn prepare_exit(&mut self, ctx: &egui::Context) -> bool {
+        self.sync_inspector_layouts(true);
+        if self.updater.restart_requested
+            && self.updater.needs_tool_confirmation(self.external_tools_opened)
+        {
+            self.pending_exit = false;
+            self.updater.restart_requested = false;
+            self.updater.open = true;
+            return false;
+        }
+        if self.git_selection.busy() {
+            self.notice = Some(strings::text("RustGitSelecting"));
+            return false;
+        }
+        if self.initialization.picking || self.repository_picker.is_some()
+            || self.repository_dialog.as_ref().is_some_and(repository_menu::Dialog::picking)
+        {
+            self.notice = Some(strings::text("RustRepositoryChooserOpen"));
+            return false;
+        }
+        if let Some(notice) = self.editors.iter().find_map(commit::Editor::picker_notice) {
+            self.pending_exit = false;
+            self.notice = Some(notice);
+            return false;
+        }
+        self.auto_fetch.cancel();
+        if self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|d| d.identity.busy)
+        {
+            self.notice = Some(strings::text("SettingsIdentityWorking"));
+            return false;
+        }
+        let work = self.scheduler.active_records();
+        if work
+            .iter()
+            .any(|record| !record.is_automatic_fetch())
+        {
+            self.pending_exit = false;
+            self.discard_settings_on_exit = false;
+            self.notice = Some(strings::text("AppCommandRunningClose"));
+            self.updater.restart_requested = false;
+            return false;
+        }
+        if !self.auto_fetch.drained() || !work.is_empty() {
+            self.pending_exit = true;
+            self.notice = Some(strings::text("RustShutdownBackground"));
+            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            return false;
+        }
+        if !self.updater.stop_and_drained() {
+            self.pending_exit = true;
+            self.notice = Some(strings::text("RustShutdownUpdates"));
+            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            return false;
+        }
+        if !self.read_workers.cancel_and_drained() {
+            self.pending_exit = true;
+            self.notice = Some(strings::text("RustShutdownReads"));
+            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            return false;
+        }
+        // The background wait is over. A later draft failure must leave
+        // the workspace usable rather than retain a modal pending-exit state.
+        self.pending_exit = false;
+        if let Some(editor) = self.editors.iter_mut().find(|e| e.unsaved_conflict()) {
+            self.pending_exit = true;
+            editor.confirm_exit(ctx);
+            return false;
+        }
+        for editor in &mut self.editors {
+            editor.flush(ctx);
+            if editor.open {
+                editor.save_layout(&mut self.settings);
+            }
+        }
+        if self.editors.iter().any(commit::Editor::blocks_exit) {
+            // Continue the same close after a load/save/result delivery finishes.
+            // A failed draft write instead returns control for explicit recovery.
+            if let Some(editor) = self
+                .editors
+                .iter_mut()
+                .find(|editor| editor.draft_problem().is_some())
+            {
+                self.pending_exit = false;
+                self.notice = editor.draft_problem().map(str::to_owned);
+                editor.inline = false;
+                editor.activate();
+            } else {
+                self.pending_exit = true;
+                self.notice = Some(strings::text("CommitDraftSaving"));
+                ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            }
+            return false;
+        }
+        if !self.initialized {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn exit_without_saving(&mut self, ctx: &egui::Context) {
+        if self.saving {
+            return;
+        }
+        self.confirm_exit_without_save = false;
+        self.discard_settings_on_exit = true;
+        self.updater.restart_requested = false;
+        if !self.prepare_exit(ctx) {
+            self.closing = false;
+            return;
+        }
+        self.pending_exit = false;
+        self.exit_ready = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    pub(super) fn close(&mut self, ctx: &egui::Context) {
+        if self.exit_ready {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if self.closing || self.confirm_exit_without_save {
+            return;
+        }
+        self.discard_settings_on_exit = false;
+        if !self.prepare_exit(ctx) {
+            return;
+        }
+        self.settings.set(
+            "RepositoryPaths",
+            serde_json::json!(
+                self.tabs
+                    .iter()
+                    .map(|t| t.path.to_string_lossy())
+                    .collect::<Vec<_>>()
+            ),
+        );
+        self.settings.set(
+            "SelectedRepositoryPath",
+            serde_json::json!(
+                self.tabs
+                    .get(self.selected)
+                    .map(|t| t.path.to_string_lossy())
+            ),
+        );
+        self.sync_ui_scale(ctx);
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        self.settings
+            .set("IsMaximized", serde_json::json!(maximized));
+        let layout = window_geometry::saved_layout(&self.settings, "MainWindow");
+        let size = self.main_geometry.native_size.unwrap_or_else(|| {
+            let value = |key, legacy, fallback| {
+                layout
+                    .and_then(|v| v.get(key))
+                    .or_else(|| self.settings.get(legacy))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(fallback) as f32
+            };
+            egui::vec2(
+                value("Width", "WindowWidth", 1200.),
+                value("Height", "WindowHeight", 800.),
+            )
+        });
+        self.settings.set("WindowWidth", serde_json::json!(size.x));
+        self.settings.set("WindowHeight", serde_json::json!(size.y));
+        window_geometry::save_layout(&mut self.settings, "MainWindow", size, maximized);
+        self.closing = true;
+        self.pending_exit = false;
+        self.preferences_dirty = true;
+        self.save_preferences(ctx);
+    }
+
+    pub(super) fn apply_preferences(&mut self, ctx: &egui::Context) {
+        self.refresh_avatar_sources(ctx);
+        ui_scale::set(ctx, self.settings.ui_scale() as f32);
+        theme(ctx, &self.settings);
+        for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
+            if let Some(pane) = &mut tab.comparison {
+                pane.view.side_by_side = self
+                    .settings
+                    .get("DiffSideBySide")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                pane.view.font_size = self
+                    .settings
+                    .get("DiffFontSize")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(12.) as f32;
+            }
+        }
+        let inline = self.settings.commit_in_workspace();
+        for editor in &mut self.editors {
+            if editor.inline != inline && !editor.exit_prompt_open() && !editor.native_picker_open()
+            {
+                if editor.open {
+                    editor.hide(ctx);
+                    editor.save_layout(&mut self.settings);
+                    self.preferences_dirty = true;
+                }
+                editor.inline = inline;
+            }
+            editor.apply_preferences(&self.settings);
+        }
+        if !inline {
+            for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
+                tab.local_changes = false;
+            }
+        }
+    }
+
+    pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let (save, close) = dialog.show(ctx, self.git.clone());
+        if close {
+            self.settings_dialog = None;
+            return;
+        }
+        if save
+            && !self.saving
+            && let Some(mut store) = self.store.take()
+        {
+            let mut settings = self.settings.clone();
+            dialog.merge(&mut settings);
+            dialog.saving = true;
+            dialog.error = None;
+            self.saving = true;
+            let tx = self.sender.clone();
+            let scale_revision = ui_scale::revision(ctx);
+            let ctx = ctx.clone();
+            thread::spawn(move || {
+                let result = store
+                    .save(&settings)
+                    .map_err(|_| strings::text("SettingsSaveFailed"));
+                let _ = tx.send(Event::PreferencesSaved(
+                    Box::new(store),
+                    Box::new(settings),
+                    result,
+                    scale_revision,
+                ));
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    pub(super) fn save_preferences(&mut self, ctx: &egui::Context) {
+        let cache = self
+            .closing
+            .then(|| (self.startup_store(), self.capture_startup_preview()));
+        let Some(mut store) = self.store.take() else {
+            return;
+        };
+        self.preferences_dirty = false;
+        let settings = self.settings.clone();
+        self.saving = true;
+        let sender = self.sender.clone();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = store
+                .save(&settings)
+                .map_err(|_| strings::text("SettingsSaveFailedStatus"));
+            if result.is_ok()
+                && let Some((Some(cache_store), preview)) = cache
+            {
+                cache_store.save(preview.as_ref());
+            }
+            let _ = sender.send(Event::Saved(Box::new(store), result));
+            ctx.request_repaint();
+        });
+    }
+}
