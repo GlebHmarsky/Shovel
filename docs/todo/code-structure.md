@@ -4,7 +4,8 @@ Some desktop files are too large to work on safely or quickly. An edit to them c
 
 | File | Size |
 | --- | --- |
-| `desktop/src/commit.rs` | 89 KB |
+| `desktop/src/commit.rs` | 25 KB, 690 lines (window, message, draft, file panes, diff pane and conflict routing split out) |
+| `desktop/src/commit_queue_tests.rs` | 82 KB |
 | `desktop/src/workspace_interaction_tests.rs` | 82 KB |
 | `desktop/src/operations.rs` | 22 KB, 580 lines (polling and recording; admission, submission, forms and Activity view split out) |
 
@@ -19,5 +20,5 @@ Some desktop files are too large to work on safely or quickly. An edit to them c
 
 ## Tasks
 
-- [ ] **P2** `commit.rs`: split the Commit window shell, file lists, editor and conflict routing.
+- [x] **P2** `commit.rs`: split the Commit window shell, file lists, editor and conflict routing.
 - [ ] **P2** Split large `*_tests.rs` files by feature to match the new modules.
