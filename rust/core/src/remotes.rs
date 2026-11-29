@@ -5,7 +5,7 @@ use crate::{
     identity,
     network::redact,
     operation::{Completed, Error, Transcript},
-    process::{self, Cancellation, Lifetime},
+    process::Cancellation,
     working::{MutationGate, config_values},
 };
 use std::{collections::BTreeMap, path::Path};
@@ -93,23 +93,48 @@ fn remote_location_record(record: &[u8]) -> bool {
         .is_some_and(|key| key.ends_with(b".url") || key.ends_with(b".pushurl"))
 }
 
-impl Git {
-    fn local_remote_values(&self, path: &Path, cancel: &Cancellation) -> Result<Values, Error> {
-        let result = process::run(
-            &self.request(
-                path,
-                ["config", "--local", "--null", "--get-regexp", r"^remote\..*\.(url|pushurl)$"],
-                Lifetime::Read,
-                MAX_REMOTE_VALUES,
-            ),
-            cancel,
-            None,
-        )?;
-        if result.outcome != process::Outcome::Exited || !matches!(result.exit_code, 0 | 1) {
-            return Err(Error::Code("ActionReadFailed"));
-        }
-        parse(result.stdout.split(|byte| *byte == 0))
+/// The `config --local` records of a `config --null --list --show-origin --show-scope`
+/// listing: local scope from the repository's own config file, not from its includes
+/// (which `--local` does not follow) and not from `config.worktree`.
+fn local_records<'a>(
+    raw: &'a [u8],
+    worktree: &Path,
+    common_directory: &Path,
+) -> Result<Vec<&'a [u8]>, Error> {
+    let invalid = || Error::Code("ActionUnsupportedRemote");
+    let fields = match raw.strip_suffix(b"\0") {
+        Some(raw) => raw.split(|byte| *byte == 0).collect::<Vec<_>>(),
+        None if raw.is_empty() => Vec::new(),
+        None => return Err(invalid()),
+    };
+    if !fields.len().is_multiple_of(3) {
+        return Err(invalid());
     }
+    let own = std::fs::canonicalize(common_directory.join("config")).ok();
+    let mut origins = BTreeMap::<&[u8], bool>::new();
+    let mut local = Vec::new();
+    for field in fields.chunks_exact(3) {
+        let [scope, origin, record] = [field[0], field[1], field[2]];
+        if scope != b"local" || !remote_location_record(record) {
+            continue;
+        }
+        let is_own = *origins.entry(origin).or_insert_with(|| {
+            let file = origin
+                .strip_prefix(b"file:")
+                .and_then(|path| std::str::from_utf8(path).ok());
+            own.is_some()
+                && file.is_some_and(|file| {
+                    std::fs::canonicalize(worktree.join(file)).ok() == own
+                })
+        });
+        if is_own {
+            local.push(record);
+        }
+    }
+    Ok(local)
+}
+
+impl Git {
     pub fn remote_configuration(
         &self,
         expected: &Snapshot,
@@ -119,8 +144,10 @@ impl Git {
         if identity::read(path)? != expected.identity {
             return Err(Error::Code("ActionIdentityChanged"));
         }
+        // One listing gives the effective values, the local values and the stamp,
+        // so no second read can observe a different configuration.
         let (stamp, config) = self.stamped_config(path, cancel)?;
-        let local = self.local_remote_values(path, cancel)?;
+        let local = parse(local_records(&config, path, &expected.common_directory)?)?;
         let effective = parse(config_values(&config)?.filter(|record| remote_location_record(record)))?;
         if local.len() > 32 {
             return Err(Error::Code("ActionUnsupportedRemote"));
@@ -151,9 +178,6 @@ impl Git {
             .collect();
         // Order remotes by UTF-16 code units, like Windows ordinal comparison.
         remotes.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16()));
-        if stamp != self.config_stamp(path, cancel)? {
-            return Err(Error::Code("RemoteManageChanged"));
-        }
         if identity::read(path)? != expected.identity {
             return Err(Error::Code("ActionIdentityChanged"));
         }
