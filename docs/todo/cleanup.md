@@ -17,4 +17,4 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Disk (owner's computer, not Git)
 
-- [ ] **P1** Prune local C# branches and refs (`git branch -D`, `git remote prune`) and leave the GitHub branch alone. `target/` was 98 GB on 2026-11-29; `cargo clean` with the owner's agreement.
+- [ ] **P1** Prune local C# branches and refs (`git branch -D`, `git remote prune`) and leave the GitHub branch alone.
