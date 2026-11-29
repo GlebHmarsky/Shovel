@@ -107,7 +107,7 @@ pub struct Editor {
     draft: drafts::Text,
     pub(super) owner_fingerprint: Option<String>,
     /// Directories a history read just confirmed; the next scan reuses them
-    /// instead of starting its own `rev-parse` (see `Git::working_copy_after`).
+    /// instead of starting its own `rev-parse` (see `Git::working_copy_verified`).
     pub(super) verified_directories: Option<shovel_core::git::Snapshot>,
     identity: Option<Identity>,
     revision: Option<String>,
@@ -627,6 +627,7 @@ impl Editor {
         let git = self.git.clone();
         let path = self.path.clone();
         let displayed = self.displayed_file.as_ref().map(|(_, path)| path.clone());
+        let previous = self.context.clone();
         let tx = self.sender.clone();
         let ctx = ctx.clone();
         let cancel = self.scan_cancel.clone();
@@ -637,7 +638,8 @@ impl Editor {
             #[cfg(test)]
             crate::history_cache::tests::wait_for_read(&path);
             let git = git.as_ref().clone().with_foreground_reads(true);
-            let result = git.working_copy_after(&path, verified.as_ref(), &cancel);
+            let result =
+                git.working_copy_verified(&path, verified.as_ref(), previous.as_deref(), &cancel);
             let removed = result.as_ref().ok().and_then(|context| {
                 displayed.filter(|relative| {
                     !context.entries.iter().any(|entry| entry.path == *relative)

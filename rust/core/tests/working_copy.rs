@@ -604,14 +604,14 @@ fn reused_directories_still_read_fresh_refs_and_reject_another_repository() {
     command(&git, root, &["commit", "--allow-empty", "-m", "later"]);
     fs::write(root.join("file"), b"changed").unwrap();
     let head = command(&git, root, &["rev-parse", "HEAD"]);
-    let review = git.working_copy_after(root, Some(&verified), &cancel).unwrap();
+    let review = git.working_copy_verified(root, Some(&verified), None, &cancel).unwrap();
     assert_eq!(review.repository.head.as_deref(), Some(head.trim()));
     assert_eq!(review.entries, git.working_copy(root, &cancel).unwrap().entries);
     assert!(review.change(Group::Unstaged, "file").is_some());
     let (other, _) = fixture();
     command(&git, other.path(), &["commit", "--allow-empty", "-m", "other"]);
     let foreign = git.inspect(other.path(), &cancel).unwrap();
-    let review = git.working_copy_after(root, Some(&foreign), &cancel).unwrap();
+    let review = git.working_copy_verified(root, Some(&foreign), None, &cancel).unwrap();
     assert_eq!(review.repository.identity, verified.identity);
     assert_eq!(review.repository.head.as_deref(), Some(head.trim()));
 }

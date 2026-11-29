@@ -687,36 +687,33 @@ impl Git {
         // capabilities and complex paths still require the complete index stamp.
         let scoped_preview = !prepare_hunks && candidate(entry);
         if crate::identity::read(root)? != context.repository.identity
-            || !scoped_preview && self.semantic_index(&context.repository, cancel)? != context.index_stamp
+            || !scoped_preview && !self.index_unchanged(context, cancel)?
         {
             return Err(Error::Stale);
         }
         let before = file_stamp(&file)?;
-        let old = if submodule {
-            Summary::default()
+        let (old, mut new_info) = if submodule {
+            (Summary::default(), Summary::default())
+        } else if staged {
+            // Two blobs in one batch pair instead of a size and content read per blob.
+            let [old, new] = self.blob_summaries(
+                root,
+                [entry.head_object.clone(), entry.index_object.clone()],
+                cancel,
+            )?;
+            (old, new)
         } else if new {
-            Summary {
+            let absent = Summary {
                 bytes: Some(0),
                 absent: true,
                 ..Default::default()
-            }
+            };
+            (absent, worktree_summary(&file)?)
         } else {
-            self.blob_summary(
-                root,
-                if staged {
-                    &entry.head_object
-                } else {
-                    &entry.index_object
-                },
-                cancel,
-            )?
-        };
-        let mut new_info = if submodule {
-            Summary::default()
-        } else if staged {
-            self.blob_summary(root, &entry.index_object, cancel)?
-        } else {
-            worktree_summary(&file)?
+            (
+                self.blob_summary(root, &entry.index_object, cancel)?,
+                worktree_summary(&file)?,
+            )
         };
         if !staged && old.lfs && !new_info.absent {
             new_info.lfs = true;
@@ -790,7 +787,7 @@ impl Git {
             let expected = format!("{} {} 0\t{}\0", entry.index_mode, entry.index_object, entry.path);
             output.stdout == expected.as_bytes()
         } else {
-            self.semantic_index(&context.repository, cancel)? == context.index_stamp
+            self.index_unchanged(context, cancel)?
         };
         if !index_matches
             || crate::identity::read(root)? != context.repository.identity

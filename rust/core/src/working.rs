@@ -55,6 +55,27 @@ pub struct Context {
     pub merge_message: String,
     pub(crate) filters: Vec<OsString>,
     pub(crate) standard_lfs: bool,
+    pub(crate) index_copy: IndexCopy,
+}
+/// The ordinary `.git/index` bytes that `index_stamp` was read from, with Git's
+/// `ls-files --stage --debug` listing of them. Identical bytes give an identical
+/// listing, so a check while the file is unchanged needs no Git process.
+#[derive(Clone, Default)]
+pub(crate) struct IndexCopy(Option<std::sync::Arc<(Vec<u8>, Vec<u8>)>>);
+impl IndexCopy {
+    fn new(image: Option<Vec<u8>>, listing: Vec<u8>) -> Self {
+        Self(image.map(|image| std::sync::Arc::new((image, listing))))
+    }
+    /// The listing, while `current` (the index file now) is the copied file.
+    fn listing(&self, current: Option<Vec<u8>>) -> Option<&[u8]> {
+        let copy = self.0.as_deref()?;
+        (current.as_ref() == Some(&copy.0)).then_some(copy.1.as_slice())
+    }
+}
+impl std::fmt::Debug for IndexCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "IndexCopy({:?})", self.0.as_ref().map(|copy| copy.0.len()))
+    }
 }
 impl Context {
     pub fn group(&self, group: Group) -> &[Change] {
@@ -461,69 +482,118 @@ impl Git {
     ) -> Result<String, Error> {
         Ok(self.index_stamps(repository, &BTreeSet::new(), cancel)?.0)
     }
-    fn index_stamps(
+    /// Whether the index still has `context`'s stamp. While the index file is
+    /// byte-identical to the one the stamp was read from, no Git process runs.
+    pub(crate) fn index_unchanged(
         &self,
-        repository: &Snapshot,
-        targets: &BTreeSet<&str>,
+        context: &Context,
         cancel: &Cancellation,
-    ) -> Result<(String, Option<String>), Error> {
-        let output = self
+    ) -> Result<bool, Error> {
+        if context
+            .index_copy
+            .listing(self.regular_index_image(&context.repository))
+            .is_some()
+        {
+            return Ok(true);
+        }
+        Ok(self.semantic_index(&context.repository, cancel)? == context.index_stamp)
+    }
+    fn index_listing(&self, repository: &Snapshot, cancel: &Cancellation) -> Result<Vec<u8>, Error> {
+        Ok(self
             .read(
                 &repository.worktree,
                 ["ls-files", "--stage", "--debug", "-z"],
                 cancel,
                 64 * 1024 * 1024,
             )?
-            .stdout;
-        let mut digest = Sha256::new();
-        let mut outside = (!targets.is_empty()).then(Sha256::new);
-        let mut offset = 0;
-        while offset < output.len() {
+            .stdout)
+    }
+    fn index_stamps(
+        &self,
+        repository: &Snapshot,
+        targets: &BTreeSet<&str>,
+        cancel: &Cancellation,
+    ) -> Result<(String, Option<String>), Error> {
+        listing_stamps(&self.index_listing(repository, cancel)?, targets)
+    }
+    /// The index stamp, and a copy of the index file when it held still while
+    /// Git listed it.
+    fn captured_index(
+        &self,
+        repository: &Snapshot,
+        targets: &BTreeSet<&str>,
+        cancel: &Cancellation,
+    ) -> Result<(String, Option<String>, IndexCopy), Error> {
+        let image = self.regular_index_image(repository);
+        let listing = self.index_listing(repository, cancel)?;
+        let (stamp, outside) = listing_stamps(&listing, targets)?;
+        let image = image.filter(|before| {
+            listing.len() <= INDEX_COPY_LIMIT
+                && self.regular_index_image(repository).as_ref() == Some(before)
+        });
+        Ok((stamp, outside, IndexCopy::new(image, listing)))
+    }
+}
+
+/// Listings above this stay uncopied, so a context holds at most this plus the index file.
+const INDEX_COPY_LIMIT: usize = 8 * 1024 * 1024;
+
+/// The semantic stamp of an `ls-files --stage --debug -z` listing, and with
+/// `targets` the stamp of every other entry.
+fn listing_stamps(
+    output: &[u8],
+    targets: &BTreeSet<&str>,
+) -> Result<(String, Option<String>), Error> {
+    let mut digest = Sha256::new();
+    let mut outside = (!targets.is_empty()).then(Sha256::new);
+    let mut offset = 0;
+    while offset < output.len() {
+        let end = output[offset..]
+            .iter()
+            .position(|b| *b == 0)
+            .ok_or(Error::Invalid)?
+            + offset;
+        let record = &output[offset..=end];
+        digest.update(record);
+        offset = end + 1;
+        let mut last = "";
+        for prefix in ["  ctime: ", "  mtime: ", "  dev: ", "  uid: ", "  size: "] {
             let end = output[offset..]
                 .iter()
-                .position(|b| *b == 0)
+                .position(|b| *b == b'\n')
                 .ok_or(Error::Invalid)?
                 + offset;
-            let record = &output[offset..=end];
-            digest.update(record);
+            last = std::str::from_utf8(&output[offset..end])
+                .map_err(|_| Error::Invalid)?
+                .trim_end_matches('\r');
             offset = end + 1;
-            let mut last = "";
-            for prefix in ["  ctime: ", "  mtime: ", "  dev: ", "  uid: ", "  size: "] {
-                let end = output[offset..]
-                    .iter()
-                    .position(|b| *b == b'\n')
-                    .ok_or(Error::Invalid)?
-                    + offset;
-                last = std::str::from_utf8(&output[offset..end])
-                    .map_err(|_| Error::Invalid)?
-                    .trim_end_matches('\r');
-                offset = end + 1;
-                if !last.starts_with(prefix) {
-                    return Err(Error::Invalid);
-                }
-            }
-            let flags =
-                u32::from_str_radix(last.split_once("flags: ").ok_or(Error::Invalid)?.1, 16)
-                    .map_err(|_| Error::Invalid)?;
-            let semantic_flags = (flags & 0x60008000).to_le_bytes();
-            digest.update(semantic_flags);
-            if let Some(outside) = &mut outside {
-                let tab = record
-                    .iter()
-                    .position(|b| *b == b'\t')
-                    .ok_or(Error::Invalid)?;
-                let path = std::str::from_utf8(&record[tab + 1..record.len() - 1]);
-                if !path.is_ok_and(|p| targets.contains(p)) {
-                    outside.update(record);
-                    outside.update(semantic_flags);
-                }
+            if !last.starts_with(prefix) {
+                return Err(Error::Invalid);
             }
         }
-        Ok((
-            format!("{:X}", digest.finalize()),
-            outside.map(|hash| format!("{:X}", hash.finalize())),
-        ))
+        let flags =
+            u32::from_str_radix(last.split_once("flags: ").ok_or(Error::Invalid)?.1, 16)
+                .map_err(|_| Error::Invalid)?;
+        let semantic_flags = (flags & 0x60008000).to_le_bytes();
+        digest.update(semantic_flags);
+        if let Some(outside) = &mut outside {
+            let tab = record
+                .iter()
+                .position(|b| *b == b'\t')
+                .ok_or(Error::Invalid)?;
+            let path = std::str::from_utf8(&record[tab + 1..record.len() - 1]);
+            if !path.is_ok_and(|p| targets.contains(p)) {
+                outside.update(record);
+                outside.update(semantic_flags);
+            }
+        }
     }
+    Ok((
+        format!("{:X}", digest.finalize()),
+        outside.map(|hash| format!("{:X}", hash.finalize())),
+    ))
+}
+impl Git {
     fn working_filters(
         &self,
         root: &Path,
@@ -669,16 +739,29 @@ impl Git {
     pub fn working_copy(&self, root: &Path, cancel: &Cancellation) -> Result<Context, Error> {
         self.working_copy_after(root, None, cancel)
     }
-
-    /// [`Self::working_copy`] that skips its leading `rev-parse` when `verified`
-    /// (a snapshot whose directories a recent read confirmed) still has this
-    /// worktree's on-disk identity, whose fingerprint covers the `.git` pointer
-    /// and directory IDs. Refs, index, configuration and status are always read
-    /// fresh and checked against each other as usual.
+    /// [`Self::working_copy`] after `previous`, an earlier read of the same worktree.
+    /// Only what provably did not change is reused: its index listing while the index
+    /// file is byte-identical, and its HEAD message while every ref and the
+    /// configuration are unchanged. Each reuse saves a Git start.
     pub fn working_copy_after(
         &self,
         root: &Path,
+        previous: Option<&Context>,
+        cancel: &Cancellation,
+    ) -> Result<Context, Error> {
+        self.working_copy_verified(root, None, previous, cancel)
+    }
+
+    /// [`Self::working_copy_after`] that also skips its leading `rev-parse` when
+    /// `verified` (a snapshot whose directories a recent read confirmed) still has
+    /// this worktree's on-disk identity, whose fingerprint covers the `.git` pointer
+    /// and directory IDs. Refs, index, configuration and status are always read
+    /// fresh and checked against each other as usual.
+    pub fn working_copy_verified(
+        &self,
+        root: &Path,
         verified: Option<&crate::git::Snapshot>,
+        previous: Option<&Context>,
         cancel: &Cancellation,
     ) -> Result<Context, Error> {
         let reusable = verified.filter(|snapshot| {
@@ -688,20 +771,38 @@ impl Git {
             Some(snapshot) => snapshot.directories(),
             None => self.inspect_directories(root, cancel)?,
         };
+        let previous = previous.filter(|p| p.repository.identity == directories.identity);
         // Both halves use the bounded read lane. Keep repository discovery
         // ahead of the scan, and only combine status with the branch it saw.
         let (
             (mut repository, head_message),
-            (status_head, status_branch, entries, index_stamp, config_stamp, filters, standard_lfs, remotes),
+            (status_head, status_branch, entries, (index_stamp, index_copy), config_stamp, filters, standard_lfs, remotes),
         ) = std::thread::scope(|scope| {
             let metadata = std::thread::Builder::new().spawn_scoped(scope, || {
                 // Remote names come from the config listing the scan reads below.
                 let repository = self.inspect_refs(directories.clone(), cancel)?;
-                let head_message = self.working_head_message(root, &repository, cancel)?;
+                // The previous message is only adopted below, once the configuration
+                // (log encoding) is known to match too.
+                let head_message = if previous
+                    .is_some_and(|p| p.repository.fingerprint == repository.fingerprint)
+                {
+                    None
+                } else {
+                    Some(self.working_head_message(root, &repository, cancel)?)
+                };
                 Ok::<_, Error>((repository, head_message))
             })?;
             let working = (|| {
-                let index_stamp = self.semantic_index(&directories, cancel)?;
+                let index = match previous {
+                    Some(p) if p.index_copy.listing(self.regular_index_image(&directories)).is_some() => {
+                        (p.index_stamp.clone(), p.index_copy.clone())
+                    }
+                    _ => {
+                        let (stamp, _, copy) =
+                            self.captured_index(&directories, &BTreeSet::new(), cancel)?;
+                        (stamp, copy)
+                    }
+                };
                 let (config_stamp, filters, standard_lfs, remotes) =
                     self.working_configuration(root, cancel)?;
                 if identity::read(root)? != directories.identity {
@@ -718,7 +819,7 @@ impl Git {
                     status.head.to_vec(),
                     status.branch.to_vec(),
                     entries,
-                    index_stamp,
+                    index,
                     config_stamp,
                     filters,
                     standard_lfs,
@@ -731,6 +832,11 @@ impl Git {
             Ok::<_, Error>((metadata??, working?))
         })?;
         repository.remotes = remotes;
+        let head_message = match (head_message, previous) {
+            (Some(message), _) => message,
+            (None, Some(p)) if p.config_stamp == config_stamp => p.head_message.clone(),
+            (None, _) => self.working_head_message(root, &repository, cancel)?,
+        };
         if status_head != repository.head.as_deref().unwrap_or("(initial)").as_bytes()
             || status_branch
                 != repository
@@ -758,7 +864,10 @@ impl Git {
         } else {
             String::new()
         };
-        if index_stamp != self.semantic_index(&repository, cancel)?
+        let index_held = index_copy
+            .listing(self.regular_index_image(&repository))
+            .is_some();
+        if !index_held && index_stamp != self.semantic_index(&repository, cancel)?
             || identity::read(root)? != repository.identity
             || git::operation_markers(&repository.git_directory) != repository.operations
         {
@@ -773,6 +882,7 @@ impl Git {
             merge_message,
             filters,
             standard_lfs,
+            index_copy,
         })
     }
     fn working_head_message(
@@ -815,7 +925,15 @@ impl Git {
         reviewed: &Snapshot,
         cancel: &Cancellation,
     ) -> Result<Context, Error> {
-        let updated = self.working_copy(&reviewed.worktree, cancel)?;
+        self.refresh_after(reviewed, None, cancel)
+    }
+    fn refresh_after(
+        &self,
+        reviewed: &Snapshot,
+        previous: Option<&Context>,
+        cancel: &Cancellation,
+    ) -> Result<Context, Error> {
+        let updated = self.working_copy_after(&reviewed.worktree, previous, cancel)?;
         if updated.repository.identity != reviewed.identity {
             return Err(Error::Stale);
         }
@@ -834,7 +952,7 @@ impl Git {
         if !matches!(result, Err(Error::Stale)) {
             return result;
         }
-        let fresh = self.refresh_working_copy(&context.repository, &Cancellation::default())?;
+        let fresh = self.refresh_after(&context.repository, Some(context), &Cancellation::default())?;
         if fresh.repository.head != context.repository.head
             || fresh.repository.branch != context.repository.branch
             || fresh.repository.operations != context.repository.operations
@@ -917,7 +1035,7 @@ impl Git {
                 let checked = process::run(&request, &cancel, output.clone())?;
                 if !checked.success() {
                     let reconciling = Instant::now();
-                    let updated = self.refresh_working_copy(reviewed, &cancel);
+                    let updated = self.refresh_after(reviewed, Some(context), &cancel);
                     return Ok(Completed {
                         command: checked,
                         commit: None,
@@ -928,7 +1046,7 @@ impl Git {
                     });
                 }
                 if !self.current_index_target(reviewed, &cancel)?
-                    || self.semantic_index(reviewed, &cancel)? != context.index_stamp
+                    || !self.index_unchanged(context, &cancel)?
                     || crate::diff::content_stamp(root, &preview.change.path, &cancel)?
                         != preview.content_stamp
                     || self.hunk_attributes(root, &preview.change.path, &cancel)?.1
@@ -1078,7 +1196,7 @@ impl Git {
         let needs_full_scan = partial.is_some();
         let updated = match partial {
             Some(partial) => Ok(partial),
-            None => self.refresh_working_copy(reviewed, &cancel),
+            None => self.refresh_after(reviewed, Some(context), &cancel),
         };
         Ok(Completed {
             command,
@@ -1098,15 +1216,9 @@ impl Git {
     ) -> Result<Option<Context>, Error> {
         let reviewed = &context.repository;
         let root = &reviewed.worktree;
-        let ((after, outside, index_image), mut actual) = std::thread::scope(|scope| {
-            let index = std::thread::Builder::new().spawn_scoped(scope, || {
-                let image = self.regular_index_image(reviewed);
-                let (stamp, outside) = self.index_stamps(reviewed, targets, cancel)?;
-                let image = image.filter(|before| {
-                    self.regular_index_image(reviewed).as_ref() == Some(before)
-                });
-                Ok::<_, Error>((stamp, outside, image))
-            })?;
+        let ((after, outside, index_copy), mut actual) = std::thread::scope(|scope| {
+            let index = std::thread::Builder::new()
+                .spawn_scoped(scope, || self.captured_index(reviewed, targets, cancel))?;
             let status = self.read_worktree_status(root, &context.filters, true, targets, cancel);
             let index = index.join()
                 .map_err(|_| std::io::Error::other("index reconciliation worker stopped"))??;
@@ -1123,9 +1235,7 @@ impl Git {
             .iter()
             .any(|entry| !ordinary_modification(entry) || !targets.contains(entry.path.as_str()))
             || !self.validate_index_state(context, cancel, || {
-                if let Some(before) = index_image
-                    && self.regular_index_image(reviewed).as_ref() == Some(&before)
-                {
+                if index_copy.listing(self.regular_index_image(reviewed)).is_some() {
                     return Ok(true);
                 }
                 Ok(self.semantic_index(reviewed, cancel)? == after)
@@ -1142,6 +1252,7 @@ impl Git {
             .entries
             .sort_by(|a, b| a.group.cmp(&b.group).then(a.path.cmp(&b.path)));
         updated.index_stamp = after;
+        updated.index_copy = index_copy;
         Ok(Some(updated))
     }
     // Bound this fast check to an ordinary worktree index. Split and sparse
@@ -1172,7 +1283,14 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<(String, Option<String>), Error> {
         self.validate_index_state(context, cancel, || {
-            self.index_stamps(&context.repository, targets, cancel)
+            // An index file identical to the reviewed one has the reviewed listing.
+            match context
+                .index_copy
+                .listing(self.regular_index_image(&context.repository))
+            {
+                Some(listing) => listing_stamps(listing, targets),
+                None => self.index_stamps(&context.repository, targets, cancel),
+            }
         })
     }
 
