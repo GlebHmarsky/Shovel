@@ -1,0 +1,561 @@
+//! Repository tabs: drag, close, restore, names, retained owners and path identity.
+use super::*;
+use crate::workspace_interaction_tests::{RepositoryFixture, accessibility, button, frame, sidebar_click, sidebar_point, until, workspace};
+use eframe::App;
+
+#[test]
+fn tab_drag_preserves_selection_restores_on_escape_and_saves_on_drop() {
+    let mut app = workspace();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let tree = accessibility(&ctx, &mut app, vec![]);
+    let center = |label| {
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .unwrap();
+        let r = node.bounds().unwrap();
+        egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32)
+    };
+    let a = center("Alpha");
+    let b = center("Bravo");
+    let c = center("Charlie");
+    let send =
+        |app: &mut Workspace, events| frame(&ctx, app, events).drop_without_applying_deltas();
+    // What a frame painted, read after the frame is released.
+    let painted = |app: &mut Workspace, events| {
+        let mut output = frame(&ctx, app, events);
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        shapes
+    };
+    for cancel in [true, false] {
+        let below = egui::pos2(c.x, 400.);
+        for events in [
+            vec![egui::Event::PointerMoved(a)],
+            vec![button(a, true)],
+            vec![egui::Event::PointerMoved(a + egui::vec2(10., 0.))],
+            vec![egui::Event::PointerMoved(b)],
+            vec![egui::Event::PointerMoved(below)],
+        ] {
+            send(&mut app, events);
+        }
+        let preview = painted(&mut app, vec![]);
+        let floating_label = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Alpha" && t.pos.y > below.y))
+        };
+        assert!(
+            floating_label(&preview),
+            "the drag label follows the pointer below the strip"
+        );
+        assert!(preview.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(c) && r.rect.width() > (c.x - b.x) * 0.9 && r.stroke.width == 2.)));
+        assert_eq!(app.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 3, 1]);
+        assert_eq!(app.tabs[app.selected].id, 2);
+        if cancel {
+            send(
+                &mut app,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(!floating_label(&painted(&mut app, vec![button(below, false)])));
+        if cancel {
+            assert_eq!(app.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3]);
+        } else {
+            assert_eq!(
+                app.settings.repositories(),
+                ["Bravo", "Charlie", "Alpha"].map(PathBuf::from)
+            );
+        }
+    }
+}
+
+#[test]
+fn restoring_twenty_tabs_keeps_the_last_selected_repository_and_loads_only_its_history() {
+    let fixture = RepositoryFixture::new();
+    let profile = fixture._temp.path().join("profile");
+    let mut store = SettingsStore::new(profile.clone());
+    let mut settings = store.load().unwrap();
+    let candidates: Vec<_> = (0..23)
+        .map(|i| fixture._temp.path().join(format!("other-{i}")))
+        .collect();
+    let mut saved = vec![
+        String::from("relative"),
+        candidates[0].to_string_lossy().replace('\\', "/"),
+    ];
+    saved.extend(candidates.iter().map(|p| p.to_string_lossy().into_owned()));
+    saved.push(fixture.root.to_string_lossy().into_owned());
+    settings.set("RepositoryPaths", serde_json::json!(saved));
+    settings.set(
+        "SelectedRepositoryPath",
+        serde_json::json!(fixture.root.to_string_lossy().to_uppercase()),
+    );
+    settings.set("AutoFetchEnabled", serde_json::json!(false));
+    store.save(&settings).unwrap();
+    let mut store = SettingsStore::new(profile);
+    let restored = store.load().unwrap();
+    let paths = restored.repositories();
+    assert_eq!(paths.len(), 20);
+    assert!(
+        paths[..19]
+            .iter()
+            .zip(&candidates[..19])
+            .all(|(a, b)| Workspace::same_path(a, b))
+    );
+    assert_eq!(paths[19], fixture.root);
+    let ctx = egui::Context::default();
+    let mut app = workspace();
+    app.tabs.clear();
+    app.sender
+        .send(Event::Initialized(
+            Box::new(restored),
+            Box::new(store),
+            Ok((*fixture.git).clone()),
+            None,
+        ))
+        .unwrap();
+    app.receive(&ctx);
+    assert_eq!(app.selected, 19);
+    assert!(
+        app.tabs[..19]
+            .iter()
+            .all(|t| !t.loading && t.history.is_none() && t.error.is_none())
+    );
+    until(&mut app, &ctx, |a| !a.tabs[19].loading);
+    assert_eq!(
+        app.tabs[19].history.as_ref().unwrap().snapshot.worktree,
+        fixture.root
+    );
+    assert!(
+        app.tabs[..19]
+            .iter()
+            .all(|t| t.page.is_none() && t.history.is_none() && t.error.is_none())
+    );
+}
+
+#[test]
+fn duplicate_tab_names_use_the_shortest_distinct_path_and_keep_equal_slots() {
+    let mut app = workspace();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.tabs.clear();
+    let paths = [
+        r"C:\projects\client\tools\Shovel",
+        r"D:\projects\server\tools\shovel",
+        r"C:\games\Aurora",
+        r"Z:\",
+    ];
+    for path in paths {
+        app.ensure_tab(PathBuf::from(path));
+    }
+    let names = [
+        r"client\tools\Shovel",
+        r"server\tools\shovel",
+        "Aurora",
+        r"Z:\",
+    ];
+    assert_eq!(app.tabs.iter().map(Tab::name).collect::<Vec<_>>(), names);
+    let tree = accessibility(&ctx, &mut app, vec![]);
+    let nodes = &tree.nodes;
+    let mut widths = Vec::new();
+    for (name, path) in names.into_iter().zip(paths) {
+        let node = nodes
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.label() == Some(name) && node.description() == Some(path))
+            .unwrap();
+        let rect = node.bounds().unwrap();
+        widths.push(rect.x1 - rect.x0);
+    }
+    assert!(widths.iter().all(|w| (*w - widths[0]).abs() < 1.1));
+    app.close_tab(app.tabs[1].id, &ctx);
+    assert_eq!(app.tabs[0].name(), "Shovel");
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn inactive_tab_menu_targets_its_own_repository_without_activating_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    app.tabs.truncate(2);
+    app.selected = 0;
+    app.tabs[0].path = temp.path().join("active");
+    app.tabs[1].path = temp.path().join("inactive");
+    std::fs::create_dir(&app.tabs[0].path).unwrap();
+    app.settings.set("BashExecutable", serde_json::json!(temp.path().join("absent-bash.exe")));
+    sidebar_click(&ctx, &mut app, "inactive", egui::PointerButton::Secondary);
+    assert!(sidebar_point(&ctx, &mut app, &strings::text("RepositoryOpenExplorer"))
+        .is_some_and(|(_, disabled)| !disabled));
+    sidebar_click(&ctx, &mut app, &strings::text("RepositoryOpenConsole"), egui::PointerButton::Primary);
+    // Tool failures show in the Open In error dialog.
+    until(&mut app, &ctx, |app| app.tool_error.is_some());
+    assert_eq!(app.tool_error.as_deref(), Some(strings::text("RepositoryUnavailable").as_str()));
+    assert_eq!(app.selected, 0);
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn closing_and_reopening_during_initialization_keeps_owner_and_result() {
+    let fixture = RepositoryFixture::new();
+    let mut app = fixture.workspace();
+    let ctx = egui::Context::default();
+    app.open(fixture.root.clone(), &ctx);
+    let id = app.tabs[0].id;
+    assert!(app.tabs[0].loading);
+    app.close_tab(id, &ctx);
+    assert!(app.tabs.is_empty());
+    assert!(app.retained_tabs[0].loading);
+    app.open(fixture.root.clone(), &ctx);
+    assert_eq!(app.tabs[0].id, id);
+    assert!(
+        !app.tabs[0].refresh_again,
+        "reattachment must not schedule duplicate initialization"
+    );
+    app.close_tab(id, &ctx);
+    until(&mut app, &ctx, |app| !app.retained_tabs[0].loading);
+    assert!(app.retained_tabs[0].error.is_none());
+    assert_eq!(app.retained_tabs[0].page.as_ref().unwrap().entries.len(), 1);
+    app.open(fixture.root.clone(), &ctx);
+    assert_eq!(app.tabs[0].id, id);
+    assert!(!app.tabs[0].loading);
+    assert!(app.retained_tabs.is_empty());
+    assert_eq!(app.settings.repositories(), [fixture.root]);
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn accepted_checkout_hook_finishes_with_no_tabs_and_reopening_observes_result() {
+    use shovel_core::branches::{Action, Changes, Checkout};
+    let fixture = RepositoryFixture::new();
+    let mut app = fixture.workspace();
+    let ctx = egui::Context::default();
+    app.open(fixture.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| !app.tabs[0].loading);
+    let id = app.tabs[0].id;
+    let before_head = fixture.command(&["rev-parse", "HEAD"]);
+    let before_index = fixture.command(&["ls-files", "--stage", "-z"]);
+    std::fs::write(fixture.root.join(".git/hooks/post-checkout"),
+        "#!/bin/sh\ntouch .git/hook-started\nwhile test ! -f .git/hook-release; do sleep .05; done\ntouch .git/hook-finished\n").unwrap();
+    // Ensure an assertion cannot strand the deliberately held native command.
+    struct Release(PathBuf);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.0, b"");
+        }
+    }
+    let release = Release(fixture.root.join(".git/hook-release"));
+    let snapshot = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
+    let start = snapshot
+        .references
+        .iter()
+        .find(|r| r.name == "refs/heads/main")
+        .unwrap()
+        .clone();
+    let review = Arc::new(
+        fixture
+            .git
+            .working_copy(&fixture.root, &Cancellation::default())
+            .unwrap(),
+    );
+    app.operations.submit_branch(
+        "ActionTitleSwitchBranch",
+        Action::Checkout {
+            target: Checkout::New {
+                name: "retained".into(),
+                start,
+            },
+            review,
+            changes: Changes::Keep,
+            stash_message: String::new(),
+        },
+        &snapshot,
+        fixture.git.clone(),
+        &app.scheduler,
+        &ctx,
+    );
+    until(&mut app, &ctx, |_| {
+        fixture.root.join(".git/hook-started").exists()
+    });
+    app.close_tab(id, &ctx);
+    assert!(app.tabs.is_empty() && app.scheduler.has_accepted_work());
+    app.close(&ctx);
+    assert!(
+        !app.exit_ready && !app.closing,
+        "accepted work must block shutdown"
+    );
+    app.prune_retained_tabs();
+    assert!(app.retained_tabs.iter().any(|t| t.id == id));
+    drop(release);
+    until(&mut app, &ctx, |app| !app.scheduler.has_accepted_work());
+    app.receive(&ctx);
+    assert!(fixture.root.join(".git/hook-finished").exists());
+    assert_eq!(
+        fixture.command(&["symbolic-ref", "--short", "HEAD"]),
+        b"retained\n"
+    );
+    assert_eq!(fixture.command(&["rev-parse", "HEAD"]), before_head);
+    assert_eq!(
+        fixture.command(&["ls-files", "--stage", "-z"]),
+        before_index
+    );
+    assert_eq!(std::fs::read(fixture.root.join("file")).unwrap(), b"base\n");
+    assert!(app.retained_tabs[0].refresh_again);
+    app.open(fixture.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| !app.tabs[0].loading);
+    assert_eq!(app.tabs[0].id, id);
+    assert_eq!(
+        app.tabs[0]
+            .history
+            .as_ref()
+            .unwrap()
+            .snapshot
+            .branch
+            .as_deref(),
+        Some("retained")
+    );
+}
+
+#[test]
+fn idle_retirement_never_evicts_initializing_owner_and_keeps_recent_three() {
+    let mut app = workspace();
+    let ctx = egui::Context::default();
+    app.tabs[0].loading = true;
+    for name in ["Delta", "Echo", "Foxtrot", "Golf"] {
+        app.open(name.into(), &ctx);
+    }
+    let ids = app.tabs.iter().map(|t| t.id).collect::<Vec<_>>();
+    for id in ids {
+        app.close_tab(id, &ctx);
+    }
+    assert_eq!(app.retained_tabs.len(), 4);
+    assert_eq!(app.retained_tabs[0].id, 1);
+    app.sender
+        .send(Event::Failed(
+            1,
+            0,
+            history_view::Failure {
+                message: "fixture failure".into(),
+                identity: false,
+            },
+        ))
+        .unwrap();
+    app.receive(&ctx);
+    assert_eq!(app.retained_tabs.len(), 3);
+    assert!(!app.retained_tabs.iter().any(|t| t.id == 1));
+}
+
+#[test]
+fn middle_close_and_keyboard_selection_preserve_tab_owner_and_saved_order() {
+    let mut app = workspace();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let tree = accessibility(&ctx, &mut app, vec![]);
+    let node = &tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Bravo"))
+        .unwrap()
+        .1;
+    let rect = node.bounds().unwrap();
+    let pos = egui::pos2(
+        (rect.x0 + rect.x1) as f32 / 2.,
+        (rect.y0 + rect.y1) as f32 / 2.,
+    );
+    for events in [
+        vec![egui::Event::PointerMoved(pos)],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Middle,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Middle,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    ] {
+        frame(&ctx, &mut app, events).drop_without_applying_deltas();
+    }
+    assert_eq!(app.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(app.tabs[app.selected].id, 3);
+    assert_eq!(app.retained_tabs[0].id, 2);
+    // Egui 0.37 tracks held modifiers through its explicit modifier event.
+    let modifiers = egui::Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    ctx.run_ui(
+        egui::RawInput {
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ],
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900., 620.),
+            )),
+            ..Default::default()
+        },
+        |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()),
+    )
+    .drop_without_applying_deltas();
+    assert_eq!(app.tabs[app.selected].id, 1);
+    app.tab_action(workspace_tabs::TabAction::Move(1, 1), &ctx);
+    assert_eq!(app.tabs[app.selected].id, 1);
+    assert_eq!(
+        app.settings.repositories(),
+        ["Charlie", "Alpha"].map(PathBuf::from)
+    );
+    app.tab_action(workspace_tabs::TabAction::CloseOthers(1), &ctx);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].id, 1);
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn selected_dos_alias_binds_waiting_fetch_and_reuses_the_verified_tab_and_preview() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let mut fixture = RepositoryFixture::with_remote();
+    let long = fixture._temp.path().join("Repository With A Long Name");
+    std::fs::rename(&fixture.root, &long).unwrap();
+    fixture.root = long;
+    let wide: Vec<_> = fixture
+        .root
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut buffer = vec![0; 32768];
+    let len = unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) }
+        as usize;
+    assert!(len > 0 && len < buffer.len());
+    let alias = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    let ctx = egui::Context::default();
+    let mut app = fixture.workspace();
+    let mut store = SettingsStore::new(fixture._temp.path().join("profile"));
+    store.load().unwrap();
+    app.store = Some(store);
+    let identity = shovel_core::identity::read(&alias).unwrap();
+    app.remember_identity(
+        &alias,
+        identity
+            .previous_fingerprint()
+            .unwrap_or(&identity.fingerprint),
+    );
+    app.open(alias.clone(), &ctx);
+    let owner = app.tabs[0].id;
+    app.operations.defer_network(
+        crate::operations::Kind::Fetch,
+        &alias,
+        &app.settings,
+        &app.scheduler,
+        &ctx,
+    );
+    app.operations.defer_network(
+        crate::operations::Kind::Fetch,
+        &fixture.root,
+        &app.settings,
+        &app.scheduler,
+        &ctx,
+    );
+    app.close_tab(owner, &ctx);
+    until(&mut app, &ctx, |app| !app.scheduler.has_accepted_work());
+    let records = app.scheduler.records();
+    let completed = |outcome| {
+        records
+            .iter()
+            .filter(|r| r.outcome == Some(outcome))
+            .count()
+    };
+    assert_eq!(completed(shovel_core::scheduler::Outcome::Succeeded), 1);
+    if !Workspace::same_path(&alias, &fixture.root) {
+        assert_eq!(completed(shovel_core::scheduler::Outcome::Coalesced), 1);
+    }
+    assert_eq!(
+        fixture.command(&["rev-parse", "refs/remotes/origin/main"]),
+        fixture.command(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        app.known_identity(&alias).as_deref(),
+        Some(identity.fingerprint.as_str())
+    );
+    app.open(fixture.root.clone(), &ctx);
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].id, owner);
+    until(&mut app, &ctx, |app| {
+        !app.tabs[0].loading && !app.tabs[0].view.stale
+    });
+    let preview = app.capture_startup_preview().unwrap();
+    assert_eq!(preview.directory, alias);
+    let cache = app.startup_store().unwrap();
+    cache.save(Some(&preview));
+    assert!(cache.read(&alias, &identity.fingerprint).is_some());
+}
+
+#[test]
+fn distinct_unicode_repository_paths_keep_separate_tabs_and_pending_owners() {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut app = workspace();
+    app.tabs.clear();
+    for name in ["straße", "strasse", "ﬃ", "ffi", "ı", "i"] {
+        let path = temporary.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        app.ensure_tab(path);
+    }
+    assert_eq!(
+        app.tabs.len(),
+        6,
+        "full uppercase must not collapse distinct directories"
+    );
+    let first = app.tabs[0].id;
+    app.ensure_tab(temporary.path().join("STRAßE"));
+    assert_eq!(app.tabs.len(), 6);
+    assert_eq!(app.tabs[0].id, first);
+    app.remember_tabs();
+    assert_eq!(
+        app.settings
+            .get("RepositoryPaths")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    let ctx = egui::Context::default();
+    for tab in &app.tabs {
+        app.operations
+            .defer_new_branch(&tab.path, &app.settings, &app.scheduler, &ctx);
+    }
+    assert_eq!(app.scheduler.records().len(), 6);
+    let mut owners: Vec<_> = app
+        .scheduler
+        .records()
+        .into_iter()
+        .map(|r| r.repository)
+        .collect();
+    owners.sort();
+    owners.dedup();
+    assert_eq!(owners.len(), 6);
+    for record in app.scheduler.records() {
+        assert!(app.scheduler.remove_waiting(record.id));
+    }
+    app.operations.poll(&ctx);
+    assert!(!app.scheduler.has_accepted_work());
+}

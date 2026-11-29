@@ -1004,46 +1004,46 @@ mod native_caption_tests {
                 )
             };
             frame(&mut open, true, vec![]).drop_without_applying_deltas();
-            let output = frame(&mut open, true, vec![]);
+            let mut output = frame(&mut open, true, vec![]);
+            let tree = output.platform_output.accesskit_update.take();
             let close = crate::strings::text("WindowClose");
-            let bounds = output
-                .platform_output
-                .accesskit_update
+            let bounds = tree
                 .as_ref()
-                .unwrap()
-                .nodes
-                .iter()
-                .find_map(|(_, node)| {
-                    (node.label() == Some(&close))
-                        .then(|| node.bounds())
-                        .flatten()
-                })
-                .unwrap();
+                .and_then(|tree| {
+                    tree.nodes.iter().find_map(|(_, node)| {
+                        (node.label() == Some(&close))
+                            .then(|| node.bounds())
+                            .flatten()
+                    })
+                });
+            // Release each frame before asserting on what it painted.
+            let painted = |mut output: egui::FullOutput| {
+                let shapes = std::mem::take(&mut output.shapes);
+                output.drop_without_applying_deltas();
+                shapes
+            };
+            let shown = painted(output);
+            let bounds = bounds.unwrap();
             let point = egui::pos2(
                 ((bounds.x0 + bounds.x1) / 2.) as f32,
                 ((bounds.y0 + bounds.y1) / 2.) as f32,
             );
-            let highlighted = |output: &egui::FullOutput| {
-                output.shapes.iter().any(|shape| {
+            let highlighted = |shapes: &[egui::epaint::ClippedShape]| {
+                shapes.iter().any(|shape| {
                     matches!(&shape.shape,
                     egui::Shape::Rect(rect) if rect.rect.contains(point)
                         && rect.fill == Color32::from_rgb(196, 43, 28))
                 })
             };
-            assert!(!highlighted(&output));
-            output.drop_without_applying_deltas();
-            let output = frame(&mut open, true, vec![Event::PointerMoved(point)]);
-            assert!(highlighted(&output));
-            output.drop_without_applying_deltas();
+            assert!(!highlighted(&shown));
+            assert!(highlighted(&painted(frame(&mut open, true, vec![Event::PointerMoved(point)]))));
             let click = |pressed| Event::PointerButton {
                 pos: point,
                 button: PointerButton::Primary,
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            let output = frame(&mut open, false, vec![]);
-            assert!(!highlighted(&output));
-            output.drop_without_applying_deltas();
+            assert!(!highlighted(&painted(frame(&mut open, false, vec![]))));
             for pressed in [true, false] {
                 frame(&mut open, false, vec![click(pressed)]).drop_without_applying_deltas();
             }

@@ -10,19 +10,22 @@ struct Harness {
     view: Inspector,
 }
 impl Harness {
+    /// The accessibility tree of one 1400 x 1000 frame, read after the frame is released.
+    fn tree(&mut self) -> egui::accesskit::TreeUpdate {
+        let mut out = self.render(vec![], egui::vec2(1400., 1000.));
+        let tree = out.platform_output.accesskit_update.take();
+        out.drop_without_applying_deltas();
+        tree.unwrap()
+    }
     fn revision_menu(&mut self, subject: &str) -> Vec<String> {
-        let out = self.render(vec![], egui::vec2(1400., 1000.));
-        let bounds = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+        let bounds = self.tree().nodes.iter()
             .filter(|(_, n)| n.label() == Some(subject)).filter_map(|(_, n)| n.bounds())
             .max_by(|a,b| a.y0.total_cmp(&b.y0)).unwrap();
         let point = egui::pos2((bounds.x0 + bounds.x1) as f32 / 2., (bounds.y0 + bounds.y1) as f32 / 2.);
-        out.drop_without_applying_deltas();
         for pressed in [true, false] {
             self.render(vec![egui::Event::PointerMoved(point), egui::Event::PointerButton { pos: point, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() }], egui::vec2(1400., 1000.)).drop_without_applying_deltas();
         }
-        let out = self.render(vec![], egui::vec2(1400., 1000.));
-        let labels = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect();
-        out.drop_without_applying_deltas(); labels
+        self.tree().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
     }
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
@@ -101,19 +104,14 @@ impl Harness {
         }
     }
     fn click(&mut self, label: &str) {
-        let out = self.render(vec![], egui::vec2(1400., 1000.));
-        let node = out
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
+        let tree = self.tree();
+        let node = tree
             .nodes
             .iter()
             .find(|(_, n)| n.role() == egui::Role::Button && n.label() == Some(label))
             .unwrap_or_else(|| panic!("missing {label}"));
         let r = node.1.bounds().unwrap();
         let point = egui::pos2((r.x0 + r.x1) as f32 / 2., (r.y0 + r.y1) as f32 / 2.);
-        out.drop_without_applying_deltas();
         self.render(
             vec![egui::Event::PointerMoved(point)],
             egui::vec2(1400., 1000.),
@@ -299,19 +297,14 @@ fn file_history_opens_after_layout_and_compares_the_requested_file_then_shows_co
     assert!(!h.view.initialized && !h.view.busy && h.view.page.is_none());
     h.until(|v| v.page.is_some() && !v.busy && !v.comparison.is_loading());
     assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 2);
-    let out = h.render(vec![], egui::vec2(1400., 1000.));
     assert!(
-        out.platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
+        h.tree()
             .nodes
             .iter()
             .any(|(_, n)| n
                 .value()
                 .is_some_and(|s| s.contains("intended committed content")))
     );
-    out.drop_without_applying_deltas();
     h.click(&text("FileBlameTab"));
     h.until(|v| !v.busy && !v.blame.is_empty());
     assert_eq!(h.view.blame[0].text, "intended committed content");

@@ -135,3 +135,15 @@ mod workspace_tests;
 mod submodule_tests;
 #[cfg(test)]
 mod workspace_interaction_tests;
+#[cfg(test)]
+mod workspace_tabs_tests;
+#[cfg(test)]
+mod workspace_layout_tests;
+#[cfg(test)]
+mod workspace_sidebar_tests;
+#[cfg(test)]
+mod workspace_history_actions_tests;
+#[cfg(test)]
+mod workspace_conflict_tests;
+#[cfg(test)]
+mod workspace_shutdown_tests;

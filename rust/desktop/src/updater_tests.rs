@@ -360,13 +360,12 @@ fn startup_check_is_async_and_hourly_checks_follow_the_channel_and_preference() 
 
 #[test]
 fn update_offer_keeps_the_repository_header_in_place() {
-    use crate::workspace_interaction_tests::{frame, workspace};
+    use crate::workspace_interaction_tests::{accessibility, workspace};
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = workspace();
     let bounds = |app: &mut crate::Workspace| {
-        let output = frame(&ctx, app, vec![]);
-        let access = output.platform_output.accesskit_update.as_ref().unwrap();
+        let access = accessibility(&ctx, app, vec![]);
         let find = |label| {
             access.nodes.iter().find_map(|(_, node)| {
                 (node.label() == Some(label))
@@ -374,12 +373,10 @@ fn update_offer_keeps_the_repository_header_in_place() {
                     .flatten()
             })
         };
-        let result = (
+        (
             find(&text("ActivityTitle")).unwrap(),
             find(&text("UpdateShovel")),
-        );
-        output.drop_without_applying_deltas();
-        result
+        )
     };
     let (before, none) = bounds(&mut app);
     assert!(none.is_none());

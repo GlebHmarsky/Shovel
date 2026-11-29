@@ -536,3 +536,9 @@ impl Tab {
 #[cfg(test)]
 #[path = "history_view_tests.rs"]
 pub(crate) mod tests;
+#[cfg(test)]
+#[path = "history_view_navigation_tests.rs"]
+mod navigation_tests;
+#[cfg(test)]
+#[path = "history_view_refresh_tests.rs"]
+mod refresh_tests;

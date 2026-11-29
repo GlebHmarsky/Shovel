@@ -986,7 +986,7 @@ mod tests {
         assert!(author.contains("First") && author.contains("-08:00"));
         assert!(committer.contains("Second") && committer.contains("+14:00"));
         for dark in [false, true] {
-            let out = ctx.run_ui(Default::default(), |ui| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
                 show(
                     ui,
                     &entry,
@@ -1005,12 +1005,14 @@ mod tests {
                     &Palette::for_mode(dark),
                 );
             });
+            let (shapes, tree) = (std::mem::take(&mut out.shapes), out.platform_output.accesskit_update.take());
+            out.drop_without_applying_deltas();
             assert!(
-                out.shapes
+                shapes
                     .iter()
                     .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == local))
             );
-            let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+            let nodes = &tree.unwrap().nodes;
             let label = nodes
                 .iter()
                 .filter_map(|(_, n)| n.label())
@@ -1026,7 +1028,6 @@ mod tests {
                 assert!(label.contains(expected), "{label}");
             }
             assert!(!label.contains(&authored));
-            out.drop_without_applying_deltas();
         }
     }
 }

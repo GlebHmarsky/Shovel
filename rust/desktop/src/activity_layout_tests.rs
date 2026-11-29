@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace_interaction_tests::{frame, workspace};
+use crate::workspace_interaction_tests::{accessibility, frame, workspace};
 
 #[test]
 fn activity_and_failure_show_bidi_paths_and_copy_the_exact_target() {
@@ -16,21 +16,22 @@ fn activity_and_failure_show_bidi_paths_and_copy_the_exact_target() {
             .record_local(path.into(), "fixture".into(), String::new(), None);
     }
     frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
-    let out = frame(&ctx, &mut app, vec![]);
+    let mut out = frame(&ctx, &mut app, vec![]);
+    let (shapes, tree) = (std::mem::take(&mut out.shapes), out.platform_output.accesskit_update.take());
+    out.drop_without_applying_deltas();
     let painted = |label: &str| {
-        out.shapes.iter().any(|shape| {
+        shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label)
         })
     };
     assert!(painted("םולש · Commit · fixture"));
-    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    let nodes = &tree.unwrap().nodes;
     for path in [root, second] {
         let expected = format!("\u{2066}{path}\u{2069} · Commit · fixture");
         assert!(
             nodes.iter().any(|(_, node)| node.value() == Some(expected.as_str()))
         );
     }
-    out.drop_without_applying_deltas();
 
     app.operations.record_local(
         root.into(),
@@ -49,11 +50,12 @@ fn activity_and_failure_show_bidi_paths_and_copy_the_exact_target() {
         modifiers: egui::Modifiers::NONE,
     };
     frame(&ctx, &mut app, vec![click(true)]).drop_without_applying_deltas();
-    let out = frame(&ctx, &mut app, vec![click(false)]);
-    assert!(out.platform_output.commands.iter().any(|cmd| {
+    let mut out = frame(&ctx, &mut app, vec![click(false)]);
+    let commands = std::mem::take(&mut out.platform_output.commands);
+    out.drop_without_applying_deltas();
+    assert!(commands.iter().any(|cmd| {
         matches!(cmd, egui::OutputCommand::CopyText(path) if path == root)
     }));
-    out.drop_without_applying_deltas();
 }
 
 #[test]
@@ -123,9 +125,9 @@ fn activity_filters_user_background_and_repository_independently() {
                     Some(tag.visual_bounding_rect().center())
                 }
                 _ => None,
-            })
-            .unwrap_or_else(|| panic!("control {label}"));
+            });
         output.drop_without_applying_deltas();
+        let point = point.unwrap_or_else(|| panic!("control {label}"));
         for pressed in [true, false] {
             frame(
                 &ctx,
@@ -205,14 +207,13 @@ fn activity_opens_below_header_then_moves_resizes_and_closes() {
     let original = area();
     assert!(original.top() > header.y && original.x_range().contains(header.x));
     let frame_with_output = frame(&ctx, &mut app, vec![]);
-    assert!(
-        frame_with_output
-            .shapes
-            .iter()
-            .any(|shape| matches!(&shape.shape,
-        egui::Shape::Text(label) if label.galley.text().contains("Full warning output")))
-    );
+    let output_shown = frame_with_output
+        .shapes
+        .iter()
+        .any(|shape| matches!(&shape.shape,
+        egui::Shape::Text(label) if label.galley.text().contains("Full warning output")));
     frame_with_output.drop_without_applying_deltas();
+    assert!(output_shown);
     let drag = |app: &mut crate::Workspace, from: egui::Pos2, to: egui::Pos2| {
         let pointer = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -250,12 +251,7 @@ fn retained_operation_output_does_not_push_down_repository_tabs() {
     ctx.enable_accesskit();
     let mut app = workspace();
     let tab_y = |app: &mut crate::Workspace| {
-        let output = frame(&ctx, app, vec![]);
-        let y = output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
+        accessibility(&ctx, app, vec![])
             .nodes
             .iter()
             .find(|(_, n)| n.label() == Some("Bravo"))
@@ -263,9 +259,7 @@ fn retained_operation_output_does_not_push_down_repository_tabs() {
             .1
             .bounds()
             .unwrap()
-            .y0;
-        output.drop_without_applying_deltas();
-        y
+            .y0
     };
     let before = tab_y(&mut app);
     app.tabs[app.selected].loading = true;
@@ -299,15 +293,14 @@ fn header_block_clears_the_repository_tabs_and_its_corner_menu_opens_activity() 
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = workspace();
-    let output = frame(&ctx, &mut app, vec![]);
+    let tree = accessibility(&ctx, &mut app, vec![]);
     let bounds = |label: &str| {
-        output.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+        tree.nodes.iter()
             .filter(|(_, n)| n.label() == Some(label))
             .find_map(|(_, n)| n.bounds())
             .unwrap_or_else(|| panic!("missing {label}"))
     };
     let (block, tab, menu) = (bounds(&text("ActivityTitle")), bounds("Bravo"), bounds(&text("ActivityMenu")));
-    output.drop_without_applying_deltas();
     assert!(tab.y0 - block.y1 >= f64::from(crate::workspace_style::CONTROL_GAP), "{block:?} touches {tab:?}");
     assert!(menu.x1 <= block.x1 && menu.y0 >= block.y0 && menu.x0 > (block.x0 + block.x1) / 2., "{menu:?} outside {block:?}");
     sidebar_click(&ctx, &mut app, &text("ActivityMenu"), egui::PointerButton::Primary);
