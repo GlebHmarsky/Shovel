@@ -32,8 +32,29 @@ struct Fixture {
     base: String,
     tip: String,
 }
+/// One `fast-import` commit `:mark` on `branch`; the first parent is `from`,
+/// later ones are merged. Files are `(path, contents)` added on top of it.
+fn commit(branch: &str, mark: u32, parents: &[u32], message: &str, files: &[(&str, &str)]) -> String {
+    let mut stream = format!(
+        "commit refs/heads/{branch}\nmark :{mark}\ncommitter Fixture <fixture@example.invalid> now\ndata {}\n{message}\n",
+        message.len() + 1
+    );
+    for (position, parent) in parents.iter().enumerate() {
+        stream += &format!("{} :{parent}\n", if position == 0 { "from" } else { "merge" });
+    }
+    for (path, contents) in files {
+        stream += &format!("M 100644 inline {path}\ndata {}\n{contents}\n", contents.len());
+    }
+    stream
+}
 impl Fixture {
+    /// `main` with `base` and `second` changing `file`, checked out.
     fn new() -> Self {
+        Self::build("", "main", 2).0
+    }
+    /// The `new` history plus `extra` fast-import commits (marks from `:3`),
+    /// with `head` checked out. Returns the hashes of marks `:1..=marks`.
+    fn build(extra: &str, head: &str, marks: u32) -> (Self, Vec<String>) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("history");
         fs::create_dir(&root).unwrap();
@@ -45,20 +66,38 @@ impl Fixture {
         git.environment
             .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         command(&git, &root, &["init", "--initial-branch=main"]);
-        fs::write(root.join("file"), "base\n").unwrap();
-        command(&git, &root, &["add", "file"]);
-        command(&git, &root, &["commit", "-m", "base"]);
-        let base = command(&git, &root, &["rev-parse", "HEAD"]);
-        fs::write(root.join("file"), "second\n").unwrap();
-        command(&git, &root, &["commit", "-am", "second"]);
-        let tip = command(&git, &root, &["rev-parse", "HEAD"]);
-        Self {
+        let mut stream = commit("main", 1, &[], "base", &[("file", "base\n")])
+            + &commit("main", 2, &[1], "second", &[("file", "second\n")])
+            + extra;
+        for mark in 1..=marks {
+            stream += &format!("get-mark :{mark}\n");
+        }
+        stream += "done\n";
+        let mut request = git.request(
+            &root,
+            ["fast-import", "--quiet", "--done", "--date-format=now"],
+            Lifetime::AcceptedCommand,
+            1024 * 1024,
+        );
+        request.input = stream.into_bytes();
+        let imported = process::run(&request, &Cancellation::default(), None).unwrap();
+        assert!(imported.success(), "{imported:?}");
+        let hashes: Vec<String> = String::from_utf8(imported.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(hashes.len(), marks as usize);
+        fs::write(root.join(".git/HEAD"), format!("ref: refs/heads/{head}\n")).unwrap();
+        command(&git, &root, &["read-tree", "-u", "--reset", "HEAD"]);
+        let fixture = Self {
             _temp: temp,
             root,
             git,
-            base,
-            tip,
-        }
+            base: hashes[0].clone(),
+            tip: hashes[1].clone(),
+        };
+        (fixture, hashes)
     }
     fn snapshot(&self) -> Snapshot {
         self.git
@@ -90,8 +129,10 @@ fn reset(mode: Reset) {
         })
         .unwrap();
     assert!(result.succeeded(), "{} {:?}", result.output, result.message);
-    assert_eq!(f.cmd(&["rev-parse", "HEAD"]), f.base);
-    assert_eq!(f.cmd(&["rev-parse", "ORIG_HEAD"]), f.tip);
+    assert_eq!(
+        f.cmd(&["rev-parse", "HEAD", "ORIG_HEAD"]),
+        format!("{}\n{}", f.base, f.tip)
+    );
     assert_eq!(
         f.cmd(&["show", ":file"]),
         if mode == Reset::Soft {
@@ -172,16 +213,10 @@ fn hard_reset_replaces_tracked_files_and_retains_unrelated_files() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn cherry_pick_preview_is_read_only_and_native_flags_preserve_intent() {
-    let f = Fixture::new();
-    f.cmd(&["switch", "-c", "source", &f.base]);
-    fs::write(f.root.join("file"), "conflicting\n").unwrap();
-    f.cmd(&["commit", "-am", "conflicting change"]);
-    let conflicting = f.cmd(&["rev-parse", "HEAD"]);
-    fs::write(f.root.join("new"), "clean change\n").unwrap();
-    f.cmd(&["add", "new"]);
-    f.cmd(&["commit", "-m", "clean change"]);
-    let clean = f.cmd(&["rev-parse", "HEAD"]);
-    f.cmd(&["switch", "main"]);
+    let source = commit("source", 3, &[1], "conflicting change", &[("file", "conflicting\n")])
+        + &commit("source", 4, &[3], "clean change", &[("new", "clean change\n")]);
+    let (f, marks) = Fixture::build(&source, "main", 4);
+    let (conflicting, clean) = (marks[2].clone(), marks[3].clone());
     let cancel = Cancellation::default();
     let captured = f.snapshot();
     let history = f.git.history(captured.clone(), &cancel).unwrap();
@@ -296,14 +331,11 @@ fn revert_creates_native_commit_and_retains_hook_failure() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn merge_revert_requires_explicit_original_parent_and_preserves_other_parent_changes() {
-    let f = Fixture::new();
-    f.cmd(&["switch", "--create", "side", &f.base]);
-    fs::write(f.root.join("side-file"), "side\n").unwrap();
-    f.cmd(&["add", "side-file"]);
-    f.cmd(&["commit", "-m", "side"]);
-    f.cmd(&["switch", "main"]);
-    f.cmd(&["merge", "--no-ff", "--no-edit", "side"]);
-    let merge = f.cmd(&["rev-parse", "HEAD"]);
+    // `side` adds side-file to base; main records the --no-ff merge of it.
+    let merged = commit("side", 3, &[1], "side", &[("side-file", "side\n")])
+        + &commit("main", 4, &[2, 3], "Merge branch 'side'", &[("side-file", "side\n")]);
+    let (f, marks) = Fixture::build(&merged, "main", 4);
+    let merge = marks[3].clone();
     assert_eq!(
         f.run(Action::Revert {
             target: merge.clone(),
@@ -329,10 +361,8 @@ fn merge_revert_requires_explicit_original_parent_and_preserves_other_parent_cha
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn conflicted_revert_keeps_sequence_index_and_original_head() {
-    let f = Fixture::new();
-    fs::write(f.root.join("file"), "later\n").unwrap();
-    f.cmd(&["commit", "-am", "later"]);
-    let head = f.cmd(&["rev-parse", "HEAD"]);
+    let (f, marks) = Fixture::build(&later(), "main", 3);
+    let head = marks[2].clone();
     let result = f
         .run(Action::Revert {
             target: f.tip.clone(),
@@ -434,9 +464,12 @@ fn changed_head_refs_configuration_and_invalid_targets_do_not_mutate() {
     assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "second\n");
 }
 
-fn conflict_revert(f: &Fixture) -> Snapshot {
-    fs::write(f.root.join("file"), "later\n").unwrap();
-    f.cmd(&["commit", "-am", "later"]);
+/// A `later` commit on main that changes `file` again, so reverting `second` conflicts.
+fn later() -> String {
+    commit("main", 3, &[2], "later", &[("file", "later\n")])
+}
+fn conflict_revert() -> (Fixture, Snapshot) {
+    let f = Fixture::build(&later(), "main", 2).0;
     let result = f
         .run(Action::Revert {
             target: f.tip.clone(),
@@ -444,14 +477,14 @@ fn conflict_revert(f: &Fixture) -> Snapshot {
         })
         .unwrap();
     assert!(result.has_conflicts);
-    result.updated.unwrap()
+    let snapshot = result.updated.unwrap();
+    (f, snapshot)
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_revert_continue_accepts_staged_resolution_and_keeps_native_message() {
     use shovel_core::recovery::Action as Recovery;
-    let f = Fixture::new();
-    let expected = conflict_revert(&f);
+    let (f, expected) = conflict_revert();
     assert_eq!(
         f.git
             .execute_recovery(&expected, Recovery::Continue, None)
@@ -474,29 +507,34 @@ fn recovery_revert_continue_accepts_staged_resolution_and_keeps_native_message()
         "resolved\n"
     );
 }
+fn revert_recovery_restores_preoperation_state(action: shovel_core::recovery::Action) {
+    let (f, expected) = conflict_revert();
+    assert!(expected.recovery.as_ref().unwrap().can_skip());
+    fs::write(f.root.join("untracked"), "keep\n").unwrap();
+    let result = f.git.execute_recovery(&expected, action, None).unwrap();
+    assert!(result.succeeded(), "{} {:?}", result.output, result.message);
+    assert_eq!(f.cmd(&["rev-parse", "HEAD"]), expected.head.unwrap());
+    assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "later\n");
+    assert_eq!(
+        fs::read_to_string(f.root.join("untracked")).unwrap(),
+        "keep\n"
+    );
+}
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn recovery_revert_abort_and_skip_restore_native_preoperation_state() {
-    use shovel_core::recovery::Action as Recovery;
-    for action in [Recovery::Abort, Recovery::Skip] {
-        let f = Fixture::new();
-        let expected = conflict_revert(&f);
-        assert!(expected.recovery.as_ref().unwrap().can_skip());
-        fs::write(f.root.join("untracked"), "keep\n").unwrap();
-        let result = f.git.execute_recovery(&expected, action, None).unwrap();
-        assert!(result.succeeded(), "{} {:?}", result.output, result.message);
-        assert_eq!(f.cmd(&["rev-parse", "HEAD"]), expected.head.unwrap());
-        assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "later\n");
-        assert_eq!(
-            fs::read_to_string(f.root.join("untracked")).unwrap(),
-            "keep\n"
-        );
-    }
+fn recovery_revert_abort_restores_native_preoperation_state() {
+    revert_recovery_restores_preoperation_state(shovel_core::recovery::Action::Abort);
 }
-fn conflict_branch(f: &Fixture, command_name: &str) -> Snapshot {
-    f.cmd(&["switch", "--create", "side", &f.base]);
-    fs::write(f.root.join("file"), "side\n").unwrap();
-    f.cmd(&["commit", "-am", "side"]);
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn recovery_revert_skip_restores_native_preoperation_state() {
+    revert_recovery_restores_preoperation_state(shovel_core::recovery::Action::Skip);
+}
+/// `side` (checked out) changes `file` on top of base, then `command_name`
+/// brings in main's conflicting change.
+fn conflict_branch(command_name: &str) -> (Fixture, Snapshot) {
+    let side = commit("side", 3, &[1], "side", &[("file", "side\n")]);
+    let f = Fixture::build(&side, "side", 2).0;
     let args = match command_name {
         "merge" => vec!["merge", "--no-edit", "main"],
         "rebase" => vec!["rebase", "main"],
@@ -511,14 +549,14 @@ fn conflict_branch(f: &Fixture, command_name: &str) -> Snapshot {
     )
     .unwrap();
     assert_ne!(result.exit_code, 0);
-    f.snapshot()
+    let snapshot = f.snapshot();
+    (f, snapshot)
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_merge_continue_preserves_parents_and_rejects_skip() {
     use shovel_core::recovery::{Action as Recovery, Kind};
-    let f = Fixture::new();
-    let expected = conflict_branch(&f, "merge");
+    let (f, expected) = conflict_branch("merge");
     assert_eq!(expected.recovery.as_ref().unwrap().kind, Kind::Merge);
     assert!(!expected.recovery.as_ref().unwrap().can_skip());
     assert_eq!(
@@ -536,13 +574,14 @@ fn recovery_merge_continue_preserves_parents_and_rejects_skip() {
         .execute_recovery(&expected, Recovery::Continue, None)
         .unwrap();
     assert!(result.succeeded(), "{} {:?}", result.output, result.message);
-    assert_eq!(f.cmd(&["rev-parse", "HEAD^1"]), expected.head.unwrap());
-    assert_eq!(f.cmd(&["rev-parse", "HEAD^2"]), f.tip);
+    assert_eq!(
+        f.cmd(&["rev-parse", "HEAD^1", "HEAD^2"]),
+        format!("{}\n{}", expected.head.unwrap(), f.tip)
+    );
 }
 fn rebase_recovery(action: shovel_core::recovery::Action) {
     use shovel_core::recovery::{Action as Recovery, Kind};
-    let f = Fixture::new();
-    let expected = conflict_branch(&f, "rebase");
+    let (f, expected) = conflict_branch("rebase");
     let state = expected.recovery.as_ref().unwrap();
     assert_eq!(state.kind, Kind::Rebase);
     assert_eq!(state.branch, "side");
@@ -590,8 +629,7 @@ fn recovery_rebase_abort_restores_original_tip() {
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_rejects_changed_state_before_native_mutation_and_aborts_cherry_pick() {
     use shovel_core::recovery::{Action as Recovery, Kind};
-    let f = Fixture::new();
-    let expected = conflict_branch(&f, "cherry-pick");
+    let (f, expected) = conflict_branch("cherry-pick");
     assert_eq!(expected.recovery.as_ref().unwrap().kind, Kind::CherryPick);
     let message_path = f.root.join(".git/MERGE_MSG");
     let original = fs::read(&message_path).unwrap();
@@ -617,14 +655,8 @@ fn recovery_rejects_changed_state_before_native_mutation_and_aborts_cherry_pick(
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn history_menu_integrates_the_captured_commit_with_native_git() {
-    let f = Fixture::new();
-    f.cmd(&["switch", "--create", "incoming", &f.base]);
-    fs::write(f.root.join("incoming"), "their change\n").unwrap();
-    f.cmd(&["add", "incoming"]);
-    f.cmd(&["commit", "-m", "incoming"]);
-    let incoming = f.cmd(&["rev-parse", "HEAD"]);
-    f.cmd(&["switch", "main"]);
+fn history_menu_merges_the_captured_commit_with_native_git() {
+    let (f, incoming) = incoming_fixture("", "main");
 
     let refused = f
         .run(Action::Merge {
@@ -641,12 +673,35 @@ fn history_menu_integrates_the_captured_commit_with_native_git() {
         })
         .unwrap();
     assert!(merged.succeeded(), "{}", merged.output);
-    assert_eq!(f.cmd(&["rev-parse", "HEAD^1"]), f.tip);
-    assert_eq!(f.cmd(&["rev-parse", "HEAD^2"]), incoming);
+    assert_eq!(
+        f.cmd(&["rev-parse", "HEAD^1", "HEAD^2"]),
+        format!("{}\n{}", f.tip, incoming)
+    );
 
-    f.cmd(&["switch", "--create", "moving", &f.tip]);
+    f.cmd(&["switch", "--create", "fast", &f.base]);
+    let fast = f
+        .run(Action::Merge {
+            target: incoming.clone(),
+            fast_forward: true,
+        })
+        .unwrap();
+    assert!(fast.succeeded(), "{}", fast.output);
+    assert_eq!(f.cmd(&["rev-parse", "HEAD"]), incoming);
+}
+
+/// `incoming` adds a file on top of base; `extra` is more stream after it.
+fn incoming_fixture(extra: &str, head: &str) -> (Fixture, String) {
+    let stream = commit("incoming", 3, &[1], "incoming", &[("incoming", "their change\n")]) + extra;
+    let (f, marks) = Fixture::build(&stream, head, 3);
+    (f, marks[2].clone())
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn history_menu_rebases_and_cherry_picks_the_captured_commit_with_native_git() {
+    // `moving` (checked out) and `keep` both start at the tip.
+    let (f, incoming) = incoming_fixture("reset refs/heads/moving\nfrom :2\n\nreset refs/heads/keep\nfrom :2\n\n", "moving");
     f.cmd(&["config", "rebase.updateRefs", "true"]);
-    f.cmd(&["branch", "keep", &f.tip]);
     let rebased = f
         .run(Action::Rebase {
             target: incoming.clone(),
@@ -654,8 +709,10 @@ fn history_menu_integrates_the_captured_commit_with_native_git() {
         .unwrap();
     assert!(rebased.succeeded(), "{}", rebased.output);
     assert_eq!(f.cmd(&["branch", "--show-current"]), "moving");
-    assert_eq!(f.cmd(&["rev-parse", "HEAD^"]), incoming);
-    assert_eq!(f.cmd(&["rev-parse", "keep"]), f.tip);
+    assert_eq!(
+        f.cmd(&["rev-parse", "HEAD^", "keep"]),
+        format!("{}\n{}", incoming, f.tip)
+    );
     assert_eq!(f.cmd(&["show", "HEAD:file"]), "second");
 
     f.cmd(&["switch", "--create", "pick", &f.base]);
@@ -669,32 +726,16 @@ fn history_menu_integrates_the_captured_commit_with_native_git() {
         .unwrap();
     assert!(picked.succeeded(), "{}", picked.output);
     assert_eq!(f.cmd(&["show", "HEAD:incoming"]), "their change");
-
-    f.cmd(&["switch", "--create", "fast", &f.base]);
-    let fast = f
-        .run(Action::Merge {
-            target: incoming.clone(),
-            fast_forward: true,
-        })
-        .unwrap();
-    assert!(fast.succeeded(), "{}", fast.output);
-    assert_eq!(f.cmd(&["rev-parse", "HEAD"]), incoming);
 }
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn history_menu_creates_refs_and_exports_and_compares_without_touching_the_index() {
+fn history_menu_creates_and_renames_refs_at_the_captured_commit() {
     use shovel_core::branches::{Action as BranchAction, Manage};
     use shovel_core::repository_actions::Action as RepositoryAction;
 
     let f = Fixture::new();
-    let execute = |action| {
-        let result = f
-            .git
-            .execute_repository_action(&f.snapshot(), &action, None, None)
-            .unwrap();
-        assert!(result.succeeded(), "{}", result.output);
-    };
+    let execute = |action| execute_repository_action(&f, action);
     execute(RepositoryAction::BranchAt {
         name: "review".into(),
         target: f.base.clone(),
@@ -704,8 +745,10 @@ fn history_menu_creates_refs_and_exports_and_compares_without_touching_the_index
         target: f.base.clone(),
         message: "reviewed".into(),
     });
-    assert_eq!(f.cmd(&["rev-parse", "review"]), f.base);
-    assert_eq!(f.cmd(&["rev-parse", "review-tag^{commit}"]), f.base);
+    assert_eq!(
+        f.cmd(&["rev-parse", "review", "review-tag^{commit}"]),
+        format!("{}\n{}", f.base, f.base)
+    );
     let snapshot = f.snapshot();
     let reference = snapshot
         .references
@@ -728,7 +771,23 @@ fn history_menu_creates_refs_and_exports_and_compares_without_touching_the_index
         .unwrap();
     assert!(renamed.succeeded(), "{}", renamed.output);
     assert_eq!(f.cmd(&["rev-parse", "renamed-review"]), f.base);
+}
 
+fn execute_repository_action(f: &Fixture, action: shovel_core::repository_actions::Action) {
+    let result = f
+        .git
+        .execute_repository_action(&f.snapshot(), &action, None, None)
+        .unwrap();
+    assert!(result.succeeded(), "{}", result.output);
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn history_menu_exports_and_compares_without_touching_the_index() {
+    use shovel_core::repository_actions::Action as RepositoryAction;
+
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
     fs::write(f.root.join("file"), "staged\n").unwrap();
     f.cmd(&["add", "file"]);
     fs::write(f.root.join("file"), "working\n").unwrap();
@@ -753,11 +812,14 @@ fn history_menu_creates_refs_and_exports_and_compares_without_touching_the_index
     );
 
     let destination = f._temp.path().join("commit.patch");
-    execute(RepositoryAction::ExportPatch {
-        commit: f.tip.clone(),
-        parent: Some(f.base.clone()),
-        destination: destination.clone(),
-    });
+    execute_repository_action(
+        &f,
+        RepositoryAction::ExportPatch {
+            commit: f.tip.clone(),
+            parent: Some(f.base.clone()),
+            destination: destination.clone(),
+        },
+    );
     let patch = fs::read_to_string(destination).unwrap();
     assert!(patch.contains("-base\n") && patch.contains("+second\n"));
     assert!(!patch.contains("working"));
