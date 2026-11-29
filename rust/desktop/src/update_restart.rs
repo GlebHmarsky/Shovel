@@ -1,6 +1,19 @@
+//! Restart into a downloaded update: recheck the signed offer, the open
+//! repositories and other Shovel processes, then hand the verified package to Velopack.
 use crate::strings::{format, text};
-use shovel_core::{git::Git, identity::Identity, process::Cancellation};
-use std::path::PathBuf;
+use crate::update_check::{CheckError, Offer, open_package_read_only};
+use shovel_core::{
+    git::Git,
+    identity::Identity,
+    process::Cancellation,
+    updates::{self, VerifiedRelease},
+};
+use std::{
+    ffi::OsString,
+    fs::File,
+    path::{Path, PathBuf},
+};
+use velopack::UpdateManager;
 
 pub(super) struct Repository {
     pub path: PathBuf,
@@ -170,9 +183,66 @@ fn process_uses_installation(
     same_file::is_same_file(parent, directory)
 }
 
+#[derive(Debug)]
+pub(super) enum ApplyError {
+    Retry(String),
+    DownloadAgain,
+    OfferChanged(String),
+}
+impl From<String> for ApplyError {
+    fn from(message: String) -> Self {
+        Self::Retry(message)
+    }
+}
+/// Hold the verified file against writes and replacement until Shovel exits.
+/// Velopack waits for this process before applying the update.
+pub(super) fn verify_for_restart(
+    package: &Path,
+    release: &VerifiedRelease,
+) -> Result<File, ApplyError> {
+    let input = open_package_read_only(package).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => ApplyError::DownloadAgain,
+        _ => ApplyError::Retry(text("RustUpdateCacheUnavailable")),
+    })?;
+    release
+        .verify_package(&input)
+        .map_err(|error| match error {
+            updates::UpdateError::PackageMismatch => ApplyError::DownloadAgain,
+            _ => ApplyError::Retry(text("RustUpdateCacheUnavailable")),
+        })?;
+    Ok(input)
+}
+pub(super) fn confirm_published_offer(
+    approved: &VerifiedRelease,
+    published: Result<Option<Offer>, CheckError>,
+) -> Result<(), ApplyError> {
+    match published {
+        Ok(Some(current)) if approved.same_package(&current.release) => Ok(()),
+        Ok(_) => Err(ApplyError::OfferChanged(text("RustUpdateOfferChanged"))),
+        Err(CheckError::Rejected(key)) => Err(ApplyError::OfferChanged(text(key))),
+        Err(CheckError::Unavailable(error)) => Err(ApplyError::Retry(error)),
+    }
+}
+
+pub(super) fn handoff_update(
+    manager: &UpdateManager,
+    offer: &Offer,
+    restart_args: impl IntoIterator<Item = OsString>,
+) -> Result<(), ApplyError> {
+    manager
+        .wait_exit_then_apply_updates(&offer.asset, false, true, restart_args)
+        .map_err(|error| match error {
+            // Velopack emits this variant when its selected package path is absent.
+            // Failure to start Update.exe is an IO error instead.
+            velopack::Error::FileNotFound(_) => ApplyError::DownloadAgain,
+            _ => ApplyError::Retry(text("RustUpdateHelperFailed")),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update_check::tests::published_offer;
     #[test]
     fn restart_guard_allows_another_install_and_rechecks_after_a_competing_process_exits() {
         use std::{
@@ -283,5 +353,25 @@ mod tests {
             !process_uses_installation(child.id(), image.parent().unwrap(), name, "legacy.exe")
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn package_open_for_writing_blocks_restart_without_marking_it_damaged() {
+        let directory = tempfile::tempdir().unwrap();
+        let offer = published_offer(
+            include_bytes!("../../core/tests/fixtures/beta-0.50.14.json"),
+            include_bytes!("../../core/tests/fixtures/beta-0.50.14.json.sig"),
+        );
+        let path = directory.path().join(offer.release.file_name());
+        let writer = File::create(&path).unwrap();
+        assert!(matches!(
+            verify_for_restart(&path, &offer.release),
+            Err(ApplyError::Retry(message)) if message == text("RustUpdateCacheUnavailable")
+        ));
+        drop(writer);
+        assert!(matches!(
+            verify_for_restart(&path, &offer.release),
+            Err(ApplyError::DownloadAgain)
+        ));
     }
 }
