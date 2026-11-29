@@ -1,0 +1,308 @@
+//! Admission: reserving an Activity slot for a toolbar or dialog request before the
+//! repository has loaded, then binding it to the loaded snapshot and activating it.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RequestKind {
+    Toolbar(Kind),
+    Network(Kind),
+    Options(Kind),
+    NewBranch,
+}
+impl RequestKind {
+    fn for_worktree(self, settings: &Settings, worktree: &Path) -> Self {
+        match self {
+            Self::Toolbar(kind) if Options::confirmed(settings, worktree, kind) => {
+                Self::Network(kind)
+            }
+            Self::Toolbar(kind) => Self::Options(kind),
+            action => action,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Toolbar(kind) | Self::Network(kind) => kind.key(),
+            Self::Options(Kind::Fetch) => "RustFetchOptions",
+            Self::Options(Kind::Pull) => "PullOptions",
+            Self::Options(Kind::Push) => "PushOptions",
+            Self::NewBranch => "ActionTitleNewBranch",
+        }
+    }
+    fn lane(self) -> Lane {
+        match self {
+            Self::Toolbar(Kind::Fetch)
+            | Self::Network(Kind::Fetch)
+            | Self::Options(Kind::Fetch) => Lane::Fetch,
+            _ => Lane::Exclusive,
+        }
+    }
+}
+
+pub(super) struct PendingNetwork {
+    pub(super) sequence: u64,
+    pub(super) request: u64,
+    path: PathBuf,
+    pub(super) action: RequestKind,
+    settings: Settings,
+    bound: Option<(String, Option<String>)>,
+}
+
+impl Controller {
+    fn pending_owner(path: &std::path::Path) -> String {
+        format!("initializing:{}", shovel_core::case::path_key(path))
+    }
+
+    pub(super) fn reserve_run(
+        &mut self,
+        action: RequestKind,
+        path: &Path,
+        owner: (&str, &str),
+        key: String,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) -> Option<(u64, u64)> {
+        let sequence = self.next;
+        self.next += 1;
+        let sender = self.sender.clone();
+        let ctx = ctx.clone();
+        let (request, accepted) = scheduler.reserve(
+            owner.0.into(),
+            owner.1.into(),
+            key,
+            action.lane(),
+            move |outcome| {
+                let _ = sender.send(Event::Removed(sequence, outcome, None));
+                ctx.request_repaint();
+            },
+        );
+        if !accepted {
+            return None;
+        }
+        self.runs.push(Run {
+            background: false,
+            sequence,
+            request,
+            path: path.to_path_buf(),
+            label: action.label(),
+            status: text("OperationWaiting"),
+            output: String::new(),
+            done: false,
+            dialog_open: false,
+            reopen_commit: None,
+            show_failure: false,
+        });
+        self.trim_finished();
+        Some((request, sequence))
+    }
+
+    #[cfg(test)]
+    pub fn defer_network(
+        &mut self,
+        kind: Kind,
+        path: &Path,
+        settings: &Settings,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        self.defer(RequestKind::Network(kind), path, settings, scheduler, ctx);
+    }
+
+    pub fn defer_new_branch(
+        &mut self,
+        path: &Path,
+        settings: &Settings,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        self.defer(RequestKind::NewBranch, path, settings, scheduler, ctx);
+    }
+
+    pub(super) fn defer(
+        &mut self,
+        action: RequestKind,
+        path: &Path,
+        settings: &Settings,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        let owner = Self::pending_owner(path);
+        let key = match action {
+            RequestKind::Toolbar(kind) | RequestKind::Network(kind) => {
+                use sha2::{Digest, Sha256};
+                let saved = serde_json::to_vec(&Options::saved(settings, path, kind))
+                    .expect("saved network preferences are JSON");
+                format!("{action:?}:pending:{:x}", Sha256::digest(saved))
+            }
+            _ => format!("dialog:{action:?}"),
+        };
+        if let Some((request, sequence)) =
+            self.reserve_run(action, path, (&owner, &owner), key, scheduler, ctx)
+        {
+            self.pending.push(PendingNetwork {
+                request,
+                sequence,
+                path: path.to_path_buf(),
+                action,
+                settings: settings.clone(),
+                bound: None,
+            });
+        }
+    }
+
+    pub fn pending_paths(&self) -> Vec<PathBuf> {
+        self.pending.iter().map(|p| p.path.clone()).collect()
+    }
+
+    pub fn has_pending(&self, path: &std::path::Path) -> bool {
+        self.pending
+            .iter()
+            .any(|p| crate::Workspace::same_path(&p.path, path))
+    }
+
+    pub fn bind_initialization(
+        &mut self,
+        path: &std::path::Path,
+        snapshot: &Snapshot,
+        scheduler: &Scheduler,
+    ) {
+        let bindings: Vec<_> = self
+            .pending
+            .iter_mut()
+            .filter(|p| {
+                p.bound.is_none()
+                    && (crate::Workspace::same_path(&p.path, path)
+                        || crate::Workspace::same_path(&p.path, &snapshot.worktree))
+            })
+            .map(|p| {
+                let key = match p.action.for_worktree(&p.settings, &snapshot.worktree) {
+                    RequestKind::Network(kind) => {
+                        Options::load(&p.settings, snapshot, kind).queue_key(snapshot)
+                    }
+                    action => format!("dialog:{action:?}"),
+                };
+                p.bound = Some((
+                    snapshot.identity.fingerprint.clone(),
+                    snapshot.branch.clone(),
+                ));
+                (p.request, key)
+            })
+            .collect();
+        if bindings.is_empty() {
+            return;
+        }
+        scheduler.bind_reserved(
+            &bindings,
+            &snapshot.identity.fingerprint,
+            &shovel_core::case::path_key(&snapshot.common_directory),
+        );
+    }
+
+    pub fn resolve_initialization(
+        &mut self,
+        path: &std::path::Path,
+        result: Result<&Snapshot, &str>,
+        git: &Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        if let Ok(snapshot) = result {
+            self.bind_initialization(path, snapshot, scheduler);
+        }
+        let (pending, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|p| {
+                crate::Workspace::same_path(&p.path, path)
+                    || result.is_ok_and(|s| crate::Workspace::same_path(&p.path, &s.worktree))
+            });
+        self.pending = others;
+        if pending.is_empty() {
+            return;
+        }
+        match result {
+            Ok(snapshot) => {
+                for request in pending {
+                    let preparation_error = if request.bound.as_ref().is_some_and(|(owner, branch)| {
+                        owner != &snapshot.identity.fingerprint || branch != &snapshot.branch
+                    }) {
+                        Some("ActionChanged")
+                    } else if request.action == RequestKind::NewBranch
+                        && !snapshot.operations.is_empty()
+                    {
+                        Some("ActionSequence")
+                    } else {
+                        None
+                    };
+                    if let Some(error) = preparation_error {
+                        // Report a rejected action in its reserved slot so it cannot
+                        // stop earlier conflicting work that has not yet started.
+                        let sender = self.sender.clone();
+                        let ctx = ctx.clone();
+                        scheduler.activate(request.request, move || {
+                            let _ = sender.send(Event::Removed(
+                                request.sequence,
+                                Outcome::Failed,
+                                Some(error),
+                            ));
+                            ctx.request_repaint();
+                            Outcome::Failed
+                        });
+                        continue;
+                    }
+                    let action = request
+                        .action
+                        .for_worktree(&request.settings, &snapshot.worktree);
+                    if let RequestKind::Network(kind) = action {
+                        self.activate_network(
+                            (request.request, request.sequence),
+                            Options::load(&request.settings, snapshot, kind),
+                            snapshot,
+                            git.clone(),
+                            scheduler,
+                            ctx,
+                        );
+                    } else {
+                        let sender = self.sender.clone();
+                        let ctx = ctx.clone();
+                        let snapshot = snapshot.clone();
+                        scheduler.activate(request.request, move || {
+                            let (release, held) = mpsc::channel();
+                            let ready = ReadyOptions {
+                                options: if let RequestKind::Options(kind) = action {
+                                    Some(Options::load(&request.settings, &snapshot, kind))
+                                } else {
+                                    None
+                                },
+                                snapshot,
+                                lease: DialogLease {
+                                    request: request.request,
+                                    _release: release,
+                                },
+                            };
+                            let _ =
+                                sender.send(Event::OptionsReady(request.sequence, Box::new(ready)));
+                            ctx.request_repaint();
+                            // No Git or preparation. The dialog owns this queue slot
+                            // until dismissal, including while another dialog is shown.
+                            let _ = held.recv();
+                            let _ = sender.send(Event::OptionsClosed(request.sequence));
+                            ctx.request_repaint();
+                            Outcome::Succeeded
+                        });
+                    }
+                }
+            }
+            Err(error) => {
+                for request in pending {
+                    if let Some(run) = self
+                        .runs
+                        .iter_mut()
+                        .find(|r| r.sequence == request.sequence)
+                    {
+                        run.output = network::redact(error);
+                    }
+                    scheduler.fail_reserved(request.request);
+                }
+            }
+        }
+    }
+}
