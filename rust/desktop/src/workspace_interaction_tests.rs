@@ -44,6 +44,7 @@ pub(super) fn workspace() -> Workspace {
         sender,
         receiver,
         notice: None,
+        tool_error: None,
         initialized: true,
         saving: false,
         preferences_dirty: false,

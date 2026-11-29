@@ -21,6 +21,7 @@ fn option_saves_coalesce_without_closing_or_losing_later_edits() {
         sender,
         receiver,
         notice: None,
+        tool_error: None,
         initialized: true,
         saving: false,
         preferences_dirty: false,
@@ -123,6 +124,7 @@ fn pointer_activation_opens_the_real_commit_view_without_waiting_for_history() {
         sender,
         receiver,
         notice: None,
+        tool_error: None,
         initialized: true,
         saving: false,
         preferences_dirty: false,
@@ -205,4 +207,28 @@ fn pointer_activation_opens_the_real_commit_view_without_waiting_for_history() {
         workspace.tabs[0].loading,
         "Commit must not cancel history initialization"
     );
+}
+
+#[test]
+fn tool_launch_errors_open_a_modal_with_a_way_to_tools_settings() {
+    use crate::workspace_interaction_tests::{frame, workspace};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    app.tabs.clear();
+    let missing = strings::text("RustToolMissing");
+    app.sender.send(Event::ToolFinished(Err(missing.clone()))).unwrap();
+    app.receive(&ctx);
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    let output = frame(&ctx, &mut app, vec![]);
+    let labels: Vec<String> = output.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+        .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned)).collect();
+    output.drop_without_applying_deltas();
+    assert!(app.notice.is_none(), "tool errors never become header text");
+    for expected in [strings::text("ToolErrorTitle"), missing, strings::text("OK"), strings::text("ToolErrorOpenSettings")] {
+        assert!(labels.contains(&expected), "{expected} missing from {labels:?}");
+    }
+    crate::history_view::tests::click_label(&mut app, &ctx, &strings::text("ToolErrorOpenSettings"));
+    assert!(app.tool_error.is_none());
+    assert!(app.settings_dialog.as_ref().is_some_and(|dialog| dialog.on_tools_page()));
 }

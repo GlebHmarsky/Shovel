@@ -60,7 +60,7 @@ impl Workspace {
                         self.external_tools_opened = true;
                         self.updater.tool_opened();
                     }
-                    self.notice = result.err();
+                    self.tool_error = result.err();
                 }
                 Event::PreferencesSaved(store, mut saved, result, scale_revision) => {
                     self.store = Some(*store);

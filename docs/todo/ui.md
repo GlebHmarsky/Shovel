@@ -16,7 +16,6 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 
 ## Messages and tools
 
-- [ ] **P1** Open In → a tool without a configured path (e.g. Rider) puts "Application not found…" as undismissable text in the header. Show it in a `show_dialog` modal (close button, Escape, OK) with an **Open Tools settings** button next to OK (owner approved) that opens Settings → Tools.
 - [ ] **P1** Replace the hand-drawn toolbar icons (aliased Fetch/Pull/Push arrows, tangled Branch icon, unfinished Open In square) with the Phosphor icon font (owner chose Phosphor 2026-11-29; MIT), crisp at every scale, its license in the third-party notices. Open In matches Fork: a curved forward arrow (↪) with "Open in" below and a small dropdown chevron.
 - [ ] **P2** The Console icon comes from the same set.
 

@@ -49,6 +49,14 @@ impl Dialog {
             identity_then_save: false,
         }
     }
+    #[cfg(test)]
+    pub fn on_tools_page(&self) -> bool {
+        self.page == Page::Tools
+    }
+    /// Switches to Settings > Tools (from an Open In tool that could not start).
+    pub fn show_tools(&mut self) {
+        self.page = Page::Tools;
+    }
     /// Switches to Settings > Git identity (from a commit refused for a missing identity).
     pub fn show_identity(&mut self) {
         self.page = Page::Identity;

@@ -65,6 +65,8 @@ pub(crate) struct Workspace {
     pub(crate) sender: Sender<Event>,
     pub(crate) receiver: Receiver<Event>,
     pub(crate) notice: Option<String>,
+    /// An Open In tool failed to start; shown in a modal, never as header text.
+    pub(crate) tool_error: Option<String>,
     pub(crate) initialized: bool,
     pub(crate) saving: bool,
     pub(crate) preferences_dirty: bool,
@@ -147,6 +149,7 @@ impl Workspace {
             sender,
             receiver,
             notice: None,
+            tool_error: None,
             initialized: false,
             saving: false,
             preferences_dirty: false,

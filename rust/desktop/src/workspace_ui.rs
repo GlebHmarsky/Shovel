@@ -42,6 +42,7 @@ impl eframe::App for Workspace {
             || native_editor
             || inline_prompt
             || self.updater.open
+            || self.tool_error.is_some()
             || stash_confirmation;
         let file_review = self.tabs.iter().any(|tab| tab.comparison.as_ref().is_some_and(|pane| pane.actions.modal()));
         let workspace_modal = workspace_modal || file_review;
@@ -273,6 +274,7 @@ impl eframe::App for Workspace {
         if !modal_open && failure_editor.is_none() {
             self.operations.show_failure(&ctx);
         }
+        self.show_tool_error(&ctx);
         if self.operations.take_identity_request() {
             let dialog = self.settings_dialog.get_or_insert_with(|| settings_ui::Dialog::new(&self.settings));
             dialog.show_identity();
@@ -280,6 +282,41 @@ impl eframe::App for Workspace {
         self.operations.show_prompt(&ctx);
         if popup_was_open && !egui::Popup::is_any_open(&ctx) {
             ctx.request_repaint();
+        }
+    }
+}
+
+impl Workspace {
+    /// Open In could not start a tool: a modal with OK and a shortcut to Settings > Tools.
+    fn show_tool_error(&mut self, ctx: &egui::Context) {
+        let Some(error) = self.tool_error.clone() else {
+            return;
+        };
+        let ((ok, tools), dismissed) = workspace_style::show_dialog(
+            ctx,
+            egui::Id::unique("tool-launch-error"),
+            &strings::text("ToolErrorTitle"),
+            420.,
+            true,
+            true,
+            |ui| {
+                workspace_style::dialog_body(ui, |ui| {
+                    ui.add(egui::Label::new(&error).wrap());
+                });
+                workspace_style::dialog_actions(ui, |ui| {
+                    let ok = ui.add(egui::Button::new(strings::text("OK")).min_size(egui::vec2(70., 28.))).clicked();
+                    let tools = ui.button(strings::text("ToolErrorOpenSettings")).clicked();
+                    (ok, tools)
+                })
+            },
+        );
+        if ok || tools || dismissed {
+            self.tool_error = None;
+        }
+        if tools {
+            self.settings_dialog
+                .get_or_insert_with(|| settings_ui::Dialog::new(&self.settings))
+                .show_tools();
         }
     }
 }

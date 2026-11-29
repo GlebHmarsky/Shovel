@@ -548,6 +548,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
         sender,
         receiver,
         notice: None,
+        tool_error: None,
         initialized: true,
         saving: false,
         preferences_dirty: false,
