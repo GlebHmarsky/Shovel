@@ -124,6 +124,30 @@ fn ref_labels<'a>(refs: &'a [shovel_core::git::Reference], current: Option<&str>
     labels
 }
 
+/// Width of the tag segment at the start of a tag label.
+const TAG_ICON: f32 = 17.;
+
+/// Tag segment, like Fork: a tag outline (Phosphor's `tag` shape) on a tinted cell,
+/// split from the name by a thin line, so a tag never reads as a branch.
+fn tag_icon(ui: &Ui, badge: Rect, color: Color32, filled: bool) {
+    let cell = Rect::from_min_max(badge.min, egui::pos2(badge.left() + TAG_ICON, badge.bottom()));
+    let painter = ui.painter();
+    if filled {
+        painter.rect_filled(
+            cell.shrink(1.),
+            egui::CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 },
+            color.gamma_multiply(0.18),
+        );
+    }
+    painter.vline(cell.right() - 0.5, (cell.top() + 1.)..=(cell.bottom() - 1.), Stroke::new(1., color.gamma_multiply(0.6)));
+    // Body at the upper left, point at the lower right, hole near the top corner.
+    let origin = cell.center() - egui::vec2(5., 5.);
+    let outline = [(0.5, 0.5), (5.5, 0.5), (10., 5.), (5., 10.), (0.5, 5.5)]
+        .map(|(x, y)| origin + egui::vec2(x, y));
+    painter.add(egui::Shape::closed_line(outline.to_vec(), Stroke::new(1.2, color)));
+    painter.circle_filled(origin + egui::vec2(3., 3.), 1., color);
+}
+
 /// Muted blue-violet for tags, distinct from green local, red remote and gray stash labels.
 fn tag_colors(dark: bool) -> (Color32, Color32) {
     if dark {
@@ -403,7 +427,9 @@ pub fn show(
     let font = FontId::proportional(11.);
     let chip_width = |label: &RefLabel| {
         let text = ui.painter().layout_no_wrap(label.name.to_owned(), font.clone(), fg).size().x;
-        text + 12. + if label.remote.is_some() { REMOTE_MARK } else { 0. }
+        text + 12.
+            + if label.remote.is_some() { REMOTE_MARK } else { 0. }
+            + if label.kind == RefKind::Tag { TAG_ICON } else { 0. }
     };
     let more_width = |hidden: usize| {
         ui.painter().layout_no_wrap(format!("+{hidden}"), font.clone(), fg).size().x + 12.
@@ -460,6 +486,10 @@ pub fn show(
             egui::StrokeKind::Inside,
         );
         let mut text_rect = badge;
+        if label.kind == RefKind::Tag && badge.width() > TAG_ICON + 8. {
+            text_rect.min.x += TAG_ICON;
+            tag_icon(ui, badge, badge_fg, badge_bg.is_some());
+        }
         if label.remote.is_some() {
             // The merged remote: a small red-outlined dot at the label's end.
             text_rect.max.x -= REMOTE_MARK;
@@ -699,12 +729,19 @@ mod tests {
                 }
                 _ => None,
             });
+            let icon = out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) if path.closed && path.points.len() == 5 => Some(Rect::from_points(&path.points)),
+                _ => None,
+            });
             out.drop_without_applying_deltas();
             assert!(local.is_some() && remote.is_some(), "local green and remote red labels");
             let (tag, ink) = (tag.expect("blue-violet tag label"), ink.expect("tag text"));
-            let off = ink.center() - tag.center();
+            let icon = icon.expect("tag icon");
+            assert!(tag.contains_rect(icon) && icon.right() < ink.left(), "the tag icon leads the label: {icon:?} {ink:?}");
+            let text_area = Rect::from_min_max(egui::pos2(tag.left() + TAG_ICON, tag.top()), tag.max);
+            let off = ink.center() - text_area.center();
             assert!(off.x.abs() <= 0.75 && off.y.abs() <= 0.75, "tag text is {off:?} off its chip centre at {zoom}");
-            assert!(ink.left() - tag.left() >= 3. && tag.right() - ink.right() >= 3., "tag text touches its border");
+            assert!(ink.left() - text_area.left() >= 3. && tag.right() - ink.right() >= 3., "tag text touches its border");
         }
     }
 
