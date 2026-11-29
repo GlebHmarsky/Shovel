@@ -1,18 +1,16 @@
-# Project guidance
+# Agent guide
 
-## Rust on master — owner approved 2026-11-16
+Shovel is a native Windows Git client written in Rust. Start with [docs/README.md](docs/README.md); it says which short doc to open for each kind of work. Do not read whole folders.
 
-Master is the native Rust Shovel application and askpass helper. The owner explicitly requested replacing the C# tree and starting GitHub Windows builds. This supersedes all older no-merge/C#-master instructions. C# history is preserved at codex/csharp-archive-0.47.0 (2175458). Do not restore C# application projects into master.
+## Rules
 
-Read docs/product.md, docs/requirements.md, docs/architecture.md, docs/roadmap.md, then TODO.md; README.md owns current commands. Read [the Shovel UI style guide](docs/style-guide.md) before changing desktop windows, dialogs or controls. Historical C# documentation is baseline evidence, not the current stack. TODO remains the single parity checklist; merging does not complete unchecked functionality.
-
-- Rust/Cargo owns versions. Native Rust UI and askpass; no C# host or WebView wrapper. Resources live under rust/assets and rust/desktop/resources.
-- Keep Git/process/filesystem work off the UI thread. Menus use cached state. Deliver working behavior/progress/errors, never placeholders.
-- Accepted user commands must finish even after tab/view closure; refuse app exit while accepted work remains. Cancel waiting requests or automatic fetch only. Preserve failed drafts/index and native Git protections, hooks, filters and authentication.
-- No repository-trust dialogs or extra approval layers for ordinary configured Git programs. Confirm genuinely destructive actions with actual targets.
-- Preserve unrelated work. No parallel agents unless authorized. Use disposable repositories and isolated Git configuration in tests. No desktop launch, screen capture or installation without authorization.
-- Run relevant focused checks, all-target Clippy, git diff --check, then the bounded 18-check smoke suite once on final source. Smoke maximum 30 checks / 180 seconds overall / 30 seconds per check. Do not conceal slow checks by raising deadlines.
-- Commit intended source/docs before packaging. Increment Cargo version and CHANGELOG per delivery; never overwrite published versions. Concrete commit titles describe behavior.
-- GitHub Actions builds Windows on master and publishes new versions to Rust Beta using the existing update signing key stored as RUST_UPDATE_PRIVATE_KEY. No key replacement or plaintext key in Git/artifacts/logs. Build-Release.ps1 is Rust-only, default win-rust-beta. Stable normally requires explicit owner approval and completed parity. On 2026-11-17 the owner explicitly approved promoting existing 0.50.3 despite unfinished parity; distribution/rust-stable-0.50.3-approval.json records this one-version exception. It is not blanket approval for later Stable releases.
-- Preserve ShovelRust package/profile identity and win-rust-beta / win-rust-stable feeds. Existing C# Shovel releases, beta/win-beta/win-stable feeds and GitHub Latest remain intact. Feed signing is separate from Authenticode signing.
-- Record exact source, checks and verification limits. Builds do not prove UI acceptance, installed updates or performance. Paired benchmark and final installed-update parity requirements remain open.
+- **Shovel only.** C# is gone. Its source survives only on the GitHub branch `codex/csharp-archive-0.47.0`; never restore it or add compatibility with it. Say "Shovel Beta" and "Shovel Stable" in user-facing text, not "Rust Beta".
+- **Work tracking.** Open work lives in [docs/todo/](docs/todo/README.md), one short file per area. Tick or delete rows as you finish them. Keep every doc short; move detail into code comments or tests, not prose.
+- **UI.** Read [docs/style-guide.md](docs/style-guide.md) before changing windows, dialogs or controls.
+- **Threads.** Git, process and filesystem work never runs on the UI thread. Menus use cached state. Ship working behavior with real progress and errors, never placeholders.
+- **Command lifetime.** Accepted commands finish even after their tab or view closes. Refuse app exit while accepted work remains. Only waiting requests and automatic fetch can be cancelled. Preserve failed drafts and index state, Git hooks, filters and authentication.
+- **No extra gates.** No repository-trust dialogs or approval layers for ordinary Git. Confirm genuinely destructive actions and show their actual targets.
+- **Tests.** Use disposable repositories and isolated Git configuration. Follow [docs/testing.md](docs/testing.md).
+- **Releases.** Follow [docs/releases.md](docs/releases.md). Every pushed delivery bumps the Cargo version and CHANGELOG; never overwrite a published version. Commit titles describe behavior. The owner allows pushing to master whenever checks pass. Stable releases happen only when the owner asks.
+- **Owner's computer.** Scripts and shell commands are allowed. Avoid taking over the screen; reserve desktop interaction for Stable acceptance runs and say beforehand when you will use it.
+- **Secrets.** Never print, commit or replace the update signing key (`RUST_UPDATE_PRIVATE_KEY`, `~/.shovel-signing/`).

@@ -1,0 +1,8 @@
+{
+  "Version": "0.54.0",
+  "SourceCommit": "79be0c29c87a682bca7caf60e8de82ae549fde53",
+  "BetaPackageSHA256": "6ECE10FC25F6B2DE3ED9FEB8AC7545D5B3E9770E2A736C7D9B8B895D530A7384",
+  "OwnerApproval": "2026-11-27: make current version public on beta and update stable version on same place rn; make this version GitHub Latest",
+  "ParityVerified": false,
+  "Scope": "One-time promotion and Latest designation for the exact current, already public 0.54.0 Beta binaries"
+}

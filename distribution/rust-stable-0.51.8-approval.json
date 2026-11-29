@@ -1,0 +1,8 @@
+{
+  "Version": "0.51.8",
+  "SourceCommit": "541eb2a6bec8047cede9868cd89a631259900f5f",
+  "BetaPackageSHA256": "6ded139f66cb01ad00e5cb04b17482a70536591e613ebad53405b8de7039b219",
+  "OwnerApproval": "2026-11-19: make current version as stable",
+  "ParityVerified": false,
+  "Scope": "One-time promotion of the released 0.51.8 binaries"
+}

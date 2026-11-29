@@ -1,0 +1,21 @@
+# TODO index
+
+Open work, one file per area. Read this index and open only the file you need. Each row is a checkbox with a priority:
+
+- **P0:** do now; it blocks clean work or releases.
+- **P1:** next.
+- **P2:** later or on request.
+
+When a row is done, delete it (the CHANGELOG records what shipped). Add new rows to the matching file. If a file grows past about 40 rows, split it.
+
+| File | Covers | Top item |
+| --- | --- | --- |
+| [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P0: delete superseded doc stubs |
+| [code-structure.md](code-structure.md) | Splitting oversized source files | P1: split `main.rs` |
+| [features.md](features.md) | Bugs and missing pieces in existing features | P0: repair Previous/Next Change |
+| [platform.md](platform.md) | Graphics fallback, DPI, accessibility, idle CPU | P1: renderer fallback |
+| [performance.md](performance.md) | Startup and history speed | P1: first rows under 0.4 s |
+| [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
+| [backlog.md](backlog.md) | Optional advanced Git features | — |
+
+The full list from before 2026-11-29 (the R01–R74 rows) is in Git history; see [../archive.md](../archive.md). Do not copy it back. If an old row turns out to matter, add one fresh row here.

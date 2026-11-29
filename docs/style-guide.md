@@ -1,6 +1,6 @@
 # Shovel UI style guide
 
-Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reuse the controls and semantic palette in [workspace_style.rs](../rust/desktop/src/workspace_style.rs). Current workflow behavior belongs in [product.md](product.md), acceptance in [requirements.md](requirements.md) and [TODO.md](../TODO.md), and verification evidence in [roadmap.md](roadmap.md). [Theme history](theme.md) explains the palette rationale and records the older C# implementation.
+Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reuse the controls and semantic palette in [workspace_style.rs](../rust/desktop/src/workspace_style.rs). User-visible behavior belongs in [product.md](product.md), open work in [todo/](todo/README.md), and live checks in [testing.md](testing.md).
 
 ## Windows, dialogs and popups
 
@@ -44,4 +44,4 @@ Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reus
 - Check compact and normal owner sizes in Light and Dark, with narrow layouts or long labels as appropriate. Verify placement relative to the final dialog frame: X is at the top right with its real hover and hit bounds, the footer fits at the lower right, and overflow scrolls inside the body.
 - Test real focus and input transitions. Confirm the dimmed owner cannot activate tabs or shortcuts, the modal's controls receive Tab and Enter, dropdowns handle Escape before dismissal, and closing restores owner focus. For blocked dialogs verify both keyboard and pointer cannot activate disabled dismissal.
 - Exercise actual affected targets and cancellation in disposable Git repositories. Relevant examples are in the [network dialog tests](../rust/desktop/src/operations.rs), [shared close-control tests](../rust/desktop/src/workspace_style.rs), [workspace interaction tests](../rust/desktop/src/workspace_interaction_tests.rs) and [conflict interaction tests](../rust/desktop/src/commit_conflict_tests.rs).
-- Record which checks used headless input or hidden native windows. Physical mixed-DPI placement, screen readers, visible input and installed acceptance remain separate checks in [TODO.md](../TODO.md).
+- Record which checks used headless input or hidden native windows. Physical mixed-DPI placement, screen readers, visible input and installed acceptance belong to the Stable acceptance run in [testing.md](testing.md).
