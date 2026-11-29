@@ -10,13 +10,13 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 
 | File | Covers | Top item |
 | --- | --- | --- |
-| [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P1: trim C#-era CHANGELOG entries |
+| [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P1 (owner): remove old Codex worktrees |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | P2: split `operations.rs` queue |
-| [ui.md](ui.md) | Owner-reported layout, header, labels, badges, icons and settings | P1: Local Changes grouping and commit editor gap |
-| [features.md](features.md) | Bugs and missing pieces in existing features | P1: conflict editor encodings |
+| [ui.md](ui.md) | Owner-reported layout, header, labels, badges, icons and settings | P1: owner review of tag and Orange colors |
+| [features.md](features.md) | Bugs and missing pieces in existing features | P2: shallow-safe revert and cherry-pick |
 | [platform.md](platform.md) | DPI, accessibility, idle CPU | P1: idle CPU |
 | [testing.md](testing.md) | Test speed and suite size | P2: speed up the slow tier |
-| [performance.md](performance.md) | Startup and history speed | P1: first rows under 0.4 s |
+| [performance.md](performance.md) | Startup and history speed | P2: first rows under 0.4 s |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |
 
