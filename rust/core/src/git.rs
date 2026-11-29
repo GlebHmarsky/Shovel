@@ -432,6 +432,19 @@ impl Git {
         Ok(snapshot)
     }
 
+    /// `config --null --list --show-origin --show-scope`: every effective value
+    /// with its scope and file, the source of remote names and remote configuration.
+    pub(crate) fn config_listing(&self, root: &Path, cancel: &Cancellation) -> Result<Vec<u8>, Error> {
+        Ok(self
+            .read(
+                root,
+                ["config", "--null", "--list", "--show-origin", "--show-scope"],
+                cancel,
+                4 * 1024 * 1024,
+            )?
+            .stdout)
+    }
+
     /// Confirm the worktree and expose an optional first page for reading while
     /// the refs and remotes are still being checked. Only the returned history
     /// includes a validated snapshot for repository actions.
@@ -443,6 +456,23 @@ impl Git {
         initial_page: Option<&dyn Fn(&Page)>,
         cancel: &Cancellation,
     ) -> Result<HistoryRead, Error> {
+        self.read_history_and_remotes(root, identity, previous_fingerprint, initial_page, cancel)
+            .map(|(read, _)| read)
+    }
+
+    /// [`Self::read_history`] that also returns the remote configuration. Remote
+    /// names and the configuration come from the config listing the history read
+    /// runs anyway, so the sidebar's Remotes need no Git process of their own.
+    /// A configuration the remotes cache cannot present is returned as its error;
+    /// it does not fail the history.
+    pub fn read_history_and_remotes(
+        &self,
+        root: &Path,
+        identity: &crate::identity::Identity,
+        previous_fingerprint: Option<&str>,
+        initial_page: Option<&dyn Fn(&Page)>,
+        cancel: &Cancellation,
+    ) -> Result<(HistoryRead, Result<crate::remotes::Configuration, crate::operation::Error>), Error> {
         let mut snapshot = Snapshot::with_directories(
             identity.clone(),
             identity.root.clone(),
@@ -453,14 +483,22 @@ impl Git {
             let (confirmed, directory_ready) = std::sync::mpsc::channel();
             let show_initial = initial_page.is_some();
             let directories = std::thread::Builder::new().spawn_scoped(scope, move || {
-                let native = self.inspect_directories(root, cancel)?;
+                let mut native = self.inspect_directories(root, cancel)?;
                 if native.identity != *identity {
                     return Err(Error::Changed);
                 }
                 if show_initial {
                     let _ = confirmed.send(());
                 }
-                self.inspect_remotes(root, native, cancel)
+                let listing = self.config_listing(root, cancel)?;
+                native.remotes = crate::remotes::names(&listing);
+                let configuration = crate::remotes::configuration(
+                    crate::working::config_stamp_of(&listing),
+                    &listing,
+                    root,
+                    &native.common_directory,
+                );
+                Ok((native, configuration))
             })?;
             let rows = (|| {
                 self.refresh_refs(&mut snapshot, cancel)?;
@@ -487,7 +525,7 @@ impl Git {
                 )?;
                 Ok::<_, Error>(HistoryRead::Page(Box::new(history), Box::new(page)))
             })();
-            let native = directories
+            let (native, configuration) = directories
                 .join()
                 .map_err(|_| std::io::Error::other("repository directory worker stopped"))??;
             let mut read = rows?;
@@ -495,7 +533,7 @@ impl Git {
                 return Err(Error::Changed);
             }
             read.apply_directories(native);
-            Ok(read)
+            Ok((read, configuration))
         })
     }
     /// Check the worktree for app restart without loading refs, stashes or remotes.

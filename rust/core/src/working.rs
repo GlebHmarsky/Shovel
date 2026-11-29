@@ -265,6 +265,10 @@ pub(crate) fn config_values(raw: &[u8]) -> Result<impl Iterator<Item = &[u8]>, E
 fn hash(bytes: &[u8]) -> String {
     format!("{:X}", Sha256::digest(bytes))
 }
+/// The stamp of a `config --null --list --show-origin --show-scope` listing.
+pub(crate) fn config_stamp_of(listing: &[u8]) -> String {
+    hash(listing)
+}
 pub fn path(root: &Path, relative: &str) -> Result<PathBuf, Error> {
     if relative.is_empty()
         || relative.contains('\0')

@@ -137,6 +137,7 @@ impl Workspace {
         let cancel = Cancellation::default();
         let initial = (foreground && tab.page.is_none() && tab.observed_snapshot().is_none())
             .then(|| (self.sender.clone(), ctx.clone()));
+        let remotes_sender = self.sender.clone();
         self.spawn_history_read(
             ctx,
             cancel.clone(),
@@ -168,8 +169,14 @@ impl Workspace {
                     initial.as_ref().map(|_| &publish as &dyn Fn(&Page)),
                     &cancel,
                 );
-                match result.and_then(|read| history_view::anchor_refresh(&git, read, anchor, &cancel)) {
-                    Ok((read, previous)) => Event::Loaded(id, generation, read, first, previous),
+                let result = result.and_then(|(read, remotes)| {
+                    Ok((history_view::anchor_refresh(&git, read, anchor, &cancel)?, remotes))
+                });
+                match result {
+                    Ok(((read, previous), remotes)) => {
+                        let _ = remotes_sender.send(Event::Remotes(id, generation, remotes));
+                        Event::Loaded(id, generation, read, first, previous)
+                    }
                     Err(error) => Event::Failed(id, generation, error),
                 }
             },

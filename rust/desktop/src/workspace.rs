@@ -15,6 +15,9 @@ pub(crate) enum Event {
     InitialHistory(u64, u64, Box<Page>),
     CachedIdentity(u64, u64, Result<(), history_view::Failure>),
     Loaded(u64, u64, history_view::Read, bool, Vec<Cursor>),
+    /// Sent just before the `Loaded` of the same read; `Loaded` then uses it
+    /// instead of reading the remote configuration again.
+    Remotes(u64, u64, history_view::Remotes),
     Page(u64, u64, Box<Page>, bool, Option<f32>),
     Located(u64, u64, String, bool, Result<Option<(Page, Vec<Cursor>)>, String>),
     Failed(u64, u64, history_view::Failure),

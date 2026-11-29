@@ -25,6 +25,9 @@ pub struct Cache {
     pub error: Option<String>,
     receiver: Option<Receiver<Result<Configuration, String>>>,
     cancel: Cancellation,
+    /// The configuration read with the history that is about to start this cache.
+    prefetched: Option<Result<Configuration, String>>,
+    published: bool,
 }
 impl Drop for Cache {
     fn drop(&mut self) {
@@ -35,6 +38,14 @@ impl Cache {
     pub fn invalidate(&mut self) {
         self.cancel.cancel();
         self.receiver = None; // old workers cannot publish into a new generation
+        self.prefetched = None;
+    }
+    /// Keep the configuration a history read returned; the `start` for that
+    /// history then publishes it instead of running Git again.
+    pub fn prefetch(&mut self, result: Result<Configuration, String>) {
+        self.cancel.cancel();
+        self.receiver = None;
+        self.prefetched = Some(result);
     }
     pub fn start(
         &mut self,
@@ -43,6 +54,12 @@ impl Cache {
         ctx: &egui::Context,
         workers: &crate::read_workers::Workers,
     ) {
+        if let Some(result) = self.prefetched.take() {
+            self.invalidate();
+            self.publish(result);
+            ctx.request_repaint();
+            return;
+        }
         self.invalidate();
         self.cancel = Cancellation::default();
         let cancel = self.cancel.clone();
@@ -62,23 +79,26 @@ impl Cache {
             ctx.request_repaint();
         });
     }
+    fn publish(&mut self, result: Result<Configuration, String>) {
+        match result {
+            Ok(value) => {
+                self.value = Some(value);
+                self.error = None;
+                self.published = true;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+    /// True once after a new configuration was published.
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
-        let mut changed = false;
         if let Some(result) = self.receiver.as_ref().and_then(|r| r.try_recv().ok()) {
             self.receiver = None;
-            match result {
-                Ok(value) => {
-                    self.value = Some(value);
-                    self.error = None;
-                    changed = true;
-                }
-                Err(error) => self.error = Some(error),
-            }
+            self.publish(result);
         }
         if self.receiver.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-        changed
+        std::mem::take(&mut self.published)
     }
     pub fn bytes(&self) -> usize {
         self.value.as_ref().map_or(0, |v| {

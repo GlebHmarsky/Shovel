@@ -43,6 +43,7 @@ impl Workspace {
         {
             let owner = match &event {
                 Event::Loaded(id, ..)
+                | Event::Remotes(id, ..)
                 | Event::Page(id, ..)
                 | Event::Located(id, ..)
                 | Event::Preview(id, ..)
@@ -212,6 +213,16 @@ impl Workspace {
                             );
                             self.notice = Some(error);
                         }
+                    }
+                }
+                Event::Remotes(id, generation, remotes) => {
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .chain(self.retained_tabs.iter_mut())
+                        .find(|t| t.id == id && t.view.generation == generation)
+                    {
+                        tab.remotes.prefetch(remotes);
                     }
                 }
                 Event::Loaded(id, generation, read, first, previous) => {
