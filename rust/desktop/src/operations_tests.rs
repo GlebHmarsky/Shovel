@@ -140,6 +140,7 @@ fn network_form_aligns_fields_filters_branch_choices_and_activates_only_focused_
             name: format!("refs/remotes/{name}"),
             hash: snapshot.head.clone().unwrap(),
             upstream: None,
+            date: 0,
         });
     }
     assert_eq!(cached_remote_branches(&snapshot, "team"), ["main"]);

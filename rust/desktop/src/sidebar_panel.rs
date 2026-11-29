@@ -131,11 +131,12 @@ impl Workspace {
                                                     .default_open(!collapsed.contains(&remote_id))
                                                     .id_salt((tab.id, "remote", name))
                                                     .show(ui, |ui| {
-                                                        for reference in history
-                                                            .snapshot
-                                                            .references
-                                                            .iter()
-                                                            .filter(|r| r.name.starts_with(&prefix) && history_row::visible_ref(&r.name))
+                                                        let default = history.snapshot.remote_defaults.iter().find(|r| r.starts_with(&prefix)).map(String::as_str);
+                                                        for reference in recent_first(
+                                                            history.snapshot.references.iter()
+                                                                .filter(|r| r.name.starts_with(&prefix) && history_row::visible_ref(&r.name)),
+                                                            default,
+                                                        )
                                                         {
                                                             let response =
                                                                 workspace_style::reference_row(
@@ -239,10 +240,16 @@ impl Workspace {
                                                 ui.label(error);
                                             }
                                         }
-                                        for reference in
-                                            history.snapshot.references.iter().filter(|r| {
-                                                key != "Remotes" && key != "Submodules" && r.name.starts_with(prefix)
-                                            })
+                                        let section = history.snapshot.references.iter().filter(|r| {
+                                            key != "Remotes" && key != "Submodules" && r.name.starts_with(prefix)
+                                        });
+                                        // Stashes already arrive newest first (stash@{0}); branches lead with the default one.
+                                        let section: Vec<_> = match key {
+                                            "Branches" => recent_first(section, local_default(&history.snapshot)),
+                                            "Tags" => recent_first(section, None),
+                                            _ => section.collect(),
+                                        };
+                                        for reference in section
                                         {
                                             let short = if key == "Stashes" {
                                                 history
@@ -446,5 +453,61 @@ impl Workspace {
         }
         self.preferences_dirty |=
             Divider::Sidebar.handle(ui, sidebar.response.rect, width, &mut self.settings);
+    }
+}
+
+/// The default branch first, then the most recently updated, then by name.
+fn recent_first<'a>(
+    refs: impl Iterator<Item = &'a shovel_core::git::Reference>,
+    default: Option<&str>,
+) -> Vec<&'a shovel_core::git::Reference> {
+    let mut refs: Vec<_> = refs.collect();
+    refs.sort_by(|a, b| {
+        (Some(b.name.as_str()) == default)
+            .cmp(&(Some(a.name.as_str()) == default))
+            .then(b.date.cmp(&a.date))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    refs
+}
+
+/// The local default branch: the one a remote names as its default, else main, else master.
+fn local_default(snapshot: &shovel_core::git::Snapshot) -> Option<&str> {
+    let local = |name: &str| {
+        let full = format!("refs/heads/{name}");
+        snapshot.references.iter().find(|r| r.name == full).map(|r| r.name.as_str())
+    };
+    snapshot
+        .remote_defaults
+        .iter()
+        .filter_map(|r| r.strip_prefix("refs/remotes/").and_then(|r| r.split_once('/')).map(|(_, b)| b))
+        .find_map(local)
+        .or_else(|| local("main"))
+        .or_else(|| local("master"))
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use shovel_core::git::Reference;
+
+    fn reference(name: &str, date: i64) -> Reference {
+        Reference { name: name.into(), hash: "a".repeat(40), upstream: None, date }
+    }
+
+    #[test]
+    fn default_branch_leads_then_most_recent_first() {
+        let refs = [
+            reference("refs/heads/alpha", 100),
+            reference("refs/heads/master", 10),
+            reference("refs/heads/zeta", 300),
+            reference("refs/heads/beta", 300),
+        ];
+        let ordered = recent_first(refs.iter(), Some("refs/heads/master"));
+        let names: Vec<_> = ordered.iter().map(|r| r.name.trim_start_matches("refs/heads/")).collect();
+        assert_eq!(names, ["master", "beta", "zeta", "alpha"]);
+        let tags = [reference("refs/tags/v1", 1), reference("refs/tags/v2", 2)];
+        let names: Vec<_> = recent_first(tags.iter(), None).iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["refs/tags/v2", "refs/tags/v1"]);
     }
 }

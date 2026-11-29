@@ -434,3 +434,24 @@ fn concurrent_stash_creation_never_causes_another_entry_to_be_dropped() {
     assert!(list.contains("reviewed checkout"));
     assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "keep\n");
 }
+
+#[test]
+fn snapshot_carries_ref_dates_and_each_remote_default_branch() {
+    let f = Fixture::new();
+    let mut dated = f.git.clone();
+    dated.environment.insert("GIT_COMMITTER_DATE".into(), Some("2026-03-01T00:00:00Z".into()));
+    command(&dated, &f.root, &["checkout", "-q", "-b", "newer"]);
+    fs::write(f.root.join("file"), "newer\n").unwrap();
+    command(&dated, &f.root, &["commit", "-q", "-am", "newer"]);
+    dated.environment.insert("GIT_COMMITTER_DATE".into(), Some("2026-04-01T00:00:00Z".into()));
+    command(&dated, &f.root, &["tag", "-a", "v1", "-m", "release"]);
+    command(&f.git, &f.root, &["checkout", "-q", "main"]);
+    command(&f.git, &f.root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    command(&f.git, &f.root, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    let snapshot = f.snapshot();
+    let date = |name: &str| snapshot.references.iter().find(|r| r.name == name).unwrap().date;
+    assert_eq!(date("refs/heads/newer"), 1_772_323_200, "branch: tip commit date");
+    assert_eq!(date("refs/tags/v1"), 1_775_001_600, "annotated tag: tagger date");
+    assert!(date("refs/heads/main") > 0);
+    assert_eq!(snapshot.remote_defaults, ["refs/remotes/origin/main"]);
+}

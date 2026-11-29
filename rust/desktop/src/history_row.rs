@@ -518,6 +518,7 @@ mod tests {
                 name: "refs/heads/topic".into(),
                 hash,
                 upstream: None,
+                date: 0,
             }],
         }
     }
@@ -527,7 +528,7 @@ mod tests {
         let mut entry = entry();
         let hash = entry.references[0].hash.clone();
         for name in ["refs/remotes/origin/topic", "refs/tags/V1"] {
-            entry.references.push(shovel_core::git::Reference { name: name.into(), hash: hash.clone(), upstream: None });
+            entry.references.push(shovel_core::git::Reference { name: name.into(), hash: hash.clone(), upstream: None, date: 0 });
         }
         for (dark, zoom) in [(false, 1.), (true, 1.5)] {
             let ctx = egui::Context::default();

@@ -8,13 +8,6 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 - [ ] **P1** **Ask the owner** (show a proposal first): crowded ref labels shrink and get cut off. Proposal: never shrink a label; show whole labels in priority order (current, local, remote, tags); merge a local branch and its remote on the same commit into one label with a remote marker; collapse the rest into a `+N` chip with a tooltip and a click list; fixed row height, labels capped at about 40% of the row.
 - [ ] **P1** Settings → History → **Commit description in list**: **Marker** (default, owner confirmed) shows a small ↩ after the subject when the commit has a body; **Inline** shows `-` plus the body joined into one pale gray line, cut with an ellipsis at the author column. The subject is never truncated for the description; row height stays fixed. Keep the body in the details pane and tooltip.
 
-## Sidebar ordering
-
-- [ ] **P1** Branches: default branch (master/main) first, then other local branches by newest tip commit.
-- [ ] **P1** Remotes: in each remote, the default branch first, then branches by newest tip commit.
-- [ ] **P1** Tags: newest first (by tag or target commit date).
-- [ ] **P1** Stashes: newest first. Submodules keep their alphabetical order.
-
 ## Header
 
 - [ ] **P1** The central header block (repository and branch) merges with the repository selector. Add style-guide spacing; check normal and compact sizes, Light and Dark.

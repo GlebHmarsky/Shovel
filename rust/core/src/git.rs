@@ -51,6 +51,9 @@ pub struct Reference {
     pub name: String,
     pub hash: String,
     pub upstream: Option<String>,
+    /// Unix seconds of the tip commit, or of the tag for annotated tags; 0 when unknown.
+    #[serde(default)]
+    pub date: i64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -70,6 +73,9 @@ pub struct Snapshot {
     pub shallow: bool,
     pub fingerprint: String,
     pub references: Vec<Reference>,
+    /// Each remote's default branch, from `refs/remotes/<remote>/HEAD` (e.g. `refs/remotes/origin/main`).
+    #[serde(default)]
+    pub remote_defaults: Vec<String>,
 }
 impl Snapshot {
     fn with_directories(
@@ -93,6 +99,7 @@ impl Snapshot {
             shallow: false,
             fingerprint: String::new(),
             references: vec![],
+            remote_defaults: vec![],
         }
     }
 }
@@ -565,7 +572,7 @@ impl Git {
             &snapshot.worktree,
             [
                 "for-each-ref", "--include-root-refs", "--sort=refname",
-                "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+                "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(creatordate:unix)",
                 "HEAD", "refs/heads/", "refs/remotes/", "refs/tags/", "refs/replace/", "refs/stash",
             ],
             cancel,
@@ -597,7 +604,7 @@ impl Git {
                 if !oid(hash) {
                     return Err(Error::Invalid);
                 }
-                refs.push_str(&format!("stash@{{{i}}}\0{hash}\0commit\0\0\0\0\0\0\n"));
+                refs.push_str(&format!("stash@{{{i}}}\0{hash}\0commit\0\0\0\0\0\0\0\n"));
             }
         }
         let mut references = Vec::new();
@@ -605,9 +612,10 @@ impl Git {
         let mut head = None;
         let mut target = None;
         let mut upstream_target = None;
+        let mut remote_defaults = Vec::new();
         for line in refs.lines() {
             let fields = line.split('\0').collect::<Vec<_>>();
-            if fields.len() != 9 || !oid(fields[1]) {
+            if fields.len() != 10 || !oid(fields[1]) {
                 return Err(Error::Invalid);
             }
             if fields[0] == "HEAD" {
@@ -623,6 +631,7 @@ impl Git {
                     name: "HEAD".into(),
                     hash: fields[1].into(),
                     upstream: None,
+                    date: fields[9].parse().unwrap_or(0),
                 });
                 continue;
             }
@@ -637,6 +646,9 @@ impl Git {
             }
             // A remote symbolic ref is an alias (for example origin/HEAD), not a branch tip.
             if fields[0].starts_with("refs/remotes/") && !fields[5].is_empty() {
+                if fields[0].ends_with("/HEAD") && fields[5].starts_with("refs/remotes/") {
+                    remote_defaults.push(fields[5].to_owned());
+                }
                 continue;
             }
             if !(fields[0].starts_with("refs/heads/")
@@ -685,6 +697,7 @@ impl Git {
                     name: fields[0].into(),
                     hash,
                     upstream: (!fields[6].is_empty()).then(|| fields[6].into()),
+                    date: fields[9].parse().unwrap_or(0),
                 });
             }
         }
@@ -723,6 +736,7 @@ impl Git {
         snapshot.head = head;
         snapshot.branch = branch;
         snapshot.upstream_target = upstream_target;
+        snapshot.remote_defaults = remote_defaults;
         snapshot.upstream = references
             .iter()
             .find(|r| Some(&r.name) == target.as_ref())
