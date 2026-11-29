@@ -21,7 +21,39 @@ fn command(git: &Git, root: &Path, args: &[&str]) -> String {
     assert!(output.success(), "{output:?}");
     String::from_utf8(output.stdout).unwrap()
 }
+/// One `fast-import` commit `:mark` on main after `:mark - 1`, setting `files`
+/// and deleting `deleted`.
+fn commit(mark: u32, message: &str, files: &[(&str, &[u8])], deleted: &[&str]) -> Vec<u8> {
+    let mut stream = format!(
+        "commit refs/heads/main\nmark :{mark}\ncommitter Fixture <fixture@example.invalid> now\ndata {}\n{message}\n",
+        message.len() + 1
+    )
+    .into_bytes();
+    if mark > 1 {
+        stream.extend(format!("from :{}\n", mark - 1).bytes());
+    }
+    for path in deleted {
+        stream.extend(format!("D {path}\n").bytes());
+    }
+    for (path, contents) in files {
+        stream.extend(format!("M 100644 inline {path}\ndata {}\n", contents.len()).bytes());
+        stream.extend_from_slice(contents);
+        stream.push(b'\n');
+    }
+    stream
+}
 fn fixture() -> (tempfile::TempDir, Git, String) {
+    let (temp, git, original, _) = fixture_with(|_| Vec::new(), 1);
+    (temp, git, original)
+}
+/// The temporary directory is the repository: `base` (mark `:1`) commits
+/// `file.txt` with 60 CRLF lines, then `extra(original)` adds fast-import
+/// commits from `:2`. One fast-import writes the history and `read-tree`
+/// checks out the tip. Returns the hashes of marks `:1..=marks`.
+fn fixture_with(
+    extra: impl FnOnce(&str) -> Vec<u8>,
+    marks: u32,
+) -> (tempfile::TempDir, Git, String, Vec<String>) {
     let temp = tempfile::tempdir().unwrap();
     let mut git = Git::discover(None, &Cancellation::default()).unwrap();
     let config = temp.path().join("isolated.config");
@@ -34,10 +66,29 @@ fn fixture() -> (tempfile::TempDir, Git, String) {
     let original = (1..=60)
         .map(|n| format!("line {n}\r\n"))
         .collect::<String>();
-    fs::write(temp.path().join("file.txt"), &original).unwrap();
-    command(&git, temp.path(), &["add", "--", "file.txt"]);
-    command(&git, temp.path(), &["commit", "-m", "base"]);
-    (temp, git, original)
+    let mut stream = commit(1, "base", &[("file.txt", original.as_bytes())], &[]);
+    stream.extend(extra(&original));
+    for mark in 1..=marks {
+        stream.extend(format!("get-mark :{mark}\n").bytes());
+    }
+    stream.extend(b"done\n");
+    let mut request = git.request(
+        temp.path(),
+        ["fast-import", "--quiet", "--done", "--date-format=now"],
+        Lifetime::AcceptedCommand,
+        1024 * 1024,
+    );
+    request.input = stream;
+    let imported = process::run(&request, &Cancellation::default(), None).unwrap();
+    assert!(imported.success(), "{imported:?}");
+    let hashes: Vec<String> = String::from_utf8(imported.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(hashes.len(), marks as usize);
+    command(&git, temp.path(), &["read-tree", "-u", "--reset", "HEAD"]);
+    (temp, git, original, hashes)
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
@@ -271,20 +322,17 @@ fn new_worktree_and_staged_previews_identify_added_text_and_local_lfs() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn historical_comparison_uses_immutable_parent_and_commit_objects() {
-    let (temp, git, original) = fixture();
+    // `rename` moves file.txt to renamed.txt and changes line 10.
+    let (temp, git, _, marks) = fixture_with(
+        |original| {
+            let changed = original.replace("line 10", "renamed content");
+            commit(2, "rename", &[("renamed.txt", changed.as_bytes())], &["file.txt"])
+        },
+        2,
+    );
     let root = temp.path();
     let cancel = Cancellation::default();
-    let parent = command(&git, root, &["rev-parse", "HEAD"])
-        .trim()
-        .to_owned();
-    fs::rename(root.join("file.txt"), root.join("renamed.txt")).unwrap();
-    let changed = original.replace("line 10", "renamed content");
-    fs::write(root.join("renamed.txt"), &changed).unwrap();
-    command(&git, root, &["add", "--", "file.txt", "renamed.txt"]);
-    command(&git, root, &["commit", "-m", "rename"]);
-    let commit = command(&git, root, &["rev-parse", "HEAD"])
-        .trim()
-        .to_owned();
+    let (parent, commit) = (marks[0].clone(), marks[1].clone());
     let comparison = git
         .commit_files(root, &commit, Some(&parent), &cancel)
         .unwrap();
@@ -319,28 +367,42 @@ fn historical_comparison_uses_immutable_parent_and_commit_objects() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_diffs_keep_sizes_binary_and_lfs_from_batched_blob_reads() {
-    let (temp, git, original) = fixture();
-    let root = temp.path();
-    let cancel = Cancellation::default();
     let pointer = |size: u32| format!("version https://git-lfs.github.com/spec/v1
 oid sha256:{}
 size {size}
 ", "a".repeat(64));
-    fs::write(root.join("asset.bin"), pointer(1000)).unwrap();
-    fs::write(root.join("small.dat"), b"ab cd").unwrap();
-    command(&git, root, &["add", "--all"]);
-    command(&git, root, &["commit", "-m", "assets"]);
-    let parent = command(&git, root, &["rev-parse", "HEAD"]).trim().to_owned();
-    fs::write(root.join("asset.bin"), pointer(2000)).unwrap();
-    fs::write(root.join("small.dat"), b"ab ce").unwrap();
+    // `assets` adds an LFS pointer and a small binary; `change` changes both,
+    // makes file.txt large and adds new.txt.
+    let (temp, git, original, marks) = fixture_with(
+        |original| {
+            let mut stream = commit(
+                2,
+                "assets",
+                &[
+                    ("asset.bin", pointer(1000).as_bytes()),
+                    ("small.dat", b"ab\0cd"),
+                ],
+                &[],
+            );
+            stream.extend(commit(
+                3,
+                "change",
+                &[
+                    ("asset.bin", pointer(2000).as_bytes()),
+                    ("small.dat", b"ab\0ce"),
+                    ("file.txt", original.repeat(20).as_bytes()),
+                    ("new.txt", b"one\ntwo\n"),
+                ],
+                &[],
+            ));
+            stream
+        },
+        3,
+    );
+    let root = temp.path();
+    let cancel = Cancellation::default();
     let large = original.repeat(20);
-    fs::write(root.join("file.txt"), &large).unwrap();
-    fs::write(root.join("new.txt"), "one
-two
-").unwrap();
-    command(&git, root, &["add", "--all"]);
-    command(&git, root, &["commit", "-m", "change"]);
-    let commit = command(&git, root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let (parent, commit) = (marks[1].clone(), marks[2].clone());
     let comparison = git.commit_files(root, &commit, Some(&parent), &cancel).unwrap();
     let diff = |path: &str| {
         let entry = comparison.entries.iter().find(|e| e.path == path).unwrap();
