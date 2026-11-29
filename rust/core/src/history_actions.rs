@@ -270,17 +270,21 @@ impl Git {
         if !oid(target) {
             return Err(Error::Code("HistoryTargetUnavailable"));
         }
-        // Original object parents, never graph-projected stash parents or ref expressions.
-        let metadata = self
-            .local_read(root, &["cat-file", "commit", target], &cancel)
+        // Parents as revert and cherry-pick see them, never graph-projected stash
+        // parents or ref expressions. A shallow boundary (or grafted) commit has
+        // none here although its object still names parents that are missing.
+        let parents = self
+            .local_read(
+                root,
+                &["log", "--no-walk", "--no-show-signature", "--format=%P", target, "--"],
+                &cancel,
+            )
             .map_err(|_| Error::Code("HistoryTargetUnavailable"))?;
-        let parents = metadata
-            .split("\n\n")
-            .next()
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| line.starts_with("parent "))
-            .count();
+        let parents: Vec<&str> = parents.split_whitespace().collect();
+        if !parents.iter().all(|parent| oid(parent)) {
+            return Err(Error::Code("HistoryTargetUnavailable"));
+        }
+        let parents = parents.len();
         let mut args = vec!["-c".to_owned(), "submodule.recurse=false".into()];
         match action {
             Action::Reset { mode, .. } => {
