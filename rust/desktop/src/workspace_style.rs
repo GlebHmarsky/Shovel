@@ -6,15 +6,18 @@ pub const ACCENT_SETTING: &str = "AccentPreset";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccentPreset {
+    /// The muted History orange, the default since 2026-11-29 (owner preference).
     #[default]
     Orange,
+    /// The vivid orange that was the default accent in 0.55.0 to 0.58.0.
+    BrightOrange,
     Blue,
     Teal,
     Purple,
 }
 
 impl AccentPreset {
-    pub const ALL: [Self; 4] = [Self::Orange, Self::Blue, Self::Teal, Self::Purple];
+    pub const ALL: [Self; 5] = [Self::Orange, Self::BrightOrange, Self::Blue, Self::Teal, Self::Purple];
 
     pub fn from_settings(settings: &Settings) -> Self {
         let saved = settings
@@ -29,6 +32,7 @@ impl AccentPreset {
     pub fn id(self) -> &'static str {
         match self {
             Self::Orange => "orange",
+            Self::BrightOrange => "bright-orange",
             Self::Blue => "blue",
             Self::Teal => "teal",
             Self::Purple => "purple",
@@ -38,15 +42,18 @@ impl AccentPreset {
     pub fn label(self) -> &'static str {
         match self {
             Self::Orange => "SettingsAccentOrange",
+            Self::BrightOrange => "SettingsAccentBrightOrange",
             Self::Blue => "SettingsAccentBlue",
             Self::Teal => "SettingsAccentTeal",
             Self::Purple => "SettingsAccentPurple",
         }
     }
 
-    fn color(self, dark: bool) -> Color32 {
+    pub fn color(self, dark: bool) -> Color32 {
         let (bright, deep) = match self {
-            Self::Orange => (0xf08060, 0xa0391d),
+            // The first History lane color before 0.55.0, which the owner preferred.
+            Self::Orange => (0xdba24a, 0x855812),
+            Self::BrightOrange => (0xf08060, 0xa0391d),
             Self::Blue => (0x79b8ff, 0x255a99),
             Self::Teal => (0x65d4c9, 0x14665f),
             Self::Purple => (0xc6a1ff, 0x68439e),

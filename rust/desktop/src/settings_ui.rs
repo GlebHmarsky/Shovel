@@ -391,6 +391,27 @@ fn boolean(ui: &mut egui::Ui, settings: &mut Settings, key: &str, label: &str) -
     value
 }
 
+/// One accent color circle: selected ring, hover, focus outline and the color's name for screen readers.
+fn accent_swatch(ui: &mut egui::Ui, preset: AccentPreset, selected: bool) -> egui::Response {
+    let p = Palette::current(ui);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(26., 26.), egui::Sense::click());
+    let name = text(preset.label());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &name));
+    let response = response.on_hover_text(&name);
+    let center = rect.center();
+    let painter = ui.painter();
+    if selected {
+        painter.circle_stroke(center, 12., egui::Stroke::new(2., p.text));
+    } else if response.hovered() {
+        painter.circle_stroke(center, 12., egui::Stroke::new(1., p.muted));
+    }
+    painter.circle(center, 8.5, preset.color(ui.visuals().dark_mode), egui::Stroke::new(1., p.border));
+    if response.has_focus() {
+        painter.rect_stroke(rect, 4., egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+    }
+    response
+}
+
 fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "SettingsDisplayGroup");
     let mut light = values.get("Appearance").and_then(|v| v.as_u64()) == Some(1);
@@ -402,18 +423,18 @@ fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
     });
     values.set("Appearance", json!(u64::from(light)));
     let mut accent = AccentPreset::from_settings(values);
-    form_row(ui, "SettingsAccent", |ui, label| {
-        egui::ComboBox::from_id_salt("appearance-accent")
-            .selected_text(text(accent.label()))
-            .show_ui(ui, |ui| {
-                for preset in AccentPreset::ALL {
-                    ui.selectable_value(&mut accent, preset, text(preset.label()));
+    form_row(ui, "SettingsAccent", |ui, _| {
+        ui.horizontal(|ui| {
+            for preset in AccentPreset::ALL {
+                if accent_swatch(ui, preset, preset == accent).clicked() {
+                    accent = preset;
                 }
-            })
-            .response
-            .labelled_by(label);
+            }
+        });
     });
     values.set(ACCENT_SETTING, json!(accent.id()));
+    // Preview the pending look at once; Cancel restores the saved one.
+    crate::workspace_style::apply_accent(ui.ctx(), light, accent);
     let mut scale = (values.ui_scale() * 100.).round();
     form_row(ui, "SettingsScale", |ui, label| {
         ui.add(

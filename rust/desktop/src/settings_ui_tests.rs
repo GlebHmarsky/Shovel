@@ -80,19 +80,19 @@ fn accent_preset_is_a_settings_draft_with_a_safe_fallback() {
     saved.set(ACCENT_SETTING, json!("future-color"));
     assert_eq!(AccentPreset::from_settings(&saved), AccentPreset::Orange);
     let mut dialog = Dialog::new(&saved);
-    let open = settled(&ctx, &mut dialog, size);
-    let orange = painted(&open, |label| label == text("SettingsAccentOrange"));
-    let point = orange.pos + orange.galley.size() / 2.;
-    open.drop_without_applying_deltas();
-    click(&ctx, &mut dialog, size, point);
+    // Each accent is its own named color circle; no dropdown to open first.
     let open = settled(&ctx, &mut dialog, size);
     let teal = bounds(&open, &text("SettingsAccentTeal")).center();
+    assert!(bounds(&open, &text("SettingsAccentBrightOrange")).width() > 0.);
     open.drop_without_applying_deltas();
     click(&ctx, &mut dialog, size, teal);
     assert_eq!(
         AccentPreset::from_settings(&dialog.values),
         AccentPreset::Teal
     );
+    // The pending accent is applied live while Settings is open.
+    let live = ctx.data(|data| data.get_temp::<Palette>(egui::Id::unique("workspace-palette"))).map(|p| p.accent);
+    assert_eq!(live, Some(AccentPreset::Teal.color(true)));
     assert_eq!(AccentPreset::from_settings(&saved), AccentPreset::Orange);
     dialog.merge(&mut saved);
     assert_eq!(AccentPreset::from_settings(&saved), AccentPreset::Teal);

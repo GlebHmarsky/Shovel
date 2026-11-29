@@ -222,7 +222,9 @@ impl Workspace {
         };
         let (save, close) = dialog.show(ctx, self.git.clone());
         if close {
+            // Cancel drops the live accent and theme preview.
             self.settings_dialog = None;
+            theme(ctx, &self.settings);
             return;
         }
         if save

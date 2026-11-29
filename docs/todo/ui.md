@@ -21,6 +21,4 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 
 ## Settings
 
-- [ ] **P1** Accent color: a row of small color circles instead of the dropdown, with selected, hover and focus states and an accessible name per color.
-- [ ] **P1** Apply the accent live while Settings is open; Cancel reverts to the saved accent, Save keeps it.
-- [ ] **P1** Bring back the muted orange that was the default on 2026-11-28 (find it in the history of `workspace_style.rs`) as the new default; keep the current vivid one as **Bright Orange**.
+- [ ] **P1** Owner review: the restored muted Orange is the old History lane orange (#DBA24A dark, #855812 light). Confirm it is the one remembered.
