@@ -8,8 +8,19 @@ use std::{
     os::windows::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
+
+/// The Git executable probe runs once per test process.
+fn discovered() -> shovel_core::git::Git {
+    static GIT: OnceLock<shovel_core::git::Git> = OnceLock::new();
+    GIT.get_or_init(|| {
+        shovel_core::git::Git::discover(None, &shovel_core::process::Cancellation::default())
+            .unwrap()
+    })
+    .clone()
+}
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -18,13 +29,12 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        use shovel_core::process::Cancellation;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
         fs::create_dir(&root).unwrap();
         let config = temp.path().join("isolated.config");
         fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
-        let mut git = shovel_core::git::Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = discovered();
         git.environment
             .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
         git.environment
@@ -58,7 +68,11 @@ impl Fixture {
             .working_copy(root, &shovel_core::process::Cancellation::default())
             .unwrap()
     }
-    fn reject_identical_replacement(&self, before: &shovel_core::working::Context) {
+    /// Returns the fresh review of the replacement, which the refused stage left unchanged.
+    fn reject_identical_replacement(
+        &self,
+        before: &shovel_core::working::Context,
+    ) -> shovel_core::working::Context {
         use shovel_core::working::Action;
         let root = &before.repository.worktree;
         let fresh = self.review(root);
@@ -92,6 +106,7 @@ impl Fixture {
         );
         assert_eq!(fs::read(root.join("file")).unwrap(), content);
         assert!(!fresh.repository.git_directory.join("index.lock").exists());
+        fresh
     }
 }
 
@@ -510,8 +525,7 @@ fn replaced_root_and_git_directory_reject_stage_despite_identical_git_state() {
     let moved = f._temp.path().join("previous-root");
     fs::rename(&f.root, &moved).unwrap();
     copy_tree(&moved, &f.root);
-    f.reject_identical_replacement(&before);
-    let before = f.review(&f.root);
+    let before = f.reject_identical_replacement(&before);
     let previous_git = f._temp.path().join("previous-git");
     fs::rename(f.root.join(".git"), &previous_git).unwrap();
     copy_tree(&previous_git, &f.root.join(".git"));
@@ -534,11 +548,12 @@ fn linked_pointer_edits_in_place_reject_stage_without_changing_git_state() {
         before.repository.common_directory,
         f.review(&f.root).repository.common_directory
     );
+    // Each pointer edit starts from the state the previous refusal reviewed and left unchanged.
+    let mut review = before.clone();
     for pointer in [
         linked.join(".git"),
         before.repository.git_directory.join("commondir"),
     ] {
-        let review = f.review(&linked);
         let created = fs::metadata(&pointer).unwrap().creation_time();
         fs::OpenOptions::new()
             .append(true)
@@ -552,7 +567,7 @@ fn linked_pointer_edits_in_place_reject_stage_without_changing_git_state() {
         let identity = identity::read(&linked).unwrap();
         assert_eq!(identity.git, review.repository.identity.git);
         assert_eq!(identity.common, review.repository.identity.common);
-        f.reject_identical_replacement(&review);
+        review = f.reject_identical_replacement(&review);
     }
 }
 

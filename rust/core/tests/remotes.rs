@@ -9,7 +9,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -35,6 +35,12 @@ fn command(git: &Git, root: &Path, args: &[&str]) -> String {
         .trim_end()
         .to_owned()
 }
+/// The Git executable probe runs once per test process.
+fn discovered() -> Git {
+    static GIT: OnceLock<Git> = OnceLock::new();
+    GIT.get_or_init(|| Git::discover(None, &Cancellation::default()).unwrap())
+        .clone()
+}
 struct Fixture {
     temp: tempfile::TempDir,
     root: PathBuf,
@@ -47,7 +53,7 @@ impl Fixture {
         fs::create_dir(&root).unwrap();
         let config = temp.path().join("isolated.config");
         fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = discovered();
         git.environment
             .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
         git.environment
@@ -87,9 +93,13 @@ impl Fixture {
             )
             .unwrap()
     }
-    fn change(&self, location: &str, push: &str, remove: bool) -> Action {
+    /// An edit of origin as reviewed in `snapshot`.
+    fn change(&self, snapshot: &Snapshot, location: &str, push: &str, remove: bool) -> Action {
         Action::Change {
-            reviewed: self.config(),
+            reviewed: self
+                .git
+                .remote_configuration(snapshot, &Cancellation::default())
+                .unwrap(),
             name: "origin".into(),
             location: location.into(),
             push_location: push.into(),
@@ -111,7 +121,10 @@ impl Fixture {
             fs::read(self.root.join("file")).unwrap(),
         )
     }
-    fn record(&self, case: &str, success: bool, commands: usize) -> serde_json::Value {
+    /// The native state for the opt-in parity export (SHOVEL_REMOTE_PARITY_OUTPUT);
+    /// nothing to read when no export was requested.
+    fn record(&self, case: &str, success: bool, commands: usize) -> Option<serde_json::Value> {
+        std::env::var_os("SHOVEL_REMOTE_PARITY_OUTPUT")?;
         let status = command(&self.git, &self.root, &["status", "--porcelain=v1"]);
         let cfg = raw(
             &self.git,
@@ -123,12 +136,12 @@ impl Fixture {
                 r"^(remote\.|branch\.main\.)",
             ],
         );
-        serde_json::json!({"case":case,"success":success,"commands":commands,
+        Some(serde_json::json!({"case":case,"success":success,"commands":commands,
             "head":command(&self.git,&self.root,&["rev-parse","HEAD"]),
             "index":command(&self.git,&self.root,&["ls-files","--stage"]),
             "worktree":fs::read_to_string(self.root.join("file")).unwrap(),"status":status,
             "config":String::from_utf8(cfg.stdout).unwrap().trim_end().replace('\r',""),
-            "refs":command(&self.git,&self.root,&["for-each-ref","--format=%(refname) %(objectname)"])})
+            "refs":command(&self.git,&self.root,&["for-each-ref","--format=%(refname) %(objectname)"])}))
     }
 }
 #[test]
@@ -198,41 +211,44 @@ fn native_remote_outcomes_preserve_index_worktree_and_local_tips() {
     let result = f.add("origin", "no-contact::initial");
     assert!(result.succeeded());
     assert_eq!(before, f.preserved());
-    records.push(f.record("add", result.succeeded(), result.commands.len()));
+    records.extend(f.record("add", result.succeeded(), result.commands.len()));
+    let snapshot = f.snapshot();
     let result = f
         .git
         .execute_remote(
-            &f.snapshot(),
-            &f.change("../fetch two", "../push two", false),
+            &snapshot,
+            &f.change(&snapshot, "../fetch two", "../push two", false),
             None,
         )
         .unwrap();
     assert!(result.succeeded());
     assert_eq!(before, f.preserved());
-    records.push(f.record("edit", true, result.commands.len()));
+    records.extend(f.record("edit", true, result.commands.len()));
     assert_eq!(
         command(&f.git, &f.root, &["remote", "get-url", "--push", "origin"]),
         "../push two"
     );
+    let snapshot = f.snapshot();
     let result = f
         .git
-        .execute_remote(&f.snapshot(), &f.change("../fetch two", "", false), None)
+        .execute_remote(&snapshot, &f.change(&snapshot, "../fetch two", "", false), None)
         .unwrap();
     assert!(result.succeeded());
     assert_eq!(before, f.preserved());
-    records.push(f.record("fallback", true, result.commands.len()));
+    records.extend(f.record("fallback", true, result.commands.len()));
     assert_eq!(
         command(&f.git, &f.root, &["remote", "get-url", "--push", "origin"]),
         "../fetch two"
     );
+    let snapshot = f.snapshot();
     let result = f
         .git
-        .execute_remote(&f.snapshot(), &f.change("../fetch two", "", false), None)
+        .execute_remote(&snapshot, &f.change(&snapshot, "../fetch two", "", false), None)
         .unwrap();
     assert!(result.succeeded());
     assert!(result.commands.is_empty());
-    records.push(f.record("unchanged", true, 0));
-    let stale = f.change("../should-not-write", "", false);
+    records.extend(f.record("unchanged", true, 0));
+    let stale = f.change(&f.snapshot(), "../should-not-write", "", false);
     command(
         &f.git,
         &f.root,
@@ -246,7 +262,7 @@ fn native_remote_outcomes_preserve_index_worktree_and_local_tips() {
             .code(),
         "RemoteManageChanged"
     );
-    records.push(f.record("stale", false, 0));
+    records.extend(f.record("stale", false, 0));
     let head = f.snapshot().head.unwrap();
     command(
         &f.git,
@@ -259,13 +275,14 @@ fn native_remote_outcomes_preserve_index_worktree_and_local_tips() {
         &f.root,
         &["config", "branch.main.merge", "refs/heads/main"],
     );
+    let snapshot = f.snapshot();
     let result = f
         .git
-        .execute_remote(&f.snapshot(), &f.change("", "", true), None)
+        .execute_remote(&snapshot, &f.change(&snapshot, "", "", true), None)
         .unwrap();
     assert!(result.succeeded());
     assert_eq!(before, f.preserved());
-    records.push(f.record("remove", true, result.commands.len()));
+    records.extend(f.record("remove", true, result.commands.len()));
     if let Some(path) = std::env::var_os("SHOVEL_REMOTE_PARITY_OUTPUT") {
         fs::write(path, serde_json::to_vec_pretty(&records).unwrap()).unwrap();
     }
@@ -315,18 +332,20 @@ fn unsupported_configuration_is_visible_redacted_and_not_flattened() {
     assert!(!format!("{config:?}").contains("secret@"));
     assert!(!format!("{config:?}").contains("private"));
     let before = fs::read(f.root.join(".git/config")).unwrap();
+    let snapshot = f.snapshot();
     assert_eq!(
         f.git
-            .execute_remote(&f.snapshot(), &f.change("../flatten", "", false), None)
+            .execute_remote(&snapshot, &f.change(&snapshot, "../flatten", "", false), None)
             .err()
             .unwrap()
             .code(),
         "RemoteManageUnsupported"
     );
     assert_eq!(before, fs::read(f.root.join(".git/config")).unwrap());
+    // The refused edit changed nothing, so its reviewed snapshot is still current.
     assert!(
         f.git
-            .execute_remote(&f.snapshot(), &f.change("", "", true), None)
+            .execute_remote(&snapshot, &f.change(&snapshot, "", "", true), None)
             .unwrap()
             .succeeded()
     );
@@ -337,13 +356,12 @@ fn unsupported_configuration_is_visible_redacted_and_not_flattened() {
             .remote_configuration(&f.snapshot(), &cancelled)
             .is_err()
     );
+    // The sections `git config remote.rN.url ../local` appends, without 33 Git starts.
+    let mut config = fs::read_to_string(f.root.join(".git/config")).unwrap();
     for i in 0..33 {
-        command(
-            &f.git,
-            &f.root,
-            &["config", &format!("remote.r{i}.url"), "../local"],
-        );
+        config.push_str(&format!("[remote \"r{i}\"]\n\turl = ../local\n"));
     }
+    fs::write(f.root.join(".git/config"), config).unwrap();
     assert_eq!(
         f.git
             .remote_configuration(&f.snapshot(), &Cancellation::default())
@@ -359,7 +377,7 @@ fn native_lock_duplicate_and_partial_edit_keep_actual_outcomes() {
     assert!(f.add("origin", "../initial").succeeded());
     assert!(!f.add("origin", "../duplicate").succeeded());
     let snapshot = f.snapshot();
-    let action = f.change("../changed-fetch", "../changed-push", false);
+    let action = f.change(&snapshot, "../changed-fetch", "../changed-push", false);
     let before = f.preserved();
     let lock = f.root.join(".git/config.lock");
     fs::write(&lock, "external owner").unwrap();
@@ -398,7 +416,7 @@ fn remote_edits_allow_head_movement_and_sequences_but_reject_replaced_identity()
     let f = Fixture::new();
     assert!(f.add("origin", "../one").succeeded());
     let snapshot = f.snapshot();
-    let action = f.change("../two", "", false);
+    let action = f.change(&snapshot, "../two", "", false);
     command(&f.git, &f.root, &["commit", "-m", "advanced"]);
     fs::write(
         f.root.join(".git/MERGE_HEAD"),
