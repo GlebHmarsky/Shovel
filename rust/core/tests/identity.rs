@@ -29,7 +29,6 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        use shovel_core::process::Cancellation;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
         fs::create_dir(&root).unwrap();
