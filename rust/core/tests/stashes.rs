@@ -8,7 +8,7 @@ use shovel_core::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 fn command(git: &Git, root: &Path, args: &[&str]) -> String {
     let result = process::run(
@@ -19,6 +19,12 @@ fn command(git: &Git, root: &Path, args: &[&str]) -> String {
     .unwrap();
     assert!(result.success(), "{result:?}");
     String::from_utf8(result.stdout).unwrap().trim_end().into()
+}
+/// The Git executable probe runs once per test process.
+fn discovered() -> Git {
+    static GIT: OnceLock<Git> = OnceLock::new();
+    GIT.get_or_init(|| Git::discover(None, &Cancellation::default()).unwrap())
+        .clone()
 }
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -32,7 +38,7 @@ impl Fixture {
         fs::create_dir(&root).unwrap();
         let config = temp.path().join("isolated.config");
         fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = discovered();
         git.environment
             .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
         git.environment
@@ -52,7 +58,9 @@ impl Fixture {
             .inspect(&self.root, &Cancellation::default())
             .unwrap()
     }
-    fn create(&self, message: &str, include_untracked: bool) -> Target {
+    /// Create a stash from a fresh inspection; return it as reviewed in the
+    /// action's refreshed snapshot, which later actions may also review.
+    fn create(&self, message: &str, include_untracked: bool) -> (Target, Snapshot) {
         let result = self
             .git
             .execute_stash(
@@ -65,11 +73,12 @@ impl Fixture {
             )
             .unwrap();
         assert!(result.succeeded(), "{} {:?}", result.output, result.message);
+        let updated = result.updated.unwrap();
         let list = self
             .git
-            .stashes(&self.snapshot(), &Cancellation::default())
+            .stashes(&updated, &Cancellation::default())
             .unwrap();
-        Target::reviewed(&list, &list.entries[0])
+        (Target::reviewed(&list, &list.entries[0]), updated)
     }
 }
 #[test]
@@ -83,10 +92,9 @@ fn create_inspect_and_pop_preserve_exact_index_worktree_and_untracked_content() 
     fs::write(f.root.join("untracked"), "saved\n").unwrap();
     fs::write(f.root.join(".git/info/exclude"), "ignored\n").unwrap();
     fs::write(f.root.join("ignored"), "kept\n").unwrap();
-    let target = f.create("שלום {0} saved", true);
+    let (target, snapshot) = f.create("שלום {0} saved", true);
     assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "base\n");
     assert!(!f.root.join("untracked").exists());
-    let snapshot = f.snapshot();
     let inspection = f
         .git
         .inspect_stash(&snapshot, &target.hash, &cancel)
@@ -177,7 +185,7 @@ fn create_inspect_and_pop_preserve_exact_index_worktree_and_untracked_content() 
 fn conflicted_pop_retains_stash_and_does_not_invent_a_sequence() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "stash\n").unwrap();
-    let target = f.create("saved", false);
+    let (target, _) = f.create("saved", false);
     fs::write(f.root.join("file"), "later\n").unwrap();
     command(&f.git, &f.root, &["commit", "-am", "later"]);
     let (result, origin) = f
@@ -253,13 +261,13 @@ fn conflicted_pop_retains_stash_and_does_not_invent_a_sequence() {
 fn stale_ordinals_and_new_entries_during_pop_never_remove_another_stash() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "first\n").unwrap();
-    let first = f.create("first", false);
+    let (first, _) = f.create("first", false);
     fs::write(f.root.join("file"), "second\n").unwrap();
-    let second = f.create("second", false);
+    let (second, snapshot) = f.create("second", false);
     let earlier_hash = first.hash.clone();
     assert_eq!(
         f.git
-            .execute_stash(&f.snapshot(), &Action::Drop(first), None)
+            .execute_stash(&snapshot, &Action::Drop(first), None)
             .err()
             .unwrap()
             .code(),
@@ -268,10 +276,11 @@ fn stale_ordinals_and_new_entries_during_pop_never_remove_another_stash() {
     let git = f.git.clone();
     let root = f.root.clone();
     let hash = earlier_hash.clone();
+    // The refused drop changed nothing, so its reviewed snapshot is still current.
     let result = f
         .git
         .execute_stash(
-            &f.snapshot(),
+            &snapshot,
             &Action::Apply {
                 target: second.clone(),
                 restore_index: false,
@@ -336,12 +345,12 @@ fn bulk_drop_rejects_a_changed_reflog_and_drops_only_reviewed_ordinals() {
 fn explicit_drop_removes_only_reviewed_saved_data_and_preserves_worktree() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "stash\n").unwrap();
-    let target = f.create("drop", false);
+    let (target, snapshot) = f.create("drop", false);
     fs::write(f.root.join("file"), "unrelated\n").unwrap();
     fs::write(f.root.join("untracked"), "keep\n").unwrap();
     let result = f
         .git
-        .execute_stash(&f.snapshot(), &Action::Drop(target), None)
+        .execute_stash(&snapshot, &Action::Drop(target), None)
         .unwrap();
     assert!(result.succeeded());
     assert!(
@@ -366,12 +375,12 @@ fn explicit_drop_removes_only_reviewed_saved_data_and_preserves_worktree() {
 fn failed_pop_removal_reports_applied_content_without_retrying_or_losing_saved_data() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "applied once\n").unwrap();
-    let target = f.create("retained on failed removal", false);
+    let (target, snapshot) = f.create("retained on failed removal", false);
     let lock = f.root.join(".git/refs/stash.lock");
     let result = f
         .git
         .execute_stash(
-            &f.snapshot(),
+            &snapshot,
             &Action::Apply {
                 target: target.clone(),
                 restore_index: false,
