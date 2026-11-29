@@ -39,7 +39,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 - **Shared look:** `workspace_style` (palette, `show_dialog`, `dialog_checkbox`, close button), `avatars`, `avatar_provider`, `dates`, `numbers`, `path_text`.
 - **History:** `history_view`, `history_row`, `history_menu`, `history_review`, `history_cache`, `sidebar`, `divergence`.
 - **Changes and commit:** `commit` (Local Changes and the Commit window), `commit_queue`, `commit_file_list`, `commit_file_menu`, `commit_patch`, `commit_shell`, `diff_view`, `comparison`, `conflict`, `recovery_ui`.
-- **Other features:** `operations` (the Activity queue; `operation_admission` reserves and binds requests made before a repository loads, forms in `network_forms`, Activity and failure windows in `activity_view`), `branches`, `remotes`, `stashes`, `file_history`, `historical_files`, `repository_menu`, `repository_init`, `repository_tools`, `git_identity`, `git_selection`, `settings_ui`, `auto_fetch`, `updater`, `update_restart`, `activity_output`, `read_workers`, `file_picker`, `file_shell`.
+- **Other features:** `operations` (the Activity queue; `operation_admission` reserves and binds requests made before a repository loads, `operation_submission` starts network and local actions on the scheduler, forms in `network_forms`, Activity and failure windows in `activity_view`), `branches`, `remotes`, `stashes`, `file_history`, `historical_files`, `repository_menu`, `repository_init`, `repository_tools`, `git_identity`, `git_selection`, `settings_ui`, `auto_fetch`, `updater`, `update_restart`, `activity_output`, `read_workers`, `file_picker`, `file_shell`.
 - Tests sit beside the code in `*_tests.rs` files and run as headless egui input tests.
 
 ## Storage
