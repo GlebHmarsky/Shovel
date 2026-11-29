@@ -285,15 +285,22 @@ impl Git {
             return Err(Error::Invalid);
         }
         if parent.is_none() {
+            // Ask for parents the way history lists them: a shallow boundary
+            // commit (or a grafted or replaced one) has none, although its
+            // object still names a parent that is not available here.
             let raw = self
-                .read(root, ["cat-file", "-p", commit], cancel, MAX_BYTES)?
+                .read(
+                    root,
+                    ["log", "--no-walk", "--no-show-signature", "--format=%P", commit, "--"],
+                    cancel,
+                    64 * 1024,
+                )?
                 .stdout;
-            let header = std::str::from_utf8(&raw)
+            if !std::str::from_utf8(&raw)
                 .map_err(|_| Error::Invalid)?
-                .split("\n\n")
-                .next()
-                .unwrap_or_default();
-            if header.lines().any(|l| l.starts_with("parent ")) {
+                .trim()
+                .is_empty()
+            {
                 return Err(Error::Stale);
             }
         }
