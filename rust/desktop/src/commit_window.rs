@@ -1,0 +1,209 @@
+//! The Commit window shell: the native window or inline view, its saved size and
+//! pane widths, shortcuts, and the order its panels are drawn in.
+use super::*;
+impl Editor {
+    pub fn restore_layout(&mut self, settings: &shovel_core::settings::Settings) {
+        if let Some(layout) = settings.get("CommitLayout") {
+            let value = |key: &str, default: f32, min: f32, max: f32| {
+                layout
+                    .get(key)
+                    .and_then(|v| v.as_f64())
+                    .map(|v| (v as f32).clamp(min, max))
+                    .unwrap_or(default)
+            };
+            self.size = egui::vec2(
+                value("Width", 1200., 900., 7680.),
+                value("Height", 800., 620., 4320.),
+            );
+            self.files_width = value("FilesWidth", 380., 250., 3000.);
+        }
+        if let Some(layout) = crate::window_geometry::saved_layout(settings, "CommitWindow") {
+            self.size = egui::vec2(
+                layout["Width"].as_f64().unwrap().clamp(900., 7680.) as f32,
+                layout["Height"].as_f64().unwrap().clamp(620., 4320.) as f32,
+            );
+        }
+    }
+    pub fn save_layout(&self, settings: &mut shovel_core::settings::Settings) {
+        let mut layout = settings
+            .get("CommitLayout")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        for (key, value) in [
+            ("Width", self.size.x),
+            ("Height", self.size.y),
+            ("FilesWidth", self.files_width),
+        ] {
+            layout.insert(key.into(), serde_json::json!(value));
+        }
+        settings.set("CommitLayout", serde_json::Value::Object(layout));
+        crate::window_geometry::save_layout(settings, "CommitWindow", self.size, false);
+    }
+    pub(super) fn observe_geometry(&mut self, ctx: &egui::Context, class: egui::ViewportClass) {
+        if class != egui::ViewportClass::EmbeddedWindow {
+            self.geometry.observe(ctx);
+            if let Some(size) = self.geometry.native_size {
+                self.size = size;
+            }
+        }
+    }
+    pub fn native_modal_visible(&self, ctx: &egui::Context) -> bool {
+        self.open && !self.inline && !crate::native_windows::handle(ctx, self.viewport()).is_null()
+    }
+
+    pub(super) fn viewport(&self) -> egui::ViewportId {
+        egui::ViewportId::from_hash_of(("commit", &self.recovery_id))
+    }
+
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        enabled: bool,
+        mut show_failure: impl FnMut(&egui::Context),
+    ) {
+        let id = self.viewport();
+        let inspector_input = enabled && !self.has_prompt();
+        if let Some(inspector) = &mut self.inspector {
+            let launcher = crate::native_windows::handle(ctx, id);
+            inspector.show(ctx, launcher, inspector_input);
+        }
+        let launcher = crate::native_windows::handle(ctx, id);
+        for inspector in &mut self.additional_inspectors {
+            inspector.show(ctx, launcher, inspector_input);
+        }
+        if !self.open || self.inline {
+            return;
+        }
+        let title = format!(
+            "{} · {}",
+            text("LocalChanges"),
+            self.path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        let mut visible = false;
+        crate::native_windows::show(
+            ctx, id,
+            egui::ViewportBuilder::default()
+                .with_title(title)
+                .with_inner_size(crate::window_geometry::points(ctx, self.size))
+                .with_min_inner_size(crate::window_geometry::points(ctx, egui::vec2(900., 620.)))
+                .with_minimize_button(false)
+                .with_maximize_button(false),
+            std::ptr::null_mut(),
+            enabled,
+            |ui, class| {
+                visible = ui.is_visible();
+                let ctx = ui.ctx().clone();
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    if enabled && !self.has_prompt() && !self.native_picker_open() {
+                        self.request_leave(Leave::Close, &ctx);
+                    }
+                }
+                self.observe_geometry(&ctx, class);
+                self.show_contents(ui, enabled);
+                show_failure(&ctx);
+            },
+        );
+        // An embedded viewport's first sizing pass is invisible; only a displayed
+        // editor may begin its requested reads.
+        if visible && !self.initialized {
+            self.initialize(ctx);
+        }
+    }
+
+    pub fn show_inline(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        if ui.is_visible() && !self.initialized {
+            self.initialize(ui.ctx());
+        }
+        let id = egui::Id::unique(("inline_commit", &self.path));
+        ui.push_id(id, |ui| self.show_contents(ui, enabled));
+    }
+
+    pub(super) fn show_contents(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        let ctx = ui.ctx().clone();
+        let protected = self.has_prompt() || self.native_picker_open();
+        if !self.inline {
+            crate::workspace_style::modal_focus(&ctx, protected);
+        }
+        if !enabled || protected {
+            ui.disable();
+        }
+        if !self.inline
+            && enabled
+            && !protected
+            && ctx.input(|i| i.key_pressed(egui::Key::F5))
+        {
+            self.request_refresh(&ctx);
+        }
+        let commit_shortcut = if enabled && !protected && self.file_menu.is_none() {
+            ctx.input_mut(|input| {
+                let index = input.events.iter().position(|event| {
+                    matches!(event, egui::Event::Key {
+                    key: egui::Key::Enter, pressed: true, modifiers, ..
+                } if modifiers.ctrl && !modifiers.alt && !modifiers.mac_cmd)
+                })?;
+                match input.events.remove(index) {
+                    egui::Event::Key { modifiers, repeat: false, .. } => Some(modifiers.shift),
+                    _ => None,
+                }
+            })
+        } else {
+            None
+        };
+        if !self.inline
+            && enabled
+            && self.confirm_amend.is_none()
+            && self.leave.is_none()
+            && self.file_menu.is_none()
+            && self.file_confirmation.is_none()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.request_leave(Leave::Close, &ctx);
+        }
+        if let Some(error) = &self.snapshot_error {
+            egui::Panel::top("commit-status-error").show(ui, |ui| {
+                let message = if self.context.is_some() {
+                    "CommitPreviousStatus"
+                } else {
+                    "CommitStatusUnavailable"
+                };
+                let title = egui::RichText::new(text(message)).color(ui.visuals().error_fg_color);
+                egui::CollapsingHeader::new(title).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(100.).show(ui, |ui| {
+                        ui.add(egui::Label::new(error).selectable(true).wrap());
+                    });
+                });
+            });
+        }
+        self.show_message_panel(ui, commit_shortcut);
+        if !self.operation_output.is_empty() {
+            egui::Panel::bottom("commit-output").show(ui, |ui| {
+                egui::CollapsingHeader::new(text("ActionOutput")).show(ui, |ui| {
+                    egui::ScrollArea::both().max_height(150.).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&self.operation_output).monospace(),
+                            )
+                            .selectable(true),
+                        );
+                    });
+                });
+            });
+        }
+        self.show_file_lists(ui);
+        self.open_conflict();
+        self.show_diff_pane(ui);
+        if enabled {
+            self.show_amend_review(&ctx);
+            self.show_file_menu(&ctx);
+            self.show_file_confirmation(&ctx);
+            if !self.inline || !self.exit_prompt_open() {
+                self.show_leave_prompt(&ctx);
+            }
+        }
+        if enabled && !protected {
+            self.file_shortcuts(&ctx);
+        }
+    }
+}
