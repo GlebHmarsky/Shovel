@@ -150,6 +150,13 @@ fn sidebar_submodule_open_update_and_sync_use_actual_child_and_reconcile_both_ta
     direct.open(child.clone(), &direct_ctx);
     settle_submodule(&mut direct, &direct_ctx);
     assert_eq!(direct.tabs[0].name(), "history :: child");
+    // The history read's own rev-parse found both answers; the sidebar started no Git for them.
+    let superproject = |app: &Workspace, index: usize| {
+        app.tabs[index].history.as_ref().unwrap().snapshot.superproject.clone()
+    };
+    let parent = superproject(&direct, 0).flatten().unwrap();
+    assert!(Workspace::same_path(&parent, &f.root), "{parent:?}");
+    assert_eq!(superproject(&app, 0), Some(None));
     let child_owner = app.tabs[app.selected].id;
     app.select_tab(0, &ctx);
     f.command(

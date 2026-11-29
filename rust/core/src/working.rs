@@ -667,7 +667,27 @@ impl Git {
     }
 
     pub fn working_copy(&self, root: &Path, cancel: &Cancellation) -> Result<Context, Error> {
-        let directories = self.inspect_directories(root, cancel)?;
+        self.working_copy_after(root, None, cancel)
+    }
+
+    /// [`Self::working_copy`] that skips its leading `rev-parse` when `verified`
+    /// (a snapshot whose directories a recent read confirmed) still has this
+    /// worktree's on-disk identity, whose fingerprint covers the `.git` pointer
+    /// and directory IDs. Refs, index, configuration and status are always read
+    /// fresh and checked against each other as usual.
+    pub fn working_copy_after(
+        &self,
+        root: &Path,
+        verified: Option<&crate::git::Snapshot>,
+        cancel: &Cancellation,
+    ) -> Result<Context, Error> {
+        let reusable = verified.filter(|snapshot| {
+            identity::read(root).is_ok_and(|current| current == snapshot.identity)
+        });
+        let directories = match reusable {
+            Some(snapshot) => snapshot.directories(),
+            None => self.inspect_directories(root, cancel)?,
+        };
         // Both halves use the bounded read lane. Keep repository discovery
         // ahead of the scan, and only combine status with the branch it saw.
         let (

@@ -589,3 +589,29 @@ fn editor_stage_reconciles_a_split_index_through_git() {
     assert_eq!(updated.entries, full.entries);
     assert_eq!(command(&git, root, &["show", ":file"]), "updated");
 }
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn reused_directories_still_read_fresh_refs_and_reject_another_repository() {
+    let (temp, git) = fixture();
+    let root = temp.path();
+    let cancel = Cancellation::default();
+    fs::write(root.join("file"), b"base").unwrap();
+    command(&git, root, &["add", "--", "file"]);
+    command(&git, root, &["commit", "-m", "base"]);
+    let verified = git.inspect(root, &cancel).unwrap();
+    // Changed after the history read: the reused directories must not carry old refs.
+    command(&git, root, &["commit", "--allow-empty", "-m", "later"]);
+    fs::write(root.join("file"), b"changed").unwrap();
+    let head = command(&git, root, &["rev-parse", "HEAD"]);
+    let review = git.working_copy_after(root, Some(&verified), &cancel).unwrap();
+    assert_eq!(review.repository.head.as_deref(), Some(head.trim()));
+    assert_eq!(review.entries, git.working_copy(root, &cancel).unwrap().entries);
+    assert!(review.change(Group::Unstaged, "file").is_some());
+    let (other, _) = fixture();
+    command(&git, other.path(), &["commit", "--allow-empty", "-m", "other"]);
+    let foreign = git.inspect(other.path(), &cancel).unwrap();
+    let review = git.working_copy_after(root, Some(&foreign), &cancel).unwrap();
+    assert_eq!(review.repository.identity, verified.identity);
+    assert_eq!(review.repository.head.as_deref(), Some(head.trim()));
+}

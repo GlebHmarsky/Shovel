@@ -214,6 +214,12 @@ impl Workspace {
             editor.inline = inline;
             editor.read_workers = self.read_workers.clone();
             editor.owner_fingerprint = expected;
+            // A watched history read that recently confirmed these directories
+            // spares the first scan its rev-parse; the scan still re-reads the
+            // on-disk identity, refs and status before using them.
+            if observed_recently && !tab.view.stale {
+                editor.verified_directories = tab.observed_snapshot().map(history_cache::metadata);
+            }
             if let Some(rows) = self.tab_markers.preview_rows(tab) {
                 editor.seed_preview(rows);
             }

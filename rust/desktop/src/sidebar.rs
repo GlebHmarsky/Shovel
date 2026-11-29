@@ -70,8 +70,13 @@ impl Cache {
             #[cfg(test)]
             crate::history_cache::tests::wait_for_read(&snapshot.worktree);
             let sidebar = git.sidebar(&snapshot, &cancel).map_err(|e| text(&e.code()));
+            // The history read's rev-parse already answered; ask Git only for a
+            // snapshot that did not come from it.
             let superproject = if discover_superproject {
-                git.superproject_worktree(&snapshot, &cancel).ok()
+                snapshot
+                    .superproject
+                    .clone()
+                    .or_else(|| git.superproject_worktree(&snapshot, &cancel).ok())
             } else {
                 None
             };

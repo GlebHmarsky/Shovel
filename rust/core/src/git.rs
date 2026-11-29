@@ -76,6 +76,10 @@ pub struct Snapshot {
     /// Each remote's default branch, from `refs/remotes/<remote>/HEAD` (e.g. `refs/remotes/origin/main`).
     #[serde(default)]
     pub remote_defaults: Vec<String>,
+    /// The superproject's worktree as the history read saw it: `None` when that
+    /// read did not ask, `Some(None)` outside a submodule. Never stored on disk.
+    #[serde(skip)]
+    pub superproject: Option<Option<PathBuf>>,
 }
 impl Snapshot {
     fn with_directories(
@@ -100,7 +104,17 @@ impl Snapshot {
             fingerprint: String::new(),
             references: vec![],
             remote_defaults: vec![],
+            superproject: None,
         }
+    }
+    /// Only this snapshot's verified directories, with no refs or remote state.
+    pub(crate) fn directories(&self) -> Self {
+        Self::with_directories(
+            self.identity.clone(),
+            self.worktree.clone(),
+            self.git_directory.clone(),
+            self.common_directory.clone(),
+        )
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -169,6 +183,7 @@ impl HistoryRead {
         snapshot.git_directory = native.git_directory;
         snapshot.common_directory = native.common_directory;
         snapshot.remotes = native.remotes;
+        snapshot.superproject = native.superproject;
     }
 }
 
@@ -371,24 +386,41 @@ impl Git {
         root: &Path,
         cancel: &Cancellation,
     ) -> Result<Snapshot, Error> {
+        self.inspect_directories_with(root, false, cancel)
+    }
+    /// With `superproject`, the same `rev-parse` also reports the superproject's
+    /// worktree (Git asks the parent directory with one `ls-files` of its own), so
+    /// the sidebar needs no separate Git start. Only the history read asks for it.
+    fn inspect_directories_with(
+        &self,
+        root: &Path,
+        superproject: bool,
+        cancel: &Cancellation,
+    ) -> Result<Snapshot, Error> {
         let identity = crate::identity::read(root)?;
-        let output = self.read(
-            root,
-            [
-                "rev-parse",
-                "--path-format=absolute",
-                "--is-inside-work-tree",
-                "--show-toplevel",
-                "--absolute-git-dir",
-                "--git-common-dir",
-            ],
-            cancel,
-            32768,
-        )?;
-        let dirs = lines(&output.stdout);
+        let mut args = vec![
+            "rev-parse",
+            "--path-format=absolute",
+            "--is-inside-work-tree",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ];
+        if superproject {
+            // Last, because it prints nothing outside a submodule.
+            args.push("--show-superproject-working-tree");
+        }
+        let output = self.read(root, args, cancel, 32768)?;
+        let mut dirs = lines(&output.stdout);
+        let parent = if superproject && dirs.len() == 5 {
+            dirs.pop().map(PathBuf::from)
+        } else {
+            None
+        };
         if dirs.len() != 4
             || dirs[0] != "true"
             || dirs[1..].iter().any(|p| !Path::new(p).is_absolute())
+            || parent.as_ref().is_some_and(|p| !p.is_absolute())
         {
             return Err(Error::NotWorktree);
         }
@@ -399,12 +431,16 @@ impl Git {
         {
             return Err(Error::NotWorktree);
         }
-        Ok(Snapshot::with_directories(
+        let mut snapshot = Snapshot::with_directories(
             identity,
             dirs[1].clone().into(),
             dirs[2].clone().into(),
             dirs[3].clone().into(),
-        ))
+        );
+        if superproject {
+            snapshot.superproject = Some(parent);
+        }
+        Ok(snapshot)
     }
     pub fn inspect(&self, root: &Path, cancel: &Cancellation) -> Result<Snapshot, Error> {
         self.inspect_metadata(root, self.inspect_directories(root, cancel)?, cancel)
@@ -493,7 +529,7 @@ impl Git {
             let (page_done, first_page) = std::sync::mpsc::channel::<()>();
             let show_initial = initial_page.is_some();
             let directories = std::thread::Builder::new().spawn_scoped(scope, move || {
-                let mut native = self.inspect_directories(root, cancel)?;
+                let mut native = self.inspect_directories_with(root, true, cancel)?;
                 if native.identity != *identity {
                     return Err(Error::Changed);
                 }
