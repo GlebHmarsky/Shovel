@@ -5,7 +5,7 @@ Shovel is published as free GitHub releases of `GlebHmarsky/Shovel`. Installed c
 ## Beta (automatic)
 
 1. Finish the change and pass [testing level 1](testing.md).
-2. Bump `version` in the root `Cargo.toml`, run `cargo update -w` so `Cargo.lock` matches, and add a CHANGELOG entry written for users.
+2. Bump `version` in the root `Cargo.toml`, run `cargo update -w` so `Cargo.lock` matches, and add a CHANGELOG entry written for users. Choose the part from that entry: **patch** (0.x.Y) for fixes, performance, internal or tooling changes and wording; **minor** (0.X.0) only for a new feature, a new setting or a visible change in how something works.
 3. Commit with a title that describes the behavior, then push to master.
 4. The [Windows workflow](../.github/workflows/rust-windows.yml) builds, checks, packages, signs the feed and publishes `rust-v<version>-win-rust-beta` as a prerelease. Testers on Beta get the update within an hour.
 

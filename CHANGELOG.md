@@ -1,5 +1,17 @@
 # Changelog
 
+## Rust 0.59.0 - 2026-11-29
+
+- Local Changes diffs start at the top under a file header bar, without Git's header lines or large gaps.
+- Untracked files sit in the one Unstaged list by path, and the commit editor no longer leaves an empty band under Commit.
+- File status uses one shared badge everywhere; conflicts show an orange warning triangle.
+- History labels: local branches green, remote branches red, tags muted violet, text centred. Crowded rows keep whole labels, merge a branch with its remote and collapse the rest into +N.
+- New setting Commit description in list: a small marker (default) or the body inline.
+- The sidebar lists the default branch first, then the most recently updated; tags newest first.
+- Settings > Git identity loads the global identity when opened and saves it with Save. A commit refused for a missing identity offers Set Git identity.
+- Open In failures appear in a dialog with Open Tools settings.
+- Accent colors are picked from color circles and preview live; the calmer Orange is the default again, with Bright Orange kept.
+
 ## Rust 0.58.0 - 2026-11-29
 
 - If graphics fail to start, Shovel starts once more with DirectX 12 or OpenGL and prefers the Windows software renderer, so it opens on old GPUs, virtual machines and Remote Desktop. Activity names the graphics adapter in use.
