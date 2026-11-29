@@ -1,0 +1,605 @@
+//! Fetch, Pull and Push forms: saved options, destinations and the toolbar network buttons.
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Options {
+    pub(super) kind: Kind,
+    pub(super) source: String,
+    pub(super) remote: String,
+    pub(super) branch: String,
+    pub(super) strategy: Strategy,
+    pub(super) auto_stash: bool,
+    pub(super) all_remotes: bool,
+    pub(super) all_tags: bool,
+    pub(super) set_upstream: bool,
+    pub(super) explicit: bool,
+    pub(super) remember: bool,
+}
+impl Options {
+    pub(super) fn saved<'a>(settings: &'a Settings, path: &Path, kind: Kind) -> Option<&'a serde_json::Value> {
+        settings
+            .get("NetworkActions")?
+            .as_array()?
+            .iter()
+            .find(|entry| {
+                entry["Action"].as_u64() == Some(kind.number())
+                    && entry["Path"]
+                        .as_str()
+                        .is_some_and(|p| crate::Workspace::same_path(Path::new(p), path))
+            })
+    }
+    pub(super) fn confirmed(settings: &Settings, path: &Path, kind: Kind) -> bool {
+        Self::saved(settings, path, kind)
+            .is_some_and(|entry| entry["Confirmed"].as_bool() == Some(true))
+    }
+    pub(super) fn queue_key(&self, snapshot: &Snapshot) -> String {
+        use sha2::{Digest, Sha256};
+        let bytes = serde_json::to_vec(&(&snapshot.branch, self.action()))
+            .expect("network action contains only strings and flags");
+        format!("network:{}:{:x}", self.kind.key(), Sha256::digest(bytes))
+    }
+    pub(super) fn load(settings: &Settings, snapshot: &Snapshot, kind: Kind) -> Self {
+        let branch = snapshot.branch.clone().unwrap_or_default();
+        let upstream = snapshot
+            .upstream
+            .as_deref()
+            .and_then(|u| u.strip_prefix("refs/remotes/"))
+            .and_then(|u| {
+                snapshot.remotes.iter().find_map(|r| {
+                    u.strip_prefix(&format!("{r}/"))
+                        .map(|b| (r.clone(), b.to_owned()))
+                })
+            });
+        let (remote, destination) = snapshot
+            .upstream_target
+            .as_ref()
+            .map(|target| (target.remote.clone(), target.branch.clone()))
+            .or(upstream)
+            .unwrap_or_else(|| {
+                (
+                    snapshot
+                        .remotes
+                        .iter()
+                        .find(|r| *r == "origin")
+                        .or(snapshot.remotes.first())
+                        .cloned()
+                        .unwrap_or_default(),
+                    branch.clone(),
+                )
+            });
+        let mut options = Self {
+            kind,
+            source: branch.clone(),
+            remote,
+            branch: destination,
+            strategy: Strategy::Rebase,
+            auto_stash: kind == Kind::Pull,
+            all_remotes: false,
+            all_tags: false,
+            set_upstream: false,
+            explicit: false,
+            remember: true,
+        };
+        let saved = Self::saved(settings, &snapshot.worktree, kind);
+        if let Some(saved) = saved {
+            options.strategy = if saved["Strategy"].as_u64() == Some(1) {
+                Strategy::Merge
+            } else {
+                Strategy::Rebase
+            };
+            options.auto_stash = saved["AutoStash"].as_bool().unwrap_or(options.auto_stash);
+            options.all_remotes = saved["AllRemotes"].as_bool().unwrap_or(false);
+            options.all_tags = saved["AllTags"].as_bool().unwrap_or(false);
+            options.set_upstream = saved["SetUpstream"].as_bool().unwrap_or(false);
+            let valid = ["SourceBranch", "Remote", "RemoteBranch"].iter().all(|k| {
+                saved[*k]
+                    .as_str()
+                    .is_some_and(|s| s.len() <= 1024 && !s.chars().any(char::is_control))
+            });
+            if valid
+                && saved["ExplicitTarget"].as_bool() == Some(true)
+                && (kind == Kind::Fetch || saved["Branch"].as_str() == Some(&branch))
+            {
+                options.source = saved["SourceBranch"].as_str().unwrap().into();
+                options.remote = saved["Remote"].as_str().unwrap().into();
+                options.branch = saved["RemoteBranch"].as_str().unwrap().into();
+                options.explicit = true;
+            }
+        }
+        options
+    }
+    pub(super) fn save(&self, settings: &mut Settings, snapshot: &Snapshot, confirmed_now: bool) {
+        let confirmed = confirmed_now || Self::confirmed(settings, &snapshot.worktree, self.kind);
+        let mut entries = settings
+            .get("NetworkActions")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let path = snapshot.worktree.to_string_lossy();
+        entries.retain(|v| {
+            !(v["Action"].as_u64() == Some(self.kind.number())
+                && v["Path"]
+                    .as_str()
+                    .is_some_and(|p| crate::Workspace::same_path(Path::new(p), &snapshot.worktree)))
+        });
+        entries.insert(
+            0,
+            serde_json::json!({
+                "Path": path,
+                "Action": self.kind.number(),
+                "Branch": snapshot.branch.as_deref().unwrap_or_default(),
+                "SourceBranch": self.source,
+                "Remote": self.remote,
+                "RemoteBranch": self.branch,
+                "Strategy": if self.strategy == Strategy::Merge { 1 } else { 0 },
+                "AutoStash": self.auto_stash,
+                "AllRemotes": self.all_remotes,
+                "AllTags": self.all_tags,
+                "SetUpstream": self.set_upstream,
+                "ExplicitTarget": self.explicit,
+                "Confirmed": confirmed,
+            }),
+        );
+        entries.truncate(60);
+        settings.set("NetworkActions", serde_json::Value::Array(entries));
+    }
+    pub(super) fn action(&self) -> Action {
+        let target = Target {
+            remote: self.remote.clone(),
+            branch: self.branch.clone(),
+        };
+        match self.kind {
+            Kind::Fetch => Action::Fetch {
+                remote: self.explicit.then(|| self.remote.clone()),
+                all: self.all_remotes,
+            },
+            Kind::Pull => Action::Pull {
+                target: self.explicit.then_some(target),
+                strategy: self.strategy,
+                auto_stash: self.auto_stash,
+            },
+            Kind::Push => Action::Push {
+                target: self.explicit.then(|| PushTarget {
+                    source: self.source.clone(),
+                    commit: None,
+                    destination: target,
+                }),
+                all_tags: self.all_tags,
+                set_upstream: self.set_upstream,
+            },
+        }
+    }
+
+    pub(super) fn show_destinations(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, field_width: f32) {
+        let remote_label = ui.label(text("ActionRemote"));
+        let old = self.remote.clone();
+        ui.add_enabled_ui(self.kind != Kind::Fetch || !self.all_remotes, |ui| {
+            egui::ComboBox::from_id_salt("remote")
+                .width(field_width)
+                .selected_text(display_network_target(&self.remote))
+                .show_ui(ui, |ui| {
+                    for remote in &snapshot.remotes {
+                        ui.selectable_value(&mut self.remote, remote.clone(), remote);
+                    }
+                })
+                .response
+                .labelled_by(remote_label.id);
+        });
+        self.explicit |= self.remote != old;
+        ui.end_row();
+
+        if self.kind != Kind::Fetch {
+            let branch_label = ui.label(text("NetworkBranch"));
+            let branch = if self.remote.is_empty() || self.branch.is_empty() {
+                display_network_target(&self.branch)
+            } else {
+                format!("{}/{}", self.remote, self.branch)
+            };
+            egui::ComboBox::from_id_salt("remote-branch")
+                .width(field_width)
+                .selected_text(branch)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show_ui(ui, |ui| {
+                    let name = text("NetworkBranchName");
+                    let entry = ui.add_sized(
+                        egui::vec2(ui.available_width(), 26.),
+                        egui::TextEdit::singleline(&mut self.branch)
+                            .char_limit(1024)
+                            .hint_text(&name),
+                    );
+                    self.explicit |= entry.changed();
+                    if entry.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                        ui.close();
+                    }
+                    let branches = cached_remote_branches(snapshot, &self.remote);
+                    if !branches.is_empty() {
+                        ui.separator();
+                    }
+                    for name in branches {
+                        if ui.selectable_label(self.branch == name, name).clicked() {
+                            self.explicit |= self.branch != name;
+                            self.branch = name.into();
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .labelled_by(branch_label.id);
+            ui.end_row();
+        }
+
+        match self.kind {
+            Kind::Fetch => {}
+            Kind::Pull => {
+                ui.label(text("NetworkInto"));
+                let branch = snapshot.branch.clone().unwrap_or_else(|| {
+                    snapshot.head.as_deref().map_or_else(
+                        || text("NetworkNoTarget"),
+                        |head| strings::format("DetachedHead", &[head.get(..7).unwrap_or(head)]),
+                    )
+                });
+                ui.monospace(branch);
+                ui.end_row();
+            }
+            Kind::Push => {
+                let source = ui.label(text("ActionBranchLabel"));
+                if self.remember {
+                    let old = self.source.clone();
+                    egui::ComboBox::from_id_salt("source")
+                        .width(field_width)
+                        .selected_text(display_network_target(&self.source))
+                        .show_ui(ui, |ui| {
+                            for reference in &snapshot.references {
+                                if let Some(branch) = reference.name.strip_prefix("refs/heads/") {
+                                    ui.selectable_value(
+                                        &mut self.source,
+                                        branch.to_owned(),
+                                        branch,
+                                    );
+                                }
+                            }
+                        })
+                        .response
+                        .labelled_by(source.id);
+                    self.explicit |= self.source != old;
+                } else {
+                    ui.monospace(display_network_target(&self.source));
+                }
+                ui.end_row();
+            }
+        }
+    }
+
+    pub(super) fn show_flags(&mut self, ui: &mut egui::Ui) {
+        use crate::workspace_style::dialog_checkbox as checkbox;
+        match self.kind {
+            Kind::Fetch => {
+                checkbox(ui, &mut self.all_remotes, text("ActionAllRemotes"));
+            }
+            Kind::Pull => {
+                let mut rebase = self.strategy == Strategy::Rebase;
+                if checkbox(ui, &mut rebase, text("NetworkRebase"))
+                    .on_hover_text(text("ActionPullStrategyHelp"))
+                    .changed()
+                {
+                    self.strategy = if rebase {
+                        Strategy::Rebase
+                    } else {
+                        Strategy::Merge
+                    };
+                }
+                checkbox(ui, &mut self.auto_stash, text("ActionAutoStash"))
+                    .on_hover_text(text("ActionAutoStashHelp"));
+            }
+            Kind::Push => {
+                checkbox(ui, &mut self.all_tags, text("ActionAllTags"));
+                checkbox(ui, &mut self.set_upstream, text("ActionSetUpstream"));
+            }
+        }
+    }
+}
+
+pub(super) fn display_network_target(value: &str) -> String {
+    if value.is_empty() {
+        text("NetworkNoTarget")
+    } else {
+        value.to_owned()
+    }
+}
+
+pub(super) fn cached_remote_branches<'a>(snapshot: &'a Snapshot, remote: &str) -> Vec<&'a str> {
+    snapshot
+        .references
+        .iter()
+        .filter_map(|reference| {
+            let path = reference.name.strip_prefix("refs/remotes/")?;
+            let (owner, branch) = snapshot
+                .remotes
+                .iter()
+                .filter_map(|owner| {
+                    let branch = path.strip_prefix(owner)?.strip_prefix('/')?;
+                    Some((owner, branch))
+                })
+                .max_by_key(|(owner, _)| owner.len())?;
+            (owner == remote && branch != "HEAD").then_some(branch)
+        })
+        .collect()
+}
+
+impl Controller {
+    pub fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        settings: &Settings,
+        path: Option<&PathBuf>,
+        snapshot: Option<&Snapshot>,
+        git: Option<&Arc<Git>>,
+        scheduler: &Scheduler,
+    ) {
+        let available = path.is_some() && git.is_some() && !self.active_modal_open();
+        for kind in [Kind::Fetch, Kind::Pull, Kind::Push] {
+            ui.push_id(kind.number(), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                let count = match kind {
+                    Kind::Pull => self
+                        .divergence
+                        .behind
+                        .as_deref()
+                        .map(|n| (n, "BehindCount")),
+                    Kind::Push => self.divergence.ahead.as_deref().map(|n| (n, "AheadCount")),
+                    Kind::Fetch => None,
+                };
+                let button =
+                    crate::workspace_style::action_with_count(ui, kind.key(), available, count);
+                if kind != Kind::Fetch {
+                    button.clone().on_hover_text(&self.divergence.help);
+                }
+                if path.is_none() || git.is_none() {
+                    button
+                        .clone()
+                        .on_disabled_hover_text(text("ActionInspectionNeeded"));
+                }
+                let main_clicked = button.clicked();
+                let options_clicked = crate::workspace_style::options_button(
+                    ui,
+                    strings::format("RustNetworkOptions", &[&text(kind.key())]),
+                    available,
+                )
+                .clicked();
+                if (main_clicked || options_clicked)
+                    && let (Some(path), Some(git)) = (path, git)
+                {
+                    if options_clicked {
+                        self.open_network_options(
+                            kind,
+                            path,
+                            snapshot,
+                            settings,
+                            scheduler,
+                            ui.ctx(),
+                        );
+                    } else if let Some(snapshot) = snapshot {
+                        let options = Options::load(settings, snapshot, kind);
+                        if Options::confirmed(settings, &snapshot.worktree, kind) {
+                            self.submit(options, snapshot, git.clone(), scheduler, ui.ctx());
+                        } else {
+                            self.options = Some((options, snapshot.clone()));
+                        }
+                    } else {
+                        self.defer(
+                            RequestKind::Toolbar(kind),
+                            path,
+                            settings,
+                            scheduler,
+                            ui.ctx(),
+                        );
+                    }
+                }
+            });
+        }
+    }
+
+    pub fn open_network_options(
+        &mut self,
+        kind: Kind,
+        path: &Path,
+        snapshot: Option<&Snapshot>,
+        settings: &Settings,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        if self.active_modal_open() {
+            return;
+        }
+        if let Some(snapshot) = snapshot {
+            self.options = Some((Options::load(settings, snapshot, kind), snapshot.clone()));
+        } else {
+            self.defer(RequestKind::Options(kind), path, settings, scheduler, ctx);
+        }
+    }
+
+    pub fn open_branch_push(
+        &mut self,
+        snapshot: &Snapshot,
+        reference: &shovel_core::git::Reference,
+    ) {
+        if self.active_modal_open() {
+            return;
+        }
+        let Some(branch) = reference.name.strip_prefix("refs/heads/") else {
+            return;
+        };
+        let mut options = Options::load(&Settings::default(), snapshot, Kind::Push);
+        if snapshot.branch.as_deref() != Some(branch) {
+            options.branch = branch.to_owned();
+            options.remote = snapshot
+                .remotes
+                .iter()
+                .find(|remote| *remote == "origin")
+                .or(snapshot.remotes.first())
+                .cloned()
+                .unwrap_or_default();
+        }
+        options.source = branch.to_owned();
+        if let Some(upstream) = reference
+            .upstream
+            .as_deref()
+            .and_then(|name| name.strip_prefix("refs/remotes/"))
+            && let Some((remote, destination)) = snapshot
+                .remotes
+                .iter()
+                .filter_map(|remote| {
+                    upstream
+                        .strip_prefix(&format!("{remote}/"))
+                        .map(|name| (remote, name))
+                })
+                .max_by_key(|(remote, _)| remote.len())
+        {
+            options.remote.clone_from(remote);
+            options.branch = destination.to_owned();
+        }
+        options.explicit = true;
+        options.remember = false;
+        self.options = Some((options, snapshot.clone()));
+    }
+
+    pub fn options_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut Settings,
+        git: Option<&Arc<Git>>,
+        scheduler: &Scheduler,
+    ) -> bool {
+        if self.options.is_none()
+            && self
+                .ready_options
+                .front()
+                .is_some_and(|ready| ready.options.is_some())
+        {
+            let ready = self.ready_options.pop_front().unwrap();
+            self.options = Some((ready.options.unwrap(), ready.snapshot));
+            self.options_hold = Some(ready.lease);
+        }
+        let Some((mut options, snapshot)) = self.options.take() else {
+            return false;
+        };
+        let before = options.clone();
+        let kind = options.kind;
+        let already_confirmed = Options::confirmed(settings, &snapshot.worktree, kind);
+        let mut confirmed_now = false;
+        let mut close = false;
+        let title = strings::format("RustNetworkOptions", &[&text(kind.key())]);
+        let (_, dismissed) = crate::workspace_style::show_dialog(
+            ctx, egui::Id::unique("network-options"), &title, 442., true, true, |ui| {
+            use crate::workspace_style::Palette;
+            let palette = Palette::current(ui);
+            egui::ScrollArea::vertical()
+                .max_height((ctx.content_rect().height() - 128.).max(80.))
+                .show(ui, |ui| {
+                    let path = snapshot.worktree.to_string_lossy();
+                    let repository = PathText::new(ctx, &path);
+                    ui.add(
+                        egui::Label::new(RichText::new(repository.visual()).strong()).truncate(),
+                    )
+                    .on_hover_text(repository.spoken());
+                    if options.remember && !already_confirmed {
+                        ui.label(RichText::new(text("NetworkConfirmOptions")).color(palette.muted));
+                    }
+                    ui.separator();
+                    let label_width = 97.;
+                    let gap = 12.;
+                    egui::Grid::new("network-destinations")
+                        .num_columns(2)
+                        .min_col_width(label_width)
+                        .spacing([gap, 7.])
+                        .show(ui, |ui| {
+                            options.show_destinations(ui, &snapshot, (ui.available_width() - label_width - gap).max(20.));
+                        });
+                    ui.add_space(4.);
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(label_width + gap - ui.spacing().item_spacing.x);
+                        ui.vertical(|ui| options.show_flags(ui));
+                    });
+                    ui.label(
+                        RichText::new(text(if options.explicit {
+                            "ActionCachedTargets"
+                        } else {
+                            "RustNetworkConfigured"
+                        }))
+                        .small()
+                        .color(palette.muted),
+                    );
+                    if options.remember
+                        && options.explicit
+                        && ui.button(text("RustNetworkUseConfigured")).clicked()
+                    {
+                        options.explicit = false;
+                    }
+                });
+            ui.separator();
+            ui.horizontal(|ui| {
+                let button_size = egui::vec2(85., 29.);
+                ui.add_space(
+                    ui.available_width() - button_size.x * 2. - ui.spacing().item_spacing.x,
+                );
+                let mut primary = egui::Button::new(RichText::new(text(kind.key())).strong())
+                    .min_size(button_size);
+                if git.is_some() {
+                    let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
+                    primary = egui::Button::new(
+                        RichText::new(text(kind.key())).strong().color(foreground),
+                    )
+                    .min_size(button_size)
+                    .fill(fill);
+                }
+                let primary = ui.add_enabled(git.is_some(), primary);
+                let cancel =
+                    ui.add(egui::Button::new(text("CancelOperation")).min_size(button_size));
+                if !self.options_opened && !ui.is_sizing_pass() {
+                    if primary.enabled() {
+                        primary.request_focus();
+                    } else {
+                        cancel.request_focus();
+                    }
+                    self.options_opened = true;
+                }
+                if primary.has_focus() {
+                    ui.painter().rect_stroke(
+                        primary.rect.expand(2.),
+                        4.,
+                        egui::Stroke::new(1.5, palette.focus),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if primary.clicked()
+                    && let Some(git) = git
+                {
+                    let command =
+                        self.submit(options.clone(), &snapshot, git.clone(), scheduler, ctx);
+                    if let Some(lease) = &self.options_hold {
+                        lease.continue_with(scheduler, command);
+                    }
+                    // A matching command can already be queued for this worktree.
+                    confirmed_now = true;
+                    close = true;
+                } else if cancel.clicked() {
+                    close = true;
+                }
+            });
+        });
+        let changed =
+            options.remember && (options != before || (confirmed_now && !already_confirmed));
+        if changed {
+            options.save(settings, &snapshot, confirmed_now);
+        }
+        if !dismissed && !close {
+            self.options = Some((options, snapshot));
+        } else {
+            // Release the repository lane only after remembered choices are saved
+            // and any explicit submission has entered the queue.
+            self.options_hold.take();
+            self.options_opened = false;
+        }
+        changed
+    }
+}

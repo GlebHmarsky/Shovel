@@ -1,0 +1,378 @@
+//! Activity list, status line, authentication prompt and failure window.
+use super::*;
+
+impl Controller {
+    pub fn summary(&self, path: &std::path::Path) -> Option<String> {
+        let mut runs = self
+            .runs
+            .iter()
+            .rev()
+            .filter(|r| !r.background && crate::Workspace::same_path(&r.path, path));
+        runs.clone()
+            .find(|r| !r.done)
+            .or_else(|| runs.next())
+            .map(|r| format!("{} · {}", text(r.label), r.status))
+    }
+
+    pub fn progress(&self, path: &Path, scheduler: &Scheduler) -> Option<String> {
+        let runs = self.runs.iter().rev().filter(|run| {
+            !run.done && !run.dialog_open && crate::Workspace::same_path(&run.path, path)
+        });
+        runs.clone().next()?;
+        let records = scheduler.active_records();
+        let mut running = None;
+        let mut waiting = None;
+        let mut queued = 0;
+        for run in runs {
+            if let Some(record) = records
+                .iter()
+                .find(|record| record.id == run.request)
+            {
+                if record.running {
+                    running.get_or_insert(run);
+                } else {
+                    waiting.get_or_insert(run);
+                    queued += 1;
+                }
+            }
+        }
+        let mut message = if let Some(run) = running {
+            format!("{} · {}", text(run.label), run.status)
+        } else {
+            strings::format("ActionQueued", &[&text(waiting?.label)])
+        };
+        if queued > usize::from(running.is_none()) {
+            message.push_str(" · ");
+            message.push_str(&strings::format(
+                "OperationQueuedCount",
+                &[&queued.to_string()],
+            ));
+        }
+        Some(message)
+    }
+
+    pub(super) fn activity_runs<'a>(&'a self, path: Option<&'a PathBuf>) -> impl Iterator<Item = &'a Run> {
+        self.runs.iter().rev().filter(move |run| {
+            path.is_none_or(|path| crate::Workspace::same_path(&run.path, path))
+                && match self.filter {
+                    ActivityFilter::All => true,
+                    ActivityFilter::User => !run.background,
+                    ActivityFilter::Background => run.background,
+                }
+        })
+    }
+
+    pub fn activity(
+        &self,
+        ui: &mut egui::Ui,
+        path: Option<&PathBuf>,
+        scheduler: &Scheduler,
+    ) -> Option<(PathBuf, String)> {
+        let key = ui.scope_id().with("selected-run");
+        let runs: Vec<_> = self.activity_runs(path).collect();
+        let remembered = ui.ctx().data(|data| data.get_temp::<u64>(key));
+        let Some(mut selected) = runs
+            .iter()
+            .copied()
+            .find(|run| Some(run.sequence) == remembered)
+            .or_else(|| runs.first().copied())
+        else {
+            ui.label(text("ActivityEmpty"));
+            return None;
+        };
+        let mut reopen = None;
+        let width = ui.available_width();
+        egui::Panel::left("activity-list")
+            .exact_size((width * 0.38).clamp(140., 360.))
+            .resizable(false)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for run in &runs {
+                            let root = run.path.to_string_lossy();
+                            let root = PathText::new(ui.ctx(), &root);
+                            let name = run
+                                .path
+                                .file_name()
+                                .unwrap_or(run.path.as_os_str())
+                                .to_string_lossy();
+                            let name = PathText::new(ui.ctx(), &name);
+                            let label = text(run.label);
+                            let summary = |target| {
+                                strings::format("ActivityRunSummary", &[target, &label, &run.status])
+                            };
+                            let visual = summary(name.visual());
+                            let response = ui.add_sized(
+                                [ui.available_width(), 24.],
+                                egui::Button::selectable(
+                                    run.sequence == selected.sequence,
+                                    (&visual, egui::Atom::grow()),
+                                )
+                                .truncate(),
+                            );
+                            ui.ctx().accesskit_node_builder(response.id, |node| {
+                                node.set_value(summary(root.spoken()))
+                            });
+                            if response
+                                .on_hover_text(format!("{visual}\n{}", root.visual()))
+                                .clicked()
+                            {
+                                selected = run;
+                                ui.ctx()
+                                    .data_mut(|data| data.insert_temp(key, run.sequence));
+                            }
+                        }
+                    });
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong(text(selected.label));
+                if !selected.done
+                    && scheduler
+                        .active_records()
+                        .iter()
+                        .any(|record| record.id == selected.request && !record.running)
+                    && ui.button(text("CancelWaitingRequest")).clicked()
+                {
+                    scheduler.remove_waiting(selected.request);
+                }
+                if let Some(failed) = &selected.reopen_commit {
+                    if ui.button(text("ReopenCommit")).clicked() {
+                        reopen = Some((selected.path.clone(), failed.owner.clone()));
+                    }
+                    if ui.button(text("CopySubmittedMessage")).clicked() {
+                        ui.ctx().copy_text(failed.message.clone());
+                    }
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::both()
+                .id_salt(selected.sequence)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.label(&selected.status);
+                    if !selected.output.is_empty() {
+                        ui.add(
+                            egui::Label::new(RichText::new(&selected.output).monospace())
+                                .selectable(true),
+                        );
+                    }
+                });
+        });
+        reopen
+    }
+
+    pub fn status(
+        &self,
+        ui: &mut egui::Ui,
+        path: Option<&PathBuf>,
+        scheduler: &Scheduler,
+    ) -> Option<(PathBuf, String)> {
+        let mut reopen = None;
+        let records = scheduler.active_records();
+        for run in self.activity_runs(path) {
+            ui.horizontal(|ui| {
+                let path = run.path.to_string_lossy();
+                let name = run
+                    .path
+                    .file_name()
+                    .unwrap_or(run.path.as_os_str())
+                    .to_string_lossy();
+                let path = PathText::new(ui.ctx(), &path);
+                let name = PathText::new(ui.ctx(), &name);
+                let label = text(run.label);
+                let summary = |target| {
+                    strings::format("ActivityRunSummary", &[target, &label, &run.status])
+                };
+                let row = ui
+                    .add(egui::Label::new(summary(name.visual())).selectable(!name.reordered()))
+                    .on_hover_text(path.visual());
+                ui.ctx()
+                    .accesskit_node_builder(row.id, |node| node.set_value(summary(path.spoken())));
+                if !run.done
+                    && records
+                        .iter()
+                        .any(|r| r.id == run.request && !r.running)
+                    && ui.button(text("CancelWaitingRequest")).clicked()
+                {
+                    scheduler.remove_waiting(run.request);
+                }
+                if let Some(failed) = &run.reopen_commit {
+                    if ui.button(text("ReopenCommit")).clicked() {
+                        reopen = Some((run.path.clone(), failed.owner.clone()));
+                    }
+                    if ui.button(text("CopySubmittedMessage")).clicked() {
+                        ui.ctx().copy_text(failed.message.clone());
+                    }
+                }
+                if !run.output.is_empty() {
+                    egui::CollapsingHeader::new(text("ActionOutput"))
+                        .id_salt(run.sequence)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::both().max_height(170.).show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(&run.output).monospace())
+                                        .selectable(true),
+                                );
+                            });
+                        });
+                }
+            });
+        }
+        reopen
+    }
+
+    pub fn show_prompt(&mut self, ctx: &egui::Context) {
+        let Some(question) = self.prompts.front_mut() else {
+            return;
+        };
+        let mut reply = None;
+        let (_, dismissed) = crate::workspace_style::show_dialog(
+            ctx, egui::Id::unique("authentication"), &text("AuthTitle"), 500., true, true, |ui| {
+            let mut entered = false;
+            crate::workspace_style::dialog_body(ui, |ui| {
+            if let Some(run) = self.runs.iter().find(|r| r.sequence == question.run) {
+                let path = run.path.to_string_lossy();
+                let path = PathText::new(ctx, &path);
+                let label = text(run.label);
+                let context = |target| strings::format("AuthContext", &[target, &label]);
+                path_text::label(
+                    ui,
+                    context(path.visual()),
+                    path.reordered().then(|| context(path.spoken())),
+                );
+            }
+            ui.label(text("AuthPromptSource"));
+            egui::ScrollArea::vertical()
+                .max_height(220.)
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(&question.prompt.message).selectable(true));
+                });
+            ui.label(text("RustAuthExplanation"));
+            if question.prompt.kind == authentication::Kind::Secret {
+                let label = ui.label(text("AuthResponse"));
+                let field = ui.make_persistent_id("askpass_response");
+                if question.focus && ui.is_visible() && !ui.is_sizing_pass() {
+                    ui.memory_mut(|memory| memory.request_focus(field));
+                    question.focus = false;
+                }
+                let mut output = egui::TextEdit::singleline(&mut *question.response)
+                    .id(field)
+                    .password(true)
+                    .char_limit(4096)
+                    .show(ui);
+                output.state.clear_undoer();
+                output.state.store(ctx, output.response.id);
+                let response = output.response.response.labelled_by(label.id);
+                entered = response.lost_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            }
+            });
+            crate::workspace_style::dialog_actions(ui, |ui| {
+                if ui.button(text("RustAuthDecline")).clicked() {
+                    reply = Some(None);
+                } else if question.prompt.kind == authentication::Kind::Secret {
+                    if ui.button(text("AuthSubmit")).clicked() || entered {
+                        reply = Some(Some(question.response.as_bytes().to_vec().into()));
+                    }
+                } else if ui.button(text("AuthApprove")).clicked() {
+                    let response = if question.prompt.kind == authentication::Kind::Confirmation {
+                        b"yes".to_vec()
+                    } else {
+                        vec![]
+                    };
+                    reply = Some(Some(response.into()));
+                }
+            });
+        });
+        if dismissed {
+            reply = Some(None);
+        }
+        if let Some(reply) = reply {
+            question.response.zeroize();
+            let _ = question.prompt.answer.send(reply);
+            self.prompts.pop_front();
+        }
+    }
+
+    pub(super) fn next_failure(&self) -> Option<usize> {
+        if !self.prompts.is_empty() {
+            return None;
+        }
+        self.runs
+            .iter()
+            .position(|r| r.show_failure && Some(r.sequence) == self.active_failure)
+            .or_else(|| self.runs.iter().position(|r| r.show_failure))
+    }
+
+    pub fn failure_path(&self) -> Option<&Path> {
+        self.next_failure().map(|i| self.runs[i].path.as_path())
+    }
+
+    pub fn show_failure(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.next_failure() else {
+            return;
+        };
+        let run = &mut self.runs[index];
+        if self.active_failure != Some(run.sequence) {
+            let inactive = ctx.input(|i| {
+                !i.raw.focused
+                    && i.raw
+                        .viewports
+                        .iter()
+                        .all(|(id, info)| *id == i.raw.viewport_id || info.focused == Some(false))
+            });
+            if inactive {
+                ctx.send_viewport_cmd_to(
+                    egui::ViewportId::ROOT,
+                    egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ),
+                );
+            }
+            self.active_failure = Some(run.sequence);
+        }
+        let mut open = true;
+        let mut dismiss = false;
+        let title = text("OperationAttentionTitle");
+        let window = egui::Window::new(&title)
+            .id(egui::Id::unique("operation-failure"))
+            .collapsible(false)
+            .order(egui::Order::Foreground)
+            .default_width(580.);
+        crate::workspace_style::show_closable_window(ctx, window, &title, &mut open, |ui| {
+                ui.heading(text(run.label));
+                let path = run.path.to_string_lossy();
+                let display = PathText::new(ctx, &path);
+                if display.reordered() {
+                    path_text::label(ui, display.visual().into(), Some(display.spoken().into()));
+                    if ui.button(text("FileMenuCopyFull")).clicked() {
+                        ctx.copy_text(path.into_owned());
+                    }
+                } else {
+                    ui.add(egui::Label::new(display.visual()).selectable(true));
+                }
+                ui.add(egui::Label::new(&run.status).selectable(true));
+                let output = run.output.trim();
+                if !output.is_empty() && output != run.status.trim() {
+                    ui.label(text("OperationAttentionLogs"));
+                    egui::ScrollArea::both()
+                        .id_salt(run.sequence)
+                        .max_height(280.)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(output).monospace())
+                                    .selectable(true),
+                            );
+                        });
+                }
+                dismiss = ui.button(text("OperationAttentionDismiss")).clicked();
+        });
+        run.show_failure = open && !dismiss;
+        if !run.show_failure {
+            self.active_failure = None;
+            ctx.request_repaint();
+        }
+    }
+}
