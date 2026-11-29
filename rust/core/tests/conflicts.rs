@@ -9,7 +9,7 @@ use shovel_core::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 fn raw(git: &Git, root: &Path, args: &[&str]) -> process::Result {
     process::run(
@@ -29,6 +29,12 @@ fn command(git: &Git, root: &Path, args: &[&str]) -> String {
     assert!(result.success(), "{result:?}");
     String::from_utf8(result.stdout).unwrap().trim_end().into()
 }
+/// The Git executable probe runs once per test process.
+fn discovered() -> Git {
+    static GIT: OnceLock<Git> = OnceLock::new();
+    GIT.get_or_init(|| Git::discover(None, &Cancellation::default()).unwrap())
+        .clone()
+}
 struct Fixture {
     _temp: tempfile::TempDir,
     root: PathBuf,
@@ -38,14 +44,14 @@ struct Fixture {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn rebase_preview_names_rebased_checkout_and_replayed_commit_without_swapping_stages() {
-    let f = Fixture::conflict(Encoding::Utf8, false);
-    f.cmd(&["merge", "--abort"]);
-    let replayed = f.cmd(&["rev-parse", "main"]);
-    let onto = f.cmd(&["rev-parse", "side"]);
+    let f = Fixture::history(Fixture::utf8(), false);
+    let tips = f.cmd(&["rev-parse", "main", "side"]);
+    let (replayed, onto) = tips.split_once('\n').unwrap();
+    let (replayed, onto) = (replayed.trim(), onto.trim());
     assert!(!raw(&f.git, &f.root, &["rebase", "side"]).success());
     let preview = f.preview();
     assert_eq!(preview.sources[0].reference.as_deref(), Some("side"));
-    assert_eq!(preview.sources[0].revision.as_deref(), Some(onto.as_str()));
+    assert_eq!(preview.sources[0].revision.as_deref(), Some(onto));
     assert_eq!(
         preview.sources[0].commit.as_ref().unwrap().subject(),
         "incoming"
@@ -53,7 +59,7 @@ fn rebase_preview_names_rebased_checkout_and_replayed_commit_without_swapping_st
     assert_eq!(preview.sources[1].reference.as_deref(), Some("main"));
     assert_eq!(
         preview.sources[1].revision.as_deref(),
-        Some(replayed.as_str())
+        Some(replayed)
     );
     assert_eq!(
         preview.sources[1].commit.as_ref().unwrap().subject(),
@@ -95,15 +101,15 @@ fn rebase_preview_names_rebased_checkout_and_replayed_commit_without_swapping_st
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn binary_conflicts_reject_text_editing_but_native_side_selection_remains_available() {
-    let f = Fixture::conflict(Encoding::Utf8, false);
-    f.cmd(&["merge", "--abort"]);
-    f.cmd(&["switch", "side"]);
-    fs::write(f.root.join("conflict.txt"), b"incoming\0bytes\xff").unwrap();
-    f.cmd(&["commit", "-am", "binary incoming"]);
-    f.cmd(&["switch", "main"]);
-    fs::write(f.root.join("conflict.txt"), b"current\0bytes\xfe").unwrap();
-    f.cmd(&["commit", "-am", "binary current"]);
-    assert!(!raw(&f.git, &f.root, &["merge", "--no-edit", "side"]).success());
+    // Text base; both sides replace it with different binary content.
+    let f = Fixture::conflict_blobs(
+        [
+            b"base\r\n".to_vec(),
+            b"incoming\0bytes\xff".to_vec(),
+            b"current\0bytes\xfe".to_vec(),
+        ],
+        false,
+    );
     let preview = f.preview();
     assert!(!preview.can_edit);
     assert!(preview.sides[1].as_ref().unwrap().content.is_none());
@@ -142,39 +148,73 @@ impl Fixture {
             deletion,
         )
     }
-    fn conflict_blobs([base, incoming, current]: [Vec<u8>; 3], deletion: bool) -> Self {
+    fn utf8() -> [Vec<u8>; 3] {
+        ["base\r\n", "incoming\r\n", "current\r\n"].map(|value| value.as_bytes().to_vec())
+    }
+    /// main is checked out at "current" (conflict.txt deleted or replaced), side
+    /// is at "incoming", both on "base"; one fast-import stream writes the history.
+    fn history([base, incoming, current]: [Vec<u8>; 3], deletion: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
         fs::create_dir(&root).unwrap();
         let config = temp.path().join("isolated.config");
         fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = discovered();
         git.environment
             .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
         git.environment
             .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         command(&git, &root, &["init", "--initial-branch=main"]);
-        fs::write(root.join("conflict.txt"), base).unwrap();
-        fs::write(root.join("unrelated.txt"), "keep\n").unwrap();
-        command(&git, &root, &["add", "conflict.txt", "unrelated.txt"]);
-        command(&git, &root, &["commit", "-m", "base"]);
-        command(&git, &root, &["switch", "--create", "side"]);
-        fs::write(root.join("conflict.txt"), incoming).unwrap();
-        command(&git, &root, &["commit", "-am", "incoming"]);
-        command(&git, &root, &["switch", "main"]);
-        if deletion {
-            fs::remove_file(root.join("conflict.txt")).unwrap();
-        } else {
-            fs::write(root.join("conflict.txt"), current).unwrap();
-        }
-        command(&git, &root, &["commit", "-am", "current"]);
-        let merge = raw(&git, &root, &["merge", "--no-edit", "side"]);
-        assert_ne!(merge.exit_code, 0);
+        let mut stream = Vec::new();
+        let mut commit = |branch: &str, mark: u32, subject: &str, change: &[u8]| {
+            stream.extend_from_slice(
+                format!(
+                    "commit refs/heads/{branch}\nmark :{mark}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata {}\n{subject}\n\n",
+                    1_700_000_000 + mark,
+                    subject.len() + 1
+                )
+                .as_bytes(),
+            );
+            if mark > 1 {
+                stream.extend_from_slice(b"from :1\n");
+            }
+            stream.extend_from_slice(change);
+        };
+        let blob = |content: &[u8]| {
+            let mut bytes = format!("M 100644 inline conflict.txt\ndata {}\n", content.len()).into_bytes();
+            bytes.extend_from_slice(content);
+            bytes.push(b'\n');
+            bytes
+        };
+        let mut first = blob(&base);
+        first.extend_from_slice(b"M 100644 inline unrelated.txt\ndata 5\nkeep\n\n");
+        commit("main", 1, "base", &first);
+        commit("side", 2, "incoming", &blob(&incoming));
+        let change = if deletion { b"D conflict.txt\n".to_vec() } else { blob(&current) };
+        commit("main", 3, "current", &change);
+        stream.extend_from_slice(b"done\n");
+        let mut request = git.request(
+            &root,
+            ["fast-import", "--quiet", "--done"],
+            Lifetime::AcceptedCommand,
+            1024 * 1024,
+        );
+        request.input = stream;
+        let imported = process::run(&request, &Cancellation::default(), None).unwrap();
+        assert!(imported.success(), "{imported:?}");
+        command(&git, &root, &["reset", "--hard", "--quiet"]);
         Self {
             _temp: temp,
             root,
             git,
         }
+    }
+    /// [`Self::history`] with `git merge side` stopped on the conflict.
+    fn conflict_blobs(blobs: [Vec<u8>; 3], deletion: bool) -> Self {
+        let fixture = Self::history(blobs, deletion);
+        let merge = raw(&fixture.git, &fixture.root, &["merge", "--no-edit", "side"]);
+        assert_ne!(merge.exit_code, 0);
+        fixture
     }
     fn preview(&self) -> Preview {
         let cancel = Cancellation::default();
@@ -310,27 +350,33 @@ fn deleted_named_side_removes_and_stages_only_the_reviewed_file() {
         "keep\n"
     );
 }
+fn edited_result_preserves_encoding_bom_unicode_and_line_endings(encoding: Encoding) {
+    let f = Fixture::conflict(encoding, false);
+    let preview = f.preview();
+    assert!(preview.can_edit);
+    assert_eq!(preview.working.as_ref().unwrap().encoding, encoding);
+    let text = "שלום 😀\r\nmerged\nlast";
+    let encoded = conflict_text::encode(text, encoding).unwrap();
+    let result = f
+        .git
+        .resolve_conflict(&preview, &Choice::Edited(text.into()))
+        .unwrap();
+    assert!(result.resolved);
+    assert_eq!(fs::read(f.root.join("conflict.txt")).unwrap(), encoded);
+    assert_eq!(
+        raw(&f.git, &f.root, &["show", ":conflict.txt"]).stdout,
+        encoded
+    );
+}
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn edited_bom_utf16_results_preserve_encoding_bom_unicode_and_line_endings() {
-    for encoding in [Encoding::Utf16LittleEndianBom, Encoding::Utf16BigEndianBom] {
-        let f = Fixture::conflict(encoding, false);
-        let preview = f.preview();
-        assert!(preview.can_edit);
-        assert_eq!(preview.working.as_ref().unwrap().encoding, encoding);
-        let text = "שלום 😀\r\nmerged\nlast";
-        let encoded = conflict_text::encode(text, encoding).unwrap();
-        let result = f
-            .git
-            .resolve_conflict(&preview, &Choice::Edited(text.into()))
-            .unwrap();
-        assert!(result.resolved);
-        assert_eq!(fs::read(f.root.join("conflict.txt")).unwrap(), encoded);
-        assert_eq!(
-            raw(&f.git, &f.root, &["show", ":conflict.txt"]).stdout,
-            encoded
-        );
-    }
+fn edited_utf16le_bom_result_preserves_encoding_bom_unicode_and_line_endings() {
+    edited_result_preserves_encoding_bom_unicode_and_line_endings(Encoding::Utf16LittleEndianBom);
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn edited_utf16be_bom_result_preserves_encoding_bom_unicode_and_line_endings() {
+    edited_result_preserves_encoding_bom_unicode_and_line_endings(Encoding::Utf16BigEndianBom);
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
@@ -413,48 +459,54 @@ fn failed_staging_keeps_the_saved_result_and_unmerged_index_for_recovery() {
     assert_eq!(f.cmd(&["ls-files", "--unmerged", "-z"]), old_index);
     assert!(!result.operation.commands.last().unwrap().succeeded());
 }
+/// One merge tool resolution; [`Tool::Configured`] runs `mergetool.fixture.cmd`.
+fn mergetool_stages_native_result_without_config_changes(tool: Tool, expected: &str) {
+    let mut f = Fixture::conflict(Encoding::Utf8, false);
+    // Same entries `git config` writes for mergetool.fixture.cmd,
+    // mergetool.fixture.trustExitCode and merge.tool, without three Git starts.
+    let mut config = fs::read(f.root.join(".git/config")).unwrap();
+    config.extend_from_slice(
+        br#"[mergetool "fixture"]
+	cmd = "printf 'configured result\\n' > \"$MERGED\""
+	trustExitCode = true
+[merge]
+	tool = fixture
+"#,
+    );
+    fs::write(f.root.join(".git/config"), config).unwrap();
+    f.git
+        .environment
+        .insert("MERGETOOL_PROMPT".into(), Some("false".into()));
+    let preview = f.preview();
+    assert!(preview.tools.contains(&"fixture".into()));
+    assert_eq!(preview.configured_tool.as_deref(), Some("fixture"));
+    let configuration = fs::read(f.root.join(".git/config")).unwrap();
+    let result = f
+        .git
+        .resolve_conflict(&preview, &Choice::External(tool))
+        .unwrap();
+    assert!(
+        result.resolved,
+        "{} {:?}",
+        result.operation.output, result.operation.message
+    );
+    assert_eq!(
+        fs::read_to_string(f.root.join("conflict.txt")).unwrap(),
+        expected
+    );
+    assert_eq!(fs::read(f.root.join(".git/config")).unwrap(), configuration);
+    assert!(f.cmd(&["ls-files", "--unmerged"]).is_empty());
+}
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn configured_and_custom_mergetools_stage_native_results_without_config_changes() {
-    for saved in [false, true] {
-        let mut f = Fixture::conflict(Encoding::Utf8, false);
-        f.cmd(&[
-            "config",
-            "mergetool.fixture.cmd",
-            "printf 'configured result\\n' > \"$MERGED\"",
-        ]);
-        f.cmd(&["config", "mergetool.fixture.trustExitCode", "true"]);
-        f.cmd(&["config", "merge.tool", "fixture"]);
-        f.git
-            .environment
-            .insert("MERGETOOL_PROMPT".into(), Some("false".into()));
-        let preview = f.preview();
-        assert!(preview.tools.contains(&"fixture".into()));
-        assert_eq!(preview.configured_tool.as_deref(), Some("fixture"));
-        let configuration = fs::read(f.root.join(".git/config")).unwrap();
-        let tool = if saved {
-            Tool::Saved(ToolSettings { mode: 2, command: "printf '%s\\n' 'custom  spacing' > \"$MERGED\"\r\nprintf '%s' 'second line' >> \"$MERGED\"".into(), ..Default::default() })
-        } else {
-            Tool::Configured
-        };
-        let result = f
-            .git
-            .resolve_conflict(&preview, &Choice::External(tool))
-            .unwrap();
-        assert!(
-            result.resolved,
-            "{} {:?}",
-            result.operation.output, result.operation.message
-        );
-        assert_eq!(
-            fs::read_to_string(f.root.join("conflict.txt")).unwrap(),
-            if saved {
-                "custom  spacing\nsecond line"
-            } else {
-                "configured result\n"
-            }
-        );
-        assert_eq!(fs::read(f.root.join(".git/config")).unwrap(), configuration);
-        assert!(f.cmd(&["ls-files", "--unmerged"]).is_empty());
-    }
+fn configured_mergetool_stages_native_result_without_config_changes() {
+    mergetool_stages_native_result_without_config_changes(Tool::Configured, "configured result\n");
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn custom_mergetool_stages_native_result_without_config_changes() {
+    mergetool_stages_native_result_without_config_changes(
+        Tool::Saved(ToolSettings { mode: 2, command: "printf '%s\\n' 'custom  spacing' > \"$MERGED\"\r\nprintf '%s' 'second line' >> \"$MERGED\"".into(), ..Default::default() }),
+        "custom  spacing\nsecond line",
+    );
 }
