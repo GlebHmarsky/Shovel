@@ -26,6 +26,41 @@ pub(super) fn text(ui: &Ui, rect: Rect, label: &str, font: FontId, color: Color3
 
 pub(super) const HEIGHT: f32 = 23.;
 
+/// The commit body after the subject, joined into one line; empty when there is none.
+fn body(message: &str) -> String {
+    message.lines().skip(1).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The subject, then a ↩ marker (a body exists) or `- body` in pale gray. The subject is laid
+/// out first and keeps its width; only the description is cut, with an ellipsis.
+#[allow(clippy::too_many_arguments)]
+fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, font: FontId, fg: Color32, p: &Palette) {
+    if rect.width() <= 0. {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(subject.to_owned(), font.clone(), fg);
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let used = galley.size().x;
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
+    painter.galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.), galley, fg);
+    let rest = rect.width() - used - 6.;
+    if body.is_empty() || rest < 12. {
+        return;
+    }
+    let pale = p.muted.lerp_to_gamma(p.canvas, 0.35);
+    let (text, color) = if inline { (format!("- {body}"), pale) } else { ("\u{21a9}".to_owned(), p.muted) };
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    job.wrap.max_width = rest;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('\u{2026}');
+    let galley = ui.painter().layout_job(job);
+    painter.galley(egui::pos2(rect.left() + used + 6., rect.center().y - galley.size().y / 2.), galley, color);
+}
+
 /// Room for the merged-remote dot inside a local branch label.
 const REMOTE_MARK: f32 = 9.;
 
@@ -157,6 +192,8 @@ pub(super) struct Style<'a> {
     pub incoming: bool,
     /// The checked-out branch (`refs/heads/…`): its label is listed first.
     pub current_ref: Option<&'a str>,
+    /// Settings → History → Commit description in list: the body inline instead of a ↩ marker.
+    pub inline_description: bool,
     pub current_lane_color: Option<usize>,
     pub refs_right: bool,
 }
@@ -254,6 +291,7 @@ pub fn show(
         incoming,
         refs_right,
         current_ref,
+        inline_description,
         ..
     } = style;
     let graph_width = lanes as f32 * 16.;
@@ -450,7 +488,7 @@ pub fn show(
     } else {
         subject.min.x += used;
     }
-    text(ui, subject, subject_text, font, fg);
+    subject_line(ui, subject, subject_text, body(&c.message), inline_description, font, fg, p);
     response.on_hover_ui(|ui| {
         ui.label(if c.message.is_empty() {
             subject_text
@@ -643,6 +681,7 @@ mod tests {
                     peer: false,
                     incoming: false,
                     current_ref: None,
+                    inline_description: false,
                     current_lane_color: None,
                     refs_right: false,
                 }, &palette);
@@ -709,6 +748,7 @@ mod tests {
                 peer: false,
                 incoming: false,
                 current_ref: None,
+                inline_description: false,
                 current_lane_color: None,
                 refs_right: false,
             }, &palette);
@@ -731,6 +771,41 @@ mod tests {
         }
         let area = chips.last().unwrap().right() - chips[0].left();
         assert!(area < 900. * 0.4, "labels take {area} px of the row");
+    }
+
+    #[test]
+    fn rows_mark_or_inline_the_commit_description_without_cutting_the_subject() {
+        let mut entry = entry();
+        entry.commit.message = "Subject line\n\nBody line one\nline two".into();
+        for inline in [false, true] {
+            let ctx = egui::Context::default();
+            let out = ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(900.);
+                show(ui, &entry, 1, Style {
+                    list_focused: false,
+                    worktree: std::path::Path::new(""),
+                    selected: false,
+                    peer: false,
+                    incoming: false,
+                    current_ref: None,
+                    inline_description: inline,
+                    current_lane_color: None,
+                    refs_right: false,
+                }, &Palette::for_mode(true));
+            });
+            let texts: Vec<String> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            }).collect();
+            out.drop_without_applying_deltas();
+            assert!(texts.iter().any(|text| text == "Subject line"), "{texts:?}");
+            if inline {
+                assert!(texts.iter().any(|text| text == "- Body line one line two"), "{texts:?}");
+            } else {
+                assert!(texts.iter().any(|text| text == "\u{21a9}"), "{texts:?}");
+                assert!(!texts.iter().any(|text| text.contains("Body line")), "{texts:?}");
+            }
+        }
     }
 
     #[test]
@@ -815,6 +890,7 @@ mod tests {
                         peer: false,
                         incoming: false,
                         current_ref: None,
+                        inline_description: false,
                         current_lane_color: None,
                         refs_right: false,
                     },
@@ -843,6 +919,7 @@ mod tests {
                         peer: false,
                         incoming: true,
                         current_ref: None,
+                        inline_description: false,
                         current_lane_color: None,
                         refs_right: false,
                     },
@@ -886,6 +963,7 @@ mod tests {
                         peer: true,
                         incoming: true,
                         current_ref: None,
+                        inline_description: false,
                         current_lane_color: None,
                         refs_right: false,
                     },

@@ -407,6 +407,12 @@ fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
 fn history(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "HistoryRefsSettingsTitle");
     boolean(ui, values, "HistoryRefsOnRight", "RustRefsRight");
+    form_row(ui, "SettingsCommitDescription", |ui, _| {
+        let mut inline = values.get("CommitDescriptionInList").and_then(|v| v.as_str()) == Some("Inline");
+        ui.radio_value(&mut inline, false, text("SettingsDescriptionMarker"));
+        ui.radio_value(&mut inline, true, text("SettingsDescriptionInline"));
+        values.set("CommitDescriptionInList", json!(if inline { "Inline" } else { "Marker" }));
+    });
     section(ui, "SettingsAvatarSource");
     let mut avatars = AvatarPreferences::from_settings(values);
     form_row(ui, "SettingsProvider", |ui, _| {

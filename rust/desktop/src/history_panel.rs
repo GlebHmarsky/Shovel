@@ -86,6 +86,11 @@ impl Workspace {
                     .max()
                     .unwrap_or(1)
                     .max(2);
+                let inline_description = self
+                    .settings
+                    .get("CommitDescriptionInList")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("Inline");
                 let refs_right = self
                     .settings
                     .get("HistoryRefsOnRight")
@@ -132,6 +137,7 @@ impl Workspace {
                                                 .divergence
                                                 .is_incoming(&entry.commit.hash),
                                             current_ref: current_ref.as_deref(),
+                                            inline_description,
                                             current_lane_color: tab.view.current_lane_color,
                                         },
                                         &palette,
