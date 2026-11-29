@@ -13,7 +13,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P1: rename release scripts with `Promote-Stable.ps1` |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | P2: split `operations.rs` queue |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P1: conflict editor encodings |
-| [platform.md](platform.md) | Graphics fallback, DPI, accessibility, idle CPU | P1: renderer fallback |
+| [platform.md](platform.md) | DPI, accessibility, idle CPU | P1: idle CPU |
 | [testing.md](testing.md) | Test speed and suite size | P1: full desktop suite under 10 minutes |
 | [performance.md](performance.md) | Startup and history speed | P1: first rows under 0.4 s |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |

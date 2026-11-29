@@ -1197,6 +1197,25 @@ impl Controller {
         });
         self.trim_finished();
     }
+    /// One background entry at start-up naming the renderer, with the default renderer's error after a fallback.
+    pub fn record_graphics(&mut self, status: String, output: String) {
+        let sequence = self.next;
+        self.next += 1;
+        self.runs.push(Run {
+            background: true,
+            sequence,
+            request: 0,
+            path: PathBuf::new(),
+            label: "ActivityGraphics",
+            status,
+            output: crate::activity_output::bounded(output),
+            done: true,
+            dialog_open: false,
+            reopen_commit: None,
+            show_failure: false,
+        });
+        self.trim_finished();
+    }
     pub fn record_background(&mut self, result: crate::auto_fetch::Finished) {
         let sequence = self.next;
         self.next += 1;

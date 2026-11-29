@@ -28,6 +28,7 @@ mod operations;
 mod path_text;
 mod read_workers;
 mod remotes;
+mod renderer;
 mod repository_init;
 mod repository_menu;
 mod recovery_ui;
@@ -74,15 +75,24 @@ fn main() -> eframe::Result {
         .find(|a| a[0] == "--data-directory")
         .map(|a| PathBuf::from(&a[1]))
         .filter(|p| p.is_absolute());
-    eframe::run_native(
-        &strings::text("AppTitle"),
-        native_options(),
-        Box::new(move |context| Ok(Box::new(Workspace::new(context, profile)))),
-    )
+    renderer::run(|attempt| {
+        let (profile, attempt) = (profile.clone(), attempt.clone());
+        eframe::run_native(
+            &strings::text("AppTitle"),
+            native_options(&attempt),
+            Box::new(move |context| {
+                renderer::created();
+                let mut app = Workspace::new(context, profile);
+                let (status, output) = renderer::describe(context.wgpu_render_state.as_ref(), &attempt);
+                app.operations.record_graphics(status, output);
+                Ok(Box::new(app))
+            }),
+        )
+    })
 }
 
-fn native_options() -> eframe::NativeOptions {
-    eframe::NativeOptions {
+fn native_options(attempt: &renderer::Attempt) -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!(
@@ -93,7 +103,9 @@ fn native_options() -> eframe::NativeOptions {
             .with_inner_size([1200., 800.])
             .with_min_inner_size([900., 620.]),
         ..Default::default()
-    }
+    };
+    renderer::configure(&mut options, attempt);
+    options
 }
 
 use eframe::egui::{self, RichText};

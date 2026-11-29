@@ -50,7 +50,7 @@ This starts only when the owner says a Beta is ready for Stable. First run the f
 5. **Branches and history actions:** create, checkout with dirty files, delete, upstream, reset (all modes), revert, cherry-pick, undo last commit.
 6. **Recovery:** a conflicting merge and rebase; resolve by side, by merge tool and by editor; Continue; Abort.
 7. **Stashes and files:** stash inspector actions, File History windows, Blame, historical file actions.
-8. **Look and input:** Light and Dark, accent colors, scale 100% and 150%, keyboard-only use of the main dialogs, Escape and the close button, a second monitor if present.
+8. **Look and input:** Light and Dark, accent colors, scale 100% and 150%, keyboard-only use of the main dialogs, Escape and the close button, a second monitor if present. Start once with `WGPU_BACKEND=metal`: Shovel must open, and Activity must show the Graphics fallback entry.
 9. **Diff viewer:** text, binary and LFS cards, and long files.
 
 Write the result to `docs/evidence/stable-<version>.md`: the version, source commit, a pass or fail line per step and any defects found. Defects block the release until they are fixed or the owner accepts them. The owner then gives the final go-ahead ([releases.md](releases.md#stable)).

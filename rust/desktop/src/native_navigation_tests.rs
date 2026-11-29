@@ -235,7 +235,7 @@ fn isolated_profile() -> tempfile::TempDir {
 }
 
 fn test_options() -> eframe::NativeOptions {
-    let mut options = native_options();
+    let mut options = native_options(&renderer::Attempt::Default);
     options.viewport = options.viewport.with_active(false);
     options.event_loop_builder = Some(Box::new(|builder| {
         builder.with_any_thread(true);
