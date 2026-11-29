@@ -173,9 +173,9 @@ impl Settings {
         }
     }
 
-    fn decode(bytes: &[u8], importing: bool) -> Result<Self, SettingsError> {
+    fn decode(bytes: &[u8]) -> Result<Self, SettingsError> {
         let value: Value = serde_json::from_slice(bytes).map_err(|_| SettingsError::Invalid)?;
-        let mut values = value.as_object().cloned().ok_or(SettingsError::Invalid)?;
+        let values = value.as_object().cloned().ok_or(SettingsError::Invalid)?;
         let schema = values
             .get("SchemaVersion")
             .and_then(Value::as_u64)
@@ -186,24 +186,10 @@ impl Settings {
         if schema == 0 {
             return Err(SettingsError::Invalid);
         }
-        if !importing
-            && (values.get("Product").and_then(Value::as_str) != Some(PRODUCT)
-                || values.get("RustProfileVersion").and_then(Value::as_u64) != Some(1))
+        if values.get("Product").and_then(Value::as_str) != Some(PRODUCT)
+            || values.get("RustProfileVersion").and_then(Value::as_u64) != Some(1)
         {
             return Err(SettingsError::Invalid);
-        }
-        if schema == 3
-            && let Some(legacy) = values.get("Approvals").cloned()
-        {
-            values.insert("RepositoryIdentities".into(), legacy);
-        }
-        if schema < 3 {
-            values.insert("RepositoryIdentities".into(), json!([]));
-            values.insert("RepositoryPreferences".into(), json!([]));
-        }
-        if importing {
-            // C# channel preferences never select a Rust release channel.
-            values.insert("UpdateChannel".into(), json!(Channel::Beta.id()));
         }
         let mut settings = Self { values };
         settings.normalize();
@@ -248,26 +234,11 @@ impl SettingsStore {
         self.writable = false;
         self.expected = read_bounded(&self.path())?;
         let settings = match self.expected.as_deref() {
-            Some(bytes) => Settings::decode(bytes, false)?,
+            Some(bytes) => Settings::decode(bytes)?,
             None => Settings::default(),
         };
         self.writable = true;
         Ok(settings)
-    }
-    /// Import is a read of C# settings and a later ordinary save to this store.
-    /// Existing Rust settings always take precedence. Drafts are migrated separately.
-    pub fn load_or_import(
-        &mut self,
-        csharp_settings: &Path,
-    ) -> Result<(Settings, bool), SettingsError> {
-        let current = self.load()?;
-        if self.expected.is_some() {
-            return Ok((current, false));
-        }
-        match read_bounded(csharp_settings)? {
-            None => Ok((current, false)),
-            Some(bytes) => Ok((Settings::decode(&bytes, true)?, true)),
-        }
     }
     pub fn save(&mut self, settings: &Settings) -> Result<(), SettingsError> {
         if !self.writable {
@@ -376,29 +347,18 @@ fn replace_with_backup(source: &Path, destination: &Path) -> std::io::Result<()>
 mod tests {
     use super::*;
     #[test]
-    fn imports_all_fields_without_modifying_csharp_and_roundtrips() {
+    fn saved_profile_roundtrips_known_and_unknown_preferences() {
         let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("csharp.json");
-        let original=br#"{"SchemaVersion":6,"UpdateChannel":"win-stable","UiScale":1.3,"AutoFetchIntervalSeconds":10,"ExternalMergeTool":{"Mode":2,"CustomCommand":"tool $MERGED"},"UnknownFuturePreference":"retained"}"#;
-        fs::write(&source, original).unwrap();
-        let root = temp.path().join("rust");
-        let mut store = SettingsStore::new(root.clone());
-        let (settings, imported) = store.load_or_import(&source).unwrap();
-        assert!(imported);
-        assert_eq!(settings.channel(), Channel::Beta);
-        assert_eq!(settings.ui_scale(), 1.3);
-        assert_eq!(settings.get("AutoFetchIntervalSeconds"), Some(&json!(60)));
+        let mut store = SettingsStore::new(temp.path().into());
+        let mut settings = store.load().unwrap();
+        settings.set("UiScale", json!(1.3));
+        settings.set("ExternalMergeTool", json!({"Mode": 2, "CustomCommand": "tool $MERGED"}));
+        settings.set("UnknownFuturePreference", json!("retained"));
         store.save(&settings).unwrap();
-        assert_eq!(fs::read(source).unwrap(), original);
-        let actual = SettingsStore::new(root).load().unwrap();
-        assert_eq!(
-            actual.get("ExternalMergeTool"),
-            settings.get("ExternalMergeTool")
-        );
-        assert_eq!(
-            actual.get("UnknownFuturePreference"),
-            Some(&json!("retained"))
-        );
+        let actual = SettingsStore::new(temp.path().into()).load().unwrap();
+        assert_eq!(actual.ui_scale(), 1.3);
+        assert_eq!(actual.get("ExternalMergeTool"), settings.get("ExternalMergeTool"));
+        assert_eq!(actual.get("UnknownFuturePreference"), Some(&json!("retained")));
     }
     #[test]
     fn preserves_bad_or_newer_profiles_and_refuses_saves() {
@@ -443,7 +403,7 @@ mod tests {
         );
     }
     #[test]
-    fn explicit_fetch_interval_survives_and_channels_cannot_be_csharp() {
+    fn explicit_fetch_interval_survives_and_unknown_channels_fall_back_to_beta() {
         let mut settings = Settings::default();
         settings.set("AutoFetchIntervalSeconds", json!(10));
         settings.normalize();

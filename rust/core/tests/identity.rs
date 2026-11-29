@@ -328,7 +328,6 @@ fn dos_short_alias_shares_git_ownership_and_recovers_its_previous_draft() {
     let key = drafts::Store::key(&old);
     let store = drafts::Store {
         directory: fixture._temp.path().join("drafts"),
-        legacy_directory: None,
     };
     fs::create_dir(&store.directory).unwrap();
     let old_file = store.directory.join(format!("{key}.json"));

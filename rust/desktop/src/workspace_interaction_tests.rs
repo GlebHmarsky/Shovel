@@ -427,7 +427,7 @@ fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
     crate::history_view::tests::wait(&mut app, &ctx);
     assert!(!app.tabs[0].page.as_ref().unwrap().entries.iter().any(|entry| entry.commit.hash == stash));
     app.settings.set("CommitInWorkspace", serde_json::json!(true));
-    app.draft_store = Some(shovel_core::drafts::Store { directory: temp.path().join("drafts"), legacy_directory: None });
+    app.draft_store = Some(shovel_core::drafts::Store { directory: temp.path().join("drafts") });
     app.open_commit();
     assert!(app.tabs[0].local_changes);
     let label = "stash@{0}  On main: old stash";
@@ -989,7 +989,6 @@ fn conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified
             .set("CommitInWorkspace", serde_json::json!(inline));
         app.draft_store = Some(shovel_core::drafts::Store {
             directory: fixture._temp.path().join("drafts"),
-            legacy_directory: None,
         });
         app.open(fixture.root.clone(), &ctx);
         until(&mut app, &ctx, |app| {
@@ -1214,7 +1213,6 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
     app.store = Some(store);
     app.draft_store = Some(shovel_core::drafts::Store {
         directory: profile.join("CommitDrafts"),
-        legacy_directory: None,
     });
     let ctx = egui::Context::default();
     ctx.enable_accesskit();

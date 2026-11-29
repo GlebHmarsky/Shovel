@@ -216,11 +216,10 @@ impl Workspace {
                 .unwrap_or_else(std::env::temp_dir);
             let directory = profile.unwrap_or_else(|| local.join("ShovelRust/Foundation"));
             let mut store = SettingsStore::new(directory);
-            let (settings, notice) =
-                match store.load_or_import(&local.join("GitGui/Foundation/settings.json")) {
-                    Ok((settings, _)) => (settings, None),
-                    Err(_) => (Settings::default(), Some(strings::text("SettingsInvalid"))),
-                };
+            let (settings, notice) = match store.load() {
+                Ok(settings) => (settings, None),
+                Err(_) => (Settings::default(), Some(strings::text("SettingsInvalid"))),
+            };
             let git = Git::discover(None, &Cancellation::default()).map_err(error_text);
             let _ = output.send(Event::Initialized(
                 Box::new(settings),
@@ -794,12 +793,8 @@ impl Workspace {
                 Event::Initialized(settings, store, git, notice) => {
                     self.settings = *settings;
                     self.refresh_avatar_sources(ctx);
-                    let local = std::env::var_os("LOCALAPPDATA")
-                        .map(PathBuf::from)
-                        .unwrap_or_default();
                     self.draft_store = Some(shovel_core::drafts::Store {
                         directory: store.path().parent().unwrap().join("CommitDrafts"),
-                        legacy_directory: Some(local.join("GitGui/CommitDrafts")),
                     });
                     self.store = Some(*store);
                     self.initialized = true;
@@ -3811,7 +3806,6 @@ mod tests {
             file_windows: vec![],
             draft_store: Some(shovel_core::drafts::Store {
                 directory: temporary.path().join("drafts"),
-                legacy_directory: None,
             }),
             operations: Default::default(),
             branches: Default::default(),

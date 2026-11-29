@@ -1,4 +1,4 @@
-//! Revisioned per-worktree draft persistence, separate from the C# profile.
+//! Revisioned per-worktree draft persistence.
 use crate::{
     identity::{self, Identity},
     process::Cancellation,
@@ -109,7 +109,6 @@ pub enum Error {
 #[derive(Clone)]
 pub struct Store {
     pub directory: PathBuf,
-    pub legacy_directory: Option<PathBuf>,
 }
 impl Store {
     pub fn key(identity: &Identity) -> String {
@@ -128,22 +127,14 @@ impl Store {
             let destination = self.directory.join(format!("{key}.json"));
             let mut snapshot = read(&destination, &key)?;
             let previous = identity.previous_fingerprint().map(Self::fingerprint_key);
-            if snapshot.revision.is_none() {
-                // Look for an old Rust spelling before importing C# drafts.
+            if snapshot.revision.is_none()
+                && let Some(previous) = &previous
+            {
+                // Read a draft saved under the identity's previous key spelling.
                 // The first save takes a fresh canonical revision and leaves the source intact.
-                let sources = [
-                    previous.as_ref().map(|key| (&self.directory, key)),
-                    self.legacy_directory
-                        .as_ref()
-                        .map(|directory| (directory, &key)),
-                    self.legacy_directory.as_ref().zip(previous.as_ref()),
-                ];
-                for (directory, key) in sources.into_iter().flatten() {
-                    let imported = read(&directory.join(format!("{key}.json")), key)?;
-                    if imported.revision.is_some() {
-                        snapshot.text = imported.text;
-                        break;
-                    }
+                let imported = read(&self.directory.join(format!("{previous}.json")), previous)?;
+                if imported.revision.is_some() {
+                    snapshot.text = imported.text;
                 }
             }
             snapshot.has_recovery = has_recovery(&self.directory, &key)?;

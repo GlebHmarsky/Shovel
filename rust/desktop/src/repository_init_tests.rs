@@ -26,7 +26,6 @@ impl Harness {
         app.git = Some(Arc::new(git));
         app.draft_store = Some(shovel_core::drafts::Store {
             directory: temp.path().join("drafts"),
-            legacy_directory: None,
         });
         app.settings
             .set("AutoFetchEnabled", serde_json::json!(false));

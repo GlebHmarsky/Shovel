@@ -196,7 +196,6 @@ fn inspector_windows_restore_independent_sizes_and_keep_normal_bounds() {
         app.scheduler.clone(),
         shovel_core::drafts::Store {
             directory: profile.join("drafts"),
-            legacy_directory: None,
         },
     );
     editor.open = false;

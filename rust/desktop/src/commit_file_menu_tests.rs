@@ -414,7 +414,6 @@ impl Harness {
             Scheduler::default(),
             drafts::Store {
                 directory: temp.path().join("drafts"),
-                legacy_directory: None,
             },
         );
         let mut h = Self {

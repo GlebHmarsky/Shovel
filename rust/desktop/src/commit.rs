@@ -1919,7 +1919,6 @@ mod tests {
                 Scheduler::default(),
                 drafts::Store {
                     directory: temp.path().join("drafts"),
-                    legacy_directory: None,
                 },
             )
         };
@@ -1970,7 +1969,6 @@ mod tests {
             .set("CommitInWorkspace", serde_json::json!(true));
         app.draft_store = Some(drafts::Store {
             directory: first._temp.path().join("drafts"),
-            legacy_directory: None,
         });
         let until = |app: &mut crate::Workspace, ready: &dyn Fn(&Editor) -> bool| {
             let started = Instant::now();
@@ -2085,7 +2083,6 @@ mod tests {
             Scheduler::default(),
             drafts::Store {
                 directory: temporary.path().join("drafts"),
-                legacy_directory: None,
             },
         );
         let ctx = egui::Context::default();
@@ -2142,7 +2139,6 @@ mod tests {
         command(&git, &root, &["add", "--", "file"]);
         let store = drafts::Store {
             directory: temp.path().join("drafts"),
-            legacy_directory: None,
         };
         let scheduler = Scheduler::default();
         let mut editor = Editor::new(

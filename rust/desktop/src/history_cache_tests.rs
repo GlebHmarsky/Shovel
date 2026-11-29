@@ -566,7 +566,6 @@ fn shutdown_tracks_removed_comparison_and_commit_reads_and_blocks_new_comparison
                 app.scheduler.clone(),
                 shovel_core::drafts::Store {
                     directory: fixture._temp.path().join("drafts"),
-                    legacy_directory: None,
                 },
             );
             editor.read_workers = app.read_workers.clone();

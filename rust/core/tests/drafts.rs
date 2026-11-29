@@ -13,30 +13,19 @@ fn fixture() -> (tempfile::TempDir, identity::Identity, Store) {
     let identity = identity::read(&root).unwrap();
     let store = Store {
         directory: temp.path().join("rust"),
-        legacy_directory: Some(temp.path().join("csharp")),
     };
     (temp, identity, store)
 }
 #[test]
-fn imported_draft_is_copied_and_revision_races_preserve_both_messages() {
+fn revision_races_preserve_both_messages() {
     let (_temp, id, store) = fixture();
     let cancel = Cancellation::default();
-    let legacy = Store {
-        directory: store.legacy_directory.clone().unwrap(),
-        legacy_directory: None,
-    };
     let original = Text {
         subject: "שלום subject".into(),
         description: "body\r\nline".into(),
     };
-    legacy.save(&id, None, &original, &cancel).unwrap();
-    let key = Store::key(&id);
-    let legacy_path = legacy.directory.join(format!("{key}.json"));
-    let legacy_bytes = fs::read(&legacy_path).unwrap();
-    let imported = store.load(&id, &cancel).unwrap();
-    assert_eq!(imported.text, original);
-    assert!(imported.revision.is_none());
     let first = store.save(&id, None, &original, &cancel).unwrap();
+    assert_eq!(store.load(&id, &cancel).unwrap().text, original);
     let changed = Text {
         subject: "newer".into(),
         description: String::new(),
@@ -58,7 +47,6 @@ fn imported_draft_is_copied_and_revision_races_preserve_both_messages() {
         .save(&id, second.revision.as_deref(), &Text::default(), &cancel)
         .unwrap();
     assert!(store.load(&id, &cancel).unwrap().text.is_empty());
-    assert_eq!(fs::read(legacy_path).unwrap(), legacy_bytes);
 }
 #[test]
 fn invalid_newer_replaced_identity_and_cancelled_drafts_are_preserved() {
@@ -118,7 +106,6 @@ fn draft_writer_process_fixture() {
     let id = identity::read(std::path::Path::new(&root)).unwrap();
     let store = Store {
         directory: directory.clone(),
-        legacy_directory: None,
     };
     let cancel = Cancellation::default();
     let baseline = store.load(&id, &cancel).unwrap();

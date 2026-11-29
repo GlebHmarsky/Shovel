@@ -636,7 +636,6 @@ mod tests {
             .set("CommitInWorkspace", serde_json::json!(true));
         app.draft_store = Some(shovel_core::drafts::Store {
             directory: fixture._temp.path().join("drafts"),
-            legacy_directory: None,
         });
         let started = Instant::now();
         app.open_commit();

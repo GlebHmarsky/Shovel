@@ -8,7 +8,6 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Code
 
-- [ ] **P1** Remove the C# settings import: `SettingsStore::load_or_import` and its `GitGui/Foundation` path in `desktop/main.rs`, the import tests in `core/settings.rs`, the `Approvals` legacy key handling, and the C# channel guard.
 - [ ] **P1** Remove C#-only update tests and fixtures (`core/tests/fixtures/csharp.json*`) and the "never read C# `beta`/`latest`" comments. Keep the product, channel and signature checks.
 - [ ] **P1** Reword the C# references in `case.rs`, `drafts.rs`, `lib.rs` and `identity.rs`. Keep the lock-name casing behavior so running Shovel versions agree.
 - [ ] **P1** User-visible text: change "Rust Beta", "Rust Stable" and "Rust releases" to "Beta", "Stable" and "Shovel releases" in `strings.json` and Settings → Updates.

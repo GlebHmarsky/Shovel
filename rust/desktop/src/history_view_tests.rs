@@ -221,7 +221,6 @@ fn measure_local_changes() {
                 .set("CommitInWorkspace", serde_json::json!(true));
             app.draft_store = Some(shovel_core::drafts::Store {
                 directory: profile.path().join("drafts"),
-                legacy_directory: None,
             });
             let root = fixtures.join(name);
             app.open(root.clone(), &ctx);
