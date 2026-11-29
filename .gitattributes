@@ -5,3 +5,7 @@ rust/core/tests/fixtures/*.json -text whitespace=blank-at-eol,blank-at-eof,space
 # The native payload verifies these upstream notice bytes before packaging.
 third-party/rust/** -text
 third-party/VELOPACK-LICENSE.txt text eol=crlf
+
+# Embedded icon font (Phosphor 2.1.2) and its license, byte-exact.
+*.ttf binary
+third-party/PHOSPHOR-LICENSE.txt -text

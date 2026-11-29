@@ -51,6 +51,13 @@ foreach ($package in ($metadata.packages | Where-Object { $_.source -and $resolv
     })
     $components.Add([ordered]@{Name=$package.name;Version=$package.version;License=$package.license;Repository=$package.repository;Licenses=$licenses})
 }
+# Assets compiled into Shovel.exe that are not Cargo packages.
+foreach ($asset in @(@{Name='Phosphor Icons (Regular font)';Version='2.1.2';License='MIT';Repository='https://github.com/phosphor-icons/web';File='third-party/PHOSPHOR-LICENSE.txt';Source='npm @phosphor-icons/web 2.1.2'})) {
+    $bytes = [IO.File]::ReadAllBytes((Join-Path $root $asset.File))
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    $texts[$hash] = $utf8.GetString($bytes)
+    $components.Add([ordered]@{Name=$asset.Name;Version=$asset.Version;License=$asset.License;Repository=$asset.Repository;Licenses=@([ordered]@{File=$asset.File;SHA256=$hash;Source=$asset.Source})})
+}
 $builder = [Text.StringBuilder]::new()
 [void]$builder.AppendLine('Shovel — third-party notices')
 [void]$builder.AppendLine('This conservative inventory includes the Windows target dependency graph, including build and test dependencies. Their inclusion does not imply that every component is present in the installed executable. Rust code and fonts are compiled into the native executables; the Velopack installer/updater is distributed with its own upstream notices.')

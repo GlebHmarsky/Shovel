@@ -127,7 +127,7 @@ fn ref_labels<'a>(refs: &'a [shovel_core::git::Reference], current: Option<&str>
 /// Width of the tag segment at the start of a tag label.
 const TAG_ICON: f32 = 17.;
 
-/// Tag segment, like Fork: a tag outline (Phosphor's `tag` shape) on a tinted cell,
+/// Tag segment, like Fork: Phosphor's `tag` icon on a tinted cell,
 /// split from the name by a thin line, so a tag never reads as a branch.
 fn tag_icon(ui: &Ui, badge: Rect, color: Color32, filled: bool) {
     let cell = Rect::from_min_max(badge.min, egui::pos2(badge.left() + TAG_ICON, badge.bottom()));
@@ -140,12 +140,7 @@ fn tag_icon(ui: &Ui, badge: Rect, color: Color32, filled: bool) {
         );
     }
     painter.vline(cell.right() - 0.5, (cell.top() + 1.)..=(cell.bottom() - 1.), Stroke::new(1., color.gamma_multiply(0.6)));
-    // Body at the upper left, point at the lower right, hole near the top corner.
-    let origin = cell.center() - egui::vec2(5., 5.);
-    let outline = [(0.5, 0.5), (5.5, 0.5), (10., 5.), (5., 10.), (0.5, 5.5)]
-        .map(|(x, y)| origin + egui::vec2(x, y));
-    painter.add(egui::Shape::closed_line(outline.to_vec(), Stroke::new(1.2, color)));
-    painter.circle_filled(origin + egui::vec2(3., 3.), 1., color);
+    crate::workspace_style::paint_icon(ui, cell.center() - egui::vec2(0.5, 0.), crate::workspace_style::icon::TAG, 12., color);
 }
 
 /// Muted blue-violet for tags, distinct from green local, red remote and gray stash labels.
@@ -699,6 +694,7 @@ mod tests {
         }
         for (dark, zoom) in [(false, 1.), (true, 1.5)] {
             let ctx = egui::Context::default();
+            crate::workspace_style::install_icon_font(&ctx);
             ctx.set_zoom_factor(zoom);
             ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
             let palette = Palette::for_mode(dark);
@@ -730,7 +726,9 @@ mod tests {
                 _ => None,
             });
             let icon = out.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Path(path) if path.closed && path.points.len() == 5 => Some(Rect::from_points(&path.points)),
+                egui::Shape::Text(text) if text.galley.text() == crate::workspace_style::icon::TAG.to_string() => {
+                    Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()))
+                }
                 _ => None,
             });
             out.drop_without_applying_deltas();

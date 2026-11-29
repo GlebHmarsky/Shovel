@@ -33,18 +33,18 @@ pub fn toolbar(ui: &mut egui::Ui, enabled: bool) -> Option<&'static str> {
                     .frame_when_inactive(false)
             };
             let console_button = button("ConsoleCaption");
-            let open_button = button("WorkspaceOpenIn");
+            let open_button = button("WorkspaceOpenIn").min_size(egui::vec2(
+                ui.painter().layout_no_wrap(text("WorkspaceOpenIn"), egui::FontId::proportional(12.), egui::Color32::WHITE).size().x + 26.,
+                crate::workspace_style::TOOLBAR_HEIGHT,
+            ));
             let console = ui.add(console_button);
             icon(
                 ui,
                 &console,
                 "WorkspaceConsole",
                 "ConsoleCaption",
-                &[
-                    &[(0., 3.), (20., 3.), (20., 17.), (0., 17.), (0., 3.)],
-                    &[(4., 7.), (7., 10.), (4., 13.)],
-                    &[(10., 13.), (15., 13.)],
-                ],
+                crate::workspace_style::icon::TERMINAL_WINDOW,
+                false,
             );
             if console.clicked() {
                 target = Some("Bash");
@@ -63,12 +63,8 @@ pub fn toolbar(ui: &mut egui::Ui, enabled: bool) -> Option<&'static str> {
                 &open,
                 "WorkspaceOpenIn",
                 "WorkspaceOpenIn",
-                &[
-                    &[(2., 9.), (2., 18.), (17., 18.), (17., 11.)],
-                    &[(2., 9.), (9., 9.)],
-                    &[(8., 12.), (19., 2.)],
-                    &[(12., 2.), (19., 2.), (19., 9.)],
-                ],
+                crate::workspace_style::icon::ARROW_BEND_UP_RIGHT,
+                true,
             );
         });
     });
@@ -80,7 +76,8 @@ fn icon(
     response: &egui::Response,
     label: &str,
     caption: &str,
-    paths: &[&[(f32, f32)]],
+    glyph: char,
+    menu: bool,
 ) {
     let label = text(label);
     let enabled = ui.is_enabled();
@@ -91,22 +88,19 @@ fn icon(
     } else {
         Palette::current(ui).disabled
     };
-    let origin = egui::pos2(response.rect.center().x - 10., response.rect.top() + 1.);
-    for path in paths {
-        let points = path
-            .iter()
-            .map(|&(x, y)| origin + egui::vec2(x, y))
-            .collect();
-        ui.painter()
-            .add(egui::Shape::line(points, egui::Stroke::new(1.65, color)));
-    }
-    ui.painter().text(
+    crate::workspace_style::paint_icon(ui, egui::pos2(response.rect.center().x, response.rect.top() + 11.), glyph, 20., color);
+    let caption = ui.painter().text(
         egui::pos2(response.rect.center().x, response.rect.bottom() - 1.),
         egui::Align2::CENTER_BOTTOM,
         text(caption),
         egui::FontId::proportional(12.),
         color,
     );
+    if menu {
+        // Like Fork: a small chevron after the caption marks the dropdown.
+        let chevron = egui::pos2(caption.right() + 6., caption.center().y);
+        crate::workspace_style::paint_icon(ui, chevron, crate::workspace_style::icon::CARET_DOWN, 9., color);
+    }
 }
 
 pub fn launch(kind: &str, root: &Path, settings: &Settings) -> Result<(), String> {
