@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.62.0 - 2026-11-29
+
+- The header names what an operation acts on: "Pulling origin/master…", "Fetching upstream…", "Queued: Pull origin/main". Activity, the sign-in prompt and the failure window use the same name.
+- Activity shows automatic fetches while they wait or run, and a waiting one can be removed like any other waiting request.
+- Staging, unstaging and conflict views start far fewer Git processes: opening a conflict view needs 12 instead of 23, and Stage all with a conflict open 17 instead of 46.
+- Local Changes opens faster right after history, and opening a repository no longer starts a separate Git process for the sidebar.
+- Revert and cherry-pick work on the oldest commit of a shallow clone.
+
 ## Rust 0.61.1 - 2026-11-29
 
 - Repositories open with fewer Git processes: the first history rows need four instead of five, and the Remotes sidebar and Local Changes reuse the configuration that history already read instead of starting their own.
