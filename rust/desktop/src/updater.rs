@@ -1,24 +1,20 @@
 //! Rust-only signed update transport. Velopack receives only a frozen verified offer.
 use crate::strings::{format, text};
 use crate::update_check::{
-    CachedPackage, CheckError, Discovered, Offer, check, discover, open_package_read_only,
-    recheck_offer,
+    CachedPackage, CheckError, Discovered, Offer, check, discover, recheck_offer,
 };
 use crate::update_download::{download_package, installed_locator, manager};
-use eframe::egui;
-use shovel_core::{
-    process::Cancellation,
-    updates::{self, Channel, VerifiedRelease},
+use crate::update_restart::{
+    ApplyError, confirm_published_offer, handoff_update, verify_for_restart,
 };
+use eframe::egui;
+use shovel_core::{process::Cancellation, updates::Channel};
 use std::{
-    ffi::OsString,
     fs::File,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::Path,
     sync::mpsc,
     time::{Duration, Instant},
 };
-use velopack::UpdateManager;
 const CHECK_INTERVAL: Duration = Duration::from_secs(3600);
 pub(super) const UPDATE_CARD_WIDTH: f32 = 116.;
 
@@ -42,59 +38,6 @@ pub(super) fn offer_card(ui: &mut egui::Ui, version: Option<&semver::Version>) -
 fn background_result<T, E: From<String>>(run: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     catch_unwind(AssertUnwindSafe(run))
         .unwrap_or_else(|_| Err(text("RustUpdateWorkerFailed").into()))
-}
-
-#[derive(Debug)]
-enum ApplyError {
-    Retry(String),
-    DownloadAgain,
-    OfferChanged(String),
-}
-impl From<String> for ApplyError {
-    fn from(message: String) -> Self {
-        Self::Retry(message)
-    }
-}
-/// Hold the verified file against writes and replacement until Shovel exits.
-/// Velopack waits for this process before applying the update.
-fn verify_for_restart(package: &Path, release: &VerifiedRelease) -> Result<File, ApplyError> {
-    let input = open_package_read_only(package).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => ApplyError::DownloadAgain,
-        _ => ApplyError::Retry(text("RustUpdateCacheUnavailable")),
-    })?;
-    release
-        .verify_package(&input)
-        .map_err(|error| match error {
-            updates::UpdateError::PackageMismatch => ApplyError::DownloadAgain,
-            _ => ApplyError::Retry(text("RustUpdateCacheUnavailable")),
-        })?;
-    Ok(input)
-}
-fn confirm_published_offer(
-    approved: &VerifiedRelease,
-    published: Result<Option<Offer>, CheckError>,
-) -> Result<(), ApplyError> {
-    match published {
-        Ok(Some(current)) if approved.same_package(&current.release) => Ok(()),
-        Ok(_) => Err(ApplyError::OfferChanged(text("RustUpdateOfferChanged"))),
-        Err(CheckError::Rejected(key)) => Err(ApplyError::OfferChanged(text(key))),
-        Err(CheckError::Unavailable(error)) => Err(ApplyError::Retry(error)),
-    }
-}
-
-fn handoff_update(
-    manager: &UpdateManager,
-    offer: &Offer,
-    restart_args: impl IntoIterator<Item = OsString>,
-) -> Result<(), ApplyError> {
-    manager
-        .wait_exit_then_apply_updates(&offer.asset, false, true, restart_args)
-        .map_err(|error| match error {
-            // Velopack emits this variant when its selected package path is absent.
-            // Failure to start Update.exe is an IO error instead.
-            velopack::Error::FileNotFound(_) => ApplyError::DownloadAgain,
-            _ => ApplyError::Retry(text("RustUpdateHelperFailed")),
-        })
 }
 enum Event {
     Applied(Result<File, ApplyError>),
@@ -727,21 +670,13 @@ mod tests {
         assert!(discover(&version).unwrap().is_none());
     }
     use super::*;
+    use crate::update_check::tests::published_offer;
     use crate::update_check::{check_for_installation, inspect_cached_package};
     use crate::update_download::FrozenSource;
     use crate::update_transfer::{ResponseSize, copy_response};
+    use shovel_core::updates;
     use std::{fs::OpenOptions, io::Read};
-    use velopack::{VelopackAssetFeed, sources::UpdateSource};
-
-    fn published_offer(feed: &[u8], signature: &[u8]) -> Offer {
-        Offer {
-            release: updates::verify_feed(Channel::Beta, feed, signature).unwrap(),
-            asset: serde_json::from_slice::<VelopackAssetFeed>(feed)
-                .unwrap()
-                .Assets
-                .remove(0),
-        }
-    }
+    use velopack::{UpdateManager, VelopackAssetFeed, sources::UpdateSource};
 
     #[test]
     fn discovery_drops_readiness_for_changed_or_damaged_packages_but_keeps_a_sharing_retry() {
@@ -1062,26 +997,6 @@ mod tests {
         controller.tick(&ctx, Channel::Beta, false);
         assert!(controller.ready && !controller.exit_ready());
         assert_eq!(controller.status, text("RustUpdateInstances"));
-    }
-
-    #[test]
-    fn package_open_for_writing_blocks_restart_without_marking_it_damaged() {
-        let directory = tempfile::tempdir().unwrap();
-        let offer = published_offer(
-            include_bytes!("../../core/tests/fixtures/beta-0.50.14.json"),
-            include_bytes!("../../core/tests/fixtures/beta-0.50.14.json.sig"),
-        );
-        let path = directory.path().join(offer.release.file_name());
-        let writer = File::create(&path).unwrap();
-        assert!(matches!(
-            verify_for_restart(&path, &offer.release),
-            Err(ApplyError::Retry(message)) if message == text("RustUpdateCacheUnavailable")
-        ));
-        drop(writer);
-        assert!(matches!(
-            verify_for_restart(&path, &offer.release),
-            Err(ApplyError::DownloadAgain)
-        ));
     }
 
     #[test]

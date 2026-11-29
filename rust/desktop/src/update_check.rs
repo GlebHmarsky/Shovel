@@ -219,8 +219,18 @@ pub(super) fn inspect_cached_package(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn published_offer(feed: &[u8], signature: &[u8]) -> Offer {
+        Offer {
+            release: updates::verify_feed(Channel::Beta, feed, signature).unwrap(),
+            asset: serde_json::from_slice::<VelopackAssetFeed>(feed)
+                .unwrap()
+                .Assets
+                .remove(0),
+        }
+    }
 
     #[test]
     fn install_cache_discovery_reads_the_manifest_without_touching_installation_files() {
