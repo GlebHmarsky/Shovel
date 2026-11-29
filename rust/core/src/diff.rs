@@ -100,6 +100,16 @@ impl FileDiff {
         }
     }
 
+    /// A text diff from a unified patch (`@@` hunks), for views and their tests.
+    pub fn text(patch: String) -> Result<Self, Error> {
+        let mut diff = Self::empty(Kind::Text, Summary::default(), Summary::default());
+        diff.lines = parse_lines(&patch)?;
+        diff.added = diff.lines.iter().filter(|line| line.kind == LineKind::Added).count() as u32;
+        diff.removed = diff.lines.iter().filter(|line| line.kind == LineKind::Removed).count() as u32;
+        diff.patch = patch;
+        Ok(diff)
+    }
+
     fn with_file_extensions(mut self, entry: &Change) -> Self {
         if self.kind == Kind::Binary {
             let extension = |path: &str| {
@@ -428,28 +438,36 @@ impl Git {
         args.push(comparison.commit.clone().into());
         let mut paths = vec![entry.path.clone()];
         paths.extend(entry.original.iter().cloned());
-        let old = if entry.head_mode == "160000" {
-            Summary::default()
-        } else {
-            self.blob_summary(root, &entry.head_object, cancel)?
-        };
-        let new = if entry.index_mode == "160000" {
-            Summary::default()
-        } else {
-            self.blob_summary(root, &entry.index_object, cancel)?
-        };
-        self.read_comparison(
-            root,
-            args,
-            paths,
-            old,
-            new,
-            entry.head_mode == "160000" || entry.index_mode == "160000",
-            Options::default(),
-            false,
-            cancel,
-        )
-        .map(|diff| diff.with_file_extensions(entry))
+        let blob = |mode: &str, object: &str| if mode == "160000" { "" } else { object }.to_owned();
+        let objects = [blob(&entry.head_mode, &entry.head_object), blob(&entry.index_mode, &entry.index_object)];
+        // The blob summaries and the patch are independent reads; running them side by side
+        // saves a Git start (about 150 ms on Windows) from every expanded file.
+        let (summaries, diff) = std::thread::scope(|scope| {
+            let summaries = scope.spawn(|| self.blob_summaries(root, objects, cancel));
+            let diff = self.read_comparison(
+                root,
+                args,
+                paths,
+                Summary::default(),
+                Summary::default(),
+                entry.head_mode == "160000" || entry.index_mode == "160000",
+                Options::default(),
+                false,
+                cancel,
+            );
+            (summaries.join(), diff)
+        });
+        let [old, new] = summaries.map_err(|_| Error::Invalid)??;
+        let mut diff = diff?;
+        if old.lfs || new.lfs {
+            // LFS pointers show as binary, as read_comparison would with the summaries in hand.
+            diff.kind = Kind::Binary;
+            diff.lines.clear();
+            diff.patch.clear();
+        }
+        diff.old = old;
+        diff.new = new;
+        Ok(diff.with_file_extensions(entry))
     }
     fn blob_summary(
         &self,
@@ -488,6 +506,83 @@ impl Git {
             summary.bytes = Some(logical.unwrap_or(size));
         }
         Ok(summary)
+    }
+    /// [`Self::blob_summary`] for two blobs in at most two Git processes instead of four:
+    /// one `--batch-check` for sizes, then one `--batch` only for blobs under 1 KiB (LFS
+    /// pointer and NUL checks). Each Git start costs about 150 ms on Windows.
+    fn blob_summaries(
+        &self,
+        root: &Path,
+        objects: [String; 2],
+        cancel: &Cancellation,
+    ) -> Result<[Summary; 2], Error> {
+        let mut summaries = [Summary::default(), Summary::default()];
+        let mut pending = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            if object.is_empty() {
+                continue;
+            }
+            if !object_id(object) {
+                return Err(Error::Invalid);
+            }
+            if object.bytes().all(|b| b == b'0') {
+                summaries[index] = Summary { bytes: Some(0), absent: true, ..Default::default() };
+            } else {
+                pending.push(index);
+            }
+        }
+        if pending.is_empty() {
+            return Ok(summaries);
+        }
+        let batch = |format: &str, wanted: &[usize], max: usize| -> Result<Vec<u8>, Error> {
+            let mut request = self.request(root, ["cat-file", format], Lifetime::Read, max);
+            request.input = wanted.iter().map(|&i| format!("{}\n", objects[i])).collect::<String>().into_bytes();
+            Ok(crate::git::require(process::run(&request, cancel, None)?)?.stdout)
+        };
+        let sizes = batch("--batch-check", &pending, 1024)?;
+        let sizes = std::str::from_utf8(&sizes).map_err(|_| Error::Invalid)?;
+        let mut small = Vec::new();
+        for (&index, line) in pending.iter().zip(sizes.lines()) {
+            // "<object> blob <size>"; anything else (missing, not a blob) is invalid.
+            let mut fields = line.split(' ');
+            let (Some(id), Some("blob"), Some(size), None) = (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Err(Error::Invalid);
+            };
+            let size = size.parse::<u64>().map_err(|_| Error::Invalid)?;
+            if id != objects[index] {
+                return Err(Error::Invalid);
+            }
+            summaries[index].bytes = Some(size);
+            if size > 0 && size < 1024 {
+                small.push(index);
+            }
+        }
+        if sizes.lines().count() != pending.len() {
+            return Err(Error::Invalid);
+        }
+        if small.is_empty() {
+            return Ok(summaries);
+        }
+        let contents = batch("--batch", &small, 4096)?;
+        let mut rest = contents.as_slice();
+        for index in small {
+            // "<object> blob <size>\n<content>\n"
+            let end = rest.iter().position(|&b| b == b'\n').ok_or(Error::Invalid)?;
+            let header = std::str::from_utf8(&rest[..end]).map_err(|_| Error::Invalid)?;
+            let size = header
+                .strip_prefix(&format!("{} blob ", objects[index]))
+                .and_then(|size| size.parse::<usize>().ok())
+                .ok_or(Error::Invalid)?;
+            let content = rest.get(end + 1..end + 1 + size).ok_or(Error::Invalid)?;
+            let logical = lfs_size(content);
+            let summary = &mut summaries[index];
+            summary.lfs = logical.is_some();
+            summary.binary = summary.lfs || content.contains(&0);
+            summary.bytes = Some(logical.unwrap_or(size as u64));
+            rest = rest.get(end + 2 + size..).ok_or(Error::Invalid)?;
+        }
+        Ok(summaries)
     }
     pub(crate) fn hunk_attributes(
         &self,

@@ -26,7 +26,15 @@ use std::{
 enum Event {
     Files(u64, Result<CommitFiles, working::Error>),
     Diff(u64, String, String, Result<FileDiff, working::Error>),
+    /// A background read for the file list of generation `u64`.
+    Prefetched(u64, String, FileDiff),
 }
+
+/// Files whose diffs are read ahead when a commit's file list arrives. Each read costs two or
+/// three Git starts (about 150 ms each on Windows), so the first files open at once.
+const PREFETCH: usize = 6;
+/// Diffs kept for the shown comparison; larger ones are read again when reopened.
+const CACHE_LINES: usize = 20_000;
 pub struct Pane {
     pub(super) actions: crate::historical_files::Actions,
     pub(super) read_workers: crate::read_workers::Workers,
@@ -43,6 +51,11 @@ pub struct Pane {
     displayed_file: String,
     generation: u64,
     cancel: Cancellation,
+    /// Diffs of the shown comparison by path; cleared whenever a new file list loads.
+    cache: std::collections::HashMap<String, FileDiff>,
+    /// Generation of the file list the cache and prefetch belong to.
+    cache_generation: u64,
+    prefetch: Cancellation,
     sender: Sender<Event>,
     receiver: Receiver<Event>,
     loading: bool,
@@ -74,6 +87,9 @@ impl Pane {
             displayed_file: String::new(),
             generation: 0,
             cancel: Cancellation::default(),
+            cache: Default::default(),
+            cache_generation: 0,
+            prefetch: Cancellation::default(),
             sender,
             receiver,
             loading: false,
@@ -124,6 +140,7 @@ impl Pane {
     }
     pub fn cancel(&mut self) {
         self.cancel.cancel();
+        self.prefetch.cancel();
         self.generation += 1;
         if self.loading {
             self.error = Some(text("ActionResultCancelled"));
@@ -155,6 +172,8 @@ impl Pane {
         let parent = commit.parents.get(self.parent).cloned();
         let worktree = self.worktree.clone();
         let (generation, cancel) = self.begin();
+        self.prefetch.cancel();
+        self.cache.clear();
         let git = self.git.clone();
         let path = self.path.clone();
         let tx = self.sender.clone();
@@ -184,6 +203,15 @@ impl Pane {
             return;
         };
         self.selected_file = Some(entry.path.clone());
+        if let Some(diff) = self.cache.get(&entry.path).cloned() {
+            // Cancel a slower read of another file so it cannot replace this one.
+            let _ = self.begin();
+            self.loading = false;
+            self.diff = Some(diff);
+            self.displayed_commit = comparison.commit.clone();
+            self.displayed_file = entry.path;
+            return;
+        }
         let worktree = self.worktree.clone();
         let (generation, cancel) = self.begin();
         let git = self.git.clone();
@@ -227,6 +255,10 @@ impl Pane {
                                 .map(|e| e.path.clone());
                             self.comparison_is_worktree = self.worktree.is_some();
                             self.comparison = Some(Arc::new(comparison));
+                            self.cache_generation = generation;
+                            if !self.comparison_is_worktree {
+                                self.prefetch_diffs(ctx);
+                            }
                             if let Some(path) = selected {
                                 self.load_diff(&path, ctx);
                             } else {
@@ -242,6 +274,9 @@ impl Pane {
                     self.loading = false;
                     match result {
                         Ok(diff) => {
+                            if !self.comparison_is_worktree && diff.lines.len() <= CACHE_LINES {
+                                self.cache.insert(path.clone(), diff.clone());
+                            }
                             self.diff = Some(diff);
                             self.displayed_commit = commit;
                             self.displayed_file = path;
@@ -249,9 +284,48 @@ impl Pane {
                         Err(error) => self.error = Some(error_text(error)),
                     }
                 }
+                Event::Prefetched(generation, path, diff) if generation == self.cache_generation => {
+                    // The user may already be waiting for this file.
+                    let waiting = self.loading
+                        && self.selected_file.as_deref() == Some(path.as_str())
+                        && self.displayed_file != path;
+                    self.cache.insert(path.clone(), diff);
+                    if waiting {
+                        self.load_diff(&path, ctx);
+                    }
+                }
                 _ => {}
             }
         }
+    }
+    /// Reads the first files' diffs in order on one read worker, so the read lane stays open for
+    /// the user's own clicks. Cancelled by the next file list.
+    fn prefetch_diffs(&mut self, ctx: &egui::Context) {
+        let Some(comparison) = self.comparison.clone() else {
+            return;
+        };
+        self.prefetch.cancel();
+        self.prefetch = Cancellation::default();
+        let cancel = self.prefetch.clone();
+        let generation = self.cache_generation;
+        let (git, root, tx, ctx) = (self.git.clone(), self.path.clone(), self.sender.clone(), ctx.clone());
+        let lease = self.read_workers.start(cancel.clone());
+        thread::spawn(move || {
+            let _lease = lease;
+            #[cfg(test)]
+            crate::history_cache::tests::wait_for_read(&root);
+            for entry in comparison.entries.iter().take(PREFETCH) {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                if let Ok(diff) = git.commit_file_diff(&root, &comparison, entry, &cancel)
+                    && diff.lines.len() <= CACHE_LINES
+                {
+                    let _ = tx.send(Event::Prefetched(generation, entry.path.clone(), diff));
+                    ctx.request_repaint();
+                }
+            }
+        });
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
         self.show_in(ui, None);
@@ -569,6 +643,7 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
 impl Drop for Pane {
     fn drop(&mut self) {
         self.cancel.cancel();
+        self.prefetch.cancel();
     }
 }
 fn error_text(error: working::Error) -> String {
@@ -666,6 +741,75 @@ mod tests {
             assert_eq!(detail.chars().count(), 32768);
         }
     }
+    /// Commit details target: an expanded file shows its diff within 150 ms. Git starts cost
+    /// about 150 ms each on Windows, so this holds only because the diffs are prefetched.
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn prefetched_diffs_open_within_150_ms() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_owned();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
+        let command = |args: &[&str]| {
+            let mut all = vec!["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"];
+            all.extend(args);
+            let result = process::run(
+                &git.request(&root, all, Lifetime::AcceptedCommand, 1024 * 1024),
+                &Cancellation::default(),
+                None,
+            )
+            .unwrap();
+            assert!(result.success(), "{result:?}");
+            String::from_utf8(result.stdout).unwrap().trim().to_owned()
+        };
+        command(&["init", "--initial-branch=main"]);
+        let original: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(root.join("file.txt"), &original).unwrap();
+        command(&["add", "--all"]);
+        command(&["commit", "-m", "first"]);
+        let parent = command(&["rev-parse", "HEAD"]);
+        let added: String = (0..2000).map(|i| format!("added line {i}\n")).collect();
+        std::fs::write(root.join("new.txt"), added).unwrap();
+        std::fs::write(root.join("file.txt"), original.replace("line 20", "changed")).unwrap();
+        command(&["add", "--all"]);
+        command(&["commit", "-m", "second"]);
+        let at = "2026-11-29T12:00:00+02:00".parse().unwrap();
+        let commit = Commit {
+            hash: command(&["rev-parse", "HEAD"]),
+            parents: vec![parent],
+            author: "Fixture".into(),
+            email: "fixture@example.invalid".into(),
+            authored: at,
+            committer: "Fixture".into(),
+            committer_email: "fixture@example.invalid".into(),
+            committed: at,
+            message: "second".into(),
+        };
+        let ctx = egui::Context::default();
+        let mut pane = Pane::new(root.clone(), Arc::new(git));
+        pane.select(&commit, &ctx);
+        let start = Instant::now();
+        while pane.loading || pane.cache.len() < 2 {
+            pane.poll(&ctx);
+            assert!(start.elapsed() < Duration::from_secs(20), "prefetch did not finish");
+            thread::sleep(Duration::from_millis(5));
+        }
+        for (path, lines) in [("new.txt", 2000), ("file.txt", 1)] {
+            let opened = Instant::now();
+            pane.load_diff(path, &ctx);
+            while pane.loading || pane.displayed_file != path {
+                pane.poll(&ctx);
+                assert!(opened.elapsed() < Duration::from_secs(20));
+                thread::sleep(Duration::from_millis(1));
+            }
+            let elapsed = opened.elapsed();
+            let diff = pane.diff.as_ref().unwrap();
+            assert_eq!(diff.added as usize, lines, "{path}");
+            assert!(elapsed < Duration::from_millis(150), "{path} took {elapsed:?}");
+        }
+    }
+
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn comparison_renders_and_retains_exact_old_result_when_new_read_fails() {

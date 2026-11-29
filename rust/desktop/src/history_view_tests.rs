@@ -1135,3 +1135,47 @@ fn refreshed_history_follows_new_tip_only_from_the_top() {
     assert_eq!(tab.view.offset.y, offset.y + history_row::HEIGHT);
     assert_eq!(tab.previous.len(), 1);
 }
+
+/// Idle CPU: with a repository open, a dirty working tree, the file watcher, automatic fetch
+/// and a selected commit, a settled window asks for no repaint within a second.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_settled_repository_window_requests_no_repaints() {
+    let fixture = Fixture::new();
+    let ctx = egui::Context::default();
+    fixture.command(&["reset", "--hard"], &[]);
+    fs::write(fixture.root.join("tracked.txt"), "one
+").unwrap();
+    fixture.command(&["add", "--all"], &[]);
+    fixture.command(&["commit", "-m", "tracked"], &[]);
+    fs::write(fixture.root.join("tracked.txt"), "two
+").unwrap();
+    fs::write(fixture.root.join("untracked.txt"), "new
+").unwrap();
+    let head = fixture.command(&["rev-parse", "HEAD"], &[]);
+    let mut app = fixture.app(&ctx);
+    app.settings.set("AutoFetchEnabled", serde_json::json!(true));
+    app.locate(head, &ctx);
+    wait(&mut app, &ctx);
+    assert!(app.tabs[0].view.watch.as_ref().is_some_and(|watch| watch.available()));
+    // Run the event loop as eframe does: draw again only when egui asks. One-off loads (sidebar,
+    // remotes, commit files) finish first; then three seconds must pass without a repaint request.
+    let start = Instant::now();
+    let mut quiet_since = Instant::now();
+    let mut eager = Vec::new();
+    while quiet_since.elapsed() < Duration::from_secs(3) {
+        app.receive(&ctx);
+        let out = frame(&ctx, &mut app, vec![]);
+        let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+        out.drop_without_applying_deltas();
+        if delay < Duration::from_secs(1) {
+            quiet_since = Instant::now();
+            eager.push(format!("{delay:?}: {:?}", ctx.repaint_causes()));
+            eager.drain(..eager.len().saturating_sub(8));
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "idle window keeps repainting:
+{}", eager.join("
+"));
+        thread::sleep(delay.clamp(Duration::from_millis(1), Duration::from_millis(500)));
+    }
+}

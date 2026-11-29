@@ -315,3 +315,50 @@ fn historical_comparison_uses_immutable_parent_and_commit_objects() {
     assert_eq!(initial.entries.len(), 1);
     assert_eq!(initial.entries[0].code, 'A');
 }
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn commit_diffs_keep_sizes_binary_and_lfs_from_batched_blob_reads() {
+    let (temp, git, original) = fixture();
+    let root = temp.path();
+    let cancel = Cancellation::default();
+    let pointer = |size: u32| format!("version https://git-lfs.github.com/spec/v1
+oid sha256:{}
+size {size}
+", "a".repeat(64));
+    fs::write(root.join("asset.bin"), pointer(1000)).unwrap();
+    fs::write(root.join("small.dat"), b"ab cd").unwrap();
+    command(&git, root, &["add", "--all"]);
+    command(&git, root, &["commit", "-m", "assets"]);
+    let parent = command(&git, root, &["rev-parse", "HEAD"]).trim().to_owned();
+    fs::write(root.join("asset.bin"), pointer(2000)).unwrap();
+    fs::write(root.join("small.dat"), b"ab ce").unwrap();
+    let large = original.repeat(20);
+    fs::write(root.join("file.txt"), &large).unwrap();
+    fs::write(root.join("new.txt"), "one
+two
+").unwrap();
+    command(&git, root, &["add", "--all"]);
+    command(&git, root, &["commit", "-m", "change"]);
+    let commit = command(&git, root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let comparison = git.commit_files(root, &commit, Some(&parent), &cancel).unwrap();
+    let diff = |path: &str| {
+        let entry = comparison.entries.iter().find(|e| e.path == path).unwrap();
+        git.commit_file_diff(root, &comparison, entry, &cancel).unwrap()
+    };
+    let lfs = diff("asset.bin");
+    assert_eq!(lfs.kind, Kind::Binary);
+    assert!(lfs.old.lfs && lfs.new.lfs && lfs.lines.is_empty());
+    assert_eq!((lfs.old.bytes, lfs.new.bytes), (Some(1000), Some(2000)), "LFS shows the logical size");
+    let binary = diff("small.dat");
+    assert_eq!(binary.kind, Kind::Binary);
+    assert!(binary.old.binary && binary.new.binary && !binary.new.lfs);
+    assert_eq!(binary.new.bytes, Some(5));
+    let text = diff("file.txt");
+    assert_eq!(text.kind, Kind::Text);
+    assert_eq!((text.old.bytes, text.new.bytes), (Some(original.len() as u64), Some(large.len() as u64)));
+    assert!(!text.new.binary && !text.new.lfs);
+    let added = diff("new.txt");
+    assert!(added.old.absent && !added.new.absent);
+    assert_eq!((added.new.bytes, added.added), (Some(8), 2));
+}

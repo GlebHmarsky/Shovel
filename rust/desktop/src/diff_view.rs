@@ -563,3 +563,29 @@ mod tests {
         assert_eq!(lines[rows[4].new.unwrap()].new, Some(4));
     }
 }
+
+#[cfg(test)]
+mod long_diff_tests {
+    use super::*;
+    /// Commit details shows diffs inline inside its own scroll area; a long diff must still
+    /// draw only the rows in view.
+    #[test]
+    fn a_long_inline_diff_draws_only_the_rows_in_view() {
+        let patch: String = std::iter::once("@@ -0,0 +1,2000 @@
+".to_owned())
+            .chain((0..2000).map(|i| format!("+added line {i}
+")))
+            .collect();
+        let diff = FileDiff::text(patch).unwrap();
+        let ctx = egui::Context::default();
+        let mut view = View::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200., 800.));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let out = ctx.run_ui(input, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| view.show(ui, &diff));
+        });
+        let drawn = out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("added line"))).count();
+        out.drop_without_applying_deltas();
+        assert!((10..80).contains(&drawn), "{drawn} of 2000 rows drawn");
+    }
+}
