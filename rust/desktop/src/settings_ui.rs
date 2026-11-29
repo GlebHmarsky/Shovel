@@ -560,16 +560,9 @@ fn updates(ui: &mut egui::Ui, values: &mut Settings) {
     form_row(ui, "SettingsUpdateChannel", |ui, _| {
         let mut channel = values.channel();
         ui.horizontal_wrapped(|ui| {
-            ui.radio_value(
-                &mut channel,
-                shovel_core::updates::Channel::Beta,
-                "Rust Beta",
-            );
-            ui.radio_value(
-                &mut channel,
-                shovel_core::updates::Channel::Stable,
-                "Rust Stable",
-            );
+            for option in [shovel_core::updates::Channel::Beta, shovel_core::updates::Channel::Stable] {
+                ui.radio_value(&mut channel, option, option.label());
+            }
         });
         values.set_channel(channel);
     });

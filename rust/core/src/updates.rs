@@ -34,8 +34,8 @@ impl Channel {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Beta => "Rust Beta",
-            Self::Stable => "Rust Stable",
+            Self::Beta => "Shovel Beta",
+            Self::Stable => "Shovel Stable",
         }
     }
     pub fn branch(self) -> &'static str {

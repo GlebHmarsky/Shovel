@@ -8,7 +8,6 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Code
 
-- [ ] **P1** User-visible text: change "Rust Beta", "Rust Stable" and "Rust releases" to "Beta", "Stable" and "Shovel releases" in `strings.json` and Settings → Updates.
 - [ ] **P1** Release scripts: rename the `*-Rust*.ps1` scripts to plain names and update the workflow and docs, together with `Promote-Stable.ps1` ([updates.md](updates.md)). Stable releases may be GitHub Latest.
 - [ ] **P2** Internal identifiers that still contain "rust": package ID `ShovelRust`, profile `%LOCALAPPDATA%\ShovelRust`, channels `win-rust-beta`/`win-rust-stable`, feed tags `rust-beta`/`rust-stable`, release tags `rust-v*`. Installed copies poll these names, so renaming needs a bridge: one release publishes to both old and new feeds and moves the profile folder, and only later ones use the new names. Users never see these names, so this is low value; do it only with the owner's agreement.
 
