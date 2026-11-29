@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.57.0 - 2026-11-29
+
+- Local Changes keeps keyboard focus on the file list when a status refresh fails, so Copy, Delete and Enter keep working without another click.
+- Settings and update messages name the channels Shovel Beta and Shovel Stable.
+- Shovel no longer imports settings or commit drafts from the retired C# version on first start.
+
 ## Rust 0.56.0 - 2026-11-29
 
 - Diffs with more than one change have Previous change and Next change buttons again. F7 and Shift+F7 do the same. Each jump lands on the change's header in unified and side-by-side views.
