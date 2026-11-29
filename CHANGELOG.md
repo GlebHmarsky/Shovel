@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.56.0 - 2026-11-29
+
+- Diffs with more than one change have Previous change and Next change buttons again. F7 and Shift+F7 do the same. Each jump lands on the change's header in unified and side-by-side views.
+- Shovel Stable releases are approved through the acceptance run and the owner's approval record.
+
 ## Rust 0.55.0 - 2026-11-28
 
 - Commit files start collapsed, show colored status badges and expand their diff directly below the selected row.
