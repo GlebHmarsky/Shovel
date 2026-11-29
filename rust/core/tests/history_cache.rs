@@ -34,6 +34,7 @@ fn preview(root: &std::path::Path) -> Preview {
             fingerprint: "c".repeat(64),
             references: vec![],
             remote_defaults: vec![],
+            superproject: None,
         },
         entries: vec![Entry {
             commit: Commit {
