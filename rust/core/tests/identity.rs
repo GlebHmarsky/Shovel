@@ -111,6 +111,7 @@ fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn differently_cased_worktree_opens_stages_and_still_rejects_replacement() {
     use shovel_core::working::{Action, Group};
     let fixture = Fixture::new();
@@ -153,6 +154,7 @@ fn dos_short_name(path: &std::path::Path) -> PathBuf {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn dos_short_alias_shares_git_ownership_and_recovers_its_previous_draft() {
     use shovel_core::{
         drafts,
@@ -251,6 +253,7 @@ fn dos_short_alias_shares_git_ownership_and_recovers_its_previous_draft() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn linked_worktree_with_short_metadata_paths_uses_the_shared_mutation_gate() {
     use shovel_core::{
         case::path_key,
@@ -349,6 +352,7 @@ fn native_lock_holder_fixture() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stage_in_linked_worktree_respects_both_native_mutex_namespaces() {
     use shovel_core::{
         scheduler::{Lane, Outcome, Scheduler},
@@ -498,6 +502,7 @@ fn stage_in_linked_worktree_respects_both_native_mutex_namespaces() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn replaced_root_and_git_directory_reject_stage_despite_identical_git_state() {
     let f = Fixture::new();
     let before = f.review(&f.root);
@@ -513,6 +518,7 @@ fn replaced_root_and_git_directory_reject_stage_despite_identical_git_state() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn linked_pointer_edits_in_place_reject_stage_without_changing_git_state() {
     use std::{io::Write, os::windows::fs::MetadataExt};
     let f = Fixture::new();
@@ -550,6 +556,7 @@ fn linked_pointer_edits_in_place_reject_stage_without_changing_git_state() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn linked_common_directory_replacement_invalidates_both_worktrees() {
     let f = Fixture::new();
     let linked = f._temp.path().join("linked");
@@ -568,6 +575,7 @@ fn linked_common_directory_replacement_invalidates_both_worktrees() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn replaced_identity_rejects_mutation_families_before_native_writes() {
     use shovel_core::{
         branches, file_rules, history_actions, network, process::Cancellation, remotes, stashes,

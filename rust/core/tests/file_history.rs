@@ -55,6 +55,7 @@ fn selected(context: &Context, path: &str) -> Change {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn rename_history_pages_keep_captured_tip_and_per_commit_paths_with_committed_blame() {
     let f = Fixture::new();
     let mut stream = String::new();
@@ -126,6 +127,7 @@ fn rename_history_pages_keep_captured_tip_and_per_commit_paths_with_committed_bl
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn first_parent_merge_scope_and_staged_rename_blame_exclude_working_changes() {
     let f = Fixture::new();
     fs::write(f.root.join("file.txt"), "base\n").unwrap();
@@ -174,6 +176,7 @@ fn first_parent_merge_scope_and_staged_rename_blame_exclude_working_changes() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn empty_untracked_unborn_and_binary_blame_states_are_explicit() {
     let f = Fixture::new();
     fs::write(f.root.join("new.txt"), "first").unwrap();

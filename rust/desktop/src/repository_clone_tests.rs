@@ -73,6 +73,7 @@ impl Drop for Release {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn clone_finishes_after_tab_closure_and_opens_history_with_native_hook_result() {
     let mut h = Harness::new();
     let source = source(&h);
@@ -119,6 +120,7 @@ fn clone_finishes_after_tab_closure_and_opens_history_with_native_hook_result() 
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn clone_native_failure_opens_partial_repository_and_retains_actual_error() {
     let mut h = Harness::new();
     let source = source(&h);
@@ -223,6 +225,7 @@ impl Drop for HttpChallenge {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_clone_uses_rust_authentication_ui_and_decline_does_not_cancel_the_process() {
     for decline in [false, true] {
         let server = HttpChallenge::new();

@@ -159,6 +159,7 @@ fn validation_matches_native_location_contract() {
     assert!(valid(&"x".repeat(255), "repo"));
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn effective_config_does_not_treat_included_remotes_as_locally_editable() {
     let f = Fixture::new();
     assert!(f.add("Primary.Team", "../direct.git").succeeded());
@@ -189,6 +190,7 @@ fn effective_config_does_not_treat_included_remotes_as_locally_editable() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_remote_outcomes_preserve_index_worktree_and_local_tips() {
     let f = Fixture::new();
     let before = f.preserved();
@@ -269,6 +271,7 @@ fn native_remote_outcomes_preserve_index_worktree_and_local_tips() {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn unsupported_configuration_is_visible_redacted_and_not_flattened() {
     let f = Fixture::new();
     assert!(f.add("origin", "../one").succeeded());
@@ -350,6 +353,7 @@ fn unsupported_configuration_is_visible_redacted_and_not_flattened() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_lock_duplicate_and_partial_edit_keep_actual_outcomes() {
     let f = Fixture::new();
     assert!(f.add("origin", "../initial").succeeded());
@@ -389,6 +393,7 @@ fn native_lock_duplicate_and_partial_edit_keep_actual_outcomes() {
     assert_eq!(before, f.preserved());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn remote_edits_allow_head_movement_and_sequences_but_reject_replaced_identity() {
     let f = Fixture::new();
     assert!(f.add("origin", "../one").succeeded());

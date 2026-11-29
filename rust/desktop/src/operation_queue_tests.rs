@@ -17,6 +17,7 @@ fn controller() -> Controller {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn interrupted_initialization_finishes_queued_push_after_tab_closure_and_allows_reopen() {
     let (_temp, git, snapshot) = fixture();
     let ctx = egui::Context::default();
@@ -57,6 +58,7 @@ fn interrupted_initialization_finishes_queued_push_after_tab_closure_and_allows_
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn lost_worker_result_finishes_its_activity_and_requests_a_fresh_read() {
     let (_temp, git, snapshot) = fixture();
     let ctx = egui::Context::default();
@@ -89,6 +91,7 @@ fn lost_worker_result_finishes_its_activity_and_requests_a_fresh_read() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn explicit_push_targets_keep_distinct_requests_and_coalesce_the_matching_initialization() {
     let (_temp, git, snapshot) = fixture();
     let ctx = egui::Context::default();
@@ -149,6 +152,7 @@ fn explicit_push_targets_keep_distinct_requests_and_coalesce_the_matching_initia
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn pending_push_bound_by_local_changes_rejects_a_different_history_owner() {
     let (_temp, git, first) = fixture();
     let (_other_temp, _, other) = fixture();
@@ -183,6 +187,7 @@ fn pending_push_bound_by_local_changes_rejects_a_different_history_owner() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn network_options_display_the_configured_destination_with_a_custom_tracking_ref() {
     let (_temp, git, first) = fixture();
     command(
@@ -228,6 +233,7 @@ fn network_options_display_the_configured_destination_with_a_custom_tracking_ref
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_toolbar_push_coalesces_and_finishes_after_all_tabs_close() {
     let (_temp, git, snapshot) = fixture();
     command(&git, &snapshot.worktree, &["tag", "remembered-tag"]);
@@ -332,6 +338,7 @@ fn initializing_toolbar_push_coalesces_and_finishes_after_all_tabs_close() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_removal_and_failure_are_scoped_and_never_start_native_git() {
     let (_a, git_a, a) = fixture();
     let (_b, git_b, b) = fixture();
@@ -484,11 +491,13 @@ fn queue_after_native_change(change_branch: bool) {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn queued_push_uses_the_tip_after_an_accepted_commit() {
     queue_after_native_change(false);
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn queued_push_rejects_changed_branch_instead_of_retargeting() {
     queue_after_native_change(true);
 }
@@ -537,6 +546,7 @@ fn click_label(ctx: &egui::Context, app: &mut crate::Workspace, label: &str) {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn toolbar_network_actions_confirm_once_per_worktree_and_use_saved_edits() {
     let (temp, git, snapshot) = fixture();
     let (_other, _, other) = fixture();
@@ -646,6 +656,7 @@ fn toolbar_network_actions_confirm_once_per_worktree_and_use_saved_edits() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_main_fetch_opens_options_and_keeps_the_original_worktree() {
     let (_temp, git, snapshot) = fixture();
     let mut app = workspace();
@@ -684,6 +695,7 @@ fn initializing_main_fetch_opens_options_and_keeps_the_original_worktree() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_fetch_options_survive_closure_save_without_fetch_and_hold_queue_order() {
     let (_temp, git, snapshot) = fixture();
     // FETCH_HEAD does not exist until a real fetch runs.
@@ -762,6 +774,7 @@ fn initializing_fetch_options_survive_closure_save_without_fetch_and_hold_queue_
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_pull_and_push_options_keep_their_order_and_original_repository() {
     let (_temp, git, snapshot) = fixture();
     let remote = snapshot.worktree.join("remote.git");
@@ -822,6 +835,7 @@ fn initializing_pull_and_push_options_keep_their_order_and_original_repository()
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_fetch_options_removal_failure_and_multiple_owners_are_scoped() {
     let (_a, git_a, a) = fixture();
     let (_b, git_b, b) = fixture();
@@ -937,6 +951,7 @@ fn enter_branch_name(ctx: &egui::Context, app: &mut crate::Workspace, value: &st
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_new_branch_keeps_owner_and_submission_order_through_checkout_review() {
     let (_temp, git, snapshot) = fixture();
     let index = command(&git, &snapshot.worktree, &["ls-files", "--stage", "-z"]);
@@ -1083,6 +1098,7 @@ fn initializing_new_branch_keeps_owner_and_submission_order_through_checkout_rev
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_branch_preparation_keeps_earlier_options_and_stops_later_work() {
     let (temp, git, snapshot) = fixture();
     let linked = temp.path().join("linked");
@@ -1146,6 +1162,7 @@ fn failed_branch_preparation_keeps_earlier_options_and_stops_later_work() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initializing_new_branch_removal_sequence_failure_and_cancel_do_not_mutate() {
     let (_temp, git, snapshot) = fixture();
     let mut ops = controller();

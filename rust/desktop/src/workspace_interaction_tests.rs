@@ -311,6 +311,7 @@ fn details_splitter_reserves_history_and_saves_drag_proportion() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn inactive_tab_menu_targets_its_own_repository_without_activating_it() {
     let temp = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
@@ -458,6 +459,7 @@ struct RepositoryFixture {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn sidebar_stash_with_detached_base_opens_inspector_without_changing_history_selection() {
     let fixture = RepositoryFixture::new();
     fixture.command(&["switch", "--detach", "HEAD"]);
@@ -508,6 +510,7 @@ fn sidebar_stash_with_detached_base_opens_inspector_without_changing_history_sel
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_stash_menu_applies_pops_and_confirms_drop_for_the_clicked_stash() {
     use crate::history_view::tests::wait;
     let fixture = RepositoryFixture::new();
@@ -677,6 +680,7 @@ fn until(app: &mut Workspace, ctx: &egui::Context, ready: impl Fn(&Workspace) ->
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn closing_and_reopening_during_initialization_keeps_owner_and_result() {
     let fixture = RepositoryFixture::new();
     let mut app = fixture.workspace();
@@ -705,6 +709,7 @@ fn closing_and_reopening_during_initialization_keeps_owner_and_result() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn accepted_checkout_hook_finishes_with_no_tabs_and_reopening_observes_result() {
     use shovel_core::branches::{Action, Changes, Checkout};
     let fixture = RepositoryFixture::new();
@@ -959,6 +964,7 @@ pub(super) fn sidebar_click(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified_merge() {
     use shovel_core::process::{self, Lifetime};
     for inline in [true, false] {
@@ -1058,6 +1064,7 @@ fn conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn undo_last_commit_requires_review_and_keeps_the_index_and_worktree() {
     let fixture = RepositoryFixture::new();
     let file = fixture.root.join("file");
@@ -1142,6 +1149,7 @@ fn undo_last_commit_requires_review_and_keeps_the_index_and_worktree() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_cherry_pick_opens_review_and_can_apply_without_committing() {
     let fixture = RepositoryFixture::new();
     let head = fixture.command(&["rev-parse", "HEAD"]);
@@ -1200,6 +1208,7 @@ fn history_cherry_pick_opens_review_and_can_apply_without_committing() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor() {
     let repo = RepositoryFixture::new();
     let other = RepositoryFixture::new();
@@ -1395,6 +1404,7 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
     use crate::history_view::tests::{Fixture, wait};
     use shovel_core::scheduler::{Lane, Outcome};
@@ -1552,6 +1562,7 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
     assert_eq!(app.settings.get("NetworkActions"), Some(&prefs));
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn sidebar_enter_and_double_click_open_review_then_switch_the_captured_branch() {
     use crate::history_view::tests::{Fixture, wait};
     use std::time::{Duration, Instant};
@@ -1641,6 +1652,7 @@ fn sidebar_enter_and_double_click_open_review_then_switch_the_captured_branch() 
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_dos_alias_binds_waiting_fetch_and_reuses_the_verified_tab_and_preview() {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
@@ -1776,6 +1788,7 @@ fn distinct_unicode_repository_paths_keep_separate_tabs_and_pending_owners() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shutdown_save_completion_and_failed_save_exit_recheck_accepted_native_work() {
     use shovel_core::branches::{Action, Changes, Checkout};
     let fixture = RepositoryFixture::new();
@@ -1951,6 +1964,7 @@ fn shutdown_failed_save_stay_open_and_retry_preserve_competing_profile() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent() {
     for discard in [false, true] {
         let fixture = RepositoryFixture::new();
@@ -2084,6 +2098,7 @@ fn shutdown_waits_for_tool_handoff_completion() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn update_restart_checks_known_identity_and_index_conflicts_without_touching_git_state() {
     use crate::update_restart::{Repository, check_repositories};
     let repo = RepositoryFixture::new();
@@ -2148,6 +2163,7 @@ fn update_restart_checks_known_identity_and_index_conflicts_without_touching_git
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn update_restart_blocks_an_active_bisect_and_preserves_its_state() {
     use crate::update_restart::{Repository, check_repositories};
     let repo = RepositoryFixture::new();
@@ -2175,6 +2191,7 @@ fn update_restart_blocks_an_active_bisect_and_preserves_its_state() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn update_restart_checks_index_without_enumerating_large_reference_sets() {
     use crate::update_restart::{Repository, check_repositories};
     use std::fmt::Write;

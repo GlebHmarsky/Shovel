@@ -117,6 +117,7 @@ impl Fixture {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_clone_preserves_default_branch_explicit_branch_and_detached_tag() {
     let f = Fixture::new();
     for (case, branch, wanted, bytes) in [
@@ -169,6 +170,7 @@ fn native_clone_preserves_default_branch_explicit_branch_and_detached_tag() {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_native_checkout_hook_retains_repository_worktree_and_output() {
     let f = Fixture::new();
     let hooks = f.temp.path().join("hooks");
@@ -196,6 +198,7 @@ fn failed_native_checkout_hook_retains_repository_worktree_and_output() {
     f.export(&options.directory, "hook-failure", result.message);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_required_filter_failure_preserves_clone_without_retry_or_cleanup() {
     let f = Fixture::new();
     f.configure("filter.fixture.smudge", "exit 7");
@@ -213,6 +216,7 @@ fn native_required_filter_failure_preserves_clone_without_retry_or_cleanup() {
     assert!(result.output.contains("smudge"));
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn existing_contents_and_invalid_sources_are_not_changed_and_empty_target_works() {
     let f = Fixture::new();
     let options = f.options("populated", "");
@@ -258,6 +262,7 @@ fn existing_contents_and_invalid_sources_are_not_changed_and_empty_target_works(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn clone_output_limit_keeps_the_accepted_hook_running_and_hides_partial_credentials() {
     let f = Fixture::new();
     let hooks = f.temp.path().join("hooks");

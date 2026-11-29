@@ -40,6 +40,7 @@ fn fixture() -> (tempfile::TempDir, Git, String) {
     (temp, git, original)
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_crlf_hunks_stage_and_unstage_without_touching_other_changes() {
     let (temp, git, original) = fixture();
     let root = temp.path();
@@ -110,6 +111,7 @@ fn selected_crlf_hunks_stage_and_unstage_without_touching_other_changes() {
     assert_eq!(fs::read_to_string(root.join("file.txt")).unwrap(), modified);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stale_bytes_attributes_and_preview_options_never_apply_a_patch() {
     let (temp, git, original) = fixture();
     let root = temp.path();
@@ -179,6 +181,7 @@ fn stale_bytes_attributes_and_preview_options_never_apply_a_patch() {
     assert!(diff.hunks.is_none());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn binary_and_lfs_sizes_are_local_and_absent_is_distinct_from_empty() {
     let (temp, git, _) = fixture();
     let root = temp.path();
@@ -218,6 +221,7 @@ fn binary_and_lfs_sizes_are_local_and_absent_is_distinct_from_empty() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn new_worktree_and_staged_previews_identify_added_text_and_local_lfs() {
     let (temp, git, _) = fixture();
     let root = temp.path();
@@ -265,6 +269,7 @@ fn new_worktree_and_staged_previews_identify_added_text_and_local_lfs() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn historical_comparison_uses_immutable_parent_and_commit_objects() {
     let (temp, git, original) = fixture();
     let root = temp.path();

@@ -31,6 +31,7 @@ fn await_preview(app: &mut Workspace, ctx: &egui::Context) {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn orderly_close_reloads_selected_preview_without_commands_and_live_history_replaces_it() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -168,6 +169,7 @@ fn late_preview_wrong_generation_and_changed_identity_never_replace_live_state()
     assert!(app.tabs[0].page.is_none());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
     use shovel_core::scheduler::{Lane, Outcome};
     let fixtures = (0..4).map(|_| Fixture::new()).collect::<Vec<_>>();
@@ -257,6 +259,7 @@ fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
     assert_eq!(app.tabs[0].page.as_ref().unwrap().entries.as_ptr(), allocation);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn evicted_repository_replacement_still_requires_explicit_reopen() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -331,6 +334,7 @@ pub(crate) fn wait_for_read(path: &std::path::Path) {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn preview_publishes_before_held_native_initialization_and_actions_wait_for_live_snapshot() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -379,6 +383,7 @@ fn preview_publishes_before_held_native_initialization_and_actions_wait_for_live
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn automatic_fetch_updates_an_evicted_repository_without_preloading_inactive_history() {
     let fixture = Fixture::new();
     let second = Fixture::new();
@@ -494,6 +499,7 @@ fn shutdown_waits_for_closed_tab_history_worker_and_blocks_new_history_reads() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shutdown_waits_for_invalidated_metadata_workers_after_cache_replacement() {
     let fixture = Fixture::new();
     for kind in 0..3 {
@@ -595,7 +601,7 @@ fn shutdown_tracks_removed_comparison_and_commit_reads_and_blocks_new_comparison
         app.read_workers.resume();
         next.select(&commit, &ctx);
         assert!(next.is_loading());
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20); // hang guard: parallel tests share the Git process limits
         while next.is_loading() {
             next.poll(&ctx);
             assert!(Instant::now() < deadline);

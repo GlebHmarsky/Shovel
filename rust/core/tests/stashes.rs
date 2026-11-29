@@ -73,6 +73,7 @@ impl Fixture {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn create_inspect_and_pop_preserve_exact_index_worktree_and_untracked_content() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -172,6 +173,7 @@ fn create_inspect_and_pop_preserve_exact_index_worktree_and_untracked_content() 
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn conflicted_pop_retains_stash_and_does_not_invent_a_sequence() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "stash\n").unwrap();
@@ -247,6 +249,7 @@ fn conflicted_pop_retains_stash_and_does_not_invent_a_sequence() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stale_ordinals_and_new_entries_during_pop_never_remove_another_stash() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "first\n").unwrap();
@@ -298,6 +301,7 @@ fn stale_ordinals_and_new_entries_during_pop_never_remove_another_stash() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn bulk_drop_rejects_a_changed_reflog_and_drops_only_reviewed_ordinals() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -328,6 +332,7 @@ fn bulk_drop_rejects_a_changed_reflog_and_drops_only_reviewed_ordinals() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn explicit_drop_removes_only_reviewed_saved_data_and_preserves_worktree() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "stash\n").unwrap();
@@ -357,6 +362,7 @@ fn explicit_drop_removes_only_reviewed_saved_data_and_preserves_worktree() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_pop_removal_reports_applied_content_without_retrying_or_losing_saved_data() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "applied once\n").unwrap();

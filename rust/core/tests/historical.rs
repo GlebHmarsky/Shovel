@@ -21,6 +21,7 @@ fn command(git: &Git, root: &Path, args: &[&str]) -> Vec<u8> {
     result.stdout
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn immutable_exports_and_reviewed_restore_preserve_index_and_reject_changed_work() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("repo");
@@ -98,6 +99,7 @@ fn immutable_exports_and_reviewed_restore_preserve_index_and_reject_changed_work
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn export_runs_native_filters_and_preserves_existing_destination_on_failure() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("repo");

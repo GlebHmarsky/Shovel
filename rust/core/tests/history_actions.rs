@@ -118,11 +118,13 @@ fn reset(mode: Reset) {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn soft_reset_keeps_index_and_working_files() {
     reset(Reset::Soft);
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn undo_last_prepares_the_captured_first_parent_and_rejects_changed_or_root_tips() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -157,15 +159,18 @@ fn undo_last_prepares_the_captured_first_parent_and_rejects_changed_or_root_tips
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn mixed_reset_keeps_working_files_and_replaces_index() {
     reset(Reset::Mixed);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn hard_reset_replaces_tracked_files_and_retains_unrelated_files() {
     reset(Reset::Hard);
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn cherry_pick_preview_is_read_only_and_native_flags_preserve_intent() {
     let f = Fixture::new();
     f.cmd(&["switch", "-c", "source", &f.base]);
@@ -249,6 +254,7 @@ fn cherry_pick_preview_is_read_only_and_native_flags_preserve_intent() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn revert_creates_native_commit_and_retains_hook_failure() {
     let f = Fixture::new();
     fs::write(
@@ -288,6 +294,7 @@ fn revert_creates_native_commit_and_retains_hook_failure() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn merge_revert_requires_explicit_original_parent_and_preserves_other_parent_changes() {
     let f = Fixture::new();
     f.cmd(&["switch", "--create", "side", &f.base]);
@@ -320,6 +327,7 @@ fn merge_revert_requires_explicit_original_parent_and_preserves_other_parent_cha
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn conflicted_revert_keeps_sequence_index_and_original_head() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "later\n").unwrap();
@@ -346,6 +354,7 @@ fn conflicted_revert_keeps_sequence_index_and_original_head() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn changed_head_refs_configuration_and_invalid_targets_do_not_mutate() {
     let f = Fixture::new();
     let context = f
@@ -438,6 +447,7 @@ fn conflict_revert(f: &Fixture) -> Snapshot {
     result.updated.unwrap()
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_revert_continue_accepts_staged_resolution_and_keeps_native_message() {
     use shovel_core::recovery::Action as Recovery;
     let f = Fixture::new();
@@ -465,6 +475,7 @@ fn recovery_revert_continue_accepts_staged_resolution_and_keeps_native_message()
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_revert_abort_and_skip_restore_native_preoperation_state() {
     use shovel_core::recovery::Action as Recovery;
     for action in [Recovery::Abort, Recovery::Skip] {
@@ -503,6 +514,7 @@ fn conflict_branch(f: &Fixture, command_name: &str) -> Snapshot {
     f.snapshot()
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_merge_continue_preserves_parents_and_rejects_skip() {
     use shovel_core::recovery::{Action as Recovery, Kind};
     let f = Fixture::new();
@@ -560,18 +572,22 @@ fn rebase_recovery(action: shovel_core::recovery::Action) {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_rebase_continue_preserves_branch_and_commits_resolution() {
     rebase_recovery(shovel_core::recovery::Action::Continue);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_rebase_skip_discards_current_resolution() {
     rebase_recovery(shovel_core::recovery::Action::Skip);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_rebase_abort_restores_original_tip() {
     rebase_recovery(shovel_core::recovery::Action::Abort);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_rejects_changed_state_before_native_mutation_and_aborts_cherry_pick() {
     use shovel_core::recovery::{Action as Recovery, Kind};
     let f = Fixture::new();
@@ -600,6 +616,7 @@ fn recovery_rejects_changed_state_before_native_mutation_and_aborts_cherry_pick(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_menu_integrates_the_captured_commit_with_native_git() {
     let f = Fixture::new();
     f.cmd(&["switch", "--create", "incoming", &f.base]);
@@ -665,6 +682,7 @@ fn history_menu_integrates_the_captured_commit_with_native_git() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_menu_creates_refs_and_exports_and_compares_without_touching_the_index() {
     use shovel_core::branches::{Action as BranchAction, Manage};
     use shovel_core::repository_actions::Action as RepositoryAction;

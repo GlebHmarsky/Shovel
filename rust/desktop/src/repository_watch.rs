@@ -516,6 +516,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn external_files_and_refs_refresh_their_views_without_reloading_inactive_tabs() {
         let original = Fixture::new();
         let other = Fixture::new();
@@ -598,6 +599,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn shared_git_metadata_refreshes_a_linked_worktree() {
         let fixture = Fixture::new();
         let ctx = egui::Context::default();
@@ -627,6 +629,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn external_edits_refresh_local_changes_and_closed_tabs_observe_repository_identity() {
         let fixture = Fixture::new();
         let ctx = egui::Context::default();

@@ -89,6 +89,7 @@ pub(crate) fn wait(app: &mut Workspace, ctx: &egui::Context) {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn restored_tab_prewarms_after_the_active_history_and_keeps_its_page_when_selected() {
     let first = Fixture::new();
     let second = Fixture::new();
@@ -271,6 +272,7 @@ fn measure_local_changes() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn interrupted_page_and_locate_keep_the_visible_history_available() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -389,6 +391,7 @@ pub(crate) fn click_label(app: &mut Workspace, ctx: &egui::Context, label: &str)
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn home_returns_focused_history_to_the_newest_row() {
     use eframe::App;
     let fixture = Fixture::new();
@@ -473,6 +476,7 @@ fn home_returns_focused_history_to_the_newest_row() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_arrows_activate_commits_and_keep_focus_between_repositories() {
     use eframe::App;
     let first = Fixture::new();
@@ -589,6 +593,7 @@ fn history_arrows_activate_commits_and_keep_focus_between_repositories() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn scrolling_across_page_edges_returns_to_the_first_history_page() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -625,6 +630,7 @@ fn scrolling_across_page_edges_returns_to_the_first_history_page() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn refresh_and_keyboard_pages_preserve_real_selection_scroll_and_row_allocation() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -713,6 +719,7 @@ fn refresh_and_keyboard_pages_preserve_real_selection_scroll_and_row_allocation(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn changed_boundary_failed_refresh_and_retry_keep_useful_rows_until_validated() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -763,6 +770,7 @@ fn changed_boundary_failed_refresh_and_retry_keep_useful_rows_until_validated() 
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn replaced_identity_clears_presentation_and_requires_explicit_reopen() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -890,6 +898,7 @@ fn obsolete_results_cannot_publish_or_invalidate_newer_history() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn refreshed_history_waits_for_the_context_menu_and_keeps_the_visible_commit_anchored() {
     use crate::workspace_interaction_tests::{sidebar_click, sidebar_point};
     let fixture = Fixture::new();
@@ -969,6 +978,7 @@ fn page_views_and_backward_cursors_are_bounded_without_total_history_ceiling() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_page_results_match_pinned_baseline_and_preserve_repository_bytes() {
     let fixture = Fixture::new();
     let config_before = fs::read(fixture.root.join(".git/config")).unwrap();
@@ -1047,6 +1057,7 @@ fn native_page_results_match_pinned_baseline_and_preserve_repository_bytes() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn fresh_activation_only_checks_identity_and_old_activation_refreshes_without_preload() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
@@ -1101,6 +1112,7 @@ fn fresh_activation_only_checks_identity_and_old_activation_refreshes_without_pr
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn refreshed_history_follows_new_tip_only_from_the_top() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();

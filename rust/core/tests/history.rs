@@ -35,6 +35,7 @@ fn fixture() -> (tempfile::TempDir, Git) {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn top_stash_uses_its_base_lane_until_newer_history_is_above_it() {
     use shovel_core::graph::StashLink;
     let (temp, git) = fixture();
@@ -104,6 +105,7 @@ fn top_stash_uses_its_base_lane_until_newer_history_is_above_it() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_waits_for_git_to_confirm_the_captured_worktree() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -136,6 +138,7 @@ fn history_waits_for_git_to_confirm_the_captured_worktree() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initial_history_does_not_pass_validation_after_refs_change() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -153,6 +156,7 @@ fn initial_history_does_not_pass_validation_after_refs_change() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn unusual_stash_stays_available_without_adding_a_history_root() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -204,6 +208,7 @@ fn unusual_stash_stays_available_without_adding_a_history_root() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn reachable_stashes_annotate_their_actual_base_across_history_pages() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -301,6 +306,7 @@ fn reachable_stashes_annotate_their_actual_base_across_history_pages() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn detached_autostash_does_not_pull_its_detached_ancestry_into_history() {
     let (temp, mut git) = fixture();
     let root = temp.path();
@@ -352,6 +358,7 @@ fn detached_autostash_does_not_pull_its_detached_ancestry_into_history() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn unborn_and_detached_metadata_are_distinct() {
     let (temp, git) = fixture();
     let cancel = Cancellation::default();

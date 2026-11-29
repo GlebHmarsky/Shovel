@@ -91,12 +91,19 @@ pub(crate) fn describe(state: Option<&egui_wgpu::RenderState>, attempt: &Attempt
 mod tests {
     use super::*;
 
+    /// `run` keeps a process-wide start flag; tests that drive it take turns.
+    static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        RUN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn startup_failure() -> eframe::Error {
         eframe::Error::Wgpu(egui_wgpu::WgpuError::CustomNativeAdapterSelectionError("no adapter".into()))
     }
 
     #[test]
     fn a_startup_wgpu_failure_retries_once_with_the_fallback_and_its_reason() {
+        let _serial = serial();
         let mut attempts = vec![];
         let result = run(|attempt| {
             attempts.push(attempt.clone());
@@ -114,6 +121,7 @@ mod tests {
 
     #[test]
     fn other_errors_and_failures_after_creation_are_returned_without_retrying() {
+        let _serial = serial();
         let mut count = 0;
         let result = run(|_| {
             count += 1;
@@ -136,6 +144,7 @@ mod tests {
     #[test]
     #[ignore = "creates a native window and a real wgpu device; run alone with --ignored --exact"]
     fn a_forced_wgpu_failure_still_starts_the_fallback_renderer() {
+        let _serial = serial();
         use winit::platform::windows::EventLoopBuilderExtWindows;
         // SAFETY: this opt-in test runs alone; no other thread reads the environment meanwhile.
         // Windows builds have no Metal backend, so the default attempt cannot find an adapter.

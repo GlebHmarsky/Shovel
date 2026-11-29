@@ -128,6 +128,7 @@ fn measure_stage_unstage_rows_and_selected_diff() {
     assert_eq!(command(&git, root, &["show", ":file-0.txt"]), "baseline\n");
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn targeted_index_actions_fall_back_when_a_native_hook_stages_an_unreviewed_file() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -162,6 +163,7 @@ fn targeted_index_actions_fall_back_when_a_native_hook_stages_an_unreviewed_file
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn initial_stage_unstage_commit_and_partial_staging_preserve_exact_content() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -264,6 +266,7 @@ fn initial_stage_unstage_commit_and_partial_staging_preserve_exact_content() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_rejects_changed_index_but_accepts_stat_refresh() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -310,6 +313,7 @@ fn commit_rejects_changed_index_but_accepts_stat_refresh() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_native_hook_retains_index_and_reports_failure() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -412,6 +416,7 @@ fn commit_honors_configured_ssh_signing_and_preserves_the_index_on_failure() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_reports_the_created_object_when_a_post_commit_hook_moves_head() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -464,6 +469,7 @@ fn linked_worktree_gate_conflicts_on_another_thread() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn standard_lfs_status_hashes_hydrated_content_without_running_helpers() {
     use sha2::{Digest, Sha256};
     let (temp, git) = fixture();
@@ -527,6 +533,7 @@ fn standard_lfs_status_hashes_hydrated_content_without_running_helpers() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn editor_stage_keeps_working_when_other_paths_change_or_a_selection_disappears() {
     let (temp, git) = fixture();
     let root = temp.path();
@@ -556,6 +563,7 @@ fn editor_stage_keeps_working_when_other_paths_change_or_a_selection_disappears(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn editor_stage_reconciles_a_split_index_through_git() {
     let (temp, git) = fixture();
     let root = temp.path();

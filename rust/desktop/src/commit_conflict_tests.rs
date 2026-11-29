@@ -179,6 +179,7 @@ impl Harness {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn conflict_summary_shows_verified_sources_and_only_selected_connector_paths() {
     let mut h = Harness::new();
     h.open();
@@ -241,6 +242,7 @@ fn conflict_summary_shows_verified_sources_and_only_selected_connector_paths() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
     use shovel_core::stashes::{Action, Target};
     let mut h = Harness::new();
@@ -308,6 +310,7 @@ fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
     let mut h = Harness::new();
     h.render(vec![]).drop_without_applying_deltas();
@@ -351,6 +354,7 @@ fn checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stage_all_skips_conflicted_file_and_unchecking_both_sides_restores_base() {
     let mut h = Harness::new();
     h.open();
@@ -376,6 +380,7 @@ fn stage_all_skips_conflicted_file_and_unchecking_both_sides_restores_base() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn refreshing_after_external_conflict_resolution_removes_the_retained_conflict_diff() {
     let mut h = Harness::new();
     h.until(|e| e.draft_loaded && e.context.is_some() && !e.loading);
@@ -396,6 +401,7 @@ fn refreshing_after_external_conflict_resolution_removes_the_retained_conflict_d
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_controls_appear_below_tabs_after_rebase_pauses() {
     use crate::workspace_interaction_tests::{sidebar_point, workspace};
     let h = Harness::new();
@@ -442,6 +448,7 @@ fn recovery_controls_appear_below_tabs_after_rebase_pauses() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation() {
     let mut h = Harness::new();
     h.open();
@@ -492,6 +499,7 @@ fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation()
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn accepted_external_merge_finishes_after_commit_window_closes() {
     let mut h = Harness::new();
     h.editor.external_merge_tool = shovel_core::conflicts::ToolSettings {
@@ -526,6 +534,7 @@ fn accepted_external_merge_finishes_after_commit_window_closes() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
     let mut h = Harness::new();
     h.open();
@@ -607,6 +616,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shutdown_waits_for_removed_conflict_preview_without_resolving_files() {
     let mut h = Harness::new();
     h.until(|e| e.draft_loaded && e.context.is_some() && !e.loading);

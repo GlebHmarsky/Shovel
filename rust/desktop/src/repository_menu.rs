@@ -789,6 +789,7 @@ mod tests {
     };
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn tag_shortcut_captures_its_owner_across_tab_selection() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();

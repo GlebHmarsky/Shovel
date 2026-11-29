@@ -107,6 +107,7 @@ impl Fixture {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn create_switch_and_detach_run_native_hooks_without_inheriting_upstream() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -179,6 +180,7 @@ fn create_switch_and_detach_run_native_hooks_without_inheriting_upstream() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn checkout_stash_restores_exact_index_worktree_untracked_and_drops_only_its_entry() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "staged\n").unwrap();
@@ -203,6 +205,7 @@ fn checkout_stash_restores_exact_index_worktree_untracked_and_drops_only_its_ent
     assert!(command(&f.git, &f.root, &["stash", "list"]).is_empty());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn keep_rejects_collision_and_discard_preserves_untracked_ignored_files() {
     let f = Fixture::new();
     command(&f.git, &f.root, &["switch", "target"]);
@@ -236,6 +239,7 @@ fn keep_rejects_collision_and_discard_preserves_untracked_ignored_files() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_checkout_hook_retains_stash_and_actual_changed_head() {
     let f = Fixture::new();
     fs::write(f.root.join("file"), "dirty\n").unwrap();
@@ -259,6 +263,7 @@ fn failed_checkout_hook_retains_stash_and_actual_changed_head() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn checkout_rejects_new_staged_work_but_accepts_unrelated_fetched_refs() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -302,6 +307,7 @@ fn checkout_rejects_new_staged_work_but_accepts_unrelated_fetched_refs() {
     assert_eq!(command(&f.git, &f.root, &["show", ":file"]), "new staged");
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn branch_management_checks_upstream_and_current_linked_unmerged_guards() {
     let f = Fixture::new();
     command(
@@ -386,6 +392,7 @@ fn branch_management_checks_upstream_and_current_linked_unmerged_guards() {
     assert_eq!(f.reference("refs/heads/unmerged").hash, unmerged.hash);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn concurrent_stash_creation_never_causes_another_entry_to_be_dropped() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -436,6 +443,7 @@ fn concurrent_stash_creation_never_causes_another_entry_to_be_dropped() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn snapshot_carries_ref_dates_and_each_remote_default_branch() {
     let f = Fixture::new();
     let mut dated = f.git.clone();

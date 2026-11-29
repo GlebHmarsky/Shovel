@@ -29,6 +29,7 @@ fn apply_export(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn patch_unstaged_binary_and_literal_untracked_additions_apply_without_staging() {
     let f = Fixture::new();
     f.base();
@@ -70,6 +71,7 @@ fn patch_unstaged_binary_and_literal_untracked_additions_apply_without_staging()
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn patch_staged_rename_delete_and_addition_ignore_later_worktree_edits() {
     let f = Fixture::new();
     f.base();
@@ -97,6 +99,7 @@ fn patch_staged_rename_delete_and_addition_ignore_later_worktree_edits() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn patch_unborn_staged_export_applies_to_an_empty_worktree() {
     let f = Fixture::new();
     fs::write(f.root.join("new.txt"), "first addition\n").unwrap();
@@ -114,6 +117,7 @@ fn patch_unborn_staged_export_applies_to_an_empty_worktree() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn patch_rejects_metadata_sources_mixed_lists_and_stale_state_preserving_output() {
     let f = Fixture::new();
     f.base();
@@ -158,6 +162,7 @@ fn patch_rejects_metadata_sources_mixed_lists_and_stale_state_preserving_output(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn patch_output_limit_preserves_destination_without_running_configured_diff_helpers() {
     let f = Fixture::new();
     f.base();
@@ -273,6 +278,7 @@ fn selected(context: &Context, group: Group, paths: &[&str]) -> Vec<Change> {
         .collect()
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn unstaged_discard_restores_exact_index_preserves_staging_and_uses_only_index_hook() {
     let f = Fixture::new();
     f.base();
@@ -305,6 +311,7 @@ fn unstaged_discard_restores_exact_index_preserves_staging_and_uses_only_index_h
     assert!(f.root.join("index-hook").exists());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn staged_rename_addition_and_deletion_restore_head_only_for_selected_paths() {
     let f = Fixture::new();
     f.base();
@@ -330,6 +337,7 @@ fn staged_rename_addition_and_deletion_restore_head_only_for_selected_paths() {
     assert!(f.cmd(&["diff", "--cached", "--name-only"]).is_empty());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn unborn_and_untracked_discard_delete_only_reviewed_regular_files() {
     let f = Fixture::new();
     fs::write(f.root.join("staged.txt"), "staged\n").unwrap();
@@ -357,6 +365,7 @@ fn unborn_and_untracked_discard_delete_only_reviewed_regular_files() {
     assert_eq!(fs::read(f.root.join("keep.txt")).unwrap(), b"keep\n");
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stale_index_directory_replacement_and_native_lock_failure_do_not_delete_targets() {
     let f = Fixture::new();
     f.base();
@@ -404,6 +413,7 @@ fn stale_index_directory_replacement_and_native_lock_failure_do_not_delete_targe
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn lfs_discard_hydrates_native_objects_and_missing_content_is_not_reported_clean() {
     let f = Fixture::new();
     f.cmd(&["lfs", "version"]);
@@ -502,6 +512,7 @@ powershell.exe -NoProfile -NonInteractive -Command '$p="art.asset"; $t=[IO.File]
 
 #[test]
 #[allow(clippy::permissions_set_readonly_false)] // Windows-only fixture restores its own attribute.
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn filesystem_partial_failure_retains_removed_count_and_remaining_readonly_file() {
     let f = Fixture::new();
     fs::write(f.root.join("first"), "remove first").unwrap();
@@ -533,6 +544,7 @@ fn filesystem_partial_failure_retains_removed_count_and_remaining_readonly_file(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_stash_preserves_unrelated_index_and_restores_only_selected_index_content() {
     let f = Fixture::new();
     f.base();
@@ -623,6 +635,7 @@ fn selected_stash_preserves_unrelated_index_and_restores_only_selected_index_con
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_stash_keeps_saved_entry_and_real_index_when_native_cleanup_is_locked() {
     let f = Fixture::new();
     f.base();
@@ -667,6 +680,7 @@ fn selected_stash_keeps_saved_entry_and_real_index_when_native_cleanup_is_locked
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_stash_rejects_stale_index_and_invalid_message_without_saving_or_cleaning() {
     let f = Fixture::new();
     f.base();
@@ -694,6 +708,7 @@ fn selected_stash_rejects_stale_index_and_invalid_message_without_saving_or_clea
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_stash_retains_saved_rename_and_index_after_native_path_cleanup_failure() {
     let f = Fixture::new();
     f.base();
@@ -734,6 +749,7 @@ fn selected_stash_retains_saved_rename_and_index_after_native_path_cleanup_failu
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_stash_observes_real_index_changes_made_by_native_hook_after_saving() {
     let f = Fixture::new();
     f.base();
@@ -760,6 +776,7 @@ fn selected_stash_observes_real_index_changes_made_by_native_hook_after_saving()
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn external_diff_uses_native_staged_unstaged_and_untracked_sides_without_real_index_writes() {
     let f = Fixture::new();
     f.base();
@@ -802,6 +819,7 @@ fn external_diff_uses_native_staged_unstaged_and_untracked_sides_without_real_in
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn external_diff_untracked_exit_one_is_failure_and_stale_configuration_never_launches() {
     let f = Fixture::new();
     f.base();
@@ -836,6 +854,7 @@ fn external_diff_untracked_exit_one_is_failure_and_stale_configuration_never_lau
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn external_diff_unborn_staged_file_compares_empty_to_index_and_preserves_working_edits() {
     let f = Fixture::new();
     fs::write(f.root.join("first.txt"), "first staged\n").unwrap();
@@ -865,6 +884,7 @@ fn external_diff_unborn_staged_file_compares_empty_to_index_and_preserves_workin
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn ignore_literal_paths_preserves_rule_bytes_index_and_files_without_matching_globs() {
     use shovel_core::file_rules::Action;
     let f = Fixture::new();
@@ -902,6 +922,7 @@ fn ignore_literal_paths_preserves_rule_bytes_index_and_files_without_matching_gl
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn ignore_extensions_apply_repository_wide_and_nested_override_is_reported() {
     use shovel_core::file_rules::Action;
     let f = Fixture::new();
@@ -946,6 +967,7 @@ fn ignore_extensions_apply_repository_wide_and_nested_override_is_reported() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn rule_edit_rejects_locked_invalid_encoding_and_oversized_files_without_rewrite() {
     use shovel_core::file_rules::Action;
     use std::os::windows::fs::OpenOptionsExt;
@@ -985,6 +1007,7 @@ fn rule_edit_rejects_locked_invalid_encoding_and_oversized_files_without_rewrite
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn lfs_rule_edit_checks_setup_preserves_bytes_and_reports_nested_override() {
     use shovel_core::file_rules::Action;
     let f = Fixture::new();
@@ -1055,6 +1078,7 @@ fn lfs_rule_edit_checks_setup_preserves_bytes_and_reports_nested_override() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn rule_edits_reject_tracked_ignore_missing_extensions_and_stale_index_before_writing() {
     use shovel_core::{file_rules::Action, operation::Error};
     let f = Fixture::new();

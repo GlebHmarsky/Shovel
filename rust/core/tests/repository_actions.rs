@@ -23,6 +23,7 @@ fn command(git: &Git, root: &Path, arguments: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn creates_tags_and_worktrees_applies_patches_and_runs_flow_and_bisect() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("primary");

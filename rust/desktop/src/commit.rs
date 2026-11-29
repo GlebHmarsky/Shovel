@@ -1958,6 +1958,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn inline_changes_keep_rows_diff_and_draft_until_their_worktree_changes() {
         use crate::history_view::tests::{Fixture, paint, wait};
 
@@ -2060,6 +2061,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn branch_changes_refresh_attached_and_reopened_views_without_replacing_drafts() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("repo");
@@ -2120,6 +2122,7 @@ mod tests {
         settle(&mut editor, &ctx, |e| !e.draft_dirty && !e.draft_saving);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn accepted_commit_closes_window_preserves_new_typing_and_reopens_failed_draft() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");

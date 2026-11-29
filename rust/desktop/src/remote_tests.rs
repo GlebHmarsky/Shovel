@@ -158,6 +158,7 @@ impl Harness {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn actual_form_input_add_edit_fallback_noop_and_confirmed_remove() {
     let f = Fixture::new();
     let snapshot = f.git.inspect(&f.root, &Cancellation::default()).unwrap();
@@ -256,6 +257,7 @@ fn actual_form_input_add_edit_fallback_noop_and_confirmed_remove() {
     assert!(f.command(&["remote"], &[]).is_empty());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn cached_unsupported_dialog_and_removed_waiting_request_never_write() {
     let f = Fixture::new();
     f.command(&["remote", "add", "origin", "../one"], &[]);
@@ -298,6 +300,7 @@ fn cached_unsupported_dialog_and_removed_waiting_request_never_write() {
     assert_eq!(f.command(&["remote"], &[]), "origin");
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
     let f = Fixture::new();
     let ctx = egui::Context::default();

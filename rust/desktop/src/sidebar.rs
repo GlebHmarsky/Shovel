@@ -156,6 +156,7 @@ mod tests {
     use crate::{history_view::tests::Fixture, workspace_interaction_tests::frame};
     use std::time::{Duration, Instant};
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn real_tracking_counts_gone_and_cached_failure_retention() {
         let f = Fixture::new();
         let tip = f.command(&["rev-parse", "HEAD"], &[]);

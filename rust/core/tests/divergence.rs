@@ -33,6 +33,7 @@ fn engine(root: &Path) -> Git {
     git
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_counts_follow_captured_pull_upstream_and_preserve_repository_state() {
     let temp = tempfile::tempdir().unwrap();
     let git = engine(temp.path());

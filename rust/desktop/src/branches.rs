@@ -1181,6 +1181,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn hard_reset_confirms_actual_targets_and_cancel_keeps_repository_unchanged() {
         let (temp, git, base) = fixture();
         let root = temp.path();
@@ -1257,6 +1258,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn recovery_abort_requires_fixed_sequence_confirmation_and_runs_native_recovery() {
         let (temp, git, base) = fixture();
         let root = temp.path();
@@ -1319,6 +1321,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn checkout_displays_before_scanning_and_submitted_stash_work_outlives_its_view() {
         let (temp, git, snapshot) = fixture();
         let root = temp.path();
@@ -1389,6 +1392,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn delete_requires_fixed_repository_branch_tip_confirmation_then_executes() {
         let (temp, git, snapshot) = fixture();
         let root = temp.path();
@@ -1429,6 +1433,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn tracked_discard_lists_exact_paths_and_runs_only_after_specific_confirmation() {
         let (temp, git, snapshot) = fixture();
         let root = temp.path();

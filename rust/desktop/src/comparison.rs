@@ -667,6 +667,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn comparison_renders_and_retains_exact_old_result_when_new_read_fails() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");

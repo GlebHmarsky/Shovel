@@ -221,6 +221,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn scheduled_fetch_rejects_a_replaced_worktree_and_fetches_after_reopening() {
         use crate::history_view::tests::Fixture;
         let fixture = Fixture::new();
@@ -298,6 +299,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn older_due_repositories_take_the_two_slots_and_active_sequences_are_skipped() {
         use crate::history_view::tests::Fixture;
         let fixture = Fixture::new();

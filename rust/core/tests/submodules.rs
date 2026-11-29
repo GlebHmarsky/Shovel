@@ -155,6 +155,7 @@ impl Fixture {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
     let f = Fixture::new();
     let child = f.root.join("modules/child");
@@ -242,6 +243,7 @@ fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn dirty_child_failure_and_stale_index_keep_working_and_staged_changes() {
     let f = Fixture::new();
     let child = f.root.join("modules/child");
@@ -277,6 +279,7 @@ fn dirty_child_failure_and_stale_index_keep_working_and_staged_changes() {
     assert_eq!(command(&f.git, &f.root, &["ls-files", "--stage"]), before);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn child_and_parent_ownership_and_child_sequence_refuse_overlapping_writes() {
     let f = Fixture::new();
     let child = f.root.join("modules/child");
@@ -315,6 +318,7 @@ fn child_and_parent_ownership_and_child_sequence_refuse_overlapping_writes() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn update_preserves_nested_uninitialized_submodule_and_native_hooks() {
     let f = Fixture::new();
     let nested = f.temp.path().join("nested-source");
@@ -403,6 +407,7 @@ fn submodule_paths_reject_escape_aliases_and_link_components() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_path_is_literal_and_never_updates_a_matching_sibling() {
     let f = Fixture::new();
     for path in ["modules/[c]", "modules/c"] {
@@ -455,10 +460,12 @@ fn selected_path_is_literal_and_never_updates_a_matching_sibling() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn first_initialization_owns_child_before_checkout_hook_finishes() {
     first_initialization_ownership(false);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn linked_parent_initialization_owns_child_before_checkout_hook_finishes() {
     first_initialization_ownership(true);
 }

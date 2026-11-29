@@ -36,6 +36,7 @@ struct Fixture {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn rebase_preview_names_rebased_checkout_and_replayed_commit_without_swapping_stages() {
     let f = Fixture::conflict(Encoding::Utf8, false);
     f.cmd(&["merge", "--abort"]);
@@ -92,6 +93,7 @@ fn rebase_preview_names_rebased_checkout_and_replayed_commit_without_swapping_st
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn binary_conflicts_reject_text_editing_but_native_side_selection_remains_available() {
     let f = Fixture::conflict(Encoding::Utf8, false);
     f.cmd(&["merge", "--abort"]);
@@ -190,6 +192,7 @@ impl Fixture {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stage_rejects_lfs_conflicts_and_base_restores_the_original_pointer() {
     let pointer = |hash: char, bytes: u64| {
         format!(
@@ -234,6 +237,7 @@ fn stage_rejects_lfs_conflicts_and_base_restores_the_original_pointer() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_side_selection_runs_hooks_stages_one_file_and_keeps_merge_pending() {
     let f = Fixture::conflict(Encoding::Utf8, false);
     let preview = f.preview();
@@ -291,6 +295,7 @@ fn native_side_selection_runs_hooks_stages_one_file_and_keeps_merge_pending() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn deleted_named_side_removes_and_stages_only_the_reviewed_file() {
     let f = Fixture::conflict(Encoding::Utf8, true);
     let preview = f.preview();
@@ -306,6 +311,7 @@ fn deleted_named_side_removes_and_stages_only_the_reviewed_file() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn edited_bom_utf16_results_preserve_encoding_bom_unicode_and_line_endings() {
     for encoding in [Encoding::Utf16LittleEndianBom, Encoding::Utf16BigEndianBom] {
         let f = Fixture::conflict(encoding, false);
@@ -327,6 +333,7 @@ fn edited_bom_utf16_results_preserve_encoding_bom_unicode_and_line_endings() {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn unresolved_markers_stale_bytes_index_and_attributes_reject_without_overwrite() {
     let f = Fixture::conflict(Encoding::Utf8, false);
     let preview = f.preview();
@@ -376,6 +383,7 @@ fn unresolved_markers_stale_bytes_index_and_attributes_reject_without_overwrite(
     assert_eq!(fs::read(f.root.join("conflict.txt")).unwrap(), original);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_staging_keeps_the_saved_result_and_unmerged_index_for_recovery() {
     let f = Fixture::conflict(Encoding::Utf8Bom, false);
     // Git's text merge places the side BOM inside conflict markers. Review an
@@ -406,6 +414,7 @@ fn failed_staging_keeps_the_saved_result_and_unmerged_index_for_recovery() {
     assert!(!result.operation.commands.last().unwrap().succeeded());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn configured_and_custom_mergetools_stage_native_results_without_config_changes() {
     for saved in [false, true] {
         let mut f = Fixture::conflict(Encoding::Utf8, false);

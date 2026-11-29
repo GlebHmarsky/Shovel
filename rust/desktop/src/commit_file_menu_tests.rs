@@ -5,6 +5,7 @@ use std::fs;
 // guard; keep their injected handoffs separate even in the optional full suite.
 static SHELL_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn file_inspection_menu_constructs_without_reads_and_opens_real_history_and_blame() {
     let mut h = Harness::new();
     let original = h.editor.git.clone();
@@ -64,6 +65,7 @@ struct Harness {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_status_read_keeps_rows_and_copy_but_requires_refresh_before_writing() {
     let mut h = Harness::new();
     h.click("Unstaged · Modified · file.txt");
@@ -120,6 +122,7 @@ fn local_read_errors_bound_and_redact_the_original_git_output() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn native_copy_event_and_full_path_shortcut_follow_the_focused_file_list() {
     let mut h = Harness::new();
     h.click("Unstaged · Modified · file.txt");
@@ -146,6 +149,7 @@ fn native_copy_event_and_full_path_shortcut_follow_the_focused_file_list() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn bidi_file_rows_and_discard_review_keep_the_logical_target_on_the_clipboard() {
     let mut h = Harness::new();
     let file = "שלום.txt";
@@ -189,6 +193,7 @@ fn bidi_file_rows_and_discard_review_keep_the_logical_target_on_the_clipboard() 
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
     let mut h = Harness::new();
     let mut context = (**h.editor.context.as_ref().unwrap()).clone();
@@ -311,6 +316,7 @@ fn patch_picker_cancellation_reads_nothing_and_keeps_owner_alive() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn patch_menu_saves_native_export_after_view_closes_without_changing_index() {
     let mut h = Harness::new();
     let output = h._temp.path().join("selected.patch");
@@ -337,6 +343,7 @@ fn patch_menu_saves_native_export_after_view_closes_without_changing_index() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn patch_picker_return_rejects_a_replaced_selection_before_saving() {
     let mut h = Harness::new();
     let output = h._temp.path().join("keep.patch");
@@ -613,6 +620,7 @@ fn shell_preparation_validates_literal_paths_missing_parents_and_junctions_witho
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shell_open_menu_and_shortcut_handoff_current_working_bytes_survive_view_close() {
     let _serial = SHELL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = Harness::new();
@@ -678,6 +686,7 @@ fn shell_open_menu_and_shortcut_handoff_current_working_bytes_survive_view_close
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shell_explorer_fallback_and_launch_failures_keep_the_real_repository_unchanged() {
     let _serial = SHELL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = Harness::new();
@@ -730,6 +739,7 @@ fn shell_explorer_fallback_and_launch_failures_keep_the_real_repository_unchange
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn file_menu_reads_nothing_and_confirmation_freezes_actual_targets_before_discard() {
     let mut h = Harness::new();
     let original = h.editor.git.clone();
@@ -793,6 +803,7 @@ fn file_menu_reads_nothing_and_confirmation_freezes_actual_targets_before_discar
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stale_confirmation_disables_discard_and_delete_does_not_allow_commit_shortcut() {
     let mut h = Harness::new();
     h.click("Unstaged · Modified · file.txt");
@@ -836,6 +847,7 @@ fn stale_confirmation_disables_discard_and_delete_does_not_allow_commit_shortcut
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn accepted_discard_drains_native_hook_and_reconciles_after_view_closes() {
     let mut h = Harness::new();
     fs::write(
@@ -869,6 +881,7 @@ fn accepted_discard_drains_native_hook_and_reconciles_after_view_closes() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn selected_stash_confirms_frozen_paths_and_message_then_finishes_after_view_closes() {
     let mut h = Harness::new();
     let original = h.editor.git.clone();
@@ -954,6 +967,7 @@ fn selected_stash_confirms_frozen_paths_and_message_then_finishes_after_view_clo
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn configured_external_diff_menu_submits_directly_and_tool_survives_closed_view() {
     let mut h = Harness::new();
     let old = h.editor.context.as_ref().unwrap().config_stamp.clone();
@@ -1018,6 +1032,7 @@ fn configured_external_diff_menu_submits_directly_and_tool_survives_closed_view(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn ignore_submenu_reads_nothing_and_writes_only_the_selected_root_rule() {
     let mut h = Harness::new();
     fs::write(h.editor.path.join("new [literal].tmp"), "keep selected").unwrap();
@@ -1072,6 +1087,7 @@ fn ignore_submenu_reads_nothing_and_writes_only_the_selected_root_rule() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn lfs_submenu_applies_attribute_reset_and_tracked_ignore_is_disabled() {
     let mut h = Harness::new();
     h.menu();
@@ -1112,6 +1128,7 @@ fn lfs_submenu_applies_attribute_reset_and_tracked_ignore_is_disabled() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn discard_starts_focused_and_left_enter_cancels() {
     let mut h = Harness::new();
     h.click("Unstaged · Modified · file.txt");

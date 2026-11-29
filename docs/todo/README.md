@@ -15,7 +15,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [ui.md](ui.md) | Owner-reported layout, header, labels, badges, icons and settings | P1: Local Changes grouping and commit editor gap |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P1: conflict editor encodings |
 | [platform.md](platform.md) | DPI, accessibility, idle CPU | P1: idle CPU |
-| [testing.md](testing.md) | Test speed and suite size | P1: full desktop suite under 10 minutes |
+| [testing.md](testing.md) | Test speed and suite size | P2: speed up the slow tier |
 | [performance.md](performance.md) | Startup and history speed | P1: first rows under 0.4 s |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |

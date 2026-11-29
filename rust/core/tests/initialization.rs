@@ -44,6 +44,7 @@ fn init(git: &Git, root: &Path, branch: &str) -> shovel_core::initialization::Co
     .unwrap()
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn configured_branch_templates_preserve_files_and_new_repository_accepts_commit() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine(temp.path());
@@ -101,6 +102,7 @@ fn configured_branch_templates_preserve_files_and_new_repository_accepts_commit(
     assert_eq!(git(&engine, &root, &["log", "-1", "--format=%s"]), "first");
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn explicit_missing_destination_and_existing_linked_worktree_are_not_reinitialized() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine(temp.path());
@@ -136,6 +138,7 @@ fn explicit_missing_destination_and_existing_linked_worktree_are_not_reinitializ
     assert_eq!(result.repository.unwrap().branch.as_deref(), Some("linked"));
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn invalid_nested_bare_and_malformed_metadata_destinations_never_reinitialize() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine(temp.path());

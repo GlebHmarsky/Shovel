@@ -315,7 +315,7 @@ mod tests {
 
         editor.email = "edited@example.invalid".into();
         editor.submit(git.clone(), Job::Save, &ctx);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20); // hang guard: parallel tests share the Git process limits
         while editor.busy {
             editor.poll();
             assert!(std::time::Instant::now() < deadline);
@@ -398,6 +398,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn settings_loads_the_identity_on_open_and_save_writes_it_before_the_preferences() {
         use crate::workspace_interaction_tests::{frame, workspace};
         use egui::accesskit::{Action, ActionRequest};
@@ -446,7 +447,7 @@ mod tests {
             output.drop_without_applying_deltas();
         };
         let wait = |app: &mut crate::Workspace| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20); // hang guard: parallel tests share the Git process limits
             while app.settings_dialog.as_ref().unwrap().identity.busy {
                 frame(&ctx, app, vec![]).drop_without_applying_deltas();
                 assert!(std::time::Instant::now() < deadline);

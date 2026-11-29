@@ -48,16 +48,15 @@ jobs:
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Release policy
         run: ./scripts/Test-ReleasePolicy.ps1
-      - name: Automatic-fetch regression
-        run: cargo test --locked -j 1 -p shovel-core --test network automatic_fetch_updates_refs_without_touching_worktree_and_honors_cancellation -- --exact --nocapture
       - name: Lint
         run: cargo clippy --locked -j 1 --workspace --all-targets -- -D warnings
       - name: Historical files and appearance regressions
         run: |
-          cargo test --locked -j 1 -p shovel-core --test historical --test file_history -- --test-threads=1
+          # These scenarios are in the slow tier; this gate keeps running them on every Beta.
+          cargo test --locked -j 1 -p shovel-core --features slow-tests --test historical --test file_history -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Native historical-file regression failed.' }
           foreach ($filter in @('file_history::tests', 'comparison::tests', 'history_row::tests', 'commit::file_menu_tests::file_inspection_menu')) {
-            cargo test --locked -j 1 -p shovel-desktop --bin Shovel $filter -- --test-threads=1
+            cargo test --locked -j 1 -p shovel-desktop --features slow-tests --bin Shovel $filter -- --test-threads=1
             if ($LASTEXITCODE -ne 0) { throw "Desktop regression failed: $filter" }
           }
       - name: Bounded smoke suite

@@ -134,6 +134,7 @@ impl Harness {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn revision_menu_opens_independent_history_and_restores_only_the_reviewed_working_file() {
     let mut h = Harness::new();
     h.until(|v| v.page.is_some() && !v.busy && !v.comparison.is_loading());
@@ -292,6 +293,7 @@ fn inspector_windows_restore_independent_sizes_and_keep_normal_bounds() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn file_history_opens_after_layout_and_compares_the_requested_file_then_shows_committed_blame() {
     let mut h = Harness::new();
     assert!(!h.view.initialized && !h.view.busy && h.view.page.is_none());
@@ -321,6 +323,7 @@ fn file_history_opens_after_layout_and_compares_the_requested_file_then_shows_co
     assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 2);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn file_history_failed_refresh_retains_rows_and_cancelled_or_closed_generations_cannot_replace_them()
  {
     let mut h = Harness::new();
@@ -376,6 +379,7 @@ fn file_history_failed_refresh_retains_rows_and_cancelled_or_closed_generations_
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn file_history_older_newer_buttons_page_real_commits_without_advancing_on_failure() {
     let mut h = Harness::new();
     let root = h.view.context.repository.worktree.clone();

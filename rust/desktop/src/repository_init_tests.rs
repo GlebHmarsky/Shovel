@@ -111,6 +111,7 @@ fn options_and_cancel_perform_no_git_or_destination_preparation() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn restart_in_progress_cannot_submit_a_previously_open_init_form() {
     let mut h = Harness::new();
     let target = h.temp.path().join("after-restart");
@@ -140,6 +141,7 @@ fn restart_in_progress_cannot_submit_a_previously_open_init_form() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn menu_create_opens_unborn_history_and_persists_the_real_repository_tab() {
     let mut h = Harness::new();
     let target = h.temp.path().join("-new 日本語 folder");
@@ -201,6 +203,7 @@ fn menu_create_opens_unborn_history_and_persists_the_real_repository_tab() {
     );
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn creation_does_not_steal_selection_after_switching_to_another_repository() {
     let mut h = Harness::new();
     let git = h.app.git.clone().unwrap();
@@ -284,6 +287,7 @@ fn failed_init_retains_files_and_picker_ownership_blocks_exit() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_native_initialization_opens_inspectable_partial_result_and_retains_error() {
     let mut h = Harness::new();
     let templates = h.temp.path().join("templates");

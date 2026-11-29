@@ -446,6 +446,7 @@ mod tests {
     };
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn context_menu_marks_only_the_chosen_tab_and_tracks_native_changes() {
         let fixture = Fixture::new();
         let ctx = egui::Context::default();

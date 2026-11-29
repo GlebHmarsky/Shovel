@@ -127,6 +127,7 @@ fn network_options_are_modal_persist_on_close_and_do_not_execute() {
     assert!(controller.runs.is_empty());
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn network_form_aligns_fields_filters_branch_choices_and_activates_only_focused_controls() {
     let (_temp, git, mut snapshot) = fixture();
     snapshot.remotes.extend(["team".into(), "team/docs".into()]);
@@ -313,6 +314,7 @@ fn network_form_aligns_fields_filters_branch_choices_and_activates_only_focused_
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn repository_options_block_tab_navigation_and_keep_their_captured_owner() {
     use crate::workspace_interaction_tests::{frame, workspace};
 
@@ -392,6 +394,7 @@ fn repository_options_block_tab_navigation_and_keep_their_captured_owner() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn remembered_flags_persist_and_explicit_targets_are_branch_bound() {
     let (temporary, _, snapshot) = fixture();
     let mut settings = Settings::default();
@@ -438,6 +441,7 @@ fn remembered_flags_persist_and_explicit_targets_are_branch_bound() {
     assert_eq!(Options::load(&settings, &other_branch, Kind::Fetch), fetch);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
     let (temporary, git, snapshot) = fixture();
     let path = temporary.path();

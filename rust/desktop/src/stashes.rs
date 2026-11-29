@@ -794,6 +794,7 @@ mod tests {
         (temp, Arc::new(git), snapshot)
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn sidebar_multiselect_confirms_the_count_and_drops_only_selected_stashes() {
         use crate::workspace_interaction_tests::{frame, sidebar_click, sidebar_point, workspace};
         let (_temp, git, snapshot) = fixture();
@@ -989,6 +990,7 @@ mod tests {
         }
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn create_reads_after_display_and_survives_close_without_clearing_newer_message() {
         let (_temp, git, snapshot) = fixture();
         let root = snapshot.worktree.clone();
@@ -1039,6 +1041,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn drop_confirmation_captures_saved_target_and_cancel_keeps_the_stash() {
         let (_temp, git, snapshot) = fixture();
         let root = &snapshot.worktree;

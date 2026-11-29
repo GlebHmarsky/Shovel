@@ -25,6 +25,7 @@ struct Harness {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_message_fields_accept_pointer_input_without_overlapping_the_footer() {
     let mut h = Harness::new();
     h.stage("one.txt");
@@ -172,6 +173,7 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn select_all_uses_the_whole_focused_file_list() {
     let mut h = Harness::new();
     let untracked = "extra.txt";
@@ -200,6 +202,7 @@ fn select_all_uses_the_whole_focused_file_list() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn local_changes_shows_added_markers_and_centers_binary_cards() {
     let mut h = Harness::new();
     let pointer = |size| {
@@ -284,6 +287,7 @@ fn local_changes_shows_added_markers_and_centers_binary_cards() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shift_replaces_each_staging_button_and_operates_on_the_whole_group() {
     let mut h = Harness::new();
     h.click("Unstaged · Modified · one.txt");
@@ -322,6 +326,7 @@ fn shift_replaces_each_staging_button_and_operates_on_the_whole_group() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn diff_remains_visible_during_selection_refresh_and_after_the_file_becomes_clean() {
     let mut h = Harness::new();
     h.click("Unstaged · Modified · one.txt");
@@ -367,6 +372,7 @@ fn diff_remains_visible_during_selection_refresh_and_after_the_file_becomes_clea
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn lfs_preview_shows_both_extensions_and_logical_sizes_without_text_controls() {
     let mut h = Harness::new();
     let relative = "nested/meter.uasset";
@@ -684,6 +690,7 @@ fn hold_index(h: &Harness) -> HookRelease {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn ctrl_shift_enter_commits_and_pushes_the_reviewed_upstream_after_the_window_closes() {
     let mut h = Harness::new();
     let remote = h.upstream();
@@ -739,6 +746,7 @@ fn ctrl_shift_enter_commits_and_pushes_the_reviewed_upstream_after_the_window_cl
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shift_click_preserves_new_draft_and_reports_a_non_fast_forward_separately() {
     let mut h = Harness::new();
     let remote = h.upstream();
@@ -790,6 +798,7 @@ fn shift_click_preserves_new_draft_and_reports_a_non_fast_forward_separately() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn missing_upstream_disables_shift_only_and_ctrl_enter_still_commits() {
     let mut h = Harness::new();
     h.stage("one.txt");
@@ -825,6 +834,7 @@ fn missing_upstream_disables_shift_only_and_ctrl_enter_still_commits() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn amend_confirmation_keeps_the_reviewed_head_and_destination_through_refresh() {
     let mut h = Harness::new();
     let remote = h.upstream();
@@ -867,6 +877,7 @@ fn amend_confirmation_keeps_the_reviewed_head_and_destination_through_refresh() 
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn confirmed_amend_and_merge_from_the_editor_preserve_native_parents() {
     let mut h = Harness::new();
     let first = h.git(&["rev-parse", "HEAD"]);
@@ -938,6 +949,7 @@ fn confirmed_amend_and_merge_from_the_editor_preserve_native_parents() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn refresh_reloads_a_draft_after_the_native_lock_is_released() {
     use std::os::windows::fs::OpenOptionsExt;
 
@@ -983,6 +995,7 @@ fn refresh_reloads_a_draft_after_the_native_lock_is_released() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn refresh_retries_a_failed_save_and_preserves_a_competing_draft() {
     use std::os::windows::fs::OpenOptionsExt;
 
@@ -1038,6 +1051,7 @@ fn refresh_retries_a_failed_save_and_preserves_a_competing_draft() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn f5_recovers_a_draft_written_before_its_worker_lost_the_result() {
     let mut h = Harness::new();
     let owner = h.editor.identity.clone().unwrap();
@@ -1075,6 +1089,7 @@ fn f5_recovers_a_draft_written_before_its_worker_lost_the_result() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn draft_read_finishing_after_replacement_keeps_typed_text_and_never_adopts_the_foreign_draft() {
     let h = Harness::new();
     let mut editor = Editor::new(
@@ -1127,6 +1142,7 @@ fn draft_read_finishing_after_replacement_keeps_typed_text_and_never_adopts_the_
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn replacing_the_open_worktree_cannot_send_its_draft_or_stage_request_to_the_new_owner() {
     let mut h = Harness::new();
     let root = h.editor.path.clone();
@@ -1213,6 +1229,7 @@ fn replacing_the_open_worktree_cannot_send_its_draft_or_stage_request_to_the_new
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn stage_and_unstage_keep_the_focused_file_while_an_older_full_read_is_held() {
     let mut h = Harness::new();
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
@@ -1261,6 +1278,7 @@ fn stage_and_unstage_keep_the_focused_file_while_an_older_full_read_is_held() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_wider_scan_keeps_successful_target_rows_and_requires_a_fresh_read() {
     let mut h = Harness::new();
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
@@ -1294,6 +1312,7 @@ fn failed_wider_scan_keeps_successful_target_rows_and_requires_a_fresh_read() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn distinct_stage_requests_and_commit_use_owned_index_after_view_closes() {
     let mut h = Harness::new();
     let before = h.editor.context.as_ref().unwrap().repository.head.clone();
@@ -1355,6 +1374,7 @@ fn distinct_stage_requests_and_commit_use_owned_index_after_view_closes() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn activity_removes_only_waiting_commit_and_preserves_accepted_stage_and_draft() {
     let mut h = Harness::new();
     let head = h.git(&["rev-parse", "HEAD"]);
@@ -1400,6 +1420,7 @@ fn activity_removes_only_waiting_commit_and_preserves_accepted_stage_and_draft()
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn external_index_change_rejects_commit_and_stops_only_own_waiting_work() {
     let mut h = Harness::new();
     h.git(&["add", "one.txt"]);
@@ -1447,6 +1468,7 @@ fn external_index_change_rejects_commit_and_stops_only_own_waiting_work() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn distinct_unstage_requests_adopt_only_prior_owned_index() {
     let mut h = Harness::new();
     h.git(&["add", "one.txt", "two.txt"]);
@@ -1499,11 +1521,13 @@ fn distinct_unstage_requests_adopt_only_prior_owned_index() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_commit_can_retire_and_activity_reopens_its_durable_draft_and_real_index() {
     exercise_retired_commit(false);
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn failed_commit_activity_preserves_the_message_when_another_repo_takes_its_path() {
     exercise_retired_commit(true);
 }
@@ -1711,6 +1735,7 @@ fn exercise_retired_commit(replace: bool) {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn closing_a_tab_during_failed_commit_reopen_leaves_the_editor_closed() {
     let h = Harness::new();
     let root = h.editor.path.clone();
@@ -1842,6 +1867,7 @@ fn recovery_copy_preserves_other_files_and_unlocks_exit_only_for_the_saved_text(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shutdown_waits_for_required_draft_restore_and_saves_newer_typing_before_exit() {
     let h = Harness::new();
     let identity = h.editor.identity.clone().unwrap();
@@ -1906,6 +1932,7 @@ fn shutdown_waits_for_required_draft_restore_and_saves_newer_typing_before_exit(
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn whole_file_stage_remains_available_during_an_ordinary_status_refresh() {
     let mut h = Harness::new();
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
@@ -1920,6 +1947,7 @@ fn whole_file_stage_remains_available_during_an_ordinary_status_refresh() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn text_diff_opens_during_status_scan_and_paints_from_the_left() {
     let mut h = Harness::new();
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
@@ -1953,6 +1981,7 @@ fn text_diff_opens_during_status_scan_and_paints_from_the_left() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn local_changes_diff_starts_under_its_header_without_git_headers() {
     let mut h = Harness::new();
     h.click("Unstaged · Modified · one.txt");
@@ -1979,6 +2008,7 @@ fn local_changes_diff_starts_under_its_header_without_git_headers() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn previous_and_next_change_move_between_hunks() {
     let mut h = Harness::new();
     // Three hunks, each taller than the pane, so one header is on screen at a time.
@@ -2036,6 +2066,7 @@ fn previous_and_next_change_move_between_hunks() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shift_selects_a_file_range_and_window_focus_controls_its_color() {
     let mut h = Harness::new();
     for file in ["new.txt", "z-last.txt"] {

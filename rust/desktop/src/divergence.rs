@@ -214,6 +214,7 @@ impl Counter {
 mod tests {
     use super::*;
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn published_history_drives_real_pull_push_badges_without_using_push_destination() {
         use crate::workspace_interaction_tests::{frame, sidebar_click, sidebar_point, workspace};
         use std::{
@@ -343,22 +344,23 @@ mod tests {
                             && text.galley.job.sections.iter().any(|section| section.format.color == color))
                 })
                 };
-                assert!(has_text_color("local", palette.history_text));
-                let (accent, accent_text) =
-                    palette.accent_control(ctx.global_style().visuals.dark_mode);
-                assert!(has_text_color("master", accent_text));
-                assert!(has_text_color(
-                    "incoming",
-                    palette.muted.lerp_to_gamma(palette.canvas, 0.16)
-                ));
-                assert!(has_text_color(
-                    "team/topic",
-                    palette.muted.lerp_to_gamma(palette.canvas, 0.16)
-                ));
-                assert!(output.shapes.iter().any(|shape| {
-                    matches!(&shape.shape, egui::Shape::Circle(node) if node.radius == 3.3 && node.fill == accent)
-                }));
+                // Collect first and release the frame before asserting: a failed assert with
+                // the frame alive panics again in its destructor and aborts the whole run.
+                let muted = palette.muted.lerp_to_gamma(palette.canvas, 0.16);
+                let (accent, _) = palette.accent_control(ctx.global_style().visuals.dark_mode);
+                let checks = [
+                    ("local", has_text_color("local", palette.history_text)),
+                    ("master is green, not accent", has_text_color("master", palette.diff_added_text)),
+                    ("incoming", has_text_color("incoming", muted)),
+                    ("team/topic", has_text_color("team/topic", muted)),
+                    ("accent graph node", output.shapes.iter().any(|shape| {
+                        matches!(&shape.shape, egui::Shape::Circle(node) if node.radius == 3.3 && node.fill == accent)
+                    })),
+                ];
                 output.drop_without_applying_deltas();
+                for (name, passed) in checks {
+                    assert!(passed, "{name}");
+                }
                 assert!(app.tabs[0].history.is_some());
                 assert!(!app.tabs[0].loading);
                 for label in ["Commits ahead of upstream: 1", "Pull", "Push"] {

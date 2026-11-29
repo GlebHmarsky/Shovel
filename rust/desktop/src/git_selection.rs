@@ -155,6 +155,7 @@ mod tests {
         finish(app, ctx);
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn actual_repository_menu_selects_native_git_and_refreshes_without_saving_choice() {
         let f = Fixture::new();
         let ctx = egui::Context::default();
@@ -227,6 +228,7 @@ mod tests {
         );
     }
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn selecting_git_preempts_only_automatic_fetch_and_waits_before_switching() {
         let f = Fixture::new();
         let remote = f._temp.path().join("origin.git");
@@ -284,6 +286,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn cancel_and_invalid_selection_preserve_current_git_and_accepted_work_blocks_selection() {
         let f = Fixture::new();
         let ctx = egui::Context::default();

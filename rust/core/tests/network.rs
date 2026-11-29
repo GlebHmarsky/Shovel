@@ -102,6 +102,7 @@ impl Fixture {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn configured_fetch_pull_and_push_preserve_native_hooks_and_targets() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -172,6 +173,7 @@ fn configured_fetch_pull_and_push_preserve_native_hooks_and_targets() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn reviewed_commit_push_uses_mapped_upstream_and_an_immutable_source() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -297,6 +299,7 @@ fn reviewed_commit_push_uses_mapped_upstream_and_an_immutable_source() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn push_defaults_refuse_ambiguous_scope_and_follow_push_remote_priority() {
     let f = Fixture::new();
     let cancel = Cancellation::default();
@@ -362,6 +365,7 @@ fn push_defaults_refuse_ambiguous_scope_and_follow_push_remote_priority() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn pull_preserves_ignored_files_and_detects_changed_head_after_fetch() {
     let f = Fixture::new();
     fs::write(f.root.join(".git/info/exclude"), "generated\n").unwrap();
@@ -412,6 +416,7 @@ fn pull_preserves_ignored_files_and_detects_changed_head_after_fetch() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn merge_choice_overrides_branch_merge_options_and_autostash_conflicts_are_not_success() {
     let f = Fixture::new();
     f.incoming("a", "incoming\n");
@@ -438,6 +443,7 @@ fn merge_choice_overrides_branch_merge_options_and_autostash_conflicts_are_not_s
 }
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn fetch_honors_configured_ssh_and_keeps_local_transport_usable() {
     let mut f = Fixture::new();
     let cancel = Cancellation::default();

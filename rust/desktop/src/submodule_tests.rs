@@ -61,6 +61,7 @@ fn settle_submodule(app: &mut Workspace, ctx: &egui::Context) {
     }
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn sidebar_submodule_open_update_and_sync_use_actual_child_and_reconcile_both_tabs() {
     use std::{
         fs,
@@ -225,6 +226,7 @@ fn sidebar_submodule_open_update_and_sync_use_actual_child_and_reconcile_both_ta
     assert_eq!(app.selected, 0);
 }
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn sidebar_submodule_accepted_update_survives_all_tabs_closing_and_retains_failure() {
     use std::{
         fs,
