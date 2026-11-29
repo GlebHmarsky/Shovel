@@ -127,7 +127,7 @@ mod tests {
     use super::*;
     use crate::strings::text;
     use crate::update_check::CHECK_HTTP_TIMEOUT;
-    use crate::updater::download_error;
+    use crate::update_download::download_error;
     use shovel_core::updates::{self, Channel};
 
     #[test]

@@ -1,10 +1,10 @@
 //! Rust-only signed update transport. Velopack receives only a frozen verified offer.
 use crate::strings::{format, text};
 use crate::update_check::{
-    CachedPackage, CheckError, Discovered, Offer, check, discover, failure, open_package_read_only,
+    CachedPackage, CheckError, Discovered, Offer, check, discover, open_package_read_only,
     recheck_offer,
 };
-use crate::update_transfer::{ResponseSize, transfer};
+use crate::update_download::{download_package, installed_locator, manager};
 use eframe::egui;
 use shovel_core::{
     process::Cancellation,
@@ -18,9 +18,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use velopack::{
-    UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed, sources::UpdateSource,
-};
+use velopack::UpdateManager;
 const CHECK_INTERVAL: Duration = Duration::from_secs(3600);
 pub(super) const UPDATE_CARD_WIDTH: f32 = 116.;
 
@@ -44,120 +42,6 @@ pub(super) fn offer_card(ui: &mut egui::Ui, version: Option<&semver::Version>) -
 fn background_result<T, E: From<String>>(run: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     catch_unwind(AssertUnwindSafe(run))
         .unwrap_or_else(|_| Err(text("RustUpdateWorkerFailed").into()))
-}
-
-fn with_progress(
-    run: impl FnOnce(mpsc::Sender<i16>) -> Result<(), String>,
-    report: impl Fn(i16) + Send + 'static,
-) -> Result<(), String> {
-    std::thread::scope(|scope| {
-        let (progress, rx) = mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .spawn_scoped(scope, move || {
-                while let Ok(value) = rx.recv() {
-                    report(value);
-                }
-            })
-            .map_err(|_| text("RustUpdateWorkerFailed"))?;
-        let result = run(progress);
-        worker.join().map_err(|_| text("RustUpdateWorkerFailed"))?;
-        result
-    })
-}
-#[derive(Clone)]
-struct FrozenSource {
-    offer: Offer,
-    cancel: Cancellation,
-}
-impl UpdateSource for FrozenSource {
-    fn get_release_feed(
-        &self,
-        channel: &str,
-        _: &velopack::bundle::Manifest,
-        _: &str,
-    ) -> Result<VelopackAssetFeed, velopack::Error> {
-        if channel != self.offer.release.channel().id() {
-            return Err(velopack::Error::NotSupported("Wrong Rust channel".into()));
-        }
-        Ok(VelopackAssetFeed {
-            Assets: vec![self.offer.asset.clone()],
-        })
-    }
-    fn download_release_entry(
-        &self,
-        asset: &VelopackAsset,
-        path: &Path,
-        progress: Option<mpsc::Sender<i16>>,
-    ) -> Result<(), velopack::Error> {
-        if asset.FileName != self.offer.release.file_name()
-            || asset.SHA256 != self.offer.asset.SHA256
-        {
-            return Err(velopack::Error::InvalidPackage("RustUpdateInvalid".into()));
-        }
-        let mut file = File::create(path)?;
-        transfer(
-            &self.offer.release.package_url(),
-            &mut file,
-            ResponseSize::Exact(self.offer.release.size()),
-            Duration::from_secs(600),
-            &self.cancel,
-            progress.as_ref(),
-        )
-        .map_err(|key| velopack::Error::Other(key.into()))?;
-        file.sync_all()?;
-        drop(file);
-        self.offer
-            .release
-            .verify_package_cancellable(File::open(path)?, || self.cancel.is_cancelled())
-            .map_err(|error| match error {
-                updates::UpdateError::Io(error) => velopack::Error::Io(error),
-                _ => velopack::Error::InvalidPackage("RustUpdateInvalid".into()),
-            })
-    }
-}
-pub(super) fn download_error(error: velopack::Error) -> String {
-    use velopack::Error;
-    match error {
-        Error::Other(key)
-            if matches!(
-                key.as_str(),
-                "RustUpdateIncomplete"
-                    | "RustUpdateInvalid"
-                    | "ActionResultCancelled"
-                    | "RustUpdateCacheUnavailable"
-            ) =>
-        {
-            text(&key)
-        }
-        Error::InvalidPackage(_) | Error::SizeInvalid(..) | Error::ChecksumInvalid(..) => {
-            text("RustUpdateInvalid")
-        }
-        Error::Io(_) | Error::FileNotFound(_) => text("RustUpdateCacheUnavailable"),
-        _ => text("RustUpdateFailed"),
-    }
-}
-fn manager(offer: &Offer, cancel: Cancellation) -> Result<UpdateManager, String> {
-    let manager = UpdateManager::new(
-        FrozenSource {
-            offer: offer.clone(),
-            cancel,
-        },
-        Some(velopack::UpdateOptions {
-            ExplicitChannel: Some(offer.release.channel().id().into()),
-            AllowVersionDowngrade: false,
-            MaximumDeltasBeforeFallback: 0,
-        }),
-        None,
-    )
-    .map_err(|_| text("RustUpdateInstallNeeded"))?;
-    if manager.get_app_id() != updates::PRODUCT {
-        return Err(text("RustUpdateInvalid"));
-    }
-    Ok(manager)
-}
-fn installed_locator() -> Result<velopack::locator::VelopackLocator, String> {
-    velopack::locator::auto_locate_app_manifest(velopack::locator::LocationContext::FromCurrentExe)
-        .map_err(|_| text("RustUpdateInstallNeeded"))
 }
 
 #[derive(Debug)]
@@ -540,50 +424,13 @@ impl Controller {
         let worker_ctx = ctx.clone();
         let lease = self.workers.start(cancel.clone());
         let worker = std::thread::Builder::new().spawn(move || {
+            let pt = tx.clone();
+            let pc = worker_ctx.clone();
             let result = background_result(|| {
-                recheck_offer(&offer, &cancel)?;
-                let manager = manager(&offer, cancel.clone())?;
-                let locator = installed_locator()?;
-                let directory = locator.get_packages_dir();
-                {
-                    let _lock = locator
-                        .try_get_exclusive_lock()
-                        .map_err(|_| text("RustUpdateCacheUnavailable"))?;
-                    if offer
-                        .release
-                        .prepare_cached_download(&directory, || cancel.is_cancelled())
-                        .map_err(|_| text("RustUpdateCacheUnavailable"))?
-                    {
-                        return Ok(offer);
-                    }
-                }
-                let pt = tx.clone();
-                let pc = worker_ctx.clone();
-                with_progress(
-                    |progress| {
-                        manager
-                            .download_updates(
-                                &UpdateInfo {
-                                    TargetFullRelease: offer.asset.clone(),
-                                    ..Default::default()
-                                },
-                                Some(progress),
-                            )
-                            .map_err(download_error)
-                    },
-                    move |p| {
-                        let _ = pt.send(Event::Progress(generation, p));
-                        pc.request_repaint();
-                    },
-                )?;
-                offer
-                    .release
-                    .verify_package_cancellable(
-                        File::open(directory.join(offer.release.file_name())).map_err(failure)?,
-                        || cancel.is_cancelled(),
-                    )
-                    .map_err(|_| text("RustUpdateInvalid"))?;
-                Ok(offer)
+                download_package(offer, &cancel, move |p| {
+                    let _ = pt.send(Event::Progress(generation, p));
+                    pc.request_repaint();
+                })
             });
             drop(lease);
             let result = if cancel.is_cancelled() {
@@ -881,8 +728,10 @@ mod tests {
     }
     use super::*;
     use crate::update_check::{check_for_installation, inspect_cached_package};
-    use crate::update_transfer::copy_response;
+    use crate::update_download::FrozenSource;
+    use crate::update_transfer::{ResponseSize, copy_response};
     use std::{fs::OpenOptions, io::Read};
+    use velopack::{VelopackAssetFeed, sources::UpdateSource};
 
     fn published_offer(feed: &[u8], signature: &[u8]) -> Offer {
         Offer {
@@ -1350,29 +1199,6 @@ mod tests {
         assert_eq!(controller.status, "current");
         assert!(!controller.ready);
         assert!(controller.offer.is_none());
-    }
-
-    #[test]
-    fn progress_forwarder_finishes_on_download_failure_and_success() {
-        use std::sync::{Arc, Mutex};
-        for fail in [false, true] {
-            let seen = Arc::new(Mutex::new(Vec::new()));
-            let output = seen.clone();
-            let result = with_progress(
-                move |tx| {
-                    tx.send(12).unwrap();
-                    tx.send(47).unwrap();
-                    if fail {
-                        Err("controlled download failure".into())
-                    } else {
-                        Ok(())
-                    }
-                },
-                move |value| output.lock().unwrap().push(value),
-            );
-            assert_eq!(*seen.lock().unwrap(), vec![12, 47]);
-            assert_eq!(result.is_err(), fail);
-        }
     }
 
     #[test]
