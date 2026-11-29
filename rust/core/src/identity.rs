@@ -232,7 +232,7 @@ fn read_with(
         }
         // Published Rust v1 fingerprint encoding: preserve it for existing
         // draft/profile identities. Native shared locks use case::invariant_upper;
-        // this opaque, file-ID-backed digest is not a C# interchange field.
+        // this opaque, file-ID-backed digest is never shared with other programs.
         let file_id = format!(
                 "{:016X}:{high:016X}{low:016X}:{:08X}{:08X}",
                 id.VolumeSerialNumber,

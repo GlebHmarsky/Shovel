@@ -1,6 +1,7 @@
 //! Windows invariant casing for cross-product native lock names and path keys.
-//! Rust's full Unicode uppercase expands e.g. sharp-s into SS. The pinned
-//! C# baseline uses simple OS casing, which must not merge those distinct paths.
+//! Rust's full Unicode uppercase expands e.g. sharp-s into SS. Lock names use
+//! simple OS casing, which must not merge those distinct paths, so that every
+//! running Shovel version derives the same names.
 use std::{io, path::Path, sync::OnceLock};
 use windows_sys::Win32::{
     Globalization::{LCMAP_UPPERCASE, LCMapStringEx},

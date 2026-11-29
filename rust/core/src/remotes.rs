@@ -149,7 +149,7 @@ impl Git {
                 }
             })
             .collect();
-        // StringComparer.Ordinal in the pinned C# form compares UTF-16 code units.
+        // Order remotes by UTF-16 code units, like Windows ordinal comparison.
         remotes.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16()));
         if stamp != self.config_stamp(path, cancel)? {
             return Err(Error::Code("RemoteManageChanged"));

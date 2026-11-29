@@ -205,8 +205,8 @@ impl MutationGate {
             )
         );
         let name = format!("Shovel.{scope}.{key}");
-        // Keep the C# lock in the current session. Rust instances also use
-        // the system-wide namespace to coordinate across Windows sessions.
+        // The session-local name matches earlier Shovel releases; the global
+        // name also coordinates instances across Windows sessions.
         let session = HeldMutex::acquire(&format!("Local\\{name}"))?;
         let global = HeldMutex::acquire(&format!("Global\\{name}"))?;
         Ok(Self {

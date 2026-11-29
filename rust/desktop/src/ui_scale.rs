@@ -1,4 +1,4 @@
-//! Shared C#-compatible scale shortcuts, dispatched before widgets in every viewport.
+//! Shared scale shortcuts, dispatched before widgets in every viewport.
 use eframe::egui;
 use std::sync::Arc;
 

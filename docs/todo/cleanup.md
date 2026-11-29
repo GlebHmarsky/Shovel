@@ -8,10 +8,8 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Code
 
-- [ ] **P1** Remove C#-only update tests and fixtures (`core/tests/fixtures/csharp.json*`) and the "never read C# `beta`/`latest`" comments. Keep the product, channel and signature checks.
-- [ ] **P1** Reword the C# references in `case.rs`, `drafts.rs`, `lib.rs` and `identity.rs`. Keep the lock-name casing behavior so running Shovel versions agree.
 - [ ] **P1** User-visible text: change "Rust Beta", "Rust Stable" and "Rust releases" to "Beta", "Stable" and "Shovel releases" in `strings.json` and Settings → Updates.
-- [ ] **P1** Release scripts: drop the C# isolation checks (C# Latest, `win-beta`, archive-branch source) from `Test-RustReleasePolicy.ps1`, `Publish-RustRelease.ps1` and the asset assertions; rename `*-Rust*.ps1` scripts to plain names; update the workflow and docs. Stable releases may be GitHub Latest.
+- [ ] **P1** Release scripts: rename the `*-Rust*.ps1` scripts to plain names and update the workflow and docs, together with `Promote-Stable.ps1` ([updates.md](updates.md)). Stable releases may be GitHub Latest.
 - [ ] **P2** Internal identifiers that still contain "rust": package ID `ShovelRust`, profile `%LOCALAPPDATA%\ShovelRust`, channels `win-rust-beta`/`win-rust-stable`, feed tags `rust-beta`/`rust-stable`, release tags `rust-v*`. Installed copies poll these names, so renaming needs a bridge: one release publishes to both old and new feeds and moves the profile folder, and only later ones use the new names. Users never see these names, so this is low value; do it only with the owner's agreement.
 
 ## Disk (owner's computer, not Git)

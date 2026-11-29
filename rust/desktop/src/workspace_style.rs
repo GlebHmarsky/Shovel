@@ -1,4 +1,4 @@
-//! Workspace roles from the C# DarkPalette and LightPalette resources.
+//! Workspace color roles for the Dark and Light palettes.
 use eframe::egui::{self, Color32, Stroke};
 use shovel_core::settings::Settings;
 

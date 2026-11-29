@@ -1,4 +1,4 @@
-//! Shared native executable identity; no C# assembly or runtime is embedded.
+//! Shared native executable identity.
 pub fn compile(executable: &str, description: &str) {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

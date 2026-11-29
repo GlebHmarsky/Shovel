@@ -39,12 +39,6 @@ function Upload-Asset($release,[string]$name,[string]$source){
     if(!(Test-RustAssetBytes $uploaded $file)){throw "Incomplete or changed upload: $name"}
     Write-Host "Uploaded: $name"
 }
-function Get-CSharpState {
-    $latest=Invoke-RestMethod "$api/releases/latest" -Headers $headers
-    $beta=Get-OptionalRelease 'beta'
-    $master=Invoke-RestMethod "$api/commits/master" -Headers $headers
-    [ordered]@{Master=$master.sha;Latest=$latest.tag_name;LatestId=$latest.id;BetaId=$beta.id;BetaAssets=@($beta.assets | Sort-Object name | Select-Object id,name,size,digest,updated_at)}
-}
 try {
     if ($env:GH_TOKEN) {
         $token = $env:GH_TOKEN
@@ -58,11 +52,9 @@ try {
     $headers=@{Authorization="Bearer $token";Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
     $repository=Invoke-RestMethod $api -Headers $headers
     if($repository.private){throw 'Anonymous updates require the existing public repository; visibility is never changed.'}
-    $before=Get-CSharpState
-    $before | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $probe 'csharp-before.json')
     $existing=Get-OptionalRelease $plan.Tag
     $alias=Get-OptionalRelease $plan.FeedTag
-    # Examine all pages so a previous newer Rust version cannot be hidden by C# releases.
+    # Examine all pages so a previous newer version cannot be hidden by older releases.
     for($page=1;;$page++){
         $history=@(Invoke-RestMethod "$api/releases?per_page=100&page=$page" -Headers $headers | ForEach-Object { $_ })
         foreach($prior in $history){
@@ -151,10 +143,7 @@ try {
     }
     & $verifier $plan.Channel $plan.Version $commit (Join-Path $probe $plan.Feed) (Join-Path $probe "$($plan.Feed).sig") (Join-Path $immutable $plan.Package)
     if($LASTEXITCODE -ne 0){throw 'Anonymous signed Rust feed/package probe failed.'}
-    $after=Get-CSharpState
-    $after | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $probe 'csharp-after.json')
-    if(($before|ConvertTo-Json -Depth 6 -Compress) -ne ($after|ConvertTo-Json -Depth 6 -Compress)){throw 'C# source/latest/Beta changed during Rust publication; inspect concurrent state.'}
-    [ordered]@{Published=$true;Version=$plan.Version;SourceCommit=$commit;Url=$published.html_url;AnonymousInstallerVerified=$true;AnonymousSignedPackageVerified=$true;CSharpUnchanged=$true;ParityVerified=$false} | ConvertTo-Json | Set-Content (Join-Path $probe 'PUBLICATION.json')
+    [ordered]@{Published=$true;Version=$plan.Version;SourceCommit=$commit;Url=$published.html_url;AnonymousInstallerVerified=$true;AnonymousSignedPackageVerified=$true;ParityVerified=$false} | ConvertTo-Json | Set-Content (Join-Path $probe 'PUBLICATION.json')
     Write-Output "Published $($published.html_url); anonymous signed Rust update verified. Evidence: $probe"
 } finally {
     $headers=$null;$password=$null;$credential=$null;$token=$null

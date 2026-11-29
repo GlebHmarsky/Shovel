@@ -553,7 +553,7 @@ mod tests {
         )
     }
     #[test]
-    fn secret_and_host_prompts_roundtrip_without_csharp_or_console_input() {
+    fn secret_and_host_prompts_roundtrip_without_console_input() {
         let observed = Arc::new(Mutex::new(vec![]));
         let seen = observed.clone();
         let session = Session::start(

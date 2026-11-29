@@ -1,5 +1,5 @@
-//! Signed, product-bound update metadata. Rust never discovers GitHub `latest`
-//! or the C# `beta` feed, even when the same publisher key signs both products.
+//! Signed, product-bound update metadata. Feeds are read from fixed channel tags,
+//! and a validly signed feed for another product or channel is rejected.
 use rsa::{RsaPublicKey, pkcs8::DecodePublicKey, pss, signature::Verifier, traits::PublicKeyParts};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -419,8 +419,8 @@ mod tests {
     fn rejects_validly_signed_foreign_product_and_unsafe_package() {
         for (bytes, signature) in [
             (
-                &include_bytes!("../tests/fixtures/csharp.json")[..],
-                &include_bytes!("../tests/fixtures/csharp.json.sig")[..],
+                &include_bytes!("../tests/fixtures/foreign-product.json")[..],
+                &include_bytes!("../tests/fixtures/foreign-product.json.sig")[..],
             ),
             (
                 &include_bytes!("../tests/fixtures/traversal.json")[..],

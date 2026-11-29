@@ -36,8 +36,7 @@ pub(super) fn check_repositories(
     Ok(())
 }
 
-// Check all Windows sessions. The C# client may have the same executable name
-// in a separate installation.
+// Check all Windows sessions. Another installation may use the same executable name.
 pub(super) fn other_instances() -> Result<(), String> {
     let current = std::env::current_exe().map_err(|_| text("RustUpdateInstances"))?;
     let directory = current

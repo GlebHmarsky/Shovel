@@ -6,7 +6,7 @@ $key = [Security.Cryptography.RSA]::Create(3072)
 try {
     [IO.File]::WriteAllText((Join-Path $directory 'update-public.pem'), $key.ExportSubjectPublicKeyInfoPem())
     $package = [Text.Encoding]::UTF8.GetBytes("Rust package fixture`n")
-    foreach ($case in @('beta','csharp','traversal','wrong-architecture')) {
+    foreach ($case in @('beta','foreign-product','traversal','wrong-architecture')) {
         $feed = [ordered]@{
             SchemaVersion=1; Product='ShovelRust'; Channel='win-rust-beta'; Architecture='win-x64'
             SourceCommit=('a' * 40)
@@ -17,7 +17,7 @@ try {
                 Size=$package.Length; NotesMarkdown='Test-only update fixture'; NotesHtml=''
             })
         }
-        if ($case -eq 'csharp') { $feed.Product='Shovel'; $feed.Assets[0].PackageId='Shovel' }
+        if ($case -eq 'foreign-product') { $feed.Product='Shovel'; $feed.Assets[0].PackageId='Shovel' }
         if ($case -eq 'traversal') { $feed.Assets[0].FileName='../ShovelRust-0.48.0-win-rust-beta-full.nupkg' }
         if ($case -eq 'wrong-architecture') { $feed.Architecture='win-arm64' }
         $bytes=[Text.Encoding]::UTF8.GetBytes(($feed | ConvertTo-Json -Depth 8))
