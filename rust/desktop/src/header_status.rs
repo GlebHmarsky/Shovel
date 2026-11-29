@@ -274,7 +274,9 @@ pub fn show(
         child.set_clip_rect(clip);
         show_idle(&mut child, idle, palette);
     }
-    if let Some(busy) = view.busy.filter(|_| view.position > 0.) {
+    // Lay out busy content from the roll's first frame, while it is still below the clip:
+    // screen readers get the status at once. Settled idle has no busy content.
+    if let Some(busy) = view.busy {
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("header-busy")
@@ -340,7 +342,8 @@ fn show_busy(ui: &mut egui::Ui, busy: &Busy, hover: Option<String>, palette: &Pa
         egui::pos2(left + spinner / 2., center_y),
         egui::Vec2::splat(spinner),
     );
-    egui::Spinner::new().size(spinner).color(text_color).paint_at(ui, spinner_rect);
+    // A widget, so it is a progress indicator for screen readers; it repaints only while visible.
+    ui.put(spinner_rect, egui::Spinner::new().size(spinner).color(text_color));
     let title_rect = egui::Rect::from_min_size(
         egui::pos2(left + spinner + gap, rect.top()),
         egui::vec2(title_width, title_height),

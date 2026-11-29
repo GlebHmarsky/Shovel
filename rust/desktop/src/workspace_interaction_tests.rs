@@ -1383,11 +1383,12 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
     until(&mut app, &ctx, |app| {
         app.editors[0].progress().is_none() && !app.tabs[0].loading && !app.tabs[0].refresh_again
     });
-    assert!(
-        find(&mut app, &|node| node.role()
-            == egui::Role::ProgressIndicator)
-        .is_none()
-    );
+    // The header holds busy at least 0.5 s, then rolls back to idle; each frame is 1/60 s.
+    let start = std::time::Instant::now();
+    while find(&mut app, &|node| node.role() == egui::Role::ProgressIndicator).is_some() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "hang guard");
+        app.receive(&ctx);
+    }
 
     save_layout(&mut app, "SettingsCommitWindow");
     assert!(
