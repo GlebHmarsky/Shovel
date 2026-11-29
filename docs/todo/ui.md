@@ -5,7 +5,6 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 ## History rows and ref labels
 
 - [ ] **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
-- [ ] **P1** Crowded ref labels shrink and get cut off. Owner approved the proposal (2026-11-29): never shrink a label; show whole labels in priority order (current, local, remote, tags); merge a local branch and its remote on the same commit into one label with a remote marker; collapse the rest into a `+N` chip with a tooltip and a click list; fixed row height, labels capped at about 40% of the row.
 - [ ] **P1** Settings → History → **Commit description in list**: **Marker** (default, owner confirmed) shows a small ↩ after the subject when the commit has a body; **Inline** shows `-` plus the body joined into one pale gray line, cut with an ellipsis at the author column. The subject is never truncated for the description; row height stays fixed. Keep the body in the details pane and tooltip.
 
 ## Header

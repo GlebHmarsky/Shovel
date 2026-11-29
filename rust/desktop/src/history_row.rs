@@ -26,6 +26,69 @@ pub(super) fn text(ui: &Ui, rect: Rect, label: &str, font: FontId, color: Color3
 
 pub(super) const HEIGHT: f32 = 23.;
 
+/// Room for the merged-remote dot inside a local branch label.
+const REMOTE_MARK: f32 = 9.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RefKind {
+    Current,
+    Local,
+    Remote,
+    Tag,
+    Other,
+}
+
+#[derive(Debug)]
+struct RefLabel<'a> {
+    kind: RefKind,
+    name: &'a str,
+    /// The remote branch merged into this local label (same commit), e.g. `origin/master`.
+    remote: Option<&'a str>,
+}
+impl RefLabel<'_> {
+    fn spoken(&self) -> String {
+        match self.remote {
+            Some(remote) => format!("{} \u{00b7} {remote}", self.name),
+            None => self.name.to_owned(),
+        }
+    }
+}
+
+/// A commit's labels in priority order: current branch, local branches, remote branches,
+/// tags. A local branch and its upstream on the same commit become one label.
+fn ref_labels<'a>(refs: &'a [shovel_core::git::Reference], current: Option<&str>) -> Vec<RefLabel<'a>> {
+    let visible: Vec<_> = refs.iter().filter(|r| visible_ref(&r.name)).collect();
+    let merged: Vec<&str> = visible
+        .iter()
+        .filter(|r| r.name.starts_with("refs/heads/"))
+        .filter_map(|r| r.upstream.as_deref())
+        .filter(|upstream| visible.iter().any(|r| r.name == *upstream))
+        .collect();
+    let mut labels: Vec<_> = visible
+        .iter()
+        .filter(|r| !merged.contains(&r.name.as_str()))
+        .map(|r| {
+            let (kind, name) = if let Some(name) = r.name.strip_prefix("refs/heads/") {
+                (if current == Some(r.name.as_str()) { RefKind::Current } else { RefKind::Local }, name)
+            } else if let Some(name) = r.name.strip_prefix("refs/remotes/") {
+                (RefKind::Remote, name)
+            } else if let Some(name) = r.name.strip_prefix("refs/tags/") {
+                (RefKind::Tag, name)
+            } else {
+                (RefKind::Other, r.name.as_str())
+            };
+            let remote = r
+                .upstream
+                .as_deref()
+                .filter(|upstream| merged.contains(upstream))
+                .and_then(|upstream| upstream.strip_prefix("refs/remotes/"));
+            RefLabel { kind, name, remote }
+        })
+        .collect();
+    labels.sort_by_key(|label| label.kind);
+    labels
+}
+
 /// Muted blue-violet for tags, distinct from green local, red remote and gray stash labels.
 fn tag_colors(dark: bool) -> (Color32, Color32) {
     if dark {
@@ -92,6 +155,8 @@ pub(super) struct Style<'a> {
     pub selected: bool,
     pub peer: bool,
     pub incoming: bool,
+    /// The checked-out branch (`refs/heads/…`): its label is listed first.
+    pub current_ref: Option<&'a str>,
     pub current_lane_color: Option<usize>,
     pub refs_right: bool,
 }
@@ -188,6 +253,7 @@ pub fn show(
         peer,
         incoming,
         refs_right,
+        current_ref,
         ..
     } = style;
     let graph_width = lanes as f32 * 16.;
@@ -293,38 +359,37 @@ pub fn show(
         rect.left() + graph_width + 6.,
         author.left() - rect.left() - graph_width - 12.,
     );
-    let budget = (subject.width() * 0.48).min(210.);
-    let mut badges = Vec::new();
+    // Whole labels only, at most 40% of the row; what does not fit becomes one +N chip.
+    let budget = subject.width() * 0.4;
+    let labels = ref_labels(&entry.references, current_ref);
+    let font = FontId::proportional(11.);
+    let chip_width = |label: &RefLabel| {
+        let text = ui.painter().layout_no_wrap(label.name.to_owned(), font.clone(), fg).size().x;
+        text + 12. + if label.remote.is_some() { REMOTE_MARK } else { 0. }
+    };
+    let more_width = |hidden: usize| {
+        ui.painter().layout_no_wrap(format!("+{hidden}"), font.clone(), fg).size().x + 12.
+    };
+    let mut shown: Vec<(&RefLabel, f32)> = Vec::new();
     let mut used = 0.;
-    for r in entry.references.iter().filter(|r| visible_ref(&r.name)) {
-        let name = r
-            .name
-            .trim_start_matches("refs/heads/")
-            .trim_start_matches("refs/remotes/")
-            .trim_start_matches("refs/tags/");
-        let size = ui
-            .painter()
-            .layout_no_wrap(name.to_owned(), FontId::proportional(11.), fg)
-            .size()
-            .x;
-        let width = (size + 12.).min(140.).min(budget - used);
-        if width < 24. {
+    for (index, label) in labels.iter().enumerate() {
+        let width = chip_width(label);
+        let rest = labels.len() - index - 1;
+        let more = if rest > 0 { more_width(rest) + 4. } else { 0. };
+        if used + width + more > budget {
+            if shown.is_empty() {
+                // One very long name: show it cut rather than nothing.
+                shown.push((label, (budget - more).max(24.)));
+                used += (budget - more).max(24.) + 4.;
+            }
             break;
         }
-        let (badge_fg, badge_bg) = if p.high_contrast || incoming || entry.graph.is_stash() {
-            (fg, None)
-        } else if r.name.starts_with("refs/heads/") {
-            // Every local branch, the current one included: the accent belongs to its graph line only.
-            (p.diff_added_text, Some(p.diff_added_background))
-        } else if r.name.starts_with("refs/remotes/") {
-            (p.diff_removed_text, Some(p.diff_removed_background))
-        } else if r.name.starts_with("refs/tags/") {
-            let (text, fill) = tag_colors(ui.visuals().dark_mode);
-            (text, Some(fill))
-        } else {
-            (fg, None)
-        };
-        badges.push((name, width, badge_fg, badge_bg));
+        shown.push((label, width));
+        used += width + 4.;
+    }
+    let hidden = labels.len() - shown.len();
+    let overflow = (hidden > 0).then(|| more_width(hidden));
+    if let Some(width) = overflow {
         used += width + 4.;
     }
     let mut x = if refs_right {
@@ -332,7 +397,20 @@ pub fn show(
     } else {
         subject.left()
     };
-    for (name, width, badge_fg, badge_bg) in badges {
+    for (label, width) in shown {
+        let (badge_fg, badge_bg) = if p.high_contrast || incoming || entry.graph.is_stash() {
+            (fg, None)
+        } else {
+            match label.kind {
+                RefKind::Current | RefKind::Local => (p.diff_added_text, Some(p.diff_added_background)),
+                RefKind::Remote => (p.diff_removed_text, Some(p.diff_removed_background)),
+                RefKind::Tag => {
+                    let (text, fill) = tag_colors(ui.visuals().dark_mode);
+                    (text, Some(fill))
+                }
+                RefKind::Other => (fg, None),
+            }
+        };
         let badge = Rect::from_min_size(egui::pos2(x, rect.top() + 3.), egui::vec2(width, 17.));
         if let Some(bg) = badge_bg {
             ui.painter().rect_filled(badge, 3., bg);
@@ -343,8 +421,29 @@ pub fn show(
             Stroke::new(1., badge_bg.map_or(secondary, |_| badge_fg)),
             egui::StrokeKind::Inside,
         );
-        label_text(ui, badge, name, FontId::proportional(11.), badge_fg);
+        let mut text_rect = badge;
+        if label.remote.is_some() {
+            // The merged remote: a small red-outlined dot at the label's end.
+            text_rect.max.x -= REMOTE_MARK;
+            let dot = egui::pos2(badge.right() - 4. - REMOTE_MARK / 2., badge.center().y);
+            let remote = if p.high_contrast { fg } else { p.diff_removed_text };
+            ui.painter().circle(dot, 3., p.diff_removed_background, Stroke::new(1.2, remote));
+        }
+        label_text(ui, text_rect, label.name, font.clone(), badge_fg);
         x += width + 4.;
+    }
+    if let Some(width) = overflow {
+        let chip = Rect::from_min_size(egui::pos2(x, rect.top() + 3.), egui::vec2(width, 17.));
+        ui.painter().rect_stroke(chip, 3., Stroke::new(1., secondary), egui::StrokeKind::Inside);
+        label_text(ui, chip, &format!("+{hidden}"), font.clone(), fg);
+        let more = ui
+            .interact(chip, response.id.with("more-refs"), egui::Sense::click())
+            .on_hover_text(labels.iter().map(RefLabel::spoken).collect::<Vec<_>>().join("\n"));
+        egui::Popup::from_toggle_button_response(&more).show(|ui| {
+            for label in &labels {
+                ui.label(label.spoken());
+            }
+        });
     }
     if refs_right {
         subject.max.x -= used;
@@ -543,6 +642,7 @@ mod tests {
                     selected: false,
                     peer: false,
                     incoming: false,
+                    current_ref: None,
                     current_lane_color: None,
                     refs_right: false,
                 }, &palette);
@@ -567,6 +667,70 @@ mod tests {
             assert!(off.x.abs() <= 0.75 && off.y.abs() <= 0.75, "tag text is {off:?} off its chip centre at {zoom}");
             assert!(ink.left() - tag.left() >= 3. && tag.right() - ink.right() >= 3., "tag text touches its border");
         }
+    }
+
+    fn reference(name: &str, upstream: Option<&str>) -> shovel_core::git::Reference {
+        shovel_core::git::Reference { name: name.into(), hash: "a".repeat(40), upstream: upstream.map(str::to_owned), date: 0 }
+    }
+
+    #[test]
+    fn labels_merge_tracked_pairs_and_follow_priority() {
+        let refs = [
+            reference("refs/tags/v1", None),
+            reference("refs/remotes/origin/feature", None),
+            reference("refs/heads/feature", Some("refs/remotes/origin/elsewhere")),
+            reference("refs/remotes/origin/master", None),
+            reference("refs/heads/master", Some("refs/remotes/origin/master")),
+            reference("refs/heads/work", None),
+        ];
+        let labels = ref_labels(&refs, Some("refs/heads/work"));
+        let shown: Vec<_> = labels.iter().map(|label| (label.kind, label.name, label.remote)).collect();
+        assert_eq!(shown, [
+            (RefKind::Current, "work", None),
+            (RefKind::Local, "feature", None),
+            (RefKind::Local, "master", Some("origin/master")),
+            (RefKind::Remote, "origin/feature", None),
+            (RefKind::Tag, "v1", None),
+        ]);
+    }
+
+    #[test]
+    fn crowded_rows_keep_whole_labels_and_collapse_the_rest() {
+        let mut entry = entry();
+        entry.references = (0..12).map(|i| reference(&format!("refs/heads/feature/long-name-{i}"), None)).collect();
+        let ctx = egui::Context::default();
+        let palette = Palette::for_mode(true);
+        let out = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(900.);
+            show(ui, &entry, 1, Style {
+                list_focused: false,
+                worktree: std::path::Path::new(""),
+                selected: false,
+                peer: false,
+                incoming: false,
+                current_ref: None,
+                current_lane_color: None,
+                refs_right: false,
+            }, &palette);
+        });
+        let chips: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.rect.height() == 17. && rect.fill == palette.diff_added_background => Some(rect.rect),
+            _ => None,
+        }).collect();
+        let texts: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.galley.size().x)),
+            _ => None,
+        }).collect();
+        out.drop_without_applying_deltas();
+        assert!(!chips.is_empty() && chips.len() < 12, "some labels fit, the rest collapse: {}", chips.len());
+        let hidden = 12 - chips.len();
+        assert!(texts.iter().any(|(text, _)| *text == format!("+{hidden}")), "a +{hidden} chip: {texts:?}");
+        let full = |i: usize| ctx.fonts_mut(|fonts| fonts.layout_no_wrap(format!("feature/long-name-{i}"), FontId::proportional(11.), Color32::WHITE).size().x);
+        for (i, chip) in chips.iter().enumerate() {
+            assert!(chip.width() >= full(i) + 12. - 0.5, "label {i} was shrunk to {}", chip.width());
+        }
+        let area = chips.last().unwrap().right() - chips[0].left();
+        assert!(area < 900. * 0.4, "labels take {area} px of the row");
     }
 
     #[test]
@@ -650,6 +814,7 @@ mod tests {
                         selected,
                         peer: false,
                         incoming: false,
+                        current_ref: None,
                         current_lane_color: None,
                         refs_right: false,
                     },
@@ -677,6 +842,7 @@ mod tests {
                         selected: true,
                         peer: false,
                         incoming: true,
+                        current_ref: None,
                         current_lane_color: None,
                         refs_right: false,
                     },
@@ -719,6 +885,7 @@ mod tests {
                         selected: false,
                         peer: true,
                         incoming: true,
+                        current_ref: None,
                         current_lane_color: None,
                         refs_right: false,
                     },
