@@ -9,15 +9,19 @@ fn submodule_fixture(
     PathBuf,
     String,
 ) {
+    use crate::history_view::tests::{from_template, run_git};
     use std::fs;
     let f = crate::history_view::tests::Fixture::new();
     let source = f._temp.path().join("child-source");
-    fs::create_dir(&source).unwrap();
+    // The child's own history starts as one commit of `file`; it holds no paths, so
+    // it is copied, while `submodule add` below records this test's actual paths.
+    from_template("submodule-child", &source, |source| {
+        run_git(&f.git, source, &["init", "--initial-branch=main"], &[]);
+        fs::write(source.join("file"), "one\n").unwrap();
+        run_git(&f.git, source, &["add", "file"], &[]);
+        run_git(&f.git, source, &["commit", "-m", "one"], &[]);
+    });
     let source_arg = source.to_str().unwrap();
-    f.command(&["-C", source_arg, "init", "--initial-branch=main"], &[]);
-    fs::write(source.join("file"), "one\n").unwrap();
-    f.command(&["-C", source_arg, "add", "file"], &[]);
-    f.command(&["-C", source_arg, "commit", "-m", "one"], &[]);
     f.command(
         &[
             "-c",
@@ -336,7 +340,9 @@ fn sidebar_submodule_accepted_update_survives_all_tabs_closing_and_retains_failu
             matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text().contains(needle))
         })
     };
-    assert!(visible(&strings::text("ActivityTitle")));
-    assert!(visible("overwritten") && visible("file"), "Activity did not expose the native dirty-file failure");
+    let title = visible(&strings::text("ActivityTitle"));
+    let failure = visible("overwritten") && visible("file");
     output.drop_without_applying_deltas();
+    assert!(title);
+    assert!(failure, "Activity did not expose the native dirty-file failure");
 }

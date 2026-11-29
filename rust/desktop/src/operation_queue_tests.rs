@@ -254,7 +254,7 @@ fn initializing_toolbar_push_coalesces_and_finishes_after_all_tabs_close() {
     app.open(snapshot.worktree.clone(), &ctx);
     let owner = app.tabs[0].id;
     let output = frame(&ctx, &mut app, vec![]);
-    let node = &output
+    let push = output
         .platform_output
         .accesskit_update
         .as_ref()
@@ -262,18 +262,18 @@ fn initializing_toolbar_push_coalesces_and_finishes_after_all_tabs_close() {
         .nodes
         .iter()
         .find(|(_, node)| node.label() == Some("Push"))
-        .unwrap()
-        .1;
+        .map(|(_, node)| (node.is_disabled(), node.bounds()));
+    output.drop_without_applying_deltas();
+    let (disabled, bounds) = push.expect("Push in the toolbar");
     assert!(
-        !node.is_disabled(),
+        !disabled,
         "initialization must not disable the requested action"
     );
-    let bounds = node.bounds().unwrap();
+    let bounds = bounds.unwrap();
     let pos = egui::pos2(
         (bounds.x0 + bounds.x1) as f32 / 2.,
         (bounds.y0 + bounds.y1) as f32 / 2.,
     );
-    output.drop_without_applying_deltas();
     for _ in 0..2 {
         for events in [
             vec![egui::Event::PointerMoved(pos)],
@@ -548,19 +548,23 @@ fn click_label(ctx: &egui::Context, app: &mut crate::Workspace, label: &str) {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn toolbar_network_actions_confirm_once_per_worktree_and_use_saved_edits() {
-    let (temp, git, snapshot) = fixture();
+    // `origin` and a second bare remote, `spare`, both have `review`; the
+    // tracking refs the pushes recorded are cleared below.
+    let (temp, git, snapshot) = super::tests::fixture_from("operations-spare", |git, path| {
+        let spare = path.join("spare.git");
+        command(git, path, &["init", "--bare", spare.to_str().unwrap()]);
+        command(
+            git,
+            path,
+            &["remote", "add", "spare", spare.to_str().unwrap()],
+        );
+        for remote in ["origin", "spare"] {
+            command(git, path, &["push", remote, "HEAD:refs/heads/review"]);
+            command(git, path, &["update-ref", "-d", &format!("refs/remotes/{remote}/review")]);
+        }
+    });
     let (_other, _, other) = fixture();
     let path = &snapshot.worktree;
-    let spare = path.join("spare.git");
-    command(&git, path, &["init", "--bare", spare.to_str().unwrap()]);
-    command(
-        &git,
-        path,
-        &["remote", "add", "spare", spare.to_str().unwrap()],
-    );
-    for remote in ["origin", "spare"] {
-        command(&git, path, &["push", remote, "HEAD:refs/heads/review"]);
-    }
     let clear_tracking_refs = |git: &Git| {
         for reference in ["refs/remotes/origin/review", "refs/remotes/spare/review"] {
             command(git, path, &["update-ref", "-d", reference]);
@@ -573,7 +577,6 @@ fn toolbar_network_actions_confirm_once_per_worktree_and_use_saved_edits() {
             &["for-each-ref", "--format=%(refname)", "refs/remotes"],
         )
     };
-    clear_tracking_refs(&git);
     let mut app = workspace();
     app.tabs.clear();
     app.git = Some(git.clone());

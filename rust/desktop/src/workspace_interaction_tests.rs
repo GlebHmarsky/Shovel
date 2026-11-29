@@ -335,62 +335,57 @@ fn inactive_tab_menu_targets_its_own_repository_without_activating_it() {
 
 #[test]
 fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
-    use shovel_core::process::{self, Lifetime};
+    // `old-tag` and a stash sit at the base commit, 220 commits below `main`.
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().to_owned();
-    let mut git = Git::discover(None, &Cancellation::default()).unwrap();
-    git.environment
-        .insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
-    git.environment
-        .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
-    for key in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
-        git.environment.insert(key.into(), Some("Fixture".into()));
-    }
-    for key in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
-        git.environment
-            .insert(key.into(), Some("fixture@example.invalid".into()));
-    }
-    let command = |args: &[&str], input: Vec<u8>| {
-        let mut request = git.request(
-            &root,
-            args.iter().copied(),
-            Lifetime::AcceptedCommand,
-            1024 * 1024,
-        );
-        request.input = input;
-        let result = process::run(&request, &Cancellation::default(), None).unwrap();
-        assert!(result.success(), "{result:?}");
-        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    let configured = |root: &std::path::Path| {
+        RepositoryFixture::configured(tempfile::tempdir().unwrap(), root.to_owned())
     };
-    command(&["init", "-b", "main"], vec![]);
-    std::fs::write(root.join("file"), "base").unwrap();
-    command(&["add", "file"], vec![]);
-    command(
-        &["-c", "commit.gpgsign=false", "commit", "-m", "base"],
-        vec![],
-    );
-    let base = command(&["rev-parse", "HEAD"], vec![]);
-    command(&["tag", "old-tag"], vec![]);
-    std::fs::write(root.join("file"), "stash").unwrap();
-    command(&["stash", "push", "-m", "old stash"], vec![]);
-    let stash = command(&["rev-parse", "refs/stash"], vec![]);
-    let mut stream = String::new();
-    for n in 0..220 {
-        let message = format!("commit {n}");
-        stream += &format!(
-            "commit refs/heads/main\nmark :{}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata {}\n{}\nfrom {}\n\n",
-            n + 1,
-            1800000000 + n,
-            message.len(),
-            message,
-            if n == 0 {
-                base.clone()
-            } else {
-                format!(":{n}")
-            }
+    crate::history_view::tests::from_template("workspace-old-references", temp.path(), |dir| {
+        let root = &dir.join("repo");
+        std::fs::create_dir(root).unwrap();
+        let fixture = configured(root);
+        let command = |args: &[&str], input: Vec<u8>| {
+            crate::history_view::tests::run_git(&fixture.git, root, args, &input)
+                .trim()
+                .to_owned()
+        };
+        command(&["init", "-b", "main"], vec![]);
+        std::fs::write(root.join("file"), "base").unwrap();
+        command(&["add", "file"], vec![]);
+        command(
+            &["-c", "commit.gpgsign=false", "commit", "-m", "base"],
+            vec![],
         );
-    }
-    command(&["fast-import", "--quiet"], stream.into_bytes());
+        let base = command(&["rev-parse", "HEAD"], vec![]);
+        command(&["tag", "old-tag"], vec![]);
+        std::fs::write(root.join("file"), "stash").unwrap();
+        command(&["stash", "push", "-m", "old stash"], vec![]);
+        let stash = command(&["rev-parse", "refs/stash"], vec![]);
+        let mut stream = String::new();
+        for n in 0..220 {
+            let message = format!("commit {n}");
+            stream += &format!(
+                "commit refs/heads/main\nmark :{}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata {}\n{}\nfrom {}\n\n",
+                n + 1,
+                1800000000 + n,
+                message.len(),
+                message,
+                if n == 0 {
+                    base.clone()
+                } else {
+                    format!(":{n}")
+                }
+            );
+        }
+        command(&["fast-import", "--quiet"], stream.into_bytes());
+        for (name, value) in [("base", base), ("stash", stash)] {
+            record(dir, name, value.as_bytes());
+        }
+    });
+    let root = temp.path().join("repo");
+    let recorded = |name| std::fs::read_to_string(temp.path().join(name)).unwrap();
+    let (base, stash) = (recorded("base"), recorded("stash"));
+    let git = Arc::unwrap_or_clone(configured(&root).git);
     let history = git
         .history(
             git.inspect(&root, &Cancellation::default()).unwrap(),
@@ -403,7 +398,7 @@ fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
     let mut app = workspace();
     app.tabs.truncate(1);
     app.selected = 0;
-    app.tabs[0].path = root;
+    app.tabs[0].path = root.clone();
     app.git = Some(Arc::new(git));
     app.tabs[0].history = Some(history);
     app.tabs[0].page = Some(page);
@@ -430,7 +425,7 @@ fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
     crate::history_view::tests::wait(&mut app, &ctx);
     assert!(!app.tabs[0].page.as_ref().unwrap().entries.iter().any(|entry| entry.commit.hash == stash));
     app.settings.set("CommitInWorkspace", serde_json::json!(true));
-    app.draft_store = Some(shovel_core::drafts::Store { directory: temp.path().join("drafts") });
+    app.draft_store = Some(shovel_core::drafts::Store { directory: root.join("drafts") });
     app.open_commit();
     assert!(app.tabs[0].local_changes);
     let label = "stash@{0}  On main: old stash";
@@ -462,12 +457,14 @@ struct RepositoryFixture {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn sidebar_stash_with_detached_base_opens_inspector_without_changing_history_selection() {
-    let fixture = RepositoryFixture::new();
-    fixture.command(&["switch", "--detach", "HEAD"]);
-    fixture.command(&["commit", "--allow-empty", "-m", "detached base"]);
-    std::fs::write(fixture.root.join("file"), b"detached changes\n").unwrap();
-    fixture.command(&["stash", "push", "-m", "detached saved"]);
-    fixture.command(&["switch", "main"]);
+    // `main` is checked out; the only stash was saved on a detached commit above it.
+    let fixture = RepositoryFixture::from("workspace-detached-stash", |fixture, _| {
+        fixture.command(&["switch", "--detach", "HEAD"]);
+        fixture.command(&["commit", "--allow-empty", "-m", "detached base"]);
+        std::fs::write(fixture.root.join("file"), b"detached changes\n").unwrap();
+        fixture.command(&["stash", "push", "-m", "detached saved"]);
+        fixture.command(&["switch", "main"]);
+    });
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     ctx.set_embed_viewports(true);
@@ -475,21 +472,10 @@ fn sidebar_stash_with_detached_base_opens_inspector_without_changing_history_sel
     app.open(fixture.root.clone(), &ctx);
     crate::history_view::tests::wait(&mut app, &ctx);
     let selected = app.tabs[0].selected.clone();
-    let output = frame(&ctx, &mut app, vec![]);
-    let label = output
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .find_map(|(_, node)| {
-            node.label()
-                .filter(|label| label.starts_with("stash@{0}") && label.contains("detached saved"))
-        })
-        .unwrap()
-        .to_owned();
-    output.drop_without_applying_deltas();
+    let label = visible_label(&ctx, &mut app, |_, label| {
+        label.starts_with("stash@{0}") && label.contains("detached saved")
+    })
+    .unwrap();
     sidebar_click(&ctx, &mut app, &label, egui::PointerButton::Primary);
     crate::history_view::tests::wait(&mut app, &ctx);
     assert!(
@@ -514,7 +500,15 @@ fn sidebar_stash_with_detached_base_opens_inspector_without_changing_history_sel
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_stash_menu_applies_pops_and_confirms_drop_for_the_clicked_stash() {
     use crate::history_view::tests::wait;
-    let fixture = RepositoryFixture::new();
+    // Two stashes of `file`: "older stash" under "newer stash".
+    let fixture = RepositoryFixture::from("workspace-two-stashes", |fixture, dir| {
+        let file = fixture.root.join("file");
+        for name in ["older", "newer"] {
+            std::fs::write(&file, format!("{name} stash\n")).unwrap();
+            fixture.command(&["stash", "push", "-m", &format!("{name} stash")]);
+            record(dir, name, &fixture.command(&["rev-parse", "refs/stash"]));
+        }
+    });
     let file = fixture.root.join("file");
     let output = |args: &[&str]| {
         String::from_utf8(fixture.command(args))
@@ -522,12 +516,8 @@ fn history_stash_menu_applies_pops_and_confirms_drop_for_the_clicked_stash() {
             .trim_end()
             .to_owned()
     };
-    std::fs::write(&file, b"older stash\n").unwrap();
-    fixture.command(&["stash", "push", "-m", "older stash"]);
-    let older = output(&["rev-parse", "refs/stash"]);
-    std::fs::write(&file, b"newer stash\n").unwrap();
-    fixture.command(&["stash", "push", "-m", "newer stash"]);
-    let newer = output(&["rev-parse", "refs/stash"]);
+    let recorded = |name| String::from_utf8(fixture.recorded(name)).unwrap().trim_end().to_owned();
+    let (older, newer) = (recorded("older"), recorded("newer"));
 
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
@@ -535,21 +525,10 @@ fn history_stash_menu_applies_pops_and_confirms_drop_for_the_clicked_stash() {
     app.open(fixture.root.clone(), &ctx);
     wait(&mut app, &ctx);
     let open_menu = |app: &mut Workspace, hash: &str, selector: &str| {
-        let out = frame(&ctx, app, vec![]);
-        let row = out
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .find_map(|(_, node)| {
-                node.label()
-                    .filter(|label| node.role() == egui::Role::Button && label.contains(hash))
-            })
-            .unwrap()
-            .to_owned();
-        out.drop_without_applying_deltas();
+        let row = visible_label(&ctx, app, |node, label| {
+            node.role() == egui::Role::Button && label.contains(hash)
+        })
+        .unwrap();
         sidebar_click(&ctx, app, &row, egui::PointerButton::Secondary);
         let menu = app.history_menu.as_ref().unwrap();
         assert_eq!(menu.commit.hash, hash);
@@ -621,11 +600,36 @@ fn history_stash_menu_applies_pops_and_confirms_drop_for_the_clicked_stash() {
 }
 
 impl RepositoryFixture {
+    /// `main` with one commit of `file` ("base\n").
     fn new() -> Self {
+        Self::from("workspace-base", |_, _| {})
+    }
+    /// [`Self::new`] with a bare clone beside it, `remote.git`, as `origin`.
+    fn with_remote() -> Self {
+        Self::from("workspace-remote", |fixture, dir| {
+            let remote = dir.join("remote.git");
+            fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()]);
+            fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        })
+    }
+    /// [`Self::new`] then `extend(fixture, directory)`, built once as template `name`.
+    /// `directory` stands for `_temp`, the parent of `root`: put siblings there.
+    fn from(name: &str, extend: impl FnOnce(&Self, &std::path::Path)) -> Self {
         let temp = tempfile::tempdir().unwrap();
+        crate::history_view::tests::from_template(name, temp.path(), |dir| {
+            let fixture = Self::configured(tempfile::tempdir().unwrap(), dir.join("repo"));
+            std::fs::create_dir(&fixture.root).unwrap();
+            fixture.command(&["init", "-b", "main"]);
+            std::fs::write(fixture.root.join("file"), b"base\n").unwrap();
+            fixture.command(&["add", "file"]);
+            fixture.command(&["-c", "commit.gpgsign=false", "commit", "-m", "base"]);
+            extend(&fixture, dir);
+        });
         let root = temp.path().join("repo");
-        std::fs::create_dir(&root).unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        Self::configured(temp, root)
+    }
+    fn configured(temp: tempfile::TempDir, root: PathBuf) -> Self {
+        let mut git = crate::history_view::tests::discovered_git();
         for (key, value) in [
             ("GIT_CONFIG_GLOBAL", "NUL"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -636,16 +640,11 @@ impl RepositoryFixture {
         ] {
             git.environment.insert(key.into(), Some(value.into()));
         }
-        let fixture = Self {
+        Self {
             _temp: temp,
             root,
             git: Arc::new(git),
-        };
-        fixture.command(&["init", "-b", "main"]);
-        std::fs::write(fixture.root.join("file"), b"base\n").unwrap();
-        fixture.command(&["add", "file"]);
-        fixture.command(&["-c", "commit.gpgsign=false", "commit", "-m", "base"]);
-        fixture
+        }
     }
     fn command(&self, args: &[&str]) -> Vec<u8> {
         let result = shovel_core::process::run(
@@ -662,6 +661,10 @@ impl RepositoryFixture {
         assert!(result.success(), "{result:?}");
         result.stdout
     }
+    /// The output `extend` saved under `name` with [`record`] while building the template.
+    fn recorded(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self._temp.path().join(name)).unwrap()
+    }
     fn workspace(&self) -> Workspace {
         let mut app = workspace();
         app.tabs.clear();
@@ -670,6 +673,10 @@ impl RepositoryFixture {
             .set("AutoFetchEnabled", serde_json::json!(false));
         app
     }
+}
+/// Saves Git output in a template directory for [`RepositoryFixture::recorded`].
+fn record(directory: &std::path::Path, name: &str, output: &[u8]) {
+    std::fs::write(directory.join(name), output).unwrap();
 }
 fn until(app: &mut Workspace, ctx: &egui::Context, ready: impl Fn(&Workspace) -> bool) {
     let start = std::time::Instant::now();
@@ -911,6 +918,26 @@ fn middle_close_and_keyboard_selection_preserve_tab_owner_and_saved_order() {
     assert_eq!(app.tabs[0].id, 1);
 }
 
+/// The first accessible label `matches` accepts, read from a frame released before
+/// the caller can assert on it.
+pub(super) fn visible_label(
+    ctx: &egui::Context,
+    app: &mut Workspace,
+    matches: impl Fn(&egui::accesskit::Node, &str) -> bool,
+) -> Option<String> {
+    let out = frame(ctx, app, vec![]);
+    let label = out
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .find_map(|(_, node)| node.label().filter(|label| matches(node, label)))
+        .map(str::to_owned);
+    out.drop_without_applying_deltas();
+    label
+}
 pub(super) fn sidebar_point(
     ctx: &egui::Context,
     app: &mut Workspace,
@@ -969,26 +996,30 @@ pub(super) fn sidebar_click(
 fn conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified_merge() {
     use shovel_core::process::{self, Lifetime};
     for inline in [true, false] {
-        let fixture = RepositoryFixture::new();
+        // `main` ("current") is mid-merge with a conflicting `incoming` in `file`.
+        let fixture = RepositoryFixture::from("workspace-conflict", |fixture, dir| {
+            let file = fixture.root.join("file");
+            fixture.command(&["switch", "-c", "incoming"]);
+            std::fs::write(&file, b"incoming\n").unwrap();
+            fixture.command(&["commit", "-am", "incoming"]);
+            fixture.command(&["switch", "main"]);
+            std::fs::write(&file, b"current\n").unwrap();
+            fixture.command(&["commit", "-am", "current"]);
+            let merge = fixture.git.request(
+                &fixture.root,
+                ["merge", "--no-edit", "incoming"],
+                Lifetime::AcceptedCommand,
+                65536,
+            );
+            assert!(
+                !process::run(&merge, &Cancellation::default(), None)
+                    .unwrap()
+                    .success()
+            );
+            record(dir, "original", &fixture.command(&["rev-parse", "HEAD"]));
+        });
         let file = fixture.root.join("file");
-        fixture.command(&["switch", "-c", "incoming"]);
-        std::fs::write(&file, b"incoming\n").unwrap();
-        fixture.command(&["commit", "-am", "incoming"]);
-        fixture.command(&["switch", "main"]);
-        std::fs::write(&file, b"current\n").unwrap();
-        fixture.command(&["commit", "-am", "current"]);
-        let merge = fixture.git.request(
-            &fixture.root,
-            ["merge", "--no-edit", "incoming"],
-            Lifetime::AcceptedCommand,
-            65536,
-        );
-        assert!(
-            !process::run(&merge, &Cancellation::default(), None)
-                .unwrap()
-                .success()
-        );
-        let original = fixture.command(&["rev-parse", "HEAD"]);
+        let original = fixture.recorded("original");
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         ctx.set_embed_viewports(true);
@@ -1067,15 +1098,19 @@ fn conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn undo_last_commit_requires_review_and_keeps_the_index_and_worktree() {
-    let fixture = RepositoryFixture::new();
+    // A second commit, then a staged and a different unstaged change to `file`.
+    let fixture = RepositoryFixture::from("workspace-undo", |fixture, dir| {
+        let file = fixture.root.join("file");
+        record(dir, "base", &fixture.command(&["rev-parse", "HEAD"]));
+        std::fs::write(&file, b"committed\n").unwrap();
+        fixture.command(&["commit", "-am", "last commit"]);
+        record(dir, "tip", &fixture.command(&["rev-parse", "HEAD"]));
+        std::fs::write(&file, b"staged\n").unwrap();
+        fixture.command(&["add", "file"]);
+        std::fs::write(&file, b"worktree\n").unwrap();
+    });
     let file = fixture.root.join("file");
-    let base = fixture.command(&["rev-parse", "HEAD"]);
-    std::fs::write(&file, b"committed\n").unwrap();
-    fixture.command(&["commit", "-am", "last commit"]);
-    let tip = fixture.command(&["rev-parse", "HEAD"]);
-    std::fs::write(&file, b"staged\n").unwrap();
-    fixture.command(&["add", "file"]);
-    std::fs::write(&file, b"worktree\n").unwrap();
+    let (base, tip) = (fixture.recorded("base"), fixture.recorded("tip"));
     let index = std::fs::read(fixture.root.join(".git/index")).unwrap();
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
@@ -1105,12 +1140,11 @@ fn undo_last_commit_requires_review_and_keeps_the_index_and_worktree() {
                         .map(|bounds| bounds.y0)
                 })
         };
-        assert!(
-            node_y(&strings::text("HistoryUndoLastCommit"))
-                .zip(node_y(&strings::text("RefreshRepository")))
-                .is_some_and(|(undo, refresh)| undo > refresh)
-        );
+        let undo_below_refresh = node_y(&strings::text("HistoryUndoLastCommit"))
+            .zip(node_y(&strings::text("RefreshRepository")))
+            .is_some_and(|(undo, refresh)| undo > refresh);
         output.drop_without_applying_deltas();
+        assert!(undo_below_refresh);
         sidebar_click(
             &ctx,
             app,
@@ -1152,31 +1186,24 @@ fn undo_last_commit_requires_review_and_keeps_the_index_and_worktree() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn history_cherry_pick_opens_review_and_can_apply_without_committing() {
-    let fixture = RepositoryFixture::new();
-    let head = fixture.command(&["rev-parse", "HEAD"]);
-    fixture.command(&["switch", "-c", "source"]);
-    std::fs::write(fixture.root.join("picked"), b"picked\n").unwrap();
-    fixture.command(&["add", "picked"]);
-    fixture.command(&["commit", "-m", "source change"]);
-    let source = String::from_utf8(fixture.command(&["rev-parse", "HEAD"])).unwrap();
-    fixture.command(&["switch", "main"]);
+    // `source` adds `picked` on top of `main`, which is checked out.
+    let fixture = RepositoryFixture::from("workspace-cherry-pick", |fixture, dir| {
+        record(dir, "head", &fixture.command(&["rev-parse", "HEAD"]));
+        fixture.command(&["switch", "-c", "source"]);
+        std::fs::write(fixture.root.join("picked"), b"picked\n").unwrap();
+        fixture.command(&["add", "picked"]);
+        fixture.command(&["commit", "-m", "source change"]);
+        record(dir, "source", &fixture.command(&["rev-parse", "HEAD"]));
+        fixture.command(&["switch", "main"]);
+    });
+    let head = fixture.recorded("head");
+    let source = String::from_utf8(fixture.recorded("source")).unwrap();
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = fixture.workspace();
     app.open(fixture.root.clone(), &ctx);
     crate::history_view::tests::wait(&mut app, &ctx);
-    let output = frame(&ctx, &mut app, vec![]);
-    let commit_row = output
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .find_map(|(_, node)| node.label().filter(|label| label.contains(source.trim())))
-        .unwrap()
-        .to_owned();
-    output.drop_without_applying_deltas();
+    let commit_row = visible_label(&ctx, &mut app, |_, label| label.contains(source.trim())).unwrap();
     sidebar_click(&ctx, &mut app, &commit_row, egui::PointerButton::Secondary);
     let cherry_pick = strings::text("HistoryCherryPick");
     sidebar_click(&ctx, &mut app, &cherry_pick, egui::PointerButton::Primary);
@@ -1410,34 +1437,44 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
 fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
     use crate::history_view::tests::{Fixture, wait};
     use shovel_core::scheduler::{Lane, Outcome};
-    use std::time::{Duration, Instant};
-    let f = Fixture::new();
+    // Bare `origin` and `other` beside the repository each have a new `main` commit
+    // the repository has not fetched.
+    let f = Fixture::from("history-two-remotes", |git, root| {
+        let command = |args: &[&str], input: &[u8]| {
+            crate::history_view::tests::run_git(git, root, args, input)
+        };
+        for name in ["origin", "other"] {
+            let path = root.parent().unwrap().join(format!("{name}.git"));
+            let path = path.to_str().unwrap();
+            command(&["init", "--bare", path], &[]);
+            command(&["remote", "add", name, path], &[]);
+            command(&["push", name, "main"], &[]);
+            let tip = command(
+                &[
+                    "--git-dir",
+                    path,
+                    "commit-tree",
+                    "refs/heads/main^{tree}",
+                    "-p",
+                    "refs/heads/main",
+                ],
+                name.as_bytes(),
+            );
+            command(
+                &["--git-dir", path, "update-ref", "refs/heads/main", &tip],
+                &[],
+            );
+            record(root.parent().unwrap(), &format!("{name}.tip"), tip.as_bytes());
+        }
+        let old = command(&["rev-parse", "HEAD"], &[]);
+        record(root.parent().unwrap(), "old.tip", old.as_bytes());
+    });
     let root = f.root.to_str().unwrap();
-    let mut tips = vec![];
-    for name in ["origin", "other"] {
-        let path = f._temp.path().join(format!("{name}.git"));
-        let path = path.to_str().unwrap();
-        f.command(&["init", "--bare", path], &[]);
-        f.command(&["remote", "add", name, path], &[]);
-        f.command(&["push", name, "main"], &[]);
-        let tip = f.command(
-            &[
-                "--git-dir",
-                path,
-                "commit-tree",
-                "refs/heads/main^{tree}",
-                "-p",
-                "refs/heads/main",
-            ],
-            name.as_bytes(),
-        );
-        f.command(
-            &["--git-dir", path, "update-ref", "refs/heads/main", &tip],
-            &[],
-        );
-        tips.push(tip);
-    }
-    let old = f.command(&["rev-parse", "HEAD"], &[]);
+    let tip = |name: &str| {
+        std::fs::read_to_string(f._temp.path().join(format!("{name}.tip"))).unwrap()
+    };
+    let tips = [tip("origin"), tip("other")];
+    let old = tip("old");
     let before_config = f.command(&["config", "--local", "--list"], &[]);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
@@ -1490,15 +1527,35 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
         "the selected remote fetch waits behind the repository's held operation"
     );
     assert_eq!(app.settings.get("NetworkActions"), Some(&prefs));
+    // Each fetch here runs about ten Git processes and is followed by a history and
+    // remotes refresh of about twenty more, one after another. A single 60 s guard
+    // over two fetches tripped on a loaded machine while Git was still making
+    // progress, so every fetch start, fetch end and the final refresh get their own.
+    let drain = |app: &mut Workspace, worktree: &std::path::Path| {
+        let fetches = app
+            .scheduler
+            .records()
+            .iter()
+            .filter(|r| r.outcome.is_none() && r.lane == Lane::Fetch)
+            .map(|r| r.id)
+            .collect::<Vec<_>>();
+        for id in fetches {
+            for finished in [false, true] {
+                until(app, &ctx, |app| {
+                    app.scheduler.records().iter().any(|r| {
+                        r.id == id && (r.outcome.is_some() || (!finished && r.running))
+                    })
+                });
+            }
+        }
+        until(app, &ctx, |app| {
+            !app.scheduler.has_accepted_work() && !app.operations.has_pending(worktree)
+        });
+    };
     let owner = app.tabs[0].id;
     app.close_tab(owner, &ctx);
     assert!(app.scheduler.remove_waiting(held));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.scheduler.has_accepted_work() || app.operations.has_pending(&snapshot.worktree) {
-        app.receive(&ctx);
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(5));
-    }
+    drain(&mut app, &snapshot.worktree);
     app.receive(&ctx);
     assert_eq!(
         f.command(&["rev-parse", "refs/remotes/origin/main"], &[]),
@@ -1548,12 +1605,7 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
         "different targets must remain separate requests"
     );
     assert!(app.scheduler.remove_waiting(held));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.scheduler.has_accepted_work() || app.operations.has_pending(&snapshot.worktree) {
-        app.receive(&ctx);
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(5));
-    }
+    drain(&mut app, &snapshot.worktree);
     app.receive(&ctx);
     wait(&mut app, &ctx);
     assert_eq!(
@@ -1568,9 +1620,13 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
 fn sidebar_enter_and_double_click_open_review_then_switch_the_captured_branch() {
     use crate::history_view::tests::{Fixture, wait};
     use std::time::{Duration, Instant};
-    let f = Fixture::new();
-    let tip = f.command(&["rev-parse", "HEAD~350"], &[]);
-    f.command(&["branch", "target", &tip], &[]);
+    // Branch `target` points 350 commits below `main`.
+    let f = Fixture::from("history-old-branch", |git, root| {
+        let tip = crate::history_view::tests::run_git(git, root, &["rev-parse", "HEAD~350"], &[]);
+        crate::history_view::tests::run_git(git, root, &["branch", "target", &tip], &[]);
+        record(root.parent().unwrap(), "target", tip.as_bytes());
+    });
+    let tip = std::fs::read_to_string(f._temp.path().join("target")).unwrap();
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     ctx.set_embed_viewports(true);
@@ -1658,7 +1714,7 @@ fn sidebar_enter_and_double_click_open_review_then_switch_the_captured_branch() 
 fn selected_dos_alias_binds_waiting_fetch_and_reuses_the_verified_tab_and_preview() {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
-    let mut fixture = RepositoryFixture::new();
+    let mut fixture = RepositoryFixture::with_remote();
     let long = fixture._temp.path().join("Repository With A Long Name");
     std::fs::rename(&fixture.root, &long).unwrap();
     fixture.root = long;
@@ -1673,9 +1729,6 @@ fn selected_dos_alias_binds_waiting_fetch_and_reuses_the_verified_tab_and_previe
         as usize;
     assert!(len > 0 && len < buffer.len());
     let alias = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
-    let remote = fixture._temp.path().join("remote.git");
-    fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()]);
-    fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
     let ctx = egui::Context::default();
     let mut app = fixture.workspace();
     let mut store = SettingsStore::new(fixture._temp.path().join("profile"));
@@ -1969,10 +2022,7 @@ fn shutdown_failed_save_stay_open_and_retry_preserve_competing_profile() {
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent() {
     for discard in [false, true] {
-        let fixture = RepositoryFixture::new();
-        let remote = fixture._temp.path().join("remote.git");
-        fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()]);
-        fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        let fixture = RepositoryFixture::with_remote();
         let script = fixture._temp.path().join("held-upload-pack.sh");
         let marker = fixture._temp.path().join("fetch-started");
         let marker_shell = marker.to_string_lossy().replace('\\', "/");
@@ -2021,7 +2071,8 @@ fn shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent() 
                 },
                 |_| panic!("stage was removed"),
             );
-            assert!(staged.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+            // A hang guard like the others: 10 s tripped while the machine was loaded.
+            assert!(staged.recv_timeout(std::time::Duration::from_secs(60)).unwrap());
             assert_eq!(fixture.command(&["show", ":during-fetch"]), b"staged while fetching\n");
             assert!(app.scheduler.active_records().iter().any(|r| r.running && r.lane == Lane::Fetch));
         }

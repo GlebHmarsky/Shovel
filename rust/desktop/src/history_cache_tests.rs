@@ -385,11 +385,8 @@ fn preview_publishes_before_held_native_initialization_and_actions_wait_for_live
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn automatic_fetch_updates_an_evicted_repository_without_preloading_inactive_history() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_origin();
     let second = Fixture::new();
-    let remote = fixture._temp.path().join("remote.git");
-    fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()], &[]);
-    fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()], &[]);
     let ctx = egui::Context::default();
     let mut app = fixture.app(&ctx);
     let expected = fixture.command(&["rev-parse", "HEAD"], &[]);
