@@ -31,7 +31,7 @@ fn body(message: &str) -> String {
     message.lines().skip(1).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// The subject, then a ↩ marker (a body exists) or `- body` in pale gray. The subject is laid
+/// The subject, then a pale ↩ marker (a body exists) or `- body` in pale gray. The subject is laid
 /// out first and keeps its width; only the description is cut, with an ellipsis.
 #[allow(clippy::too_many_arguments)]
 fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, font: FontId, fg: Color32, p: &Palette) {
@@ -51,7 +51,11 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
         return;
     }
     let pale = p.muted.lerp_to_gamma(p.canvas, 0.35);
-    let (text, color) = if inline { (format!("- {body}"), pale) } else { ("\u{21a9}".to_owned(), p.muted) };
+    if !inline {
+        description_marker(&painter, egui::pos2(rect.left() + used + 6., rect.center().y), pale);
+        return;
+    }
+    let (text, color) = (format!("- {body}"), pale);
     let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
     job.wrap.max_width = rest;
     job.wrap.max_rows = 1;
@@ -59,6 +63,15 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
     job.wrap.overflow_character = Some('\u{2026}');
     let galley = ui.painter().layout_job(job);
     painter.galley(egui::pos2(rect.left() + used + 6., rect.center().y - galley.size().y / 2.), galley, color);
+}
+
+/// A thin ↩ drawn from lines: the font's ↩ falls back to Segoe UI Emoji, a blue tile.
+fn description_marker(painter: &egui::Painter, left: egui::Pos2, color: Color32) {
+    let point = |x: f32, y: f32| left + egui::vec2(x, y);
+    let stroke = egui::Stroke::new(1.2, color);
+    let hook = [(5.5, -3.5), (7.5, -3.5), (9., -2.), (9., 0.5), (7.5, 2.), (1., 2.)];
+    painter.add(egui::Shape::line(hook.iter().map(|&(x, y)| point(x, y)).collect(), stroke));
+    painter.add(egui::Shape::line(vec![point(3.5, -0.5), point(1., 2.), point(3.5, 4.5)], stroke));
 }
 
 /// Room for the merged-remote dot inside a local branch label.
@@ -832,12 +845,17 @@ mod tests {
                 egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
                 _ => None,
             }).collect();
+            let pale = Palette::for_mode(true).muted.lerp_to_gamma(Palette::for_mode(true).canvas, 0.35);
+            let marker_lines = out.shapes.iter().filter(|shape| matches!(&shape.shape,
+                egui::Shape::Path(path) if path.stroke.color == egui::epaint::ColorMode::Solid(pale))).count();
             out.drop_without_applying_deltas();
             assert!(texts.iter().any(|text| text == "Subject line"), "{texts:?}");
             if inline {
                 assert!(texts.iter().any(|text| text == "- Body line one line two"), "{texts:?}");
             } else {
-                assert!(texts.iter().any(|text| text == "\u{21a9}"), "{texts:?}");
+                // A gray ↩ drawn from two lines, never the emoji glyph on a blue tile.
+                assert_eq!(marker_lines, 2);
+                assert!(!texts.iter().any(|text| text.contains('\u{21a9}')), "{texts:?}");
                 assert!(!texts.iter().any(|text| text.contains("Body line")), "{texts:?}");
             }
         }

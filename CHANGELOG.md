@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.63.1 - 2026-11-30
+
+- Pull and Push show filled curved arrows again, and Fetch the same arrow as a hollow outline.
+- The marker after a commit subject that has a description is a thin gray arrow instead of a blue emoji tile.
+
 ## Rust 0.63.0 - 2026-11-30
 
 - Dialogs work from the keyboard alone: focus starts on a safe control (Cancel in reviews of destructive actions, the first field in forms), Tab follows the visual order of the buttons, Enter never starts a destructive action on its own, and focused buttons, radios and checkboxes show a visible border. The Commit window follows in a later release.

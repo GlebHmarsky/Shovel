@@ -723,13 +723,14 @@ pub fn action_with_count(
             "Commit" => Some(icon::CHECK),
             "BranchToolbar" => Some(icon::GIT_BRANCH),
             "Stashes" => Some(icon::STACK),
-            "Fetch" => Some(icon::CLOUD_ARROW_DOWN),
-            "Pull" => Some(icon::ARROW_LINE_DOWN),
-            "Push" => Some(icon::ARROW_LINE_UP),
             _ => None,
         };
         if let Some(glyph) = glyph {
             paint_icon(ui, egui::pos2(rect.center().x, rect.top() + 11.), glyph, 20., color);
+        }
+        if matches!(key, "Fetch" | "Pull" | "Push") {
+            let origin = egui::pos2(rect.center().x - 10., rect.top() + 1.);
+            network_arrow(ui.painter(), origin, color, key == "Fetch", key == "Push");
         }
         if let (Some((value, name)), Some(badge)) = (count, count_galley) {
             let size = egui::vec2((badge.size().x + 8.).max(15.), 15.);
@@ -899,6 +900,56 @@ pub fn corner_menu(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, label: &st
     response.on_hover_text(label)
 }
 
+/// Pull and Push draw a filled curved arrow; Fetch draws the same arrow as a hollow outline.
+fn network_arrow(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    color: Color32,
+    hollow: bool,
+    upwards: bool,
+) {
+    // Two edges of the same curved shaft, closing at the tail, and a shared arrowhead.
+    let outer = [(19., 2.), (13.7, 2.3), (9.2, 3.8), (5.7, 6.7), (4., 11.3)];
+    let inner = [(19., 2.), (15., 4.), (12.5, 6.6), (11., 9.), (10.5, 11.3)];
+    let point = |(x, y)| {
+        origin
+            + if upwards {
+                egui::vec2(20. - x, 20. - y)
+            } else {
+                egui::vec2(x, y)
+            }
+    };
+    let left = (1.5, 11.3);
+    let tip = (7.3, 18.);
+    let right = (13., 11.3);
+    if hollow {
+        let outline = outer
+            .into_iter()
+            .chain([left, tip, right])
+            .chain(inner.into_iter().rev());
+        painter.add(egui::Shape::line(
+            outline.map(point).collect(),
+            Stroke::new(1.1, color),
+        ));
+    } else {
+        let mut mesh = egui::Mesh::default();
+        for (a, b) in outer.into_iter().zip(inner) {
+            mesh.colored_vertex(point(a), color);
+            mesh.colored_vertex(point(b), color);
+        }
+        for i in (0..8).step_by(2) {
+            mesh.add_triangle(i, i + 2, i + 3);
+            mesh.add_triangle(i, i + 3, i + 1);
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        painter.add(egui::Shape::convex_polygon(
+            [left, tip, right].map(point).to_vec(),
+            color,
+            Stroke::NONE,
+        ));
+    }
+}
+
 /// Phosphor Icons Regular 2.1.2 (MIT, third-party/PHOSPHOR-LICENSE.txt), drawn through [`paint_icon`].
 static PHOSPHOR: &[u8] = include_bytes!("../resources/Phosphor.ttf");
 const ICON_FAMILY: &str = "icons";
@@ -906,11 +957,8 @@ const ICON_FAMILY: &str = "icons";
 /// Phosphor codepoints (`@phosphor-icons/web` 2.1.2, `src/regular/style.css`).
 pub mod icon {
     pub const ARROW_BEND_UP_RIGHT: char = '\u{e026}';
-    pub const ARROW_LINE_DOWN: char = '\u{e05c}';
-    pub const ARROW_LINE_UP: char = '\u{e066}';
     pub const CARET_DOWN: char = '\u{e136}';
     pub const CHECK: char = '\u{e182}';
-    pub const CLOUD_ARROW_DOWN: char = '\u{e1ac}';
     pub const FOLDER_OPEN: char = '\u{e256}';
     pub const GIT_BRANCH: char = '\u{e278}';
     pub const LIST: char = '\u{e2f0}';
@@ -1233,8 +1281,8 @@ mod icon_tests {
         ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
         let font = egui::FontId::new(16., egui::FontFamily::Name(ICON_FAMILY.into()));
         for glyph in [
-            icon::ARROW_BEND_UP_RIGHT, icon::ARROW_LINE_DOWN, icon::ARROW_LINE_UP, icon::CARET_DOWN,
-            icon::CHECK, icon::CLOUD_ARROW_DOWN, icon::FOLDER_OPEN, icon::GIT_BRANCH, icon::LIST,
+            icon::ARROW_BEND_UP_RIGHT, icon::CARET_DOWN,
+            icon::CHECK, icon::FOLDER_OPEN, icon::GIT_BRANCH, icon::LIST,
             icon::STACK, icon::TAG, icon::TERMINAL_WINDOW,
         ] {
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&font, glyph)), "missing U+{:04X}", glyph as u32);
