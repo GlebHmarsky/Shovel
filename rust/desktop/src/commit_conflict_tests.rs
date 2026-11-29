@@ -483,7 +483,7 @@ fn recovery_controls_appear_below_tabs_after_rebase_pauses() {
     assert!(sidebar_point(&h.ctx, &mut app, &label).unwrap().1);
     assert!(sidebar_point(&h.ctx, &mut app, &text("ActionTitleContinue")).is_none());
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.scheduler.has_accepted_work() {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(5));
@@ -703,7 +703,7 @@ fn shutdown_waits_for_removed_conflict_preview_without_resolving_files() {
     app.close(&h.ctx);
     assert!(app.pending_exit && !app.exit_ready);
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.exit_ready {
         app.receive(&h.ctx);
         assert!(Instant::now() < deadline, "{:?}", app.notice);

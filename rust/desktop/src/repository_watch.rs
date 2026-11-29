@@ -508,7 +508,7 @@ mod tests {
                 return;
             }
             assert!(
-                start.elapsed() < Duration::from_secs(12),
+                start.elapsed() < Duration::from_secs(60),
                 "notification did not refresh its owner"
             );
             thread::sleep(Duration::from_millis(5));

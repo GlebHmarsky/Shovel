@@ -255,7 +255,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut fetch = |snapshot: &Snapshot| {
             controller.due_now(snapshot.worktree.clone());
-            let deadline = Instant::now() + Duration::from_secs(12);
+            let deadline = Instant::now() + Duration::from_secs(60);
             loop {
                 let mut results = controller.tick(
                     &ctx,
@@ -351,7 +351,7 @@ mod tests {
                 .any(|(p, _)| p == &snapshots[1].worktree)
         );
         assert!(controller.due[&base.worktree] > now);
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let mut results = Vec::new();
         while results.len() != 3 {
             results.extend(tick(&mut controller));

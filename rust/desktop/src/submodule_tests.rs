@@ -44,7 +44,7 @@ fn submodule_fixture(
 }
 fn settle_submodule(app: &mut Workspace, ctx: &egui::Context) {
     use std::time::{Duration, Instant};
-    let end = Instant::now() + Duration::from_secs(25);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         app.receive(ctx);
         if !app.scheduler.has_accepted_work()
@@ -82,7 +82,7 @@ fn sidebar_submodule_open_update_and_sync_use_actual_child_and_reconcile_both_ta
         "modules/child",
         egui::PointerButton::Primary,
     );
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.notice.is_none() {
         app.receive(&ctx);
         assert!(Instant::now() < end);
@@ -131,7 +131,7 @@ fn sidebar_submodule_open_update_and_sync_use_actual_child_and_reconcile_both_ta
         &strings::text("SidebarOpenSubmodule"),
         egui::PointerButton::Primary,
     );
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while app.tabs.len() != 2 || app.tabs[app.selected].history.is_none() {
         app.receive(&ctx);
         assert!(Instant::now() < end);
@@ -268,7 +268,7 @@ fn sidebar_submodule_accepted_update_survives_all_tabs_closing_and_retains_failu
         &strings::text("ActionTitleSubmoduleUpdate"),
         egui::PointerButton::Primary,
     );
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while !child.join("hook-started").exists() {
         app.receive(&ctx);
         assert!(Instant::now() < end);

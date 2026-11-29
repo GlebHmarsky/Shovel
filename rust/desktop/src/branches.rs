@@ -1039,7 +1039,7 @@ mod tests {
         drop(review);
         assert!(!workers.cancel_and_drained());
         drop(release);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !workers.cancel_and_drained() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
@@ -1151,7 +1151,7 @@ mod tests {
             panic!("dialog did not publish visible controls");
         }
         fn ready(&mut self) {
-            let until = Instant::now() + Duration::from_secs(15);
+            let until = Instant::now() + Duration::from_secs(60);
             loop {
                 self.render(vec![]).drop_without_applying_deltas();
                 if self.dialogs.active.as_ref().is_some_and(
@@ -1164,7 +1164,7 @@ mod tests {
             }
         }
         fn settled(&mut self) {
-            let until = Instant::now() + Duration::from_secs(20);
+            let until = Instant::now() + Duration::from_secs(60);
             while self.scheduler.has_accepted_work() {
                 assert!(Instant::now() < until);
                 self.operations.poll(&self.ctx);
@@ -1376,7 +1376,7 @@ mod tests {
         h.click(&text("ActionTitleSwitchBranch"));
         assert!(!h.dialogs.is_open());
         assert!(h.scheduler.has_accepted_work());
-        let until = Instant::now() + Duration::from_secs(15);
+        let until = Instant::now() + Duration::from_secs(60);
         while !root.join(".git/entered").is_file() {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(20));

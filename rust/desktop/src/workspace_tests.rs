@@ -63,7 +63,7 @@ fn option_saves_coalesce_without_closing_or_losing_later_edits() {
         .set("Fixture", serde_json::json!("later"));
     workspace.preferences_dirty = true;
     workspace.save_preferences(&ctx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while workspace.saving || workspace.preferences_dirty {
         assert!(std::time::Instant::now() < deadline);
         workspace.receive(&ctx);

@@ -3,7 +3,7 @@
 There are two test tiers and one desktop run:
 
 - **Smoke** (every change and every Beta): every test not marked slow, in parallel. About 225 tests in under 60 s on the owner's computer, under 75 s with the build.
-- **Slow tier** (before Stable): about 280 long end-to-end Git scenarios behind the `slow-tests` feature. About 40 minutes.
+- **Slow tier** (before Stable): about 280 long end-to-end Git scenarios behind the `slow-tests` feature. `Test-Slow.ps1` runs it with smoke, about 510 tests, in about 19 minutes.
 - **Stable acceptance run** (level 3 below): the desktop checks by hand.
 
 ## Time budget
@@ -12,7 +12,7 @@ Testing time is a cost the owner pays on every change, so it is capped. Do not a
 
 - Smoke stays under 90 s (`Test-Smoke.ps1` fails above it). A test that takes 2 s or more goes in the slow tier: put `#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]` under its `#[test]`.
 - A new behavior gets one test, two at most. Extend an existing test when it already sets up the same fixture. Delete a test when a newer one covers the same behavior.
-- Smoke runs four threads because tests share Shovel's process-wide Git limits (2 reads, 4 commands). Polling deadlines are hang guards, not speed checks: 20 s or more.
+- Smoke runs four threads because tests share Shovel's process-wide Git limits (2 reads, 4 commands). Polling deadlines are hang guards, not speed checks: 60 s for scenarios that start many Git processes, 20 s at least anywhere.
 - Release the egui frame (`drop_without_applying_deltas`) before asserting on what it painted. A failed assert with the frame alive panics again in its destructor and aborts the whole run with no result.
 
 ## 1. Every change and every Beta (automated, no desktop)
@@ -31,7 +31,7 @@ While working, run a single test with `cargo test --locked -p <crate> <filter>`;
 
 ### Slow tier (before Stable)
 
-`cargo test --locked --workspace --features slow-tests -- --test-threads=1`, after `cargo build --locked -p shovel-askpass`. Run it before every Stable and after changes to shared infrastructure (scheduler, process limits, history cache, test harnesses). Fix or delete failures you find; never leave a known-failing test.
+`./scripts/Test-Slow.ps1` (add `-Filter <text>` for part of it). Each test runs in its own process, six at a time, longest first by the times it saved last run in `Build/slow-test-times.json`. Separate processes matter: tests in one process share Shovel's process-wide Git limits and starve each other's background work. Run it before every Stable and after changes to shared infrastructure (scheduler, process limits, history cache, test harnesses). Fix or delete failures you find; never leave a known-failing test.
 - Tests use disposable repositories and isolated Git configuration. Never touch the owner's real repositories or global Git config.
 - Desktop tests are headless egui input tests and do not open visible windows. Some clone and hook fixtures need a normal shell, not a sandbox. If one is blocked, say so instead of skipping it silently.
 

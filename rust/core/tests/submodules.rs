@@ -545,7 +545,7 @@ fn first_initialization_ownership(linked: bool) {
             None,
         )
     });
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !child.join("hook-started").exists() {
         assert!(
             Instant::now() < deadline,

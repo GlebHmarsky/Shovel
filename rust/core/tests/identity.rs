@@ -404,7 +404,7 @@ fn stage_in_linked_worktree_respects_both_native_mutex_namespaces() {
                 .spawn()
                 .unwrap(),
         );
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !signal.exists() {
             assert!(owner.0.try_wait().unwrap().is_none(), "{scope} holder exited");
             assert!(Instant::now() < deadline, "{scope} holder did not acquire");
@@ -465,7 +465,8 @@ fn stage_in_linked_worktree_respects_both_native_mutex_namespaces() {
             |_| {},
         );
         assert!(scheduler.remove_waiting(waiting));
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // Hang guard: the queue runs a dozen Git starts, slow under parallel test load.
+        let deadline = Instant::now() + Duration::from_secs(60);
         while scheduler.has_accepted_work() {
             assert!(Instant::now() < deadline, "native queue did not finish");
             std::thread::sleep(Duration::from_millis(5));

@@ -1102,7 +1102,7 @@ fn draft_read_finishing_after_replacement_keeps_typed_text_and_never_adopts_the_
     let (started, release) = crate::history_cache::tests::hold_read(editor.store.directory.clone());
     editor.initialize(&h.ctx);
     started.recv_timeout(Duration::from_secs(5)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while editor.context.is_none() {
         editor.poll(&h.ctx);
         assert!(Instant::now() < deadline);
@@ -1200,7 +1200,7 @@ fn replacing_the_open_worktree_cannot_send_its_draft_or_stage_request_to_the_new
     let start = Instant::now();
     while app.tabs[0].loading {
         app.receive(&h.ctx);
-        assert!(start.elapsed() < Duration::from_secs(15));
+        assert!(start.elapsed() < Duration::from_secs(60));
         thread::sleep(Duration::from_millis(5));
     }
     app.open_commit();
@@ -1212,7 +1212,7 @@ fn replacing_the_open_worktree_cannot_send_its_draft_or_stage_request_to_the_new
     app.editors[1].initialize(&h.ctx);
     while !app.editors[1].draft_loaded || app.editors[1].loading {
         app.receive(&h.ctx);
-        assert!(start.elapsed() < Duration::from_secs(15));
+        assert!(start.elapsed() < Duration::from_secs(60));
         thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(app.editors[1].draft, replacement_draft);
@@ -1912,7 +1912,7 @@ fn shutdown_waits_for_required_draft_restore_and_saves_newer_typing_before_exit(
     assert!(!app.editors[0].draft_loaded);
     assert!(!app.read_workers.cancel_and_drained());
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.exit_ready {
         app.receive(&h.ctx);
         assert!(Instant::now() < deadline, "{:?}", app.notice);

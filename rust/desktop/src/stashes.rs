@@ -855,7 +855,7 @@ mod tests {
             "Delete 2 stashes",
             egui::PointerButton::Primary,
         );
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.scheduler.has_accepted_work() || app.tabs[0].loading {
             app.receive(&ctx);
             assert!(Instant::now() < deadline);
@@ -957,7 +957,7 @@ mod tests {
             }
         }
         fn ready(&mut self) {
-            let until = Instant::now() + Duration::from_secs(20);
+            let until = Instant::now() + Duration::from_secs(60);
             loop {
                 self.render(vec![]).drop_without_applying_deltas();
                 if !self.view.reading
@@ -972,7 +972,7 @@ mod tests {
             }
         }
         fn settled(&mut self) {
-            let until = Instant::now() + Duration::from_secs(25);
+            let until = Instant::now() + Duration::from_secs(60);
             while self.scheduler.has_accepted_work() {
                 self.operations.poll(&self.ctx);
                 self.view.poll(&self.ctx, &self.scheduler);
@@ -1059,7 +1059,7 @@ mod tests {
         unavailable.executable = root.join("missing-git.exe");
         h.view.git = Arc::new(unavailable);
         h.view.changed();
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(60);
         loop {
             h.render(vec![]).drop_without_applying_deltas();
             if h.view.list_failed && !h.view.reading {

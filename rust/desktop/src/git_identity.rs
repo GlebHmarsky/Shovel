@@ -315,7 +315,7 @@ mod tests {
 
         editor.email = "edited@example.invalid".into();
         editor.submit(git.clone(), Job::Save, &ctx);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20); // hang guard: parallel tests share the Git process limits
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60); // hang guard: parallel tests share the Git process limits
         while editor.busy {
             editor.poll();
             assert!(std::time::Instant::now() < deadline);
@@ -447,7 +447,7 @@ mod tests {
             output.drop_without_applying_deltas();
         };
         let wait = |app: &mut crate::Workspace| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20); // hang guard: parallel tests share the Git process limits
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60); // hang guard: parallel tests share the Git process limits
             while app.settings_dialog.as_ref().unwrap().identity.busy {
                 frame(&ctx, app, vec![]).drop_without_applying_deltas();
                 assert!(std::time::Instant::now() < deadline);
@@ -483,7 +483,7 @@ mod tests {
         std::fs::remove_file(lock).unwrap();
         // Save again: the identity is written, then the preferences, and Settings closes.
         click(&mut app, "SettingsSave");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while app.settings_dialog.is_some() {
             app.receive(&ctx);
             frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();

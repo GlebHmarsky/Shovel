@@ -893,7 +893,7 @@ mod tests {
         }
         let release = Release(temp.path().join("root-release"));
         let worker = thread::spawn(move || run(&request, &Cancellation::default(), None));
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while !temp.path().join("descendant-started").exists() {
             assert!(Instant::now() < end, "descendant did not start");
             thread::sleep(Duration::from_millis(5));
@@ -1016,7 +1016,7 @@ mod tests {
                         record.send("foreground").unwrap();
                     }
                 });
-                let deadline = Instant::now() + Duration::from_secs(3);
+                let deadline = Instant::now() + Duration::from_secs(60);
                 while admission.state.lock().unwrap().waiting_foreground == 0 {
                     assert!(Instant::now() < deadline, "foreground read did not queue");
                     thread::sleep(Duration::from_millis(2));
@@ -1060,7 +1060,7 @@ mod tests {
                 held.workers.push(thread::spawn(move || {
                     run(&request, &Cancellation::default(), None)
                 }));
-                let end = Instant::now() + Duration::from_secs(5);
+                let end = Instant::now() + Duration::from_secs(60);
                 while !path.join("started").exists() {
                     assert!(Instant::now() < end, "held native process did not start");
                     thread::sleep(Duration::from_millis(5));

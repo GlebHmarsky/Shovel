@@ -1,7 +1,7 @@
 # Testing: speed and size
 
-Smoke is done: about 225 tests in under 60 s ([../testing.md](../testing.md#time-budget)). What is left is the slow tier.
+Smoke: about 225 tests in under 60 s. Full run before Stable: `Test-Slow.ps1`, about 19 minutes ([../testing.md](../testing.md#time-budget)).
 
-- [ ] **P2** Slow tier: about 280 end-to-end Git scenarios, about 40 minutes single-threaded. Merge tests that build the same fixture, share one built fixture repository per binary where tests only read it, and run it in parallel once deadlines allow. Never weaken what a kept test checks.
-- [ ] **P2** `identity::stage_in_linked_worktree_respects_both_native_mutex_namespaces` can miss its 10 s queue deadline under parallel load; it passes alone. So does `history_cache::tests::automatic_fetch_updates_an_evicted_repository_without_preloading_inactive_history` ("automatic local fetch did not finish").
+- [ ] **P1** Confirm `Test-Slow.ps1` passes end to end. Last finished run (2026-11-29, 6 jobs): 506 of 510 passed in 18.3 min; the 4 failures were hang guards under load (all polling deadlines in tests are now 60 s) plus one stale test fixed since. The confirming run was stopped part way. If guards still trip, try `-Jobs 4` before raising them further.
+- [ ] **P2** Full run: the longest scenarios take 100+ s each (`Build/slow-test-times.json`). Merge tests that build the same fixture and share read-only fixtures per binary. Never weaken what a kept test checks.
 - [ ] **P2** Many desktop tests assert while an egui frame is alive; a failure there aborts the run instead of reporting (see the testing rule). Fix them as they are touched.

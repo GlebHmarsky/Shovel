@@ -271,13 +271,13 @@ fn inspector_windows_restore_independent_sizes_and_keep_normal_bounds() {
     let start = Instant::now();
     while app.saving {
         app.receive(&ctx);
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < Duration::from_secs(60));
         thread::sleep(Duration::from_millis(5));
     }
     app.close(&ctx);
     while !app.exit_ready {
         app.receive(&ctx);
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(start.elapsed() < Duration::from_secs(60));
         thread::sleep(Duration::from_millis(5));
     }
     let settings = SettingsStore::new(profile).load().unwrap();

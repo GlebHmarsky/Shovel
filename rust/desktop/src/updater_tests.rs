@@ -134,7 +134,7 @@ fn interrupted_discovery_releases_the_update_worker_and_allows_retry() {
     };
     let start = Instant::now();
     let settle = |controller: &mut Controller| {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while controller.busy() {
             controller.tick_at(&ctx, Channel::Beta, false, start, |_, _| {
                 unreachable!("manual checks must not trigger automatic retries")
@@ -181,7 +181,7 @@ fn shutdown_drains_held_update_check_before_final_close() {
     app.receive(&ctx);
     assert!(!app.exit_ready);
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !app.exit_ready {
         app.receive(&ctx);
         assert!(Instant::now() < deadline);
@@ -213,7 +213,7 @@ fn channel_change_cannot_forget_old_worker_and_checks_resume_after_drain() {
         "presentation idle is not worker completion"
     );
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !controller.stop_and_drained() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
@@ -294,7 +294,7 @@ fn opening_updates_refreshes_once_and_keeps_restart_ready_if_offline() {
     assert_eq!(controller.generation, generation);
     assert_eq!(controller.last, Some(now));
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while controller.busy() {
         controller.tick_at(&ctx, Channel::Beta, false, now, |_, _| {
             panic!("unexpected periodic discovery")
@@ -339,7 +339,7 @@ fn startup_check_is_async_and_hourly_checks_follow_the_channel_and_preference() 
     tick(&mut controller, true, hour);
     assert_eq!(controller.last, Some(start));
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while controller.busy() {
         tick(&mut controller, false, start);
         assert!(Instant::now() < deadline);

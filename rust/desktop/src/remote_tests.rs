@@ -144,7 +144,7 @@ impl Harness {
         self.settle_outcome(Outcome::Succeeded);
     }
     fn settle_outcome(&mut self, outcome: Outcome) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while self.scheduler.has_accepted_work() {
             self.operations.poll(&self.ctx);
             assert!(Instant::now() < deadline, "remote mutation did not finish");
@@ -313,7 +313,7 @@ fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
     );
     app.open(linked.clone(), &ctx);
     crate::history_view::tests::wait(&mut app, &ctx);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.tabs.iter().any(|t| t.remotes.receiver.is_some()) {
         app.receive(&ctx);
         assert!(Instant::now() < deadline);
@@ -384,7 +384,7 @@ fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
     app.close_tab(owner, &ctx);
     assert!(app.retained_tabs.iter().any(|t| t.id == owner));
     assert!(app.scheduler.remove_waiting(held));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.scheduler.has_accepted_work() || app.operations.has_pending(&snapshot.worktree) {
         app.receive(&ctx);
         assert!(Instant::now() < deadline);
@@ -392,7 +392,7 @@ fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
     }
     app.receive(&ctx);
     crate::history_view::tests::wait(&mut app, &ctx);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.tabs[0].remotes.receiver.is_some() {
         app.receive(&ctx);
         assert!(Instant::now() < deadline);
@@ -469,7 +469,7 @@ fn cache_discards_late_generation_and_preserves_values_on_read_failure() {
     let mut missing = f.git.clone();
     missing.executable = f.root.join("missing-git.exe");
     cache.start(Arc::new(missing), &snapshot, &ctx, &Default::default());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while cache.receiver.is_some() {
         cache.poll(&ctx);
         assert!(Instant::now() < deadline);

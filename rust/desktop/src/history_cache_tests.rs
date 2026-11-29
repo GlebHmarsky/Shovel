@@ -11,7 +11,7 @@ fn profile(app: &mut Workspace, root: &std::path::Path) {
     app.store = Some(store);
 }
 fn settle_save(app: &mut Workspace, ctx: &egui::Context) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.saving || app.preferences_dirty || app.pending_exit {
         app.receive(ctx);
         assert!(Instant::now() < deadline, "save did not settle");
@@ -19,7 +19,7 @@ fn settle_save(app: &mut Workspace, ctx: &egui::Context) {
     }
 }
 fn await_preview(app: &mut Workspace, ctx: &egui::Context) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app
         .tabs
         .get(app.selected)
@@ -250,7 +250,7 @@ fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
     assert_eq!(snapshot.references.capacity(), 0);
     assert_eq!(snapshot.remotes, ["origin"]);
     release.send(()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.scheduler.has_accepted_work() {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(5));
@@ -400,7 +400,7 @@ fn automatic_fetch_updates_an_evicted_repository_without_preloading_inactive_his
     app.settings
         .set("AutoFetchEnabled", serde_json::json!(true));
     app.auto_fetch.due_now(fixture.root.clone());
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         app.receive(&ctx);
         if app.operations.background_count() > 0 {
@@ -508,7 +508,7 @@ fn shutdown_waits_for_invalidated_metadata_workers_after_cache_replacement() {
         profile(&mut app, fixture._temp.path());
         settle_save(&mut app, &ctx);
         // Drain preceding startup workers before introducing the controlled read.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !app.read_workers.cancel_and_drained() {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(2));
@@ -556,7 +556,7 @@ fn shutdown_tracks_removed_comparison_and_commit_reads_and_blocks_new_comparison
         let mut app = fixture.app(&ctx);
         profile(&mut app, fixture._temp.path());
         settle_save(&mut app, &ctx);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !app.read_workers.cancel_and_drained() {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(2));
@@ -601,7 +601,7 @@ fn shutdown_tracks_removed_comparison_and_commit_reads_and_blocks_new_comparison
         app.read_workers.resume();
         next.select(&commit, &ctx);
         assert!(next.is_loading());
-        let deadline = Instant::now() + Duration::from_secs(20); // hang guard: parallel tests share the Git process limits
+        let deadline = Instant::now() + Duration::from_secs(60); // hang guard: parallel tests share the Git process limits
         while next.is_loading() {
             next.poll(&ctx);
             assert!(Instant::now() < deadline);

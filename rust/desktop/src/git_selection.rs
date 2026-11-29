@@ -135,7 +135,7 @@ mod tests {
     };
     use std::time::{Duration, Instant};
     fn finish(app: &mut Workspace, ctx: &egui::Context) {
-        let end = Instant::now() + Duration::from_secs(15);
+        let end = Instant::now() + Duration::from_secs(60);
         while app.git_selection.busy() {
             app.receive(ctx);
             assert!(Instant::now() < end);
@@ -214,7 +214,7 @@ mod tests {
             &app.scheduler,
             &ctx,
         );
-        let end = Instant::now() + Duration::from_secs(15);
+        let end = Instant::now() + Duration::from_secs(60);
         while app.scheduler.has_accepted_work() || app.operations.has_pending(&snapshot.worktree) {
             app.receive(&ctx);
             assert!(Instant::now() < end);
@@ -260,7 +260,7 @@ mod tests {
         while !marker.is_file() {
             app.receive(&ctx);
             assert!(
-                start.elapsed() < Duration::from_secs(12),
+                start.elapsed() < Duration::from_secs(60),
                 "real automatic fetch did not start"
             );
             thread::sleep(Duration::from_millis(5));

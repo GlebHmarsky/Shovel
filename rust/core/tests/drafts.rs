@@ -111,7 +111,7 @@ fn draft_writer_process_fixture() {
     let baseline = store.load(&id, &cancel).unwrap();
     assert_eq!(baseline.revision.as_deref(), Some(expected.as_str()));
     fs::write(directory.join(format!("{writer}.ready")), []).unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while !directory.join("release").exists() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -159,7 +159,7 @@ fn two_processes_editing_the_same_revision_preserve_both_texts() {
             .spawn()
             .unwrap()
     });
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(60);
     for writer in ["1", "2"] {
         while !store.directory.join(format!("{writer}.ready")).exists() {
             assert!(

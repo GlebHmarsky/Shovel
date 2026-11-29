@@ -187,7 +187,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut app = f.app(&ctx);
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while app.tabs[0].sidebar.pending() {
             app.receive(&ctx);
             assert!(Instant::now() < end);
@@ -218,7 +218,7 @@ mod tests {
         let mut missing = f.git.clone();
         missing.executable = f.root.join("missing-git.exe");
         cache.start(Arc::new(missing), &snapshot, &ctx, &Default::default());
-        let end = Instant::now() + Duration::from_secs(5);
+        let end = Instant::now() + Duration::from_secs(60);
         while cache.pending() {
             cache.poll(&ctx, &snapshot.worktree);
             assert!(Instant::now() < end);

@@ -92,7 +92,7 @@ fn reduced_animations_switch_instantly_but_keep_the_minimum_busy_time() {
 
 /// Wait for a scheduler job to start; the deadline only guards against a hang.
 fn running(scheduler: &Scheduler, id: u64) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !scheduler.active_records().iter().any(|r| r.id == id && r.running) {
         assert!(Instant::now() < deadline, "job {id} never started");
         std::thread::sleep(Duration::from_millis(5));
@@ -100,7 +100,7 @@ fn running(scheduler: &Scheduler, id: u64) {
 }
 
 fn finished(scheduler: &Scheduler, id: u64) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while scheduler.active_records().iter().any(|r| r.id == id) {
         assert!(Instant::now() < deadline, "job {id} never finished");
         std::thread::sleep(Duration::from_millis(5));

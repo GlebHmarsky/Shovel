@@ -429,7 +429,7 @@ mod tests {
         let site = website(&format!("{origin}/code")).unwrap();
         let req = request(repository("git@127.0.0.1:team/project.git", Some(&site)).unwrap());
         let server = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(8);
+            let deadline = Instant::now() + Duration::from_secs(60);
             let mut paths = Vec::new();
             while paths.len() < 3 {
                 let (mut stream, _) = match listener.accept() {

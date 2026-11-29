@@ -38,7 +38,7 @@ pub(super) fn fixture() -> (tempfile::TempDir, Arc<Git>, Snapshot) {
     (temporary, Arc::new(git), snapshot)
 }
 pub(super) fn wait(mut condition: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while !condition() {
         assert!(
             Instant::now() < until,

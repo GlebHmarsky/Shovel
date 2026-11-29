@@ -829,7 +829,7 @@ mod tests {
             &strings::text("RepositoryCreate"),
             egui::PointerButton::Primary,
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             app.receive(&ctx);
             if !app.scheduler.has_accepted_work() {

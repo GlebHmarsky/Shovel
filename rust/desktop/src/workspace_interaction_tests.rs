@@ -327,8 +327,9 @@ fn inactive_tab_menu_targets_its_own_repository_without_activating_it() {
     assert!(sidebar_point(&ctx, &mut app, &strings::text("RepositoryOpenExplorer"))
         .is_some_and(|(_, disabled)| !disabled));
     sidebar_click(&ctx, &mut app, &strings::text("RepositoryOpenConsole"), egui::PointerButton::Primary);
-    until(&mut app, &ctx, |app| app.notice.is_some());
-    assert_eq!(app.notice.as_deref(), Some(strings::text("RepositoryUnavailable").as_str()));
+    // Tool failures show in the Open In error dialog.
+    until(&mut app, &ctx, |app| app.tool_error.is_some());
+    assert_eq!(app.tool_error.as_deref(), Some(strings::text("RepositoryUnavailable").as_str()));
     assert_eq!(app.selected, 0);
 }
 
@@ -412,7 +413,7 @@ fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
     ctx.enable_accesskit();
     ctx.set_embed_viewports(true);
     app.locate(base.clone(), &ctx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.tabs[0].locating.is_some() {
         assert!(std::time::Instant::now() < deadline);
         app.receive(&ctx);
@@ -673,7 +674,7 @@ impl RepositoryFixture {
 fn until(app: &mut Workspace, ctx: &egui::Context, ready: impl Fn(&Workspace) -> bool) {
     let start = std::time::Instant::now();
     while !ready(app) {
-        assert!(start.elapsed() < std::time::Duration::from_secs(15));
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "hang guard");
         app.receive(ctx);
         thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -1130,7 +1131,7 @@ fn undo_last_commit_requires_review_and_keeps_the_index_and_worktree() {
     assert!(!app.branches.is_open());
     open(&mut app);
     let submit = strings::text("HistoryUndoSubmit");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !sidebar_point(&ctx, &mut app, &submit).is_some_and(|(_, disabled)| !disabled) {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1192,7 +1193,7 @@ fn history_cherry_pick_opens_review_and_can_apply_without_committing() {
         sidebar_point(&ctx, &mut app, &strings::text("CherryPickAppendOrigin"))
             .is_some_and(|(_, disabled)| disabled)
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !sidebar_point(&ctx, &mut app, &cherry_pick).is_some_and(|(_, disabled)| !disabled) {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1321,7 +1322,7 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
         if let Some(point) = find(&mut app, &|node| node.label() == Some("Commit")) {
             break point;
         }
-        assert!(start.elapsed() < std::time::Duration::from_secs(15));
+        assert!(start.elapsed() < std::time::Duration::from_secs(60));
         app.receive(&ctx);
         thread::sleep(std::time::Duration::from_millis(5));
     };
@@ -1491,7 +1492,7 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
     let owner = app.tabs[0].id;
     app.close_tab(owner, &ctx);
     assert!(app.scheduler.remove_waiting(held));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.scheduler.has_accepted_work() || app.operations.has_pending(&snapshot.worktree) {
         app.receive(&ctx);
         assert!(Instant::now() < deadline);
@@ -1546,7 +1547,7 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
         "different targets must remain separate requests"
     );
     assert!(app.scheduler.remove_waiting(held));
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.scheduler.has_accepted_work() || app.operations.has_pending(&snapshot.worktree) {
         app.receive(&ctx);
         assert!(Instant::now() < deadline);
@@ -1622,7 +1623,7 @@ fn sidebar_enter_and_double_click_open_review_then_switch_the_captured_branch() 
                 "double-click should open the reviewed checkout"
             );
         }
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while sidebar_point(&ctx, &mut app, &strings::text("ActionTitleSwitchBranch"))
             .is_none_or(|(_, disabled)| disabled)
         {
@@ -1636,7 +1637,7 @@ fn sidebar_enter_and_double_click_open_review_then_switch_the_captured_branch() 
             &strings::text("ActionTitleSwitchBranch"),
             egui::PointerButton::Primary,
         );
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while app.scheduler.has_accepted_work() {
             app.receive(&ctx);
             assert!(Instant::now() < deadline);

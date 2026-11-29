@@ -457,7 +457,7 @@ mod tests {
         assert_eq!(counter.display().ahead.as_deref(), Some("1"));
         assert!(counter.is_incoming(&incoming));
         release.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while counter.busy {
             counter.poll(&ctx);
             assert!(Instant::now() < deadline);

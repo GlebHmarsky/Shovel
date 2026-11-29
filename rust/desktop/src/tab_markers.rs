@@ -476,7 +476,7 @@ mod tests {
             markers
         };
         let wait_count = |app: &mut Workspace, expected| {
-            let deadline = Instant::now() + Duration::from_secs(15);
+            let deadline = Instant::now() + Duration::from_secs(60);
             loop {
                 app.receive(&ctx);
                 if app.tab_markers.count(&app.tabs[0]) == Some(expected)
@@ -522,7 +522,7 @@ mod tests {
         assert!(color(&app.settings, &other_path).is_none());
 
         let wait_status = |app: &mut Workspace, status| {
-            let deadline = Instant::now() + Duration::from_secs(15);
+            let deadline = Instant::now() + Duration::from_secs(60);
             loop {
                 app.receive(&ctx);
                 if app.tab_markers.status(&app.tabs[0]) == status && app.tab_markers.scan.is_none()

@@ -251,7 +251,7 @@ fn interrupted_restart_preflight_restores_the_verified_update_and_workspace() {
         },
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.updater.busy() {
         app.receive(&ctx);
         assert!(
@@ -329,7 +329,7 @@ fn failed_profile_save_returns_to_the_ready_update_without_retrying_or_exiting()
         egui::PointerButton::Primary,
     );
     assert!(app.saving);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.saving {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));

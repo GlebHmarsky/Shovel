@@ -99,7 +99,7 @@ fn restored_tab_prewarms_after_the_active_history_and_keeps_its_page_when_select
     let index = app.ensure_tab(second.root.clone());
     app.tabs[index].view.prewarm = true;
     let (started, release) = crate::history_cache::tests::hold_read(second.root.clone());
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         app.receive(&ctx);
         if started.try_recv().is_ok() { break; }
@@ -943,7 +943,7 @@ fn refreshed_history_waits_for_the_context_menu_and_keeps_the_visible_commit_anc
 
     fixture.command(&["commit", "--allow-empty", "-m", "new tip"], &[]);
     app.refresh(&ctx);
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while app.deferred_history.is_empty() {
         app.receive(&ctx);
         assert!(Instant::now() < deadline);
