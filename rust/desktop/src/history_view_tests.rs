@@ -140,56 +140,71 @@ fn measure_repository_navigation() {
     let git = Arc::new(git);
     let ctx = egui::Context::default();
     let mut measurements = Vec::new();
+    let samples = std::env::var("SHOVEL_NAVIGATION_SAMPLES").ok().and_then(|n| n.parse().ok()).unwrap_or(7);
     for name in ["Small", "Merge-20k"] {
-        for sample in 0..7 {
+        for sample in 0..samples {
             let mut app = workspace();
             app.tabs.clear();
             app.git = Some(git.clone());
             app.settings
                 .set("AutoFetchEnabled", serde_json::json!(false));
             app.initialized = false;
-            let mut record = |event: &str, elapsed: Duration| {
+            // Time and Git processes since `start`.
+            let mut record = |event: &str, start: (Instant, usize)| {
+                if std::env::var_os("SHOVEL_TRACE_PROCESSES").is_some() {
+                    eprintln!("MARK {name} sample {sample} {event} {:?}", start.0.elapsed());
+                }
                 measurements.push(serde_json::json!({
                     "repository": name,
                     "sample": sample,
                     "event": event,
-                    "milliseconds": elapsed.as_secs_f64() * 1000.,
+                    "milliseconds": start.0.elapsed().as_secs_f64() * 1000.,
+                    "processes": shovel_core::process::started() - start.1,
                 }));
             };
+            let now = || (Instant::now(), shovel_core::process::started());
             let root = fixtures.join(name);
-            let start = Instant::now();
+            let start = now();
             app.open(root.clone(), &ctx);
+            // What the user sees first: rows, possibly before the final validation.
+            while app.tabs[0].page.is_none() {
+                app.receive(&ctx);
+                assert!(start.0.elapsed() < Duration::from_secs(25), "no first rows");
+                thread::sleep(Duration::from_millis(1));
+            }
+            paint(&mut app, &ctx, vec![]);
+            record("first_rows_frame", start);
             wait(&mut app, &ctx);
             assert_eq!(app.tabs[0].page.as_ref().unwrap().entries.len(), 200);
             paint(&mut app, &ctx, vec![]);
-            record("cold_history_frame", start.elapsed());
+            record("cold_history_frame", start);
 
-            let start = Instant::now();
+            let start = now();
             app.refresh(&ctx);
             wait(&mut app, &ctx);
             assert!(app.tabs[0].error.is_none());
-            record("unchanged_history_refresh", start.elapsed());
+            record("unchanged_history_refresh", start);
 
             let other = app.ensure_tab(fixtures.join("Repository-C"));
             app.select_tab(other, &ctx);
             wait(&mut app, &ctx);
-            let start = Instant::now();
+            let start = now();
             app.select_tab(0, &ctx);
             assert!(app.tabs[0].page.is_some());
             paint(&mut app, &ctx, vec![]);
-            record("cached_tab_frame", start.elapsed());
+            record("cached_tab_frame", start);
             wait(&mut app, &ctx);
-            record("cached_tab_validated", start.elapsed());
+            record("cached_tab_validated", start);
 
             let id = app.tabs[0].id;
             app.close_tab(id, &ctx);
-            let start = Instant::now();
+            let start = now();
             app.open(root, &ctx);
             assert!(app.tabs[app.selected].page.is_some());
             paint(&mut app, &ctx, vec![]);
-            record("closed_tab_reopen_frame", start.elapsed());
+            record("closed_tab_reopen_frame", start);
             wait(&mut app, &ctx);
-            record("closed_tab_reopen_validated", start.elapsed());
+            record("closed_tab_reopen_validated", start);
         }
     }
     println!("{}", serde_json::to_string(&measurements).unwrap());

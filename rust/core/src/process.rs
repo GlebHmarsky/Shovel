@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -39,6 +39,13 @@ impl Cancellation {
 // Coordinate Rust's broad-inheritance tool launches with the short window in
 // which CreateProcessW needs Git's child pipe handles to be inheritable.
 static PROCESS_CREATION: Mutex<()> = Mutex::new(());
+static STARTED: AtomicUsize = AtomicUsize::new(0);
+
+/// Processes this program has started so far. Each Git start costs 150 ms or more on Windows,
+/// so performance work counts them (`scripts/Measure-Performance.ps1`).
+pub fn started() -> usize {
+    STARTED.load(Ordering::Relaxed)
+}
 
 /// Start a configured external tool on a worker while keeping Git's pipes private.
 pub fn spawn_external(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
@@ -529,6 +536,7 @@ fn run_before_launch(
         }
         return start_error.map_or_else(|| Ok(cancelled_before_launch(start)), Err);
     }
+    STARTED.fetch_add(1, Ordering::Relaxed);
     let process_handle = owned(process.hProcess)?;
     drop(owned(process.hThread)?);
     let mut outcome = Outcome::Exited;
@@ -577,6 +585,12 @@ fn run_before_launch(
     }
     if overflow.load(Ordering::Acquire) && outcome == Outcome::Exited {
         outcome = Outcome::OutputLimit;
+    }
+    if std::env::var_os("SHOVEL_TRACE_PROCESSES").is_some() {
+        static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let epoch = *EPOCH.get_or_init(Instant::now);
+        let args: Vec<_> = request.arguments.iter().map(|a| a.to_string_lossy().into_owned()).filter(|a| !a.starts_with("--no-") && !a.contains("auto") && a != "-c" && !a.contains("fsmonitor")).collect();
+        eprintln!("TRACE start {:>6}ms wait {:>4}ms run {:>4}ms {}", start.duration_since(epoch).as_millis(), admitted_at.duration_since(start).as_millis(), admitted_at.elapsed().as_millis(), args.join(" "));
     }
     Ok(Result {
         outcome,
