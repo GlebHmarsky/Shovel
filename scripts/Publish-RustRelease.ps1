@@ -16,7 +16,6 @@ $branch=git -C $root branch --show-current
 $pending=git -C $root status --porcelain
 if($LASTEXITCODE -ne 0 -or $pending){throw 'Commit intended Rust changes before publication.'}
 $plan=Get-RustReleasePlan -Channel $Channel -Version (Get-RustVersion $root) -SourceCommit $commit -SourceBranch $branch -StableApproval $StableApproval
-if($plan.Channel -eq 'win-rust-stable' -and @(Select-String -LiteralPath (Join-Path $root 'TODO.md') -Pattern '^- \[ \] \*\*R\d+').Count){throw 'Rust Stable requires complete parity acceptance as well as owner approval.'}
 $origin=git -C $root remote get-url origin
 if($origin -notin @('https://github.com/GlebHmarsky/Shovel.git','https://github.com/GlebHmarsky/Shovel','git@github.com:GlebHmarsky/Shovel.git')){throw 'Unexpected publishing repository.'}
 $PayloadDirectory=(Resolve-Path -LiteralPath $PayloadDirectory).Path
@@ -135,7 +134,7 @@ try {
     $remote=Invoke-RestMethod "$api/commits/$($plan.ReleaseBranch)" -Headers $headers
     if($remote.sha -cne $commit){throw 'Rust release branch advanced before feed publication.'}
     if(!$alias){
-        $alias=Invoke-RestMethod "$api/releases" -Headers $headers -Method Post -ContentType 'application/json' -Body (@{tag_name=$plan.FeedTag;target_commitish=$commit;name="Shovel $($plan.FeedTag) update feed";body='Signed Rust-only update metadata. Partial Beta; see versioned release and TODO for parity limits.';draft=$true;prerelease=$true;make_latest='false'}|ConvertTo-Json)
+        $alias=Invoke-RestMethod "$api/releases" -Headers $headers -Method Post -ContentType 'application/json' -Body (@{tag_name=$plan.FeedTag;target_commitish=$commit;name="Shovel $($plan.FeedTag) update feed";body='Signed Rust-only update metadata. See the versioned release for notes.';draft=$true;prerelease=$true;make_latest='false'}|ConvertTo-Json)
     }
     foreach($repair in @(Get-RustFeedRepairs $alias $plan $immutable)){
         if($repair.Existing){

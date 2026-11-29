@@ -4,8 +4,6 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Docs (from the 2026-11-29 restructure)
 
-- [ ] **P0** Remove the Stable "parity" check that greps `TODO.md` for `R` rows: `Build-RustRelease.ps1` line 18 and `Publish-RustRelease.ps1` line 19. Stable is gated by the acceptance run and approval file instead. Only after that, `git rm TODO.md`.
-- [ ] **P0** `git rm` the superseded stubs: `docs/roadmap.md`, `docs/requirements.md`, `docs/rust-rewrite.md`, `docs/distribution.md`, `docs/theme.md`, `docs/local-installer-test.md`, `docs/rust-source-inventory.json`, `docs/handoffs/`, `docs/research/`, `scripts/Export-RustParityInventory.ps1`. Then commit the new docs.
 - [ ] **P1** Trim C#-era entries in `CHANGELOG.md` (0.47.0 and older) to one line pointing to [../archive.md](../archive.md).
 
 ## Code

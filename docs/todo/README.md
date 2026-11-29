@@ -10,7 +10,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 
 | File | Covers | Top item |
 | --- | --- | --- |
-| [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P0: delete superseded doc stubs |
+| [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P0: delete C# build output on disk |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | P1: split `main.rs` |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P0: repair Previous/Next Change |
 | [platform.md](platform.md) | Graphics fallback, DPI, accessibility, idle CPU | P1: renderer fallback |

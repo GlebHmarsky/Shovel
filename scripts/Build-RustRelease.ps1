@@ -14,10 +14,6 @@ $pending=git -C $root status --porcelain
 if($LASTEXITCODE -ne 0 -or $pending){throw 'Commit intended Rust changes before delivery.'}
 $version=Get-RustVersion $root
 $plan=Get-RustReleasePlan -Channel $Channel -Version $version -SourceCommit $commit -SourceBranch $branch -StableApproval $StableApproval
-if(-not $PackageOnly -and $Channel -eq 'win-rust-stable'){
-    $unchecked=@(Select-String -LiteralPath (Join-Path $root 'TODO.md') -Pattern '^- \[ \] \*\*R\d+')
-    if($unchecked.Count){throw 'Rust Stable requires complete parity acceptance and explicit owner approval.'}
-}
 $smokePath=Join-Path $root 'Build/rust-smoke.json'
 $smoke=if(Test-Path -LiteralPath $smokePath){Get-Content -LiteralPath $smokePath -Raw | ConvertFrom-Json}else{$null}
 $fingerprint=Get-RustSourceFingerprint $root
