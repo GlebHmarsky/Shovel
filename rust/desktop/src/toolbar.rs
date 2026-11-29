@@ -316,111 +316,42 @@ impl Workspace {
                             // Room for the corner menu on both sides keeps the text centered.
                             .inner_margin(egui::Margin::symmetric(CONTEXT_MARGIN as i8, 0))
                             .show(ui, |ui| {
-                                ui.set_width((context_width - 2. * CONTEXT_MARGIN - 2.).max(1.));
-                                ui.spacing_mut().item_spacing.y = 1.;
-                                ui.vertical_centered(|ui| {
-                                    if let Some(tab) = self.tabs.get(self.selected) {
-                                        let name = tab.name();
-                                        let name = path_text::PathText::new(&ctx, &name);
-                                        let root = tab.path.to_string_lossy();
-                                        let root = path_text::PathText::new(&ctx, &root);
-                                        let label = ui
-                                            .add(
-                                                egui::Label::new(
-                                                    RichText::new(name.visual()).size(15.).strong(),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(root.visual());
-                                        if name.reordered() {
-                                            ctx.accesskit_node_builder(label.id, |node| {
-                                                node.set_value(name.spoken())
-                                            });
-                                        }
-                                        let branch = tab
+                                let width = (context_width - 2. * CONTEXT_MARGIN - 2.).max(1.);
+                                let tab = self.tabs.get(self.selected);
+                                let busy = tab.and_then(|tab| {
+                                    header_status::current(&self.operations, &self.scheduler, &tab.path)
+                                });
+                                let hover = tab.and_then(|tab| self.operations.progress(&tab.path, &self.scheduler));
+                                let names = tab.map(|tab| (tab.name(), tab.path.to_string_lossy()));
+                                let idle = tab.zip(names.as_ref()).map(|(tab, (name, root))| {
+                                    let editor = self.editors.iter().find(|e| tab.owns_editor(e));
+                                    let local = editor.and_then(|e| e.status.clone());
+                                    let last = match (self.operations.summary(&tab.path), local) {
+                                        (Some(run), Some(local)) => Some(format!("{run} · {local}")),
+                                        (run, local) => run.or(local),
+                                    };
+                                    header_status::Idle {
+                                        name,
+                                        root,
+                                        branch: tab
                                             .history
                                             .as_ref()
                                             .map(|h| &h.snapshot)
                                             .or_else(|| tab.view.preview.as_ref().map(|(s, _)| s))
                                             .and_then(|snapshot| snapshot.branch.as_deref())
-                                            .unwrap_or_default();
-                                        let editor =
-                                            self.editors.iter().find(|e| tab.owns_editor(e));
-                                        let progress = self
-                                            .operations
-                                            .progress(&tab.path, &self.scheduler)
-                                            .or_else(|| editor.and_then(commit::Editor::progress))
-                                            .or_else(|| {
-                                                tab.locating
-                                                    .is_some()
-                                                    .then(|| strings::text("HistoryLocatingCommit"))
-                                            })
-                                            .or_else(|| {
-                                                tab.loading.then(|| strings::text("HistoryLoading"))
-                                            });
-                                        let active = progress.is_some();
-                                        let status = progress.or_else(|| {
-                                            let completed = self.operations.summary(&tab.path);
-                                            let local = editor.and_then(|e| e.status.clone());
-                                            match (completed, local) {
-                                                (Some(run), Some(local)) => {
-                                                    Some(format!("{run} · {local}"))
-                                                }
-                                                (run, local) => run.or(local),
-                                            }
-                                        });
-                                        let width = ui.available_width();
-                                        let branch_width = ui
-                                            .painter()
-                                            .layout_no_wrap(
-                                                branch.to_owned(),
-                                                egui::FontId::proportional(14.),
-                                                palette.text,
-                                            )
-                                            .size()
-                                            .x
-                                            .min(width * 0.55);
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(width, 17.),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.spacing_mut().item_spacing.x = 4.;
-                                                ui.add_space((width - branch_width) / 2.);
-                                                if !branch.is_empty() {
-                                                    ui.add_sized(
-                                                        egui::vec2(branch_width, 17.),
-                                                        egui::Label::new(
-                                                            RichText::new(branch).size(14.),
-                                                        )
-                                                        .truncate(),
-                                                    )
-                                                    .on_hover_text(branch);
-                                                }
-                                                if active {
-                                                    ui.add(egui::Spinner::new().size(13.));
-                                                }
-                                                if let Some(status) = status {
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            RichText::new(&status)
-                                                                .small()
-                                                                .color(palette.muted),
-                                                        )
-                                                        .truncate(),
-                                                    )
-                                                    .on_hover_text(status);
-                                                }
-                                            },
-                                        );
-                                    } else {
-                                        ui.label(
-                                            RichText::new(strings::text("AppTitle"))
-                                                .size(15.)
-                                                .strong(),
-                                        );
-                                        ui.allocate_space(egui::vec2(0., 17.));
+                                            .unwrap_or_default(),
+                                        last,
                                     }
                                 });
+                                header_status::show(
+                                    ui,
+                                    width,
+                                    tab.map(|tab| tab.path.as_path()),
+                                    busy,
+                                    hover,
+                                    idle,
+                                    &palette,
+                                );
                             });
                         let rect = context_response.response.rect;
                         activity_anchor = Some(rect.center_bottom() + egui::vec2(0., 4.));

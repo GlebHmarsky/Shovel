@@ -16,6 +16,7 @@ mod file_picker;
 mod file_shell;
 mod git_identity;
 mod git_selection;
+mod header_status;
 mod history_cache;
 mod history_menu;
 mod history_review;
