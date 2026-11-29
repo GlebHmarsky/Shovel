@@ -153,6 +153,8 @@ pub struct Controller {
     sender: Sender<Event>,
     receiver: Receiver<Event>,
     helper: Option<PathBuf>,
+    /// Open In launches and the started tools Shovel waits on.
+    pub tools: crate::repository_tools::Sessions,
 }
 impl Default for Controller {
     fn default() -> Self {
@@ -175,6 +177,7 @@ impl Default for Controller {
             sender,
             receiver,
             helper: None,
+            tools: Default::default(),
         }
     }
 }
@@ -500,6 +503,64 @@ impl Controller {
         });
         self.trim_finished();
     }
+    /// An application started by Open In or Console. A tracked console stays a
+    /// running entry until it closes; other tools are handed off at once.
+    pub fn record_tool(
+        &mut self,
+        path: PathBuf,
+        label: &'static str,
+        command: String,
+        watched: bool,
+        tracked: bool,
+    ) -> u64 {
+        let sequence = self.next;
+        self.next += 1;
+        self.runs.push(Run {
+            background: false,
+            sequence,
+            request: 0,
+            path,
+            label,
+            target: None,
+            status: text(if tracked { "ToolSessionOpen" } else { "ToolSessionHandedOff" }),
+            output: crate::activity_output::bounded(format!(
+                "{command}\n{}",
+                text(match (tracked, watched) {
+                    (true, _) => "ToolSessionTracked",
+                    (false, true) => "ToolSessionWatched",
+                    (false, false) => "WorkspaceToolOpened",
+                })
+            )),
+            done: !tracked,
+            dialog_open: false,
+            reopen_commit: None,
+            show_failure: false,
+        });
+        self.trim_finished();
+        sequence
+    }
+    /// The tool's process ended: its exit code goes to its entry and the repository is
+    /// refreshed for what the tool changed. A failing editor opens the failure window;
+    /// a console's exit code is only its last command's status.
+    pub fn finish_tool(&mut self, session: crate::repository_tools::Session, code: Option<i32>) {
+        self.refresh_paths.push(session.path);
+        let Some(run) = self.runs.iter_mut().find(|run| run.sequence == session.sequence) else {
+            return;
+        };
+        run.done = true;
+        match code {
+            Some(0) if session.tracked => run.status = text("ToolSessionClosed"),
+            Some(0) => {}
+            Some(code) => {
+                run.status = strings::format("ToolSessionExited", &[&code.to_string()]);
+                run.show_failure = session.kind != "Bash";
+            }
+            None => {
+                run.status = text("ToolSessionEnded");
+                run.show_failure = session.kind != "Bash";
+            }
+        }
+    }
     /// One background entry at start-up naming the renderer, with the default renderer's error after a fallback.
     pub fn record_graphics(&mut self, status: String, output: String) {
         let sequence = self.next;
@@ -539,6 +600,12 @@ impl Controller {
             show_failure: false,
         });
         self.trim_finished();
+    }
+
+    /// Titles of the entries waiting to open the failure window.
+    #[cfg(test)]
+    pub(crate) fn failures(&self) -> Vec<String> {
+        self.runs.iter().filter(|run| run.show_failure).map(Run::title).collect()
     }
 
     #[cfg(test)]

@@ -15,7 +15,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - On launch Shovel shows the last saved history page right away and labels it until live data arrives. Restored tabs warm in the background one at a time.
 - External file and Git changes refresh the affected repository automatically.
 - The compact header shows the repository, branch and current operation with its target ("Pulling origin/master…"). Click it to toggle the movable Activity window, which lists runs with their full output. It filters All, User or Background runs, for this or all repositories, and removes a selected waiting request, including a waiting automatic fetch; started commands always finish. Its first background entry names the graphics adapter; if the default renderer fails to start, Shovel starts once more with DX12 or OpenGL, preferring the Windows software renderer, and records why.
-- Toolbar: Fetch, Pull and Push (with ahead/behind badges), Commit, Open In, and Console (Git Bash).
+- Toolbar: Fetch, Pull and Push (with ahead/behind badges), Commit, Open In, and Console (Git Bash). Each Open In or Console start is an Activity entry; a Git Bash console stays open there until it closes, and a closing tool refreshes its repository.
 - Menus: File (recent repositories, Settings), Repository, View, Window, Help (shortcuts, release notes, updates).
 - The Repository menu covers stash, branch, tag, worktree, Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5) and Undo Last Commit.
 

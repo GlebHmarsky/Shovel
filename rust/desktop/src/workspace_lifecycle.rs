@@ -7,7 +7,7 @@ impl Workspace {
     pub(super) fn prepare_exit(&mut self, ctx: &egui::Context) -> bool {
         self.sync_inspector_layouts(true);
         if self.updater.restart_requested
-            && self.updater.needs_tool_confirmation(self.external_tools_opened)
+            && self.updater.needs_tool_confirmation(self.tools_opened())
         {
             self.pending_exit = false;
             self.updater.restart_requested = false;

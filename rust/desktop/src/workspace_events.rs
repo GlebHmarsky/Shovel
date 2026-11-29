@@ -63,6 +63,12 @@ impl Workspace {
                     }
                     self.tool_error = result.err();
                 }
+                Event::ToolLaunched(launched) => self.tool_launched(*launched),
+                Event::ToolExited(id, code) => {
+                    if let Some(session) = self.operations.tools.exited(id) {
+                        self.operations.finish_tool(session, code);
+                    }
+                }
                 Event::PreferencesSaved(store, mut saved, result, scale_revision) => {
                     self.store = Some(*store);
                     self.saving = false;

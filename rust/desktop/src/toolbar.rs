@@ -394,10 +394,7 @@ impl Workspace {
                             && let Some(tab) = tab
                         {
                             let path = tab.path.clone();
-                            let settings = self.settings.clone();
-                            self.begin_tool_handoff(&ctx, move || {
-                                repository_tools::launch(kind, &path, &settings)
-                            });
+                            self.open_tool(kind, path, &ctx);
                         }
                     },
                 );
