@@ -56,3 +56,4 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 - Velopack packages with package ID `ShovelRust`. The installer is `Shovel-Setup.exe`.
 - The feed is `releases.win-rust-beta.json` (or `…-stable.json`). It is a GitHub release asset under the tag `rust-beta` (or `rust-stable`) and is RSA-signed with the project update key. `core/updates.rs` verifies product, channel, architecture and package hash before anything is applied. Channel floors prevent downgrades.
 - These identifiers contain "rust" for historical reasons. Installed copies poll exactly these names, so changing them needs a migration release.
+- Desktop side: `updater` (controller and Updates dialog), `update_check` (signed feed, cached package), `update_transfer` (bounded HTTPS), `update_download` (Velopack download, re-verification), `update_restart` (restart preflight, handoff), `update_offer` (toolbar card, release notes).

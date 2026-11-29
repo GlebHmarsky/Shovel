@@ -5,7 +5,6 @@ Some desktop files are too large to work on safely or quickly. An edit to them c
 | File | Size |
 | --- | --- |
 | `desktop/src/commit.rs` | 89 KB |
-| `desktop/src/updater.rs` | 85 KB |
 | `desktop/src/workspace_interaction_tests.rs` | 82 KB |
 | `desktop/src/operations.rs` | 48 KB, 1.3k lines (the queue; forms and Activity view already split) |
 
@@ -22,5 +21,4 @@ Some desktop files are too large to work on safely or quickly. An edit to them c
 
 - [ ] **P2** `operations.rs`: split admission and initialization binding (`defer`, `bind_initialization`, `resolve_initialization`) from polling and recording results.
 - [ ] **P2** `commit.rs`: split the Commit window shell, file lists, editor and conflict routing.
-- [ ] **P2** `updater.rs`: split discovery, download/verify and restart UI.
 - [ ] **P2** Split large `*_tests.rs` files by feature to match the new modules.

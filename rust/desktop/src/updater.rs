@@ -1,4 +1,6 @@
-//! Rust-only signed update transport. Velopack receives only a frozen verified offer.
+//! Update controller: runs checks, downloads and restart preparation on workers,
+//! applies their results and draws the Updates dialog.
+//! Velopack receives only a frozen verified offer.
 use crate::strings::{format, text};
 use crate::update_check::{
     CachedPackage, CheckError, Discovered, Offer, check, discover, recheck_offer,
