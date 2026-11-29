@@ -5,7 +5,7 @@ use crate::{
     identity,
     network::redact,
     operation::{Completed, Error, Transcript},
-    process::{self, Cancellation, Lifetime},
+    process::Cancellation,
     working::{MutationGate, config_values},
 };
 use std::{collections::BTreeMap, path::Path};
@@ -93,23 +93,109 @@ fn remote_location_record(record: &[u8]) -> bool {
         .is_some_and(|key| key.ends_with(b".url") || key.ends_with(b".pushurl"))
 }
 
-impl Git {
-    fn local_remote_values(&self, path: &Path, cancel: &Cancellation) -> Result<Values, Error> {
-        let result = process::run(
-            &self.request(
-                path,
-                ["config", "--local", "--null", "--get-regexp", r"^remote\..*\.(url|pushurl)$"],
-                Lifetime::Read,
-                MAX_REMOTE_VALUES,
-            ),
-            cancel,
-            None,
-        )?;
-        if result.outcome != process::Outcome::Exited || !matches!(result.exit_code, 0 | 1) {
-            return Err(Error::Code("ActionReadFailed"));
-        }
-        parse(result.stdout.split(|byte| *byte == 0))
+/// The `config --local` records of a `config --null --list --show-origin --show-scope`
+/// listing: local scope from the repository's own config file, not from its includes
+/// (which `--local` does not follow) and not from `config.worktree`.
+fn local_records<'a>(
+    raw: &'a [u8],
+    worktree: &Path,
+    common_directory: &Path,
+) -> Result<Vec<&'a [u8]>, Error> {
+    let invalid = || Error::Code("ActionUnsupportedRemote");
+    let fields = match raw.strip_suffix(b"\0") {
+        Some(raw) => raw.split(|byte| *byte == 0).collect::<Vec<_>>(),
+        None if raw.is_empty() => Vec::new(),
+        None => return Err(invalid()),
+    };
+    if !fields.len().is_multiple_of(3) {
+        return Err(invalid());
     }
+    let own = std::fs::canonicalize(common_directory.join("config")).ok();
+    let mut origins = BTreeMap::<&[u8], bool>::new();
+    let mut local = Vec::new();
+    for &[scope, origin, record] in fields.as_chunks::<3>().0 {
+        if scope != b"local" || !remote_location_record(record) {
+            continue;
+        }
+        let is_own = *origins.entry(origin).or_insert_with(|| {
+            let file = origin
+                .strip_prefix(b"file:")
+                .and_then(|path| std::str::from_utf8(path).ok());
+            own.is_some()
+                && file.is_some_and(|file| {
+                    std::fs::canonicalize(worktree.join(file)).ok() == own
+                })
+        });
+        if is_own {
+            local.push(record);
+        }
+    }
+    Ok(local)
+}
+
+/// Remote names as `git remote` lists them: every `remote.<name>.*` key of the
+/// listing, in byte order. Legacy `.git/remotes` files are not listed by Git either.
+pub(crate) fn names(listing: &[u8]) -> Vec<String> {
+    let mut names = listing
+        .split(|byte| *byte == 0)
+        .skip(2)
+        .step_by(3)
+        .filter_map(|record| {
+            let key = record.split(|byte| *byte == b'\n').next()?;
+            let key = key.strip_prefix(b"remote.")?;
+            let name = &key[..key.iter().rposition(|byte| *byte == b'.')?];
+            (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The remote configuration of one config listing, consistent by construction:
+/// effective values, local values and the stamp all come from `listing`.
+pub(crate) fn configuration(
+    stamp: String,
+    listing: &[u8],
+    worktree: &Path,
+    common_directory: &Path,
+) -> Result<Configuration, Error> {
+    let config = listing;
+    let local = parse(local_records(config, worktree, common_directory)?)?;
+    let effective = parse(config_values(config)?.filter(|record| remote_location_record(record)))?;
+    if local.len() > 32 {
+        return Err(Error::Code("ActionUnsupportedRemote"));
+    }
+    let mut remotes: Vec<_> = local
+        .into_iter()
+        .map(|(name, (fetch, push))| {
+            let location = fetch.join("\n");
+            let push_location = push.join("\n");
+            let clean = redact(&location);
+            let clean_push = redact(&push_location);
+            let can_edit = fetch.len() == 1
+                && push.len() <= 1
+                && clean == location
+                && clean_push == push_location
+                && effective
+                    .get(&name)
+                    .is_some_and(|v| v.0.len() == fetch.len() && v.1.len() == push.len())
+                && valid(&name, &location)
+                && (push_location.is_empty() || valid(&name, &push_location));
+            Remote {
+                name,
+                location: clean,
+                push_location: clean_push,
+                can_edit,
+            }
+        })
+        .collect();
+    // Order remotes by UTF-16 code units, like Windows ordinal comparison.
+    remotes.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16()));
+    Ok(Configuration { remotes, stamp })
+}
+
+impl Git {
     pub fn remote_configuration(
         &self,
         expected: &Snapshot,
@@ -119,45 +205,12 @@ impl Git {
         if identity::read(path)? != expected.identity {
             return Err(Error::Code("ActionIdentityChanged"));
         }
-        let (stamp, config) = self.stamped_config(path, cancel)?;
-        let local = self.local_remote_values(path, cancel)?;
-        let effective = parse(config_values(&config)?.filter(|record| remote_location_record(record)))?;
-        if local.len() > 32 {
-            return Err(Error::Code("ActionUnsupportedRemote"));
-        }
-        let mut remotes: Vec<_> = local
-            .into_iter()
-            .map(|(name, (fetch, push))| {
-                let location = fetch.join("\n");
-                let push_location = push.join("\n");
-                let clean = redact(&location);
-                let clean_push = redact(&push_location);
-                let can_edit = fetch.len() == 1
-                    && push.len() <= 1
-                    && clean == location
-                    && clean_push == push_location
-                    && effective
-                        .get(&name)
-                        .is_some_and(|v| v.0.len() == fetch.len() && v.1.len() == push.len())
-                    && valid(&name, &location)
-                    && (push_location.is_empty() || valid(&name, &push_location));
-                Remote {
-                    name,
-                    location: clean,
-                    push_location: clean_push,
-                    can_edit,
-                }
-            })
-            .collect();
-        // Order remotes by UTF-16 code units, like Windows ordinal comparison.
-        remotes.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16()));
-        if stamp != self.config_stamp(path, cancel)? {
-            return Err(Error::Code("RemoteManageChanged"));
-        }
+        let (stamp, listing) = self.stamped_config(path, cancel)?;
+        let configuration = configuration(stamp, &listing, path, &expected.common_directory)?;
         if identity::read(path)? != expected.identity {
             return Err(Error::Code("ActionIdentityChanged"));
         }
-        Ok(Configuration { remotes, stamp })
+        Ok(configuration)
     }
     pub fn execute_remote(
         &self,
@@ -275,5 +328,46 @@ impl Git {
         completed.preserves_worktree = true;
         completed.unchanged = unchanged;
         Ok(completed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::{self, Lifetime};
+
+    #[test]
+    fn listing_names_and_local_values_match_git_remote_and_config_local() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repository");
+        std::fs::create_dir(&root).unwrap();
+        let global = temp.path().join("global.config");
+        std::fs::write(&global, "[remote \"zglobal\"]\n\turl = ../global\n").unwrap();
+        let included = temp.path().join("included.config");
+        std::fs::write(&included, "[remote \"included\"]\n\turl = ../included\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(global.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let run = |args: &[&str]| {
+            let request = git.request(&root, args.iter().copied(), Lifetime::AcceptedCommand, 65536);
+            let output = process::run(&request, &Cancellation::default(), None).unwrap();
+            assert!(output.success(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        run(&["init", "--quiet"]);
+        let config = root.join(".git").join("config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str(&format!(
+            "[remote \"Zeta\"]\n\turl = ../zeta\n[remote \"a.b\"]\n\turl = ../dotted\n\
+             [remote \"fetch-only\"]\n\tfetch = +refs/heads/*:refs/remotes/fetch-only/*\n\
+             [remote]\n\tpushDefault = Zeta\n[include]\n\tpath = {}\n",
+            included.to_str().unwrap().replace('\\', "/")
+        ));
+        std::fs::write(&config, text).unwrap();
+        let listing = run(&["config", "--null", "--list", "--show-origin", "--show-scope"]);
+        let listed: Vec<_> = run(&["remote"]).lines().map(str::to_owned).collect();
+        assert_eq!(names(listing.as_bytes()), listed);
+        let local = parse(local_records(listing.as_bytes(), &root, &root.join(".git")).unwrap()).unwrap();
+        assert_eq!(local.keys().collect::<Vec<_>>(), ["Zeta", "a.b"]);
     }
 }

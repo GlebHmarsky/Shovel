@@ -1,6 +1,8 @@
 //! Page presentation survives reads; no repository command is owned by this cache.
 use super::*;
 pub(super) use shovel_core::git::HistoryRead as Read;
+/// The remote configuration read with a history, for the tab's remotes cache.
+pub(super) type Remotes = Result<shovel_core::remotes::Configuration, String>;
 use shovel_core::identity::Identity;
 use std::{collections::BTreeMap, time::Instant};
 
@@ -194,7 +196,7 @@ pub(super) fn read_expected(
     expected_identity: Option<&str>,
     initial_history: Option<&dyn Fn(&Page)>,
     cancel: &Cancellation,
-) -> Result<Read, Failure> {
+) -> Result<(Read, Remotes), Failure> {
     let identity = shovel_core::identity::read(path).map_err(|_| {
         if shovel_core::identity::bare_repository(path) {
             Failure {
@@ -213,11 +215,13 @@ pub(super) fn read_expected(
     let previous_fingerprint = previous
         .filter(|_| !first)
         .map(|(_, fingerprint)| fingerprint);
-    let result = git.read_history(path, &identity, previous_fingerprint, initial_history, cancel);
+    let result =
+        git.read_history_and_remotes(path, &identity, previous_fingerprint, initial_history, cancel);
     if shovel_core::identity::read(path).ok().as_ref() != Some(&identity) {
         return Err(identity_failure(true));
     }
-    result.map_err(Into::into)
+    let (read, remotes) = result?;
+    Ok((read, remotes.map_err(|error| strings::text(&error.code()))))
 }
 #[cfg(test)]
 fn read(
@@ -235,6 +239,7 @@ fn read(
         None,
         &Cancellation::default(),
     )
+    .map(|(read, _)| read)
 }
 pub(super) fn read_page(
     git: &Git,

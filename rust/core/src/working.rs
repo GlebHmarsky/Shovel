@@ -265,6 +265,10 @@ pub(crate) fn config_values(raw: &[u8]) -> Result<impl Iterator<Item = &[u8]>, E
 fn hash(bytes: &[u8]) -> String {
     format!("{:X}", Sha256::digest(bytes))
 }
+/// The stamp of a `config --null --list --show-origin --show-scope` listing.
+pub(crate) fn config_stamp_of(listing: &[u8]) -> String {
+    hash(listing)
+}
 pub fn path(root: &Path, relative: &str) -> Result<PathBuf, Error> {
     if relative.is_empty()
         || relative.contains('\0')
@@ -555,30 +559,17 @@ impl Git {
         root: &Path,
         cancel: &Cancellation,
     ) -> Result<(String, Vec<u8>), Error> {
-        let raw = self
-            .read(
-                root,
-                [
-                    "config",
-                    "--null",
-                    "--list",
-                    "--show-origin",
-                    "--show-scope",
-                ],
-                cancel,
-                4 * 1024 * 1024,
-            )?
-            .stdout;
-        Ok((hash(&raw), raw))
+        let raw = self.config_listing(root, cancel)?;
+        Ok((config_stamp_of(&raw), raw))
     }
     fn working_configuration(
         &self,
         root: &Path,
         cancel: &Cancellation,
-    ) -> Result<(String, Vec<OsString>, bool), Error> {
+    ) -> Result<(String, Vec<OsString>, bool, Vec<String>), Error> {
         let (stamp, raw) = self.stamped_config(root, cancel)?;
         let (filters, standard_lfs) = filter_overrides(config_values(&raw)?)?;
-        Ok((stamp, filters, standard_lfs))
+        Ok((stamp, filters, standard_lfs, crate::remotes::names(&raw)))
     }
     fn read_worktree_status(
         &self,
@@ -680,17 +671,18 @@ impl Git {
         // Both halves use the bounded read lane. Keep repository discovery
         // ahead of the scan, and only combine status with the branch it saw.
         let (
-            (repository, head_message),
-            (status_head, status_branch, entries, index_stamp, config_stamp, filters, standard_lfs),
+            (mut repository, head_message),
+            (status_head, status_branch, entries, index_stamp, config_stamp, filters, standard_lfs, remotes),
         ) = std::thread::scope(|scope| {
             let metadata = std::thread::Builder::new().spawn_scoped(scope, || {
-                let repository = self.inspect_metadata(root, directories.clone(), cancel)?;
+                // Remote names come from the config listing the scan reads below.
+                let repository = self.inspect_refs(directories.clone(), cancel)?;
                 let head_message = self.working_head_message(root, &repository, cancel)?;
                 Ok::<_, Error>((repository, head_message))
             })?;
             let working = (|| {
                 let index_stamp = self.semantic_index(&directories, cancel)?;
-                let (config_stamp, filters, standard_lfs) =
+                let (config_stamp, filters, standard_lfs, remotes) =
                     self.working_configuration(root, cancel)?;
                 if identity::read(root)? != directories.identity {
                     return Err(Error::Stale);
@@ -710,6 +702,7 @@ impl Git {
                     config_stamp,
                     filters,
                     standard_lfs,
+                    remotes,
                 ))
             })();
             let metadata = metadata
@@ -717,6 +710,7 @@ impl Git {
                 .map_err(|_| std::io::Error::other("repository metadata worker stopped"));
             Ok::<_, Error>((metadata??, working?))
         })?;
+        repository.remotes = remotes;
         if status_head != repository.head.as_deref().unwrap_or("(initial)").as_bytes()
             || status_branch
                 != repository
