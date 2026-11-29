@@ -12,7 +12,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 
 ## Execution model
 
-- **The UI thread only paints and reacts.** `Workspace` in `desktop/src/main.rs` implements `eframe::App` and receives results as `Event` values from workers.
+- **The UI thread only paints and reacts.** `Workspace` (`desktop/src/workspace.rs`, drawn by `workspace_ui.rs`) implements `eframe::App` and receives results as `Event` values from workers.
 - **Scheduler** (`core/scheduler.rs`) owns accepted work. It has four lanes: `Read`, `Fetch`, `WorkingCopy`, `Exclusive`. Views hold job IDs and never cancellation handles. Once a job starts it runs to completion, except reads and automatic fetch, which can be cancelled.
 - **Processes** (`core/process.rs`) launch Git in a Windows Job Object with bounded stdout/stderr and literal Unicode arguments, and drain descendants. Once `CreateProcessW` succeeds, an accepted command cannot be cancelled.
 - **Mutation gate:** a named, common-directory-wide mutex serializes writes across linked worktrees and Shovel windows. Acquire and release happen on the same worker thread.
@@ -34,11 +34,12 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 
 ## Desktop modules (`rust/desktop/src`)
 
-- **Shell:** `main.rs` (`Workspace`, events, the top-level layout; oversized, see [todo/code-structure.md](todo/code-structure.md)), `caption` (custom title bar), `workspace_tabs`, `tab_markers`, `workspace_split`, `window_geometry`, `native_windows` (extra viewports), `ui_scale`.
+- **Shell:** `main.rs` (module list and startup only), `workspace` (`Workspace`, `Tab`, `Event`), `workspace_ui` (one frame: modal state, shortcuts, panel order), `workspace_events` (applies worker results), `workspace_history` (history reads, paging, locate), `workspace_open` (repositories, tabs, Local Changes), `workspace_lifecycle` (exit, preferences), `caption` (custom title bar), `workspace_tabs`, `tab_markers`, `workspace_split`, `window_geometry`, `native_windows` (extra viewports), `ui_scale`.
+- **Workspace panels:** `toolbar` (with the Activity popup), `tab_strip`, `sidebar_panel`, `details_panel`, `history_panel`; each reads the frame's `FrameFlags`.
 - **Shared look:** `workspace_style` (palette, `show_dialog`, `dialog_checkbox`, close button), `avatars`, `avatar_provider`, `dates`, `numbers`, `path_text`.
 - **History:** `history_view`, `history_row`, `history_menu`, `history_review`, `history_cache`, `sidebar`, `divergence`.
 - **Changes and commit:** `commit` (Local Changes and the Commit window), `commit_queue`, `commit_file_list`, `commit_file_menu`, `commit_patch`, `commit_shell`, `diff_view`, `comparison`, `conflict`, `recovery_ui`.
-- **Other features:** `operations` (Fetch/Pull/Push forms and the Activity queue), `branches`, `remotes`, `stashes`, `file_history`, `historical_files`, `repository_menu`, `repository_init`, `repository_tools`, `git_identity`, `git_selection`, `settings_ui`, `auto_fetch`, `updater`, `update_restart`, `activity_output`, `read_workers`, `file_picker`, `file_shell`.
+- **Other features:** `operations` (the Activity queue; forms in `network_forms`, Activity and failure windows in `activity_view`), `branches`, `remotes`, `stashes`, `file_history`, `historical_files`, `repository_menu`, `repository_init`, `repository_tools`, `git_identity`, `git_selection`, `settings_ui`, `auto_fetch`, `updater`, `update_restart`, `activity_output`, `read_workers`, `file_picker`, `file_shell`.
 - Tests sit beside the code in `*_tests.rs` files and run as headless egui input tests.
 
 ## Storage

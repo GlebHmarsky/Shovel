@@ -4,11 +4,12 @@ Some desktop files are too large to work on safely or quickly. An edit to them c
 
 | File | Size |
 | --- | --- |
-| `desktop/src/main.rs` | 187 KB, 3.9k lines |
-| `desktop/src/operations.rs` | 129 KB |
 | `desktop/src/commit.rs` | 89 KB |
 | `desktop/src/updater.rs` | 85 KB |
 | `desktop/src/workspace_interaction_tests.rs` | 82 KB |
+| `desktop/src/operations.rs` | 48 KB, 1.3k lines (the queue; forms and Activity view already split) |
+
+`main.rs` is now startup only; the workspace lives in `workspace*.rs` and the panel modules ([../architecture.md](../architecture.md)).
 
 ## Rules for every split
 
@@ -19,8 +20,7 @@ Some desktop files are too large to work on safely or quickly. An edit to them c
 
 ## Tasks
 
-- [ ] **P1** `main.rs`: move `Workspace` state into `workspace/state.rs`, event handling (`Event`, `handle_event`) into `workspace/events.rs`, and each top-level panel (toolbar, central history, lower pane, dialogs dispatch) into its own module. Keep `main.rs` to startup (`main`, `native_options`) only.
-- [ ] **P1** `operations.rs`: split the Fetch, Pull and Push forms (`network_forms`) from the Activity queue and output (`activity_queue`).
+- [ ] **P2** `operations.rs`: split admission and initialization binding (`defer`, `bind_initialization`, `resolve_initialization`) from polling and recording results.
 - [ ] **P2** `commit.rs`: split the Commit window shell, file lists, editor and conflict routing.
 - [ ] **P2** `updater.rs`: split discovery, download/verify and restart UI.
 - [ ] **P2** Split large `*_tests.rs` files by feature to match the new modules.
