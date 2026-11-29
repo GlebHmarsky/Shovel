@@ -172,21 +172,18 @@ fn patch_output_limit_preserves_destination_without_running_configured_diff_help
         "file.txt diff=spy filter=spy\n",
     )
     .unwrap();
-    f.cmd(&[
-        "config",
-        "diff.external",
-        "sh -c 'echo wrong > external-ran; exit 1'",
+    f.configure(&[
+        ("diff.external", "sh -c 'echo wrong > external-ran; exit 1'"),
+        ("diff.spy.textconv", "sh -c 'echo wrong > textconv-ran; exit 1'"),
+        ("filter.spy.clean", "sh -c 'echo wrong > clean-ran; cat'"),
     ]);
-    f.cmd(&[
-        "config",
-        "diff.spy.textconv",
-        "sh -c 'echo wrong > textconv-ran; exit 1'",
-    ]);
-    f.cmd(&[
-        "config",
-        "filter.spy.clean",
-        "sh -c 'echo wrong > clean-ran; cat'",
-    ]);
+    // The helpers below must not run, so first prove Git reads them as configured.
+    assert_eq!(
+        f.cmd(&["config", "--get-regexp", r"^(diff|filter)\."]),
+        "diff.external sh -c 'echo wrong > external-ran; exit 1'\n\
+         diff.spy.textconv sh -c 'echo wrong > textconv-ran; exit 1'\n\
+         filter.spy.clean sh -c 'echo wrong > clean-ran; cat'"
+    );
     let c = f.context();
     let entries = selected(&c, Group::Unstaged, &["file.txt"]);
     let patch = f.git.selected_patch(&c, &entries).unwrap();
@@ -251,6 +248,55 @@ impl Fixture {
         .unwrap();
         assert!(r.success(), "{r:?}");
         String::from_utf8(r.stdout).unwrap().trim_end().into()
+    }
+    /// What `git show <object>` prints for each blob, trimmed like `cmd`,
+    /// read with one `cat-file --batch` instead of one Git process each.
+    fn blobs(&self, objects: &[&str]) -> Vec<String> {
+        let mut request = self.git.request(
+            &self.root,
+            ["cat-file", "--batch"],
+            Lifetime::AcceptedCommand,
+            1048576,
+        );
+        request.input = objects.iter().map(|o| format!("{o}\n")).collect::<String>().into_bytes();
+        let r = process::run(&request, &Cancellation::default(), None).unwrap();
+        assert!(r.success(), "{r:?}");
+        let mut rest = r.stdout.as_slice();
+        objects
+            .iter()
+            .map(|object| {
+                let end = rest.iter().position(|&b| b == b'\n').unwrap();
+                let header = String::from_utf8(rest[..end].to_vec()).unwrap();
+                let size: usize = match header.split(' ').collect::<Vec<_>>()[..] {
+                    [_, "blob", size] => size.parse().unwrap(),
+                    _ => panic!("{object}: {header}"),
+                };
+                let body = String::from_utf8(rest[end + 1..end + 1 + size].to_vec()).unwrap();
+                rest = &rest[end + 2 + size..];
+                body.trim_end().to_owned()
+            })
+            .collect()
+    }
+    /// Appends `name = value` settings to the repository config, which `git config
+    /// <name> <value>` would set one Git process at a time. Values are quoted.
+    fn configure(&self, settings: &[(&str, &str)]) {
+        use std::io::Write;
+        let mut text = String::new();
+        for (name, value) in settings {
+            let (section, key) = name.rsplit_once('.').unwrap();
+            let header = match section.split_once('.') {
+                Some((section, subsection)) => format!("[{section} \"{subsection}\"]"),
+                None => format!("[{section}]"),
+            };
+            let value = value.replace('\\', "\\\\").replace('"', "\\\"");
+            text += &format!("{header}\n\t{key} = \"{value}\"\n");
+        }
+        fs::OpenOptions::new()
+            .append(true)
+            .open(self.root.join(".git/config"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
     }
     fn context(&self) -> Context {
         self.git
@@ -417,14 +463,16 @@ fn stale_index_directory_replacement_and_native_lock_failure_do_not_delete_targe
 fn lfs_discard_hydrates_native_objects_and_missing_content_is_not_reported_clean() {
     let f = Fixture::new();
     f.cmd(&["lfs", "version"]);
-    f.cmd(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
-    f.cmd(&["config", "filter.lfs.smudge", "git-lfs smudge -- %f"]);
-    f.cmd(&["config", "filter.lfs.process", "git-lfs filter-process"]);
-    f.cmd(&["config", "filter.lfs.required", "true"]);
-    f.cmd(&["config", "lfs.url", "http://127.0.0.1:9/fixture"]);
-    f.cmd(&["config", "lfs.transfer.maxretries", "0"]);
-    f.cmd(&["config", "lfs.dialtimeout", "2"]);
-    f.cmd(&["config", "lfs.activitytimeout", "2"]);
+    f.configure(&[
+        ("filter.lfs.clean", "git-lfs clean -- %f"),
+        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
+        ("filter.lfs.process", "git-lfs filter-process"),
+        ("filter.lfs.required", "true"),
+        ("lfs.url", "http://127.0.0.1:9/fixture"),
+        ("lfs.transfer.maxretries", "0"),
+        ("lfs.dialtimeout", "2"),
+        ("lfs.activitytimeout", "2"),
+    ]);
     fs::write(
         f.root.join(".gitattributes"),
         "*.asset filter=lfs diff=lfs merge=lfs -text\n",
@@ -564,15 +612,21 @@ fn selected_stash_preserves_unrelated_index_and_restores_only_selected_index_con
     let saved = r.saved_stash.unwrap();
     assert_eq!(f.cmd(&["rev-parse", "refs/stash"]), saved);
     assert_eq!(
-        f.cmd(&["show", &format!("{saved}^2:file.txt")]),
-        "selected staged"
+        f.blobs(&[
+            &format!("{saved}^2:file.txt"),
+            &format!("{saved}^2:other.txt"),
+            &format!("{saved}:file.txt"),
+            ":other.txt",
+            ":file.txt",
+        ]),
+        [
+            "selected staged",
+            "other",
+            "selected working",
+            "unrelated staged",
+            "base"
+        ]
     );
-    assert_eq!(f.cmd(&["show", &format!("{saved}^2:other.txt")]), "other");
-    assert_eq!(
-        f.cmd(&["show", &format!("{saved}:file.txt")]),
-        "selected working"
-    );
-    assert_eq!(f.cmd(&["show", ":other.txt"]), "unrelated staged");
     assert_eq!(
         fs::read(f.root.join("other.txt")).unwrap(),
         b"unrelated working\n"
@@ -582,7 +636,6 @@ fn selected_stash_preserves_unrelated_index_and_restores_only_selected_index_con
         b"unrelated untracked\n"
     );
     assert_eq!(fs::read(f.root.join("file.txt")).unwrap(), b"base\n");
-    assert_eq!(f.cmd(&["show", ":file.txt"]), "base");
     assert!(!f.root.join("-new שלום[1].txt").exists());
     let replay = f._temp.path().join("replay");
     f.cmd(&[
@@ -736,14 +789,13 @@ fn selected_stash_retains_saved_rename_and_index_after_native_path_cleanup_failu
         fs::read(f.root.join("-renamed שלום[1].txt")).unwrap(),
         b"renamed working\n"
     );
-    assert_eq!(f.cmd(&["show", ":-renamed שלום[1].txt"]), "base");
     assert_eq!(
-        f.cmd(&["show", &format!("{hash}^2:-renamed שלום[1].txt")]),
-        "base"
-    );
-    assert_eq!(
-        f.cmd(&["show", &format!("{hash}:-renamed שלום[1].txt")]),
-        "renamed working"
+        f.blobs(&[
+            ":-renamed שלום[1].txt",
+            &format!("{hash}^2:-renamed שלום[1].txt"),
+            &format!("{hash}:-renamed שלום[1].txt"),
+        ]),
+        ["base", "base", "renamed working"]
     );
     assert!(!r.updated.unwrap().entries.is_empty());
 }
@@ -784,13 +836,14 @@ fn external_diff_uses_native_staged_unstaged_and_untracked_sides_without_real_in
     f.cmd(&["add", "file.txt"]);
     fs::write(f.root.join("file.txt"), "working\n").unwrap();
     fs::write(f.root.join("-new שלום[1].txt"), "untracked\n").unwrap();
-    f.cmd(&["config", "diff.tool", "wrong"]);
-    f.cmd(&["config", "difftool.wrong.cmd", "exit 42"]);
-    f.cmd(&["config", "merge.guitool", "fixture"]);
-    f.cmd(&[
-        "config",
-        "difftool.fixture.cmd",
-        "cat -- \"$LOCAL\" > old-side; cat -- \"$REMOTE\" > new-side",
+    f.configure(&[
+        ("diff.tool", "wrong"),
+        ("difftool.wrong.cmd", "exit 42"),
+        ("merge.guitool", "fixture"),
+        (
+            "difftool.fixture.cmd",
+            "cat -- \"$LOCAL\" > old-side; cat -- \"$REMOTE\" > new-side",
+        ),
     ]);
     let config = fs::read(f.root.join(".git/config")).unwrap();
     let index = fs::read(f.root.join(".git/index")).unwrap();
@@ -830,11 +883,12 @@ fn external_diff_untracked_exit_one_is_failure_and_stale_configuration_never_lau
         f.git.external_file_diff(&c, &entries),
         Err(shovel_core::operation::Error::Code("FileDiffToolMissing"))
     ));
-    f.cmd(&["config", "diff.guitool", "fixture"]);
-    f.cmd(&[
-        "config",
-        "difftool.fixture.cmd",
-        "touch invoked; echo tool-failure >&2; exit 1",
+    f.configure(&[
+        ("diff.guitool", "fixture"),
+        (
+            "difftool.fixture.cmd",
+            "touch invoked; echo tool-failure >&2; exit 1",
+        ),
     ]);
     assert!(matches!(
         f.git.external_file_diff(&c, &entries),
@@ -860,11 +914,12 @@ fn external_diff_unborn_staged_file_compares_empty_to_index_and_preserves_workin
     fs::write(f.root.join("first.txt"), "first staged\n").unwrap();
     f.cmd(&["add", "first.txt"]);
     fs::write(f.root.join("first.txt"), "later working\n").unwrap();
-    f.cmd(&["config", "diff.guitool", "fixture"]);
-    f.cmd(&[
-        "config",
-        "difftool.fixture.cmd",
-        "cat -- \"$LOCAL\" > old-side; cat -- \"$REMOTE\" > new-side",
+    f.configure(&[
+        ("diff.guitool", "fixture"),
+        (
+            "difftool.fixture.cmd",
+            "cat -- \"$LOCAL\" > old-side; cat -- \"$REMOTE\" > new-side",
+        ),
     ]);
     let c = f.context();
     let r = f
@@ -1026,8 +1081,10 @@ fn lfs_rule_edit_checks_setup_preserves_bytes_and_reports_nested_override() {
         missing,
         Err(shovel_core::operation::Error::Code("FileLfsSetup"))
     ));
-    f.cmd(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
-    f.cmd(&["config", "filter.lfs.process", "git-lfs filter-process"]);
+    f.configure(&[
+        ("filter.lfs.clean", "git-lfs clean -- %f"),
+        ("filter.lfs.process", "git-lfs filter-process"),
+    ]);
     let c = f.context();
     let index = fs::read(f.root.join(".git/index")).unwrap();
     let config = fs::read(f.root.join(".git/config")).unwrap();

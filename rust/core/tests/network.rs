@@ -40,55 +40,72 @@ fn isolated_git(directory: &Path) -> Git {
     git
 }
 
+/// Writes one commit adding `name` to `repository`'s `main` with one
+/// `git fast-import`, on top of its tip when `parent`, and returns its hash.
+fn import_commit(git: &Git, repository: &Path, parent: bool, message: &str, name: &str, contents: &str) -> String {
+    let mut stream = format!(
+        "commit refs/heads/main\nmark :1\ncommitter Fixture <fixture@example.invalid> now\ndata {}\n{message}\n",
+        message.len() + 1
+    );
+    if parent {
+        stream += "from refs/heads/main^0\n";
+    }
+    stream += &format!(
+        "M 100644 inline {name}\ndata {}\n{contents}\nget-mark :1\ndone\n",
+        contents.len()
+    );
+    let mut request = git.request(
+        repository,
+        ["fast-import", "--quiet", "--done", "--date-format=now"],
+        Lifetime::AcceptedCommand,
+        1024 * 1024,
+    );
+    request.input = stream.into_bytes();
+    let result = process::run(&request, &Cancellation::default(), None).unwrap();
+    assert!(result.success(), "{result:?}");
+    String::from_utf8(result.stdout).unwrap().trim_end().to_owned()
+}
+
+/// `local` tracks `origin/main` of the bare `remote.git`, which holds one `base`
+/// commit. The remote history is written with fast-import and `local` is a plain
+/// clone without `origin/HEAD`, like a repository that pushed with `-u`.
 struct Fixture {
     _temp: tempfile::TempDir,
     git: Git,
     root: PathBuf,
     remote: PathBuf,
-    other: PathBuf,
+    /// The remote's first main commit.
+    base: String,
 }
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("local");
         let remote = temp.path().join("remote.git");
-        let other = temp.path().join("other");
-        fs::create_dir(&root).unwrap();
         let git = isolated_git(temp.path());
         command(
             &git,
             temp.path(),
             &["init", "--bare", remote.to_str().unwrap()],
         );
-        command(&git, &root, &["init"]);
-        fs::write(root.join("a"), "base\n").unwrap();
-        command(&git, &root, &["add", "a"]);
-        command(&git, &root, &["commit", "-m", "base"]);
-        command(
-            &git,
-            &root,
-            &["remote", "add", "origin", remote.to_str().unwrap()],
-        );
-        command(&git, &root, &["push", "-u", "origin", "main"]);
+        let base = import_commit(&git, &remote, false, "base", "a", "base\n");
         command(
             &git,
             temp.path(),
-            &["clone", remote.to_str().unwrap(), other.to_str().unwrap()],
+            &["clone", remote.to_str().unwrap(), root.to_str().unwrap()],
         );
+        fs::remove_file(root.join(".git/refs/remotes/origin/HEAD")).unwrap();
         Self {
             _temp: temp,
             git,
             root,
             remote,
-            other,
+            base,
         }
     }
+    /// Another clone's pushed commit adding `name`, written straight into the remote.
     fn incoming(&self, name: &str, contents: &str) -> String {
-        fs::write(self.other.join(name), contents).unwrap();
-        command(&self.git, &self.other, &["add", "--", name]);
-        command(&self.git, &self.other, &["commit", "-m", "incoming"]);
-        command(&self.git, &self.other, &["push"]);
-        command(&self.git, &self.other, &["rev-parse", "HEAD"])
+        import_commit(&self.git, &self.remote, true, "incoming", name, contents)
     }
     fn run(&self, action: Action) -> shovel_core::network::Completed {
         let review = self
@@ -103,11 +120,9 @@ impl Fixture {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn configured_fetch_pull_and_push_preserve_native_hooks_and_targets() {
+fn configured_fetch_and_pull_update_the_tracked_branch() {
     let f = Fixture::new();
-    let cancel = Cancellation::default();
     let tip = f.incoming("incoming", "remote\n");
-    let before = command(&f.git, &f.root, &["rev-parse", "HEAD"]);
     let fetched = f.run(Action::Fetch {
         remote: None,
         all: false,
@@ -118,8 +133,10 @@ fn configured_fetch_pull_and_push_preserve_native_hooks_and_targets() {
         fetched.output,
         fetched.message
     );
-    assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), before);
-    assert_eq!(command(&f.git, &f.root, &["rev-parse", "origin/main"]), tip);
+    assert_eq!(
+        command(&f.git, &f.root, &["rev-parse", "HEAD", "origin/main"]),
+        format!("{}\n{tip}", f.base)
+    );
     let pulled = f.run(Action::Pull {
         target: None,
         strategy: Strategy::Rebase,
@@ -127,6 +144,14 @@ fn configured_fetch_pull_and_push_preserve_native_hooks_and_targets() {
     });
     assert!(pulled.succeeded(), "{} {:?}", pulled.output, pulled.message);
     assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), tip);
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn configured_push_preserves_native_hooks_and_targets() {
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
+    let tip = f.base.clone();
     fs::write(f.root.join("local"), "local\n").unwrap();
     command(&f.git, &f.root, &["add", "local"]);
     command(&f.git, &f.root, &["commit", "-m", "local"]);
@@ -419,7 +444,7 @@ fn pull_preserves_ignored_files_and_detects_changed_head_after_fetch() {
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn merge_choice_overrides_branch_merge_options_and_autostash_conflicts_are_not_success() {
     let f = Fixture::new();
-    f.incoming("a", "incoming\n");
+    let incoming = f.incoming("a", "incoming\n");
     fs::write(f.root.join("a"), "dirty local\n").unwrap();
     command(
         &f.git,
@@ -436,10 +461,7 @@ fn merge_choice_overrides_branch_merge_options_and_autostash_conflicts_are_not_s
     assert!(result.commands.iter().all(|c| c.succeeded()));
     assert!(!command(&f.git, &f.root, &["stash", "list"]).is_empty());
     assert!(command(&f.git, &f.root, &["ls-files", "--unmerged"]).contains("a"));
-    assert_eq!(
-        command(&f.git, &f.root, &["rev-parse", "HEAD"]),
-        command(&f.git, &f.other, &["rev-parse", "HEAD"])
-    );
+    assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), incoming);
 }
 
 #[test]
@@ -542,20 +564,15 @@ fn automatic_fetch_updates_refs_without_touching_worktree_and_honors_cancellatio
     let remote = temp.path().join("source");
     let root = temp.path().join("local");
     fs::create_dir(&remote).unwrap();
+    // The source's commits are written with fast-import; only its refs are fetched.
     command(&git, &remote, &["init"]);
-    fs::write(remote.join("a"), "base\n").unwrap();
-    command(&git, &remote, &["add", "--", "a"]);
-    command(&git, &remote, &["commit", "-m", "base"]);
-    let head = command(&git, &remote, &["rev-parse", "HEAD"]);
+    let head = import_commit(&git, &remote, false, "base", "a", "base\n");
     command(
         &git,
         temp.path(),
         &["clone", remote.to_str().unwrap(), root.to_str().unwrap()],
     );
-    fs::write(remote.join("auto.txt"), "incoming\n").unwrap();
-    command(&git, &remote, &["add", "--", "auto.txt"]);
-    command(&git, &remote, &["commit", "-m", "incoming"]);
-    let incoming = command(&git, &remote, &["rev-parse", "HEAD"]);
+    let incoming = import_commit(&git, &remote, true, "incoming", "auto.txt", "incoming\n");
     fs::write(root.join("a"), "local edit\n").unwrap();
     let review = git
         .prepare_network(&root, &Cancellation::default())

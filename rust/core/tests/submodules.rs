@@ -59,10 +59,22 @@ impl Fixture {
                 .insert(name.into(), Some("2026-01-01T00:00:00+00:00".into()));
         }
         command(&git, &source, &["init", "--initial-branch=main"]);
-        fs::write(source.join("file"), "one\n").unwrap();
-        command(&git, &source, &["add", "file"]);
-        command(&git, &source, &["commit", "-m", "one"]);
-        let first = command(&git, &source, &["rev-parse", "HEAD"]);
+        // The commit `git commit -m one` makes with the fixed dates above.
+        let mut import = git.request(
+            &source,
+            ["fast-import", "--quiet", "--done"],
+            Lifetime::AcceptedCommand,
+            1024 * 1024,
+        );
+        import.input = b"commit refs/heads/main\nmark :1\n\
+            author Fixture <fixture@example.invalid> 1767225600 +0000\n\
+            committer Fixture <fixture@example.invalid> 1767225600 +0000\n\
+            data 4\none\nM 100644 inline file\ndata 4\none\n\nget-mark :1\ndone\n"
+            .to_vec();
+        let imported = process::run(&import, &Cancellation::default(), None).unwrap();
+        assert!(imported.success(), "{imported:?}");
+        let first = String::from_utf8(imported.stdout).unwrap().trim_end().to_owned();
+        command(&git, &source, &["read-tree", "-u", "--reset", "HEAD"]);
         command(&git, &root, &["init", "--initial-branch=main"]);
         fs::write(root.join("parent-file"), "parent\n").unwrap();
         command(&git, &root, &["add", "parent-file"]);
@@ -116,18 +128,28 @@ impl Fixture {
             ],
         );
     }
+    /// `context` and `target` from one inspection of the parent.
+    fn context_and_target(&self) -> (Context, Submodule) {
+        let cancel = Cancellation::default();
+        let snapshot = self.git.inspect(&self.root, &cancel).unwrap();
+        let target = self.git.sidebar(&snapshot, &cancel).unwrap().submodules[0].clone();
+        let context = self.git.prepare_local(&snapshot, true, &cancel).unwrap();
+        (context, target)
+    }
+    /// Runs `operation` on the first submodule as it is now.
     fn execute(&self, operation: Operation) -> Result<shovel_core::operation::Completed, Error> {
+        let (context, target) = self.context_and_target();
         self.git.execute_submodule(
-            &self.context(),
-            &Action {
-                target: self.target(),
-                operation,
-            },
+            &context,
+            &Action { target, operation },
             None,
             None,
         )
     }
-    fn record(&self, name: &str, success: bool) -> serde_json::Value {
+    /// The native state after a step, for `SHOVEL_SUBMODULE_PARITY_OUTPUT`.
+    /// It takes eleven Git processes, so it is only read when that output is asked for.
+    fn record(&self, name: &str, success: bool) -> Option<serde_json::Value> {
+        std::env::var_os("SHOVEL_SUBMODULE_PARITY_OUTPUT")?;
         let child = self.root.join("modules/child");
         let normalize = |s: String| {
             s.replace('\\', "/").replace(
@@ -140,7 +162,7 @@ impl Fixture {
             &self.root,
             &["config", "--local", "--get-regexp", r"^submodule\."],
         );
-        serde_json::json!({"case":name,"success":success,
+        Some(serde_json::json!({"case":name,"success":success,
             "head":command(&self.git,&self.root,&["rev-parse","HEAD"]),
             "index":command(&self.git,&self.root,&["ls-files","--stage"]),
             "modules":fs::read_to_string(self.root.join(".gitmodules")).unwrap(),
@@ -151,12 +173,12 @@ impl Fixture {
             "parentStatus":command(&self.git,&self.root,&["status","--porcelain=v1"]),
             "childFile":fs::read_to_string(child.join("file")).unwrap(),
             "childOrigin":normalize(command(&self.git,&child,&["remote","get-url","origin"])),
-            "parentFile":fs::read_to_string(self.root.join("parent-file")).unwrap()})
+            "parentFile":fs::read_to_string(self.root.join("parent-file")).unwrap()}))
     }
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
+fn selected_submodule_initializes_and_updates_indexed_commit_and_opens_child() {
     let f = Fixture::new();
     let child = f.root.join("modules/child");
     let mut records = vec![];
@@ -165,10 +187,11 @@ fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
         &f.root,
         &["submodule", "deinit", "--force", "--", "modules/child"],
     );
-    let cached = f.context().repository;
+    let (context, deinitialized) = f.context_and_target();
+    let cached = context.repository;
     assert_eq!(
         f.git
-            .open_submodule(&cached, &f.target())
+            .open_submodule(&cached, &deinitialized)
             .err()
             .unwrap()
             .code(),
@@ -183,7 +206,7 @@ fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
     assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), head);
     assert_eq!(command(&f.git, &f.root, &["ls-files", "--stage"]), index);
     assert_eq!(f.git.open_submodule(&cached, &f.target()).unwrap(), child);
-    records.push(f.record("initialize", true));
+    records.extend(f.record("initialize", true));
     f.stage(&f.second);
     fs::write(f.root.join("parent-file"), "parent dirty\n").unwrap();
     let index = command(&f.git, &f.root, &["ls-files", "--stage"]);
@@ -192,14 +215,35 @@ fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
     assert_eq!(command(&f.git, &child, &["rev-parse", "HEAD"]), f.second);
     assert_eq!(command(&f.git, &f.root, &["ls-files", "--stage"]), index);
     assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), head);
-    records.push(f.record("indexed-update", true));
+    records.extend(f.record("indexed-update", true));
+    write_parity(&records, "update");
+}
+/// Writes a test's records to `SHOVEL_SUBMODULE_PARITY_OUTPUT` with `part`
+/// before the extension, one file per test.
+fn write_parity(records: &[serde_json::Value], part: &str) {
+    if let Some(output) = std::env::var_os("SHOVEL_SUBMODULE_PARITY_OUTPUT") {
+        let path = PathBuf::from(output).with_extension(format!("{part}.json"));
+        fs::write(path, serde_json::to_vec_pretty(records).unwrap()).unwrap();
+    }
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn selected_submodule_refuses_dirty_child_and_stale_index_and_syncs_url() {
+    let f = Fixture::new();
+    let child = f.root.join("modules/child");
+    let mut records = vec![];
+    // Where the update test ends: the child fetched and checked out at the
+    // indexed second commit, the parent's own file dirty.
+    command(&f.git, &child, &["fetch", "--quiet", "origin"]);
+    command(&f.git, &child, &["checkout", "--quiet", "--detach", &f.second]);
+    f.stage(&f.second);
+    fs::write(f.root.join("parent-file"), "parent dirty\n").unwrap();
     f.stage(&f.first);
     fs::write(child.join("file"), "local child\n").unwrap();
     let failed = f.execute(Operation::Update).unwrap();
     assert!(!failed.succeeded());
-    records.push(f.record("dirty-child", false));
-    let stale = f.context();
-    let old = f.target();
+    records.extend(f.record("dirty-child", false));
+    let (stale, old) = f.context_and_target();
     f.stage(&f.second);
     assert_eq!(
         f.git
@@ -217,7 +261,7 @@ fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
             .code(),
         "ActionChanged"
     );
-    records.push(f.record("stale-index", false));
+    records.extend(f.record("stale-index", false));
     fs::write(child.join("file"), "two\n").unwrap();
     command(
         &f.git,
@@ -237,18 +281,15 @@ fn selected_submodule_updates_indexed_commit_syncs_url_and_opens_child() {
             .replace('\\', "/")
             .ends_with("/child-source-new")
     );
-    records.push(f.record("sync", true));
-    if let Some(output) = std::env::var_os("SHOVEL_SUBMODULE_PARITY_OUTPUT") {
-        fs::write(output, serde_json::to_vec_pretty(&records).unwrap()).unwrap();
-    }
+    records.extend(f.record("sync", true));
+    write_parity(&records, "sync");
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn dirty_child_failure_and_stale_index_keep_working_and_staged_changes() {
     let f = Fixture::new();
     let child = f.root.join("modules/child");
-    let context = f.context();
-    let old = f.target();
+    let (context, old) = f.context_and_target();
     f.stage(&f.second);
     let err = f
         .git
@@ -283,8 +324,7 @@ fn dirty_child_failure_and_stale_index_keep_working_and_staged_changes() {
 fn child_and_parent_ownership_and_child_sequence_refuse_overlapping_writes() {
     let f = Fixture::new();
     let child = f.root.join("modules/child");
-    let context = f.context();
-    let target = f.target();
+    let (context, target) = f.context_and_target();
     for common in [
         context.repository.common_directory.clone(),
         shovel_core::identity::read(&child).unwrap().common,
