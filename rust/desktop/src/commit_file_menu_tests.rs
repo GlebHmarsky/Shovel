@@ -6,7 +6,7 @@ use std::fs;
 static SHELL_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn file_inspection_menu_constructs_without_reads_and_opens_real_history_and_blame() {
+fn file_inspection_menu_opens_real_history_and_blame_and_copy_keeps_the_logical_focused_path() {
     let mut h = Harness::new();
     let original = h.editor.git.clone();
     let mut missing = (*original).clone();
@@ -55,6 +55,72 @@ fn file_inspection_menu_constructs_without_reads_and_opens_real_history_and_blam
             .is_some_and(|v| !v.busy && !v.blame.is_empty())
     });
     assert_eq!(h.editor.inspector.as_ref().unwrap().blame[0].text, "base");
+    h.editor.inspector.as_mut().unwrap().close();
+    h.render(vec![]).drop_without_applying_deltas();
+
+    // Native Copy and the full-path shortcut follow the focused file list.
+    h.click("Unstaged · Modified · file.txt");
+    h.render(vec![egui::Event::Copy])
+        .drop_without_applying_deltas();
+    h.key(
+        egui::Key::C,
+        egui::Modifiers {
+            ctrl: true,
+            command: true,
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        h.copied,
+        ["file.txt", h.editor.path.join("file.txt").to_str().unwrap()]
+    );
+    h.ctx
+        .memory_mut(|memory| memory.surrender_focus(h.editor.files_focus.unwrap()));
+    h.render(vec![egui::Event::Copy])
+        .drop_without_applying_deltas();
+    assert_eq!(h.copied.len(), 2);
+
+    // Bidirectional file rows and the discard review keep the logical target.
+    h.copied.clear();
+    let file = "שלום.txt";
+    let target = h.editor.path.join(file);
+    fs::write(&target, b"keep this file").unwrap();
+    h.editor.refresh(&h.ctx);
+    h.until(|e| {
+        !e.loading
+            && e.current_context()
+                .is_some_and(|c| c.change(Group::Untracked, file).is_some())
+    });
+    let name = "Untracked · \u{2066}שלום.txt\u{2069}";
+    let out = h.render(vec![]);
+    assert!(
+        out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("םולש.txt"))
+        )
+    );
+    out.drop_without_applying_deltas();
+    h.click(name);
+    h.render(vec![egui::Event::Copy])
+        .drop_without_applying_deltas();
+    assert_eq!(h.copied, [file]);
+    h.key(egui::Key::Delete, egui::Modifiers::NONE);
+    assert!(h.editor.file_confirmation.is_some());
+    let out = h.render(vec![]);
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("םולש.txt") && t.galley.text().contains("permanently remove"))));
+    assert!(
+        out.platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.value().is_some_and(
+                |v| v.contains("\u{2066}שלום.txt\u{2069}") && v.contains("permanently remove")
+            ))
+    );
+    out.drop_without_applying_deltas();
+    assert_eq!(fs::read(target).unwrap(), b"keep this file");
 }
 
 struct Harness {
@@ -119,77 +185,6 @@ fn local_read_errors_bound_and_redact_the_original_git_output() {
     assert!(message.contains("fatal: https://[redacted]@host.invalid/r?[redacted]"));
     assert!(!message.contains("sample"));
     assert!(message.chars().count() <= 32769 + text("ActionReadFailed").chars().count());
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn native_copy_event_and_full_path_shortcut_follow_the_focused_file_list() {
-    let mut h = Harness::new();
-    h.click("Unstaged · Modified · file.txt");
-    h.render(vec![egui::Event::Copy])
-        .drop_without_applying_deltas();
-    h.key(
-        egui::Key::C,
-        egui::Modifiers {
-            ctrl: true,
-            command: true,
-            shift: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(
-        h.copied,
-        ["file.txt", h.editor.path.join("file.txt").to_str().unwrap()]
-    );
-    h.ctx
-        .memory_mut(|memory| memory.surrender_focus(h.editor.files_focus.unwrap()));
-    h.render(vec![egui::Event::Copy])
-        .drop_without_applying_deltas();
-    assert_eq!(h.copied.len(), 2);
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn bidi_file_rows_and_discard_review_keep_the_logical_target_on_the_clipboard() {
-    let mut h = Harness::new();
-    let file = "שלום.txt";
-    let target = h.editor.path.join(file);
-    fs::write(&target, b"keep this file").unwrap();
-    h.editor.refresh(&h.ctx);
-    h.until(|e| {
-        !e.loading
-            && e.current_context()
-                .is_some_and(|c| c.change(Group::Untracked, file).is_some())
-    });
-    let name = "Untracked · \u{2066}שלום.txt\u{2069}";
-    let out = h.render(vec![]);
-    assert!(
-        out.shapes.iter().any(
-            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("םולש.txt"))
-        )
-    );
-    out.drop_without_applying_deltas();
-    h.click(name);
-    h.render(vec![egui::Event::Copy])
-        .drop_without_applying_deltas();
-    assert_eq!(h.copied, [file]);
-    h.key(egui::Key::Delete, egui::Modifiers::NONE);
-    assert!(h.editor.file_confirmation.is_some());
-    let out = h.render(vec![]);
-    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("םולש.txt") && t.galley.text().contains("permanently remove"))));
-    assert!(
-        out.platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .any(|(_, node)| node.value().is_some_and(
-                |v| v.contains("\u{2066}שלום.txt\u{2069}") && v.contains("permanently remove")
-            ))
-    );
-    out.drop_without_applying_deltas();
-    assert_eq!(fs::read(target).unwrap(), b"keep this file");
 }
 
 #[test]
@@ -480,7 +475,7 @@ impl Harness {
                 "{:?}",
                 self.editor.status
             );
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(5));
         }
     }
     fn point(&mut self, label: &str) -> egui::Pos2 {
@@ -621,7 +616,7 @@ fn shell_preparation_validates_literal_paths_missing_parents_and_junctions_witho
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn shell_open_menu_and_shortcut_handoff_current_working_bytes_survive_view_close() {
+fn shell_open_hands_off_current_working_bytes_and_explorer_fallback_keeps_the_repository() {
     let _serial = SHELL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = Harness::new();
     let original = h.editor.git.clone();
@@ -683,13 +678,9 @@ fn shell_open_menu_and_shortcut_handoff_current_working_bytes_survive_view_close
     );
     h.until(|e| !e.busy && invoked.load(std::sync::atomic::Ordering::SeqCst) == 1);
     assert_eq!(h.editor.status, Some(text("FileMenuOpened")));
-}
+    h.until(|e| !e.loading && !e.refresh_pending && !e.busy && !e.scheduler.has_accepted_work());
 
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn shell_explorer_fallback_and_launch_failures_keep_the_real_repository_unchanged() {
-    let _serial = SHELL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let mut h = Harness::new();
+    // Explorer fallback and launch failures keep the real repository unchanged.
     fs::remove_file(h.editor.path.join("file.txt")).unwrap();
     h.editor.refresh(&h.ctx);
     h.until(|e| {
@@ -1033,8 +1024,47 @@ fn configured_external_diff_menu_submits_directly_and_tool_survives_closed_view(
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn ignore_submenu_reads_nothing_and_writes_only_the_selected_root_rule() {
+fn lfs_and_ignore_submenus_write_only_the_selected_root_rules() {
     let mut h = Harness::new();
+    // The LFS submenu applies an attribute reset, and Ignore is disabled for a tracked file.
+    h.menu();
+    let out = h.render(vec![]);
+    assert!(
+        out.platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.label() == Some(text("FileIgnoreMenu").as_str()) && n.is_disabled())
+    );
+    out.drop_without_applying_deltas();
+    h.click(&text("FileLfsMenu"));
+    assert!(!h.editor.scheduler.has_accepted_work());
+    h.click(&text("FileLfsUntrack"));
+    assert!(h.editor.busy && h.editor.file_confirmation.is_none());
+    h.until(|e| !e.busy);
+    assert_eq!(h.editor.status, Some(text("CommitSucceededLfsUntrack")));
+    assert_eq!(
+        fs::read(h.editor.path.join(".gitattributes")).unwrap(),
+        b"\"/file.txt\" !filter !diff !merge !text\n"
+    );
+    assert_eq!(
+        fs::read(h.editor.path.join("file.txt")).unwrap(),
+        b"worktree\n"
+    );
+    assert!(
+        h.editor
+            .context
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.path == "file.txt" && e.group == Group::Staged)
+    );
+    h.until(|e| !e.loading && !e.refresh_pending && !e.busy && !e.scheduler.has_accepted_work());
+
+    // The Ignore submenu reads nothing and writes only the selected untracked root rule.
     fs::write(h.editor.path.join("new [literal].tmp"), "keep selected").unwrap();
     fs::write(h.editor.path.join("keep.tmp"), "keep unrelated").unwrap();
     h.editor.refresh(&h.ctx);
@@ -1083,47 +1113,6 @@ fn ignore_submenu_reads_nothing_and_writes_only_the_selected_root_rule() {
             .entries
             .iter()
             .any(|e| e.path == "new [literal].tmp")
-    );
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn lfs_submenu_applies_attribute_reset_and_tracked_ignore_is_disabled() {
-    let mut h = Harness::new();
-    h.menu();
-    let out = h.render(vec![]);
-    assert!(
-        out.platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .any(|(_, n)| n.label() == Some(text("FileIgnoreMenu").as_str()) && n.is_disabled())
-    );
-    out.drop_without_applying_deltas();
-    h.click(&text("FileLfsMenu"));
-    assert!(!h.editor.scheduler.has_accepted_work());
-    h.click(&text("FileLfsUntrack"));
-    assert!(h.editor.busy && h.editor.file_confirmation.is_none());
-    h.until(|e| !e.busy);
-    assert_eq!(h.editor.status, Some(text("CommitSucceededLfsUntrack")));
-    assert_eq!(
-        fs::read(h.editor.path.join(".gitattributes")).unwrap(),
-        b"\"/file.txt\" !filter !diff !merge !text\n"
-    );
-    assert_eq!(
-        fs::read(h.editor.path.join("file.txt")).unwrap(),
-        b"worktree\n"
-    );
-    assert!(
-        h.editor
-            .context
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .any(|e| e.path == "file.txt" && e.group == Group::Staged)
     );
 }
 
