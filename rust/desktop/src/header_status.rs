@@ -28,6 +28,8 @@ const DETAIL_HEIGHT: f32 = 17.;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Activity {
     pub label: &'static str,
+    /// The remote, branch or commit it acts on ("origin/master").
+    pub target: Option<String>,
     pub status: String,
     pub running: bool,
     /// Further user operations waiting for this repository.
@@ -48,16 +50,23 @@ impl Busy {
     /// User work wins; automatic fetch shows only when no user operation is pending.
     pub fn choose(user: Option<Activity>, background: bool) -> Option<Self> {
         if let Some(activity) = user {
-            let title = if activity.running {
-                match activity.label {
-                    "Fetch" => text("HeaderFetching"),
-                    "Pull" => text("HeaderPulling"),
-                    "Push" => text("HeaderPushing"),
-                    "Commit" => text("HeaderCommitting"),
-                    label => strings::format("HeaderRunning", &[&text(label)]),
-                }
-            } else {
-                strings::format("ActionQueued", &[&text(activity.label)])
+            let label = text(activity.label);
+            let label = label.trim_end_matches('…');
+            let title = match (activity.running, activity.label, activity.target.as_deref()) {
+                (true, "Fetch", None) => text("HeaderFetching"),
+                (true, "Pull", None) => text("HeaderPulling"),
+                (true, "Push", None) => text("HeaderPushing"),
+                (true, "Commit", None) => text("HeaderCommitting"),
+                (true, "Fetch", Some(target)) => strings::format("HeaderFetchingTarget", &[target]),
+                (true, "Pull", Some(target)) => strings::format("HeaderPullingTarget", &[target]),
+                (true, "Push", Some(target)) => strings::format("HeaderPushingTarget", &[target]),
+                (true, _, None) => strings::format("HeaderRunning", &[label]),
+                (true, _, Some(target)) => strings::format("HeaderRunningTarget", &[label, target]),
+                (false, _, None) => strings::format("ActionQueued", &[label]),
+                (false, _, Some(target)) => strings::format(
+                    "ActionQueued",
+                    &[&strings::format("ActivityLabelTarget", &[label, target])],
+                ),
             };
             let detail = Some(activity.status).filter(|status| activity.running && !status.is_empty());
             return Some(Self { title, detail, queued: activity.queued, background: false });

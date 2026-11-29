@@ -64,6 +64,8 @@ enum Event {
     Completed(u64, Box<Result<network::Completed, String>>),
     StashConflict(PathBuf, Option<Arc<shovel_core::stashes::ConflictOrigin>>),
     Removed(u64, Outcome, Option<&'static str>),
+    /// The worker resolved the target Git will use (default Push).
+    Target(u64, String),
     OptionsReady(u64, Box<ReadyOptions>),
     OptionsClosed(u64),
 }
@@ -91,12 +93,24 @@ struct Run {
     request: u64,
     path: PathBuf,
     label: &'static str,
+    /// The remote, branch or commit the run acts on, named in the header and Activity.
+    target: Option<String>,
     status: String,
     output: String,
     done: bool,
     dialog_open: bool,
     reopen_commit: Option<Arc<crate::commit::FailedCommit>>,
     show_failure: bool,
+}
+impl Run {
+    /// The label with its target, as Activity and the header name it ("Pull origin/master").
+    fn title(&self) -> String {
+        let label = text(self.label);
+        match &self.target {
+            Some(target) => strings::format("ActivityLabelTarget", &[label.trim_end_matches('…'), target]),
+            None => label,
+        }
+    }
 }
 struct Question {
     run: u64,
@@ -374,6 +388,11 @@ impl Controller {
                         run.status = text("RustOptionsClosed");
                     }
                 }
+                Event::Target(id, target) => {
+                    if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
+                        run.target = Some(target);
+                    }
+                }
                 Event::Removed(id, outcome, reason) => {
                     self.pending.retain(|p| p.sequence != id);
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id && !r.done) {
@@ -445,6 +464,7 @@ impl Controller {
                 request: activity.request,
                 path,
                 label: activity.label,
+                target: None,
                 status: activity.status,
                 output: crate::activity_output::bounded(activity.output),
                 done: activity.done,
@@ -470,6 +490,7 @@ impl Controller {
             request: 0,
             path,
             label: failure.unwrap_or("Commit"),
+            target: None,
             status,
             output: crate::activity_output::bounded(network::redact(&output)),
             done: true,
@@ -489,6 +510,7 @@ impl Controller {
             request: 0,
             path: PathBuf::new(),
             label: "ActivityGraphics",
+            target: None,
             status,
             output: crate::activity_output::bounded(output),
             done: true,
@@ -508,6 +530,7 @@ impl Controller {
             request: 0,
             path: result.path,
             label: "RustAutomaticFetch",
+            target: None,
             status: text(status),
             output: crate::activity_output::bounded(network::redact(&result.output)),
             done: true,

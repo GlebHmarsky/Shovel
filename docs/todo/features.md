@@ -8,6 +8,5 @@ None open.
 
 ## Gaps
 
-- [ ] **P2** Activity: background, user and all-repository filters; remove individual waiting requests.
 - [ ] **P2** Localization readiness: all text is in `strings.json`; check plural forms, date formats and right-to-left handling before adding a second language.
 - [ ] **P2** External tools: track handed-off tool sessions and focus/resume races.

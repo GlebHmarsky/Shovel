@@ -572,9 +572,14 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
         path.join(".git/entered").is_file()
     });
     assert!(scheduler.has_accepted_work());
+    // A default Push names the remote and branch Git resolved from configuration.
     assert_eq!(
         controller.progress(path, &scheduler).as_deref(),
-        Some("Push · Pushing")
+        Some("Push origin/main · Pushing")
+    );
+    assert_eq!(
+        crate::header_status::current(&controller, &scheduler, path).unwrap().title,
+        "Pushing origin/main…"
     );
     // No further view renders while the accepted native hook is held.
     thread::sleep(Duration::from_millis(80));
@@ -848,4 +853,95 @@ fn commit_refused_for_a_missing_identity_offers_the_identity_page() {
             assert!(!controller.runs[0].show_failure, "the failure window closes");
         }
     }
+}
+
+#[test]
+fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
+    use egui::accesskit::{Action, ActionRequest};
+    let (_temporary, git, mut snapshot) = fixture();
+    // The cached upstream is what a default Pull resolves; no network command runs here.
+    snapshot.upstream_target = Some(Target { remote: "origin".into(), branch: "main".into() });
+    let scheduler = Scheduler::default();
+    let common = shovel_core::case::path_key(&snapshot.common_directory);
+    let (release, held) = mpsc::channel::<()>();
+    let (hold, _) = scheduler.submit(
+        snapshot.identity.fingerprint.clone(),
+        common.clone(),
+        "fixture hold".into(),
+        Lane::Exclusive,
+        move || {
+            let _ = held.recv();
+            Outcome::Succeeded
+        },
+        |_| {},
+    );
+    wait(|| scheduler.active_records().iter().any(|r| r.id == hold && r.running));
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut ops = Controller::default();
+    let pull = Options::load(&Settings::default(), &snapshot, Kind::Pull);
+    let pull = ops.submit(pull, &snapshot, git.clone(), &scheduler, &ctx).unwrap();
+    let mut fetch = Options::load(&Settings::default(), &snapshot, Kind::Fetch);
+    fetch.all_remotes = true;
+    let fetch = ops.submit(fetch, &snapshot, git, &scheduler, &ctx).unwrap();
+    let (automatic, _) = scheduler.submit(
+        snapshot.identity.fingerprint.clone(),
+        common,
+        format!("automatic-fetch:{}", snapshot.worktree.display()),
+        Lane::Fetch,
+        || Outcome::Succeeded,
+        |_| {},
+    );
+    let header = crate::header_status::current(&ops, &scheduler, &snapshot.worktree).unwrap();
+    assert_eq!(header.title, strings::format("ActionQueued", &["Pull origin/main"]));
+    assert_eq!(header.queued, 1);
+
+    let path = Some(snapshot.worktree.clone());
+    let render = |ops: &mut Controller, events| {
+        let out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            ops.activity(ui, path.as_ref(), &scheduler);
+        });
+        let tree = out.platform_output.accesskit_update.clone().unwrap();
+        out.drop_without_applying_deltas();
+        tree
+    };
+    let rows = |tree: &egui::accesskit::TreeUpdate| {
+        tree.nodes.iter().filter_map(|(_, node)| node.value().map(str::to_owned)).collect::<Vec<_>>()
+    };
+    let remove = |ops: &mut Controller| {
+        let tree = render(ops, vec![]);
+        let label = text("CancelWaitingRequest");
+        let (button, _) = tree.nodes.iter().find(|(_, n)| n.label() == Some(label.as_str())).expect("remove button");
+        render(ops, vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target_tree: tree.tree_id,
+            target_node: *button,
+            data: None,
+        })]);
+    };
+    render(&mut ops, vec![]);
+    let all = rows(&render(&mut ops, vec![]));
+    let fetching_all = format!("{} {}", text("Fetch"), text("HeaderAllRemotes"));
+    for shown in [text("RustAutomaticFetch"), "Pull origin/main".into(), fetching_all.clone()] {
+        assert!(all.iter().any(|row| row.contains(&shown)), "{shown} in {all:?}");
+    }
+    // Background shows the waiting automatic fetch first; removing it leaves user work queued.
+    ops.filter = ActivityFilter::Background;
+    remove(&mut ops);
+    let removed = |id| scheduler.records().iter().any(|r| r.id == id && r.outcome == Some(Outcome::Removed));
+    assert!(removed(automatic) && !removed(pull) && !removed(fetch));
+    ops.filter = ActivityFilter::User;
+    let user = rows(&render(&mut ops, vec![]));
+    assert!(!user.iter().any(|row| row.contains(&text("RustAutomaticFetch"))), "{user:?}");
+    // The newest user request is selected: the Fetch goes, the Pull stays queued.
+    remove(&mut ops);
+    wait(|| removed(fetch));
+    ops.poll(&ctx);
+    assert!(!removed(pull));
+    let fetch_run = ops.runs.iter().find(|r| r.request == fetch).unwrap();
+    assert_eq!((fetch_run.done, fetch_run.status.as_str()), (true, text("QueuedRequestCancelled").as_str()));
+    // Accepted, running work offers no removal.
+    assert!(!scheduler.remove_waiting(hold));
+    assert!(scheduler.remove_waiting(pull));
+    drop(release);
 }

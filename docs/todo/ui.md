@@ -8,8 +8,6 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 
 ## Header
 
-- [ ] **P2** Name the target in the busy header ("Pulling origin/master…", today "Pulling…"). Activity runs do not keep the network target; `operations.rs` needs to store it for `header_status.rs`.
-
 Owner decision 2026-11-29: staging, unstaging, history loading, locating a commit and "Reading changes" never roll the header.
 
 ## Settings

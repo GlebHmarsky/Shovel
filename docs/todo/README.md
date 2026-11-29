@@ -13,7 +13,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [cleanup.md](cleanup.md) | Internal "Rust" naming, old builds on disk | P1 (owner): remove old Codex worktrees |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | P2: split `commit.rs` |
 | [ui.md](ui.md) | Owner-reported layout, header, labels, badges, icons and settings | P1: owner review of tag and Orange colors |
-| [features.md](features.md) | Bugs and missing pieces in existing features | P2: Activity filters |
+| [features.md](features.md) | Bugs and missing pieces in existing features | P2: localization readiness |
 | [platform.md](platform.md) | High contrast, DPI, screen readers, Windows 10, keyboard | P2: high contrast, mixed DPI, screen readers |
 | [testing.md](testing.md) | Test speed and suite size | P2: fewer Git starts per action |
 | [performance.md](performance.md) | Startup and history speed | P2: first rows under 0.4 s |

@@ -84,6 +84,7 @@ impl Controller {
             request,
             path: path.to_path_buf(),
             label: action.label(),
+            target: None,
             status: text("OperationWaiting"),
             output: String::new(),
             done: false,
