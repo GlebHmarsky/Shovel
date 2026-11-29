@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.60.1 - 2026-11-29
+
+- Commit details opens file diffs at once: the first files' diffs are read ahead when a commit is selected and kept while it stays selected. Uncached diffs open about twice as fast, with fewer Git processes run side by side.
+- New regression checks: a settled window with a repository open asks for no repaints, and long inline diffs draw only the rows in view.
+
 ## Rust 0.60.0 - 2026-11-29
 
 - Toolbar icons come from the Phosphor icon set and stay crisp at every scale; Open In shows a curved arrow with a dropdown chevron.
