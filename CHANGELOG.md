@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.61.1 - 2026-11-29
+
+- Repositories open with fewer Git processes: the first history rows need four instead of five, and the Remotes sidebar and Local Changes reuse the configuration that history already read instead of starting their own.
+- Screen readers hear the running or queued operation as soon as the header starts to roll, and its spinner is announced as a progress indicator.
+
 ## Rust 0.61.0 - 2026-11-29
 
 - The header shows the running operation: the repository and branch roll up and "Pulling…", "Pushing…" or "Committing…" rolls in with a spinner, then rolls back when the work ends. Several waiting operations show "+N queued"; automatic fetch shows in a quieter style. With Windows animations turned off the header switches instantly.
