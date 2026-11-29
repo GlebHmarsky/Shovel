@@ -8,6 +8,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - Ordinary actions run when you click them, with no trust prompts. Destructive actions ask once and name their exact targets.
 - Shovel keeps Git's own protections: hooks, filters, LFS, signing, credential helpers and SSH host checks.
 - Closing a tab or view does not cancel accepted work. Shovel will not exit while accepted work is running.
+- Users rarely open Settings, so the better or simpler mode is the default. People who want the familiar behavior notice and find the setting, and everyone sees that both options exist.
 
 ## Workspace
 
