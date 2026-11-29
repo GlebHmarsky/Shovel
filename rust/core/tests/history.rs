@@ -3,7 +3,7 @@ use shovel_core::{
     git::{self, Cursor, Git},
     process::{self, Cancellation, Lifetime},
 };
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::OnceLock};
 
 fn command(git: &Git, root: &Path, args: &[&str], input: &[u8]) -> String {
     let mut request = git.request(
@@ -17,9 +17,15 @@ fn command(git: &Git, root: &Path, args: &[&str], input: &[u8]) -> String {
     assert!(result.success(), "{result:?}");
     String::from_utf8(result.stdout).unwrap()
 }
+/// The Git executable probe runs once per test process.
+fn discovered() -> Git {
+    static GIT: OnceLock<Git> = OnceLock::new();
+    GIT.get_or_init(|| Git::discover(None, &Cancellation::default()).unwrap())
+        .clone()
+}
 fn fixture() -> (tempfile::TempDir, Git) {
     let temp = tempfile::tempdir().unwrap();
-    let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+    let mut git = discovered();
     let config = temp.path().join("isolated.gitconfig");
     fs::write(
         &config,
