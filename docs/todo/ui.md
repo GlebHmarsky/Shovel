@@ -8,9 +8,7 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 
 ## Header
 
-- [ ] **P1** Fork-style operation transition, replacing today's tucked-away operation text. The header block is a fixed-size clipped viewport: idle shows the repository with the branch below; busy shows the running operation ("Pulling origin/master…") with a spinner. On start the idle content rolls up and out and the busy content rolls in from below, ease-in-out, about 1 s (the owner tunes it); it rolls back when the last operation ends. Background work (automatic fetch) shows in a quieter style; user operations win.
-- [ ] **P1** Transition rules: keep busy visible at least about 0.5 s; between back-to-back operations switch the text in place instead of rolling; show "+N queued" when several wait.
-- [ ] **P2** On failure, roll back to idle and show the error in a modal. With Windows "reduce animations", cross-fade or switch instantly.
+- [ ] **P2** Name the target in the busy header ("Pulling origin/master…", today "Pulling…"). Activity runs do not keep the network target; `operations.rs` needs to store it for `header_status.rs`.
 
 ## Settings
 
