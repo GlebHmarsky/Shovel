@@ -283,10 +283,8 @@ impl Inspector {
                             crate::history_row::text(ui, date, &stamp, font.clone(), color);
                             let subject = egui::Rect::from_min_size(rect.min + egui::vec2(0., 22.), egui::vec2(rect.width(), 20.));
                             crate::history_row::text(ui, subject, commit.subject(), egui::FontId::proportional(14.), color);
-                            let badge = egui::Rect::from_min_size(rect.min + egui::vec2(0., 46.), egui::vec2(16., 16.));
-                            let fill = crate::workspace_style::Palette::change_status(entry.code, ui.visuals().dark_mode);
-                            ui.painter().rect_filled(badge, 3., if palette.high_contrast { palette.canvas } else { fill });
-                            ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, if entry.code == 'A' { "+".into() } else { entry.code.to_string() }, font.clone(), if palette.high_contrast { color } else { egui::Color32::BLACK });
+                            let badge = rect.min + egui::vec2(8., 54.);
+                            crate::workspace_style::status_badge(ui, badge, entry.code, entry.code == 'U', ui.visuals().dark_mode);
                             let path = egui::Rect::from_min_size(rect.min + egui::vec2(22., 44.), egui::vec2((rect.width()-22.).max(0.), 20.));
                             crate::history_row::text(ui, path, &entry.path, font, color);
                             if response.clicked() { chosen = Some(i); }

@@ -156,23 +156,14 @@ pub(super) fn file_row(ui: &mut egui::Ui, entry: &Change, selected: bool) -> egu
         Group::Untracked => 'A',
         _ => entry.code,
     };
-    let status_color = if p.high_contrast {
-        fg
-    } else {
-        Palette::change_status(code, ui.visuals().dark_mode || highlighted)
-    };
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    painter.text(
-        rect.left_center() + egui::vec2(8., 0.),
-        egui::Align2::LEFT_CENTER,
-        match (entry.group, code) {
-            (Group::Conflicted, _) => '!',
-            (_, 'A') => '+',
-            (_, code) => code,
-        },
-        egui::FontId::monospace(12.),
-        status_color,
+    crate::workspace_style::status_badge(
+        ui,
+        egui::pos2(rect.left() + 13., rect.center().y),
+        code,
+        entry.group == Group::Conflicted,
+        ui.visuals().dark_mode || highlighted,
     );
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let path = crate::path_text::PathText::new(ui.ctx(), &entry.path);
     let original = entry
         .original

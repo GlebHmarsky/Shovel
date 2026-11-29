@@ -557,24 +557,9 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
     }
     let mut path_rect = rect;
     {
-        let mut badge = rect;
-        badge.min.x = x;
-        badge.max.x = x + 18.;
-        let fill = Palette::change_status(entry.code, ui.visuals().dark_mode);
-        ui.painter().rect_filled(badge.shrink2(egui::vec2(1., 3.)), 3., if palette.high_contrast { palette.canvas } else { fill });
-        let label = if entry.code == 'A' { "+".to_owned() } else { entry.code.to_string() };
-        row_text(
-            ui,
-            badge,
-            &label,
-            font.clone(),
-            if palette.high_contrast {
-                color
-            } else {
-                egui::Color32::BLACK
-            },
-        );
-        path_rect.min.x = badge.max.x;
+        let center = egui::pos2(x + crate::workspace_style::BADGE_SIZE / 2., rect.center().y);
+        crate::workspace_style::status_badge(ui, center, entry.code, entry.code == 'U', ui.visuals().dark_mode);
+        path_rect.min.x = x + crate::workspace_style::BADGE_SIZE + 4.;
     }
     path_rect.max.x = (path_rect.max.x - 6.).max(path_rect.min.x);
     row_text(ui, path_rect, path.visual(), font, color);

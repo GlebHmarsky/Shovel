@@ -2,10 +2,6 @@
 
 Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (status badges, no layout jumps, modals) are in [../style-guide.md](../style-guide.md). Rows marked **ask the owner** need the owner's answer before building.
 
-## File status badges
-
-- [ ] **P1** One shared status badge component (see the style guide), used in Local Changes, Commit details, the Changes tab, the Stashes inspector and File History. Today Local Changes shows a plain `M`/`+` and Commit details a misaligned green `+`.
-
 ## History rows and ref labels
 
 - [ ] **P1** Regression: the accent colors the current branch's ref label. Restore green for local branches (including the current one) and the red outline for remote branches. The accent stays on checked options, primary buttons and the current branch's graph line only.

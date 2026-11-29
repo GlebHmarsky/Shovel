@@ -166,15 +166,17 @@ impl Palette {
             'D' => (0xFF8A8A, 0xA42532),
             'A' => (0x8DDD9E, 0x21703C),
             'M' => (0xF6DD72, 0x745600),
-            'R' => (0x89D8FF, 0x12628D),
-            'C' => (0xDBC4FF, 0x634098),
-            'T' => (0xFFBA82, 0x8B4619),
+            'R' | 'C' => (0x89D8FF, 0x12628D),
+            'T' => (0xBFC5CD, 0x515762),
             'U' => (0xFFB5DB, 0x92275E),
             _ => (0xBFC5CD, 0x515762),
         };
         let rgb = if on_dark { light } else { dark };
         Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
     }
+
+    /// Conflict orange: a fixed status color, independent of the Appearance accent.
+    pub const CONFLICT: Color32 = Color32::from_rgb(0xF0, 0x8C, 0x1E);
 
     pub fn current(ui: &egui::Ui) -> Self {
         ui.ctx()
@@ -904,6 +906,45 @@ pub fn avatar_bold_font(ctx: &egui::Context, size: f32) -> Option<egui::FontId> 
         .then_some(egui::FontId::new(size, family))
 }
 
+/// Side of the square file status badge, in points (style guide: File status badges).
+pub const BADGE_SIZE: f32 = 16.;
+
+/// The shared file status badge, centred on `center`: a rounded square with a centred glyph
+/// (`M`, `+`, `−`, `R`, `C`, `T`), or an orange warning triangle with `!` for a conflict.
+pub fn status_badge(ui: &egui::Ui, center: egui::Pos2, code: char, conflicted: bool, on_dark: bool) {
+    let palette = Palette::current(ui);
+    let rect = egui::Rect::from_center_size(center, egui::vec2(BADGE_SIZE, BADGE_SIZE));
+    let painter = ui.painter().with_clip_rect(rect.expand(1.).intersect(ui.clip_rect()));
+    let outline = egui::Stroke::new(if palette.high_contrast { 1. } else { 0. }, palette.text);
+    let ink = if palette.high_contrast { palette.text } else { Color32::BLACK };
+    if conflicted {
+        let r = rect.shrink(0.5);
+        let points = vec![egui::pos2(r.center().x, r.top()), r.right_bottom(), r.left_bottom()];
+        let fill = if palette.high_contrast { palette.canvas } else { Palette::CONFLICT };
+        painter.add(egui::Shape::convex_polygon(points, fill, outline));
+        // The mark sits in the wide lower part of the triangle.
+        let lower = egui::Rect::from_min_max(egui::pos2(r.left(), r.top() + r.height() * 0.3), r.max);
+        centered_glyph(&painter, lower, "!", egui::FontId::proportional(11.), ink);
+        return;
+    }
+    let fill = if palette.high_contrast { palette.canvas } else { Palette::change_status(code, on_dark) };
+    painter.rect(rect, 3., fill, outline, egui::StrokeKind::Inside);
+    let glyph = match code {
+        'A' => "+".to_owned(),
+        'D' => "\u{2212}".to_owned(),
+        other => other.to_string(),
+    };
+    centered_glyph(&painter, rect, &glyph, egui::FontId::monospace(11.), ink);
+}
+
+/// Centres a glyph's ink, not its line box, so letters do not sit low or to one side.
+fn centered_glyph(painter: &egui::Painter, rect: egui::Rect, glyph: &str, font: egui::FontId, color: Color32) {
+    let galley = painter.layout_no_wrap(glyph.to_owned(), font, color);
+    let ink = galley.mesh_bounds;
+    let position = rect.center() - ink.center().to_vec2();
+    painter.galley(position.round(), galley, color);
+}
+
 #[cfg(test)]
 mod native_caption_tests {
     use super::*;
@@ -1057,6 +1098,39 @@ mod native_caption_tests {
             for id in [root, child] {
                 assert_eq!(draw(id), [theme]);
                 assert!(draw(id).is_empty());
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod badge_tests {
+    use super::*;
+
+    #[test]
+    fn status_glyphs_sit_centered_in_badges_at_100_and_150_percent() {
+        for zoom in [1., 1.5] {
+            for (code, conflicted) in [('M', false), ('A', false), ('D', false), ('R', false), ('U', true)] {
+                let ctx = egui::Context::default();
+                ctx.set_zoom_factor(zoom);
+                let center = egui::pos2(40., 30.);
+                let output = ctx.run_ui(Default::default(), |ui| status_badge(ui, center, code, conflicted, false));
+                let mut glyphs = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.pos + text.galley.mesh_bounds.center().to_vec2()),
+                    _ => None,
+                });
+                let ink = glyphs.next().expect("one glyph");
+                drop(glyphs);
+                let square = output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if (rect.rect.size() - egui::vec2(BADGE_SIZE, BADGE_SIZE)).length() < 0.01));
+                output.drop_without_applying_deltas();
+                assert_eq!(square, !conflicted, "{code}: a conflict is a triangle, every other status a square");
+                if !conflicted {
+                    // Positions snap to whole pixels, so an odd ink width leaves at most half a pixel per axis.
+                    let off = ink - center;
+                    assert!(off.x.abs() <= 0.5 && off.y.abs() <= 0.5, "{code} at {zoom}: glyph ink {ink:?} is off the badge centre {center:?}");
+                }
             }
         }
     }
