@@ -342,6 +342,8 @@ impl Editor {
             || self.native_picker_open()
             || self.conflict.as_ref().is_some_and(|pane| pane.mutating)
     }
+    /// Tests read the editor's own progress; the header shows its owned Activity runs instead.
+    #[cfg(test)]
     pub fn progress(&self) -> Option<String> {
         if self.busy {
             Some(

@@ -51,6 +51,39 @@ impl Controller {
         Some(message)
     }
 
+    /// The header's user operation for `path`: the oldest running run, else the oldest waiting one.
+    pub fn header_activity(
+        &self,
+        path: &Path,
+        scheduler: &Scheduler,
+    ) -> Option<crate::header_status::Activity> {
+        let records = scheduler.active_records();
+        let mut running = None;
+        let mut waiting = Vec::new();
+        for run in self.runs.iter().filter(|run| {
+            !run.done
+                && !run.dialog_open
+                && !run.background
+                && !crate::header_status::QUIET_LABELS.contains(&run.label)
+                && crate::Workspace::same_path(&run.path, path)
+        }) {
+            match records.iter().find(|record| record.id == run.request) {
+                Some(record) if record.running => {
+                    running.get_or_insert(run);
+                }
+                Some(_) => waiting.push(run),
+                None => {}
+            }
+        }
+        let shown = running.or_else(|| waiting.first().copied())?;
+        Some(crate::header_status::Activity {
+            label: shown.label,
+            status: shown.status.clone(),
+            running: running.is_some(),
+            queued: waiting.len() - usize::from(running.is_none()),
+        })
+    }
+
     pub(super) fn activity_runs<'a>(&'a self, path: Option<&'a PathBuf>) -> impl Iterator<Item = &'a Run> {
         self.runs.iter().rev().filter(move |run| {
             path.is_none_or(|path| crate::Workspace::same_path(&run.path, path))

@@ -35,7 +35,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 ## Desktop modules (`rust/desktop/src`)
 
 - **Shell:** `main.rs` (module list and startup only), `workspace` (`Workspace`, `Tab`, `Event`), `workspace_ui` (one frame: modal state, shortcuts, panel order), `workspace_events` (applies worker results), `workspace_history` (history reads, paging, locate), `workspace_open` (repositories, tabs, Local Changes), `workspace_lifecycle` (exit, preferences), `caption` (custom title bar), `workspace_tabs`, `tab_markers`, `workspace_split`, `window_geometry`, `native_windows` (extra viewports), `ui_scale`.
-- **Workspace panels:** `toolbar` (with the Activity popup), `tab_strip`, `sidebar_panel`, `details_panel`, `history_panel`; each reads the frame's `FrameFlags`.
+- **Workspace panels:** `toolbar` (with the Activity popup; `header_status` rolls its header between repository and running operation), `tab_strip`, `sidebar_panel`, `details_panel`, `history_panel`; each reads the frame's `FrameFlags`.
 - **Shared look:** `workspace_style` (palette, `show_dialog`, `dialog_checkbox`, close button), `avatars`, `avatar_provider`, `dates`, `numbers`, `path_text`.
 - **History:** `history_view`, `history_row`, `history_menu`, `history_review`, `history_cache`, `sidebar`, `divergence`.
 - **Changes and commit:** `commit` (Local Changes and the Commit window), `commit_queue`, `commit_file_list`, `commit_file_menu`, `commit_patch`, `commit_shell`, `diff_view`, `comparison`, `conflict`, `recovery_ui`.
