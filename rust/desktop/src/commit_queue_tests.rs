@@ -26,7 +26,7 @@ struct Harness {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn commit_message_fields_accept_pointer_input_without_overlapping_the_footer() {
+fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_upstream() {
     let mut h = Harness::new();
     h.stage("one.txt");
     h.until(|e| !e.action_busy());
@@ -113,12 +113,34 @@ fn commit_message_fields_accept_pointer_input_without_overlapping_the_footer() {
     assert_eq!(h.editor.draft.description, body);
     assert_eq!(h.editor.draft.subject, title);
     h.point(&text("Commit"));
+    // Without an upstream, Shift disables only Commit and Push, and Ctrl+Shift+Enter
+    // leaves the draft; Ctrl+Enter still commits.
+    h.modifiers = egui::Modifiers::SHIFT;
+    let frame = h.render(vec![]);
+    let nodes = &frame
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes;
+    assert!(nodes.iter().any(
+        |(_, node)| node.label() == Some(text("CommitAndPush").as_str()) && node.is_disabled()
+    ));
+    assert!(
+        nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some(text("CommitNoUpstream").as_str()))
+    );
+    frame.drop_without_applying_deltas();
+    h.commit_shortcut(true, false);
+    assert!(h.editor.open && !h.editor.busy);
     h.commit_shortcut(false, false);
-    h.until(|e| !e.busy && e.draft.is_empty());
+    h.until(|e| !e.busy && e.draft.is_empty() && !e.draft_dirty && !e.draft_saving);
     assert_eq!(
         h.git(&["log", "-1", "--format=%B"]),
         format!("{title}\n\n{body}")
     );
+    assert_eq!(h.git(&["log", "-1", "--format=%s"]), title);
 }
 
 #[test]
@@ -130,13 +152,15 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
         ctx.enable_accesskit();
         ctx.set_zoom_factor(zoom);
         let render = |h: &mut Harness, events| {
-            ctx.run_ui(egui::RawInput {
+            let mut output = ctx.run_ui(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events,
                 ..Default::default()
             }, |ui| {
                 h.editor.show_inline(ui, true);
-            })
+            });
+            output.textures_delta.clear();
+            output
         };
         render(&mut h, vec![]).drop_without_applying_deltas();
         let output = render(&mut h, vec![]);
@@ -170,35 +194,6 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
         below.drop_without_applying_deltas();
         assert!(boundary > 0.);
     }
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn select_all_uses_the_whole_focused_file_list() {
-    let mut h = Harness::new();
-    let untracked = "extra.txt";
-    fs::write(h.editor.path.join(untracked), "untracked").unwrap();
-    h.refresh();
-    h.until(|editor| !editor.loading);
-    h.click("Unstaged · Modified · one.txt");
-    h.select_all();
-    assert_eq!(h.editor.selection, BTreeSet::from([
-        (Group::Unstaged, "one.txt".into()),
-        (Group::Unstaged, "two.txt".into()),
-        (Group::Untracked, untracked.into()),
-    ]));
-
-    h.git(&["add", "one.txt", "two.txt"]);
-    h.refresh();
-    h.until(|editor| !editor.loading);
-    h.click("Staged · Modified · one.txt");
-    h.select_all();
-    assert_eq!(h.editor.selection, BTreeSet::from([
-        (Group::Staged, "one.txt".into()),
-        (Group::Staged, "two.txt".into()),
-    ]));
-    assert_eq!(h.editor.focused.as_ref().unwrap().path, "one.txt");
-    assert!(!h.editor.scheduler.has_accepted_work());
 }
 
 #[test]
@@ -284,45 +279,6 @@ fn local_changes_shows_added_markers_and_centers_binary_cards() {
         egui::Shape::Text(label) if label.galley.text().ends_with("+ return 42;")
     )));
     out.drop_without_applying_deltas();
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn shift_replaces_each_staging_button_and_operates_on_the_whole_group() {
-    let mut h = Harness::new();
-    h.click("Unstaged · Modified · one.txt");
-    let normal = h.point(&text("CommitStage"));
-    h.modifiers = egui::Modifiers::SHIFT;
-    assert_eq!(h.point(&text("CommitStageAll")), normal);
-    let output = h.render(vec![]);
-    let nodes = &output
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes;
-    assert!(
-        nodes
-            .iter()
-            .all(|(_, node)| !matches!(node.label(), Some("Stage" | "Unstage" | "Refresh")))
-    );
-    output.drop_without_applying_deltas();
-    h.click(&text("CommitStageAll"));
-    h.until(|editor| editor.working_ready() && !editor.busy);
-    assert_eq!(
-        h.editor
-            .context
-            .as_ref()
-            .unwrap()
-            .group(Group::Staged)
-            .len(),
-        2
-    );
-    h.click(&text("CommitUnstageAll"));
-    h.until(|editor| editor.working_ready() && !editor.busy);
-    let context = h.editor.context.as_ref().unwrap();
-    assert!(context.group(Group::Staged).is_empty());
-    assert_eq!(context.group(Group::Unstaged).len(), 2);
 }
 
 #[test]
@@ -488,7 +444,7 @@ impl Harness {
                 .record_owned(self.editor.path.clone(), activity);
         }
         let ctx = self.ctx.clone();
-        ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -506,7 +462,11 @@ impl Harness {
                 }
                 self.editor.show(&ctx, true, |_| {});
             },
-        )
+        );
+        // Released at once: a failed assert while a frame is held must report,
+        // not panic again in the texture delta's destructor.
+        output.textures_delta.clear();
+        output
     }
     fn until(&mut self, ready: impl Fn(&Editor) -> bool) {
         let started = Instant::now();
@@ -520,7 +480,7 @@ impl Harness {
                 "{:?}",
                 self.editor.status
             );
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(5));
         }
     }
     fn point(&mut self, label: &str) -> egui::Pos2 {
@@ -582,7 +542,14 @@ impl Harness {
     fn upstream(&mut self) -> PathBuf {
         let remote = self._temp.path().join("upstream.git");
         self.git(&["init", "--bare", remote.to_str().unwrap()]);
-        self.git(&["remote", "add", "team", remote.to_str().unwrap()]);
+        // What `git remote add team <remote>` writes, without another Git start.
+        let config = self.editor.path.join(".git/config");
+        let mut text = fs::read_to_string(&config).unwrap();
+        text.push_str(&format!(
+            "[remote \"team\"]\n\turl = {}\n\tfetch = +refs/heads/*:refs/remotes/team/*\n",
+            remote.to_str().unwrap().replace('\\', "\\\\")
+        ));
+        fs::write(&config, text).unwrap();
         self.git(&["push", "-u", "team", "main:refs/heads/review/main"]);
         self.activity.set_authentication_helper(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ShovelAskPass.exe"),
@@ -795,42 +762,6 @@ fn shift_click_preserves_new_draft_and_reports_a_non_fast_forward_separately() {
             .contains("Use Push to retry")
     );
     assert!(h.editor.output.contains("[rejected]"));
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn missing_upstream_disables_shift_only_and_ctrl_enter_still_commits() {
-    let mut h = Harness::new();
-    h.stage("one.txt");
-    h.until(|e| !e.busy);
-    h.editor.draft.subject = "plain keyboard commit".into();
-    h.editor.edited();
-    h.modifiers = egui::Modifiers::SHIFT;
-    let frame = h.render(vec![]);
-    let nodes = &frame
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes;
-    assert!(nodes.iter().any(
-        |(_, node)| node.label() == Some(text("CommitAndPush").as_str()) && node.is_disabled()
-    ));
-    assert!(
-        nodes
-            .iter()
-            .any(|(_, node)| node.value() == Some(text("CommitNoUpstream").as_str()))
-    );
-    frame.drop_without_applying_deltas();
-    h.commit_shortcut(true, false);
-    assert!(h.editor.open && !h.editor.busy);
-    h.commit_shortcut(false, false);
-    h.until(|e| !e.busy && !e.draft_dirty && !e.draft_saving);
-    assert_eq!(
-        h.git(&["log", "-1", "--format=%s"]),
-        "plain keyboard commit"
-    );
-    assert!(h.editor.draft.is_empty());
 }
 
 #[test]
@@ -1617,7 +1548,9 @@ fn exercise_retired_commit(replace: bool) {
     let mut copy_point = None;
     let mut saw_failure_log = false;
     for _ in 0..3 {
-        let out = frame(&ctx, &mut app, vec![]);
+        let mut out = frame(&ctx, &mut app, vec![]);
+        // Released at once: the asserts below run while the frame is inspected.
+        out.textures_delta.clear();
         for (_, node) in &out.platform_output.accesskit_update.as_ref().unwrap().nodes {
             saw_failure_log |= node
                 .label()
@@ -1933,22 +1866,7 @@ fn shutdown_waits_for_required_draft_restore_and_saves_newer_typing_before_exit(
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn whole_file_stage_remains_available_during_an_ordinary_status_refresh() {
-    let mut h = Harness::new();
-    let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
-    h.editor.refresh(&h.ctx);
-    started.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(h.editor.loading);
-    h.stage("one.txt");
-    h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Staged, "one.txt").is_some()));
-    assert_eq!(h.git(&["show", ":one.txt"]), "one");
-    release.send(()).unwrap();
-    h.until(|e| !e.loading);
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn text_diff_opens_during_status_scan_and_paints_from_the_left() {
+fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whole_groups() {
     let mut h = Harness::new();
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
     h.editor.refresh(&h.ctx);
@@ -1978,12 +1896,8 @@ fn text_diff_opens_during_status_scan_and_paints_from_the_left() {
     }
     release.send(()).unwrap();
     h.until(|editor| !editor.loading);
-}
 
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn local_changes_diff_starts_under_its_header_without_git_headers() {
-    let mut h = Harness::new();
+    // The settled diff starts under its header without Git headers.
     h.click("Unstaged · Modified · one.txt");
     h.until(|e| e.diff_current && !e.loading);
     let output = h.render(vec![]);
@@ -2005,6 +1919,54 @@ fn local_changes_diff_starts_under_its_header_without_git_headers() {
     let removed = texts.iter().find(|(text, _)| text.ends_with(" - base")).expect("removed line").1;
     let step = removed.top() - hunk.top();
     assert!((17. ..=18. + 6.).contains(&step), "rows are {step} px apart instead of one row height");
+
+    // Shift replaces each staging button and operates on the whole group.
+    h.click("Unstaged · Modified · one.txt");
+    let normal = h.point(&text("CommitStage"));
+    h.modifiers = egui::Modifiers::SHIFT;
+    assert_eq!(h.point(&text("CommitStageAll")), normal);
+    let output = h.render(vec![]);
+    let nodes = &output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes;
+    assert!(
+        nodes
+            .iter()
+            .all(|(_, node)| !matches!(node.label(), Some("Stage" | "Unstage" | "Refresh")))
+    );
+    output.drop_without_applying_deltas();
+    h.click(&text("CommitStageAll"));
+    h.until(|editor| editor.working_ready() && !editor.busy);
+    assert_eq!(
+        h.editor
+            .context
+            .as_ref()
+            .unwrap()
+            .group(Group::Staged)
+            .len(),
+        2
+    );
+    h.click(&text("CommitUnstageAll"));
+    h.until(|editor| editor.working_ready() && !editor.busy);
+    let context = h.editor.context.as_ref().unwrap();
+    assert!(context.group(Group::Staged).is_empty());
+    assert_eq!(context.group(Group::Unstaged).len(), 2);
+    h.modifiers = egui::Modifiers::NONE;
+
+    // Whole-file Stage remains available during an ordinary status refresh.
+    h.until(|e| !e.loading && !e.busy && !e.refresh_pending);
+    let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
+    h.editor.refresh(&h.ctx);
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(h.editor.loading);
+    h.stage("one.txt");
+    h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Staged, "one.txt").is_some()));
+    assert_eq!(h.git(&["show", ":one.txt"]), "one");
+    release.send(()).unwrap();
+    h.until(|e| !e.loading);
 }
 
 #[test]
@@ -2067,7 +2029,7 @@ fn previous_and_next_change_move_between_hunks() {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn shift_selects_a_file_range_and_window_focus_controls_its_color() {
+fn shift_selects_a_file_range_window_focus_controls_its_color_and_select_all_takes_the_focused_list() {
     let mut h = Harness::new();
     for file in ["new.txt", "z-last.txt"] {
         fs::write(h.editor.path.join(file), b"untracked").unwrap();
@@ -2128,4 +2090,32 @@ fn shift_selects_a_file_range_and_window_focus_controls_its_color() {
         assert!(!subgroup, "untracked files have no subheading of their own");
         assert!(!duplicate);
     }
+
+    // Select All uses the whole focused file list.
+    for file in ["new.txt", "z-last.txt"] {
+        fs::remove_file(h.editor.path.join(file)).unwrap();
+    }
+    let untracked = "extra.txt";
+    fs::write(h.editor.path.join(untracked), "untracked").unwrap();
+    h.refresh();
+    h.until(|editor| !editor.loading);
+    h.click("Unstaged · Modified · one.txt");
+    h.select_all();
+    assert_eq!(h.editor.selection, BTreeSet::from([
+        (Group::Unstaged, "one.txt".into()),
+        (Group::Unstaged, "two.txt".into()),
+        (Group::Untracked, untracked.into()),
+    ]));
+
+    h.git(&["add", "one.txt", "two.txt"]);
+    h.refresh();
+    h.until(|editor| !editor.loading);
+    h.click("Staged · Modified · one.txt");
+    h.select_all();
+    assert_eq!(h.editor.selection, BTreeSet::from([
+        (Group::Staged, "one.txt".into()),
+        (Group::Staged, "two.txt".into()),
+    ]));
+    assert_eq!(h.editor.focused.as_ref().unwrap().path, "one.txt");
+    assert!(!h.editor.scheduler.has_accepted_work());
 }
