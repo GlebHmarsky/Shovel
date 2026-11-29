@@ -146,7 +146,7 @@ fn menu_create_opens_unborn_history_and_persists_the_real_repository_tab() {
     let target = h.temp.path().join("-new 日本語 folder");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("keep.bin"), [0u8, 255, 2]).unwrap();
-    h.options("RepositoryMenu", &target);
+    h.options("FileMenu", &target);
     h.app.initialization.form.as_mut().unwrap().branch = "work/start".into();
     h.click(&text("InitCreate"));
     assert!(!h.app.initialization.is_open());

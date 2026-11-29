@@ -695,7 +695,9 @@ fn refresh_and_keyboard_pages_preserve_real_selection_scroll_and_row_allocation(
     );
     page(&mut app, &ctx, true);
     click_label(&mut app, &ctx, "View");
-    click_label(&mut app, &ctx, "First history page");
+    // The menu item's accessible name includes its shortcut text.
+    let first_page = format!("{} {}", strings::text("FirstHistoryPage"), strings::text("HistoryFirstShortcut"));
+    click_label(&mut app, &ctx, &first_page);
     wait(&mut app, &ctx);
     paint(&mut app, &ctx, vec![]);
     assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 0);

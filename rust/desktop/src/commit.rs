@@ -1471,6 +1471,9 @@ impl Editor {
         // Clip both the egui splitter's paint and its input to the area above the editor.
         let clip = ui.clip_rect();
         ui.shrink_clip_rect(ui.available_rect_before_wrap());
+        // The status-error panel above only appears on failure and would shift the
+        // automatic IDs below it; a fixed scope keeps file rows focused across it.
+        let rows_scope = egui::Id::unique(("commit-file-rows", self.inline, &self.path));
         let files = egui::Panel::left(if self.inline {
             "inline_commit_files"
         } else {
@@ -1480,7 +1483,7 @@ impl Editor {
         .max_size((ui.available_width() - 200.).max(220.))
         .min_size(220.)
         .resizable(true)
-        .show(ui, |ui| {
+        .show(ui, |ui| ui.scope_builder(egui::UiBuilder::new().scope_id(rows_scope), |ui| {
             let mut chosen = None;
             let snapshot = self.context.clone();
             let preview = self.preview_rows.clone();
@@ -1661,7 +1664,7 @@ impl Editor {
             if let Some(next) = chosen {
                 self.request_leave(next, &ctx);
             }
-        });
+        }));
         ui.set_clip_rect(clip);
         self.files_width = files.response.rect.width();
         self.open_conflict();

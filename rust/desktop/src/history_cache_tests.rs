@@ -110,7 +110,9 @@ fn orderly_close_reloads_selected_preview_without_commands_and_live_history_repl
     reopened.refresh(&ctx);
     wait(&mut reopened, &ctx);
     assert!(reopened.tabs[0].view.preview.is_none());
-    assert_eq!(reopened.tabs[0].page.as_ref().unwrap().cursor.offset, 0);
+    // Live history replaces the preview at the restored position, like any refresh.
+    assert_eq!(reopened.tabs[0].page.as_ref().unwrap().cursor.offset, 200);
+    assert_eq!(reopened.tabs[0].selected.as_deref(), Some(expected.0.as_str()));
     assert!(reopened.tabs[0].history.is_some() && reopened.tabs[0].owner_snapshot.is_some());
     assert!(reopened.tabs[1].history.is_none());
     settle_save(&mut reopened, &ctx);
@@ -515,9 +517,13 @@ fn shutdown_waits_for_invalidated_metadata_workers_after_cache_replacement() {
             1 => app.tabs[0]
                 .remotes
                 .start(git, &snapshot, &ctx, &app.read_workers),
-            _ => app.tabs[0]
-                .divergence
-                .start(git, &snapshot, &ctx, &app.read_workers),
+            _ => {
+                // Divergence skips a reload whose result is already current.
+                app.tabs[0].divergence = Default::default();
+                app.tabs[0]
+                    .divergence
+                    .start(git, &snapshot, &ctx, &app.read_workers)
+            }
         }
         started.recv_timeout(Duration::from_secs(5)).unwrap();
         // Eviction/replacement loses presentation state but must retain ownership.

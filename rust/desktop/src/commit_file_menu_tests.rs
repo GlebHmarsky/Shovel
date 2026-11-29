@@ -350,6 +350,14 @@ fn patch_picker_return_rejects_a_replaced_selection_before_saving() {
     h.menu();
     h.click(&text("FilePatchMenu"));
     assert!(h.editor.patch_picking);
+    // An identical re-read stays current, so stage the selected file while choosing.
+    let staged = process::run(
+        &h.editor.git.request(&h.editor.path, ["add", "--", "file.txt"], Lifetime::AcceptedCommand, 65536),
+        &Cancellation::default(),
+        None,
+    )
+    .unwrap();
+    assert!(staged.success());
     h.editor.context = Some(Arc::new(
         h.editor
             .git
