@@ -14,6 +14,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [code-structure.md](code-structure.md) | Splitting oversized source files | P1: split `main.rs` |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P1: conflict editor encodings |
 | [platform.md](platform.md) | Graphics fallback, DPI, accessibility, idle CPU | P1: renderer fallback |
+| [testing.md](testing.md) | Test speed and suite size | P1: full desktop suite under 10 minutes |
 | [performance.md](performance.md) | Startup and history speed | P1: first rows under 0.4 s |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |

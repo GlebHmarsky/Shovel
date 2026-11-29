@@ -30,25 +30,30 @@ try{
         @('shovel-desktop','--bin=Shovel','caption::tests::hidden_window_extends_client_area_and_separates_drag_from_buttons')
     )
     if($checks.Count -gt 30){throw 'Smoke count exceeded.'}
+    # One test process per binary: starting 18 separate cargo processes cost most of the time.
+    # Budget: 90 s in total and 30 s per check on average within each binary.
     $suite=[Diagnostics.Stopwatch]::StartNew()
-    $results=foreach($check in $checks){
-        $remaining=180000-[int]$suite.ElapsedMilliseconds
-        if($remaining -le 0){throw 'Smoke suite exceeded three minutes.'}
+    $results=foreach($group in ($checks | Group-Object {"$($_[0]) $($_[1])"})){
+        $package,$target=$group.Name -split ' '
+        $names=@($group.Group | ForEach-Object {$_[2]})
+        $remaining=90000-[int]$suite.ElapsedMilliseconds
+        if($remaining -le 0){throw 'Smoke suite exceeded 90 seconds.'}
         $info=[Diagnostics.ProcessStartInfo]::new((Get-Command cargo).Source)
         $info.WorkingDirectory=$root;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
         $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
-        foreach($argument in @('test','-j','1','-p',$check[0],$check[1],$check[2],'--locked','--','--exact','--test-threads=1')){$info.ArgumentList.Add($argument)}
+        foreach($argument in @('test','-j','1','-p',$package,$target,'--locked','--')+$names+@('--exact','--test-threads=1')){$info.ArgumentList.Add($argument)}
         $watch=[Diagnostics.Stopwatch]::StartNew()
         $process=[Diagnostics.Process]::Start($info)
         $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
         try{
-            if(!$process.WaitForExit([Math]::Min(30000,$remaining))){$process.Kill($true);throw "Smoke deadline: $($check[2])"}
+            if(!$process.WaitForExit([Math]::Min(30000*$names.Count,$remaining))){$process.Kill($true);throw "Smoke deadline: $($group.Name)"}
             $log=$stdout.GetAwaiter().GetResult()+$stderr.GetAwaiter().GetResult()
-            if($process.ExitCode -ne 0 -or $log -notmatch 'test result: ok\. 1 passed; 0 failed'){
-                Write-Host $log;throw "Smoke check failed or was not found: $($check[2])"
+            $missing=@($names | Where-Object {$log -notmatch "(?m)^test $([regex]::Escape($_)) \.\.\. ok\r?$"})
+            if($process.ExitCode -ne 0 -or $missing.Count -or $log -notmatch "test result: ok\. $($names.Count) passed; 0 failed"){
+                Write-Host $log;throw "Smoke checks failed or were not found: $($missing -join ', ')"
             }
-            Write-Host "PASS $($check[2])"
-            [ordered]@{Name=$check[2];Seconds=$watch.Elapsed.TotalSeconds}
+            $names | ForEach-Object {Write-Host "PASS $_"}
+            [ordered]@{Name=$group.Name;Checks=$names;Seconds=$watch.Elapsed.TotalSeconds}
         }finally{$process.Dispose()}
     }
     if((Get-RustSourceFingerprint $root) -ne $fingerprint){throw 'Source changed during smoke checks.'}

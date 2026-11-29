@@ -1,12 +1,22 @@
 # Testing
 
-There are three levels. Every change gets level 1. CI repeats it on every master push. Level 3 runs only before a Stable release.
+There are three levels. Every change and every Beta gets level 1, which takes about 1–2 minutes after the build. The full suite and level 3 run only before a Stable release.
 
-## 1. Every change (automated, no desktop)
+## Time budget
 
-Run these on the owner's computer or in CI, from the repository root, in PowerShell 7.4+:
+Testing time is a cost the owner pays on every change, so it is capped. Do not add tests by count.
+
+- Level 1 (focused tests plus smoke) stays under 2 minutes after the build. Smoke alone stays under 90 s.
+- The full desktop suite stays under 10 minutes; it is about 16 now ([todo/testing.md](todo/testing.md)).
+- A new behavior gets one test, two at most. Extend an existing test when it already sets up the same fixture.
+- A test slower than about 5 s needs a reason in a comment. Delete a test when a newer one covers the same behavior.
+
+## 1. Every change and every Beta (automated, no desktop)
+
+Run these on the owner's computer or in CI, from the repository root, in PowerShell 7.4+ (`pwsh`). Cargo is not on the owner's PATH: dot-source `scripts/Use-RustToolchain.ps1` first, which uses the pinned toolchain in the ignored `artifacts/rust-tools/`.
 
 ```powershell
+. ./scripts/Use-RustToolchain.ps1
 cargo test --locked -p <crate> <focused filter> -- --test-threads=1   # tests for what you changed
 cargo clippy --locked --workspace --all-targets -- -D warnings
 git diff --check
@@ -14,7 +24,12 @@ git diff --check
 ./scripts/Test-RustSmoke.ps1        # once, on the final source
 ```
 
-- Smoke limits: at most 30 checks, 180 s in total and 30 s per check (currently 18 checks, about 32 s). Never hide a slow check by raising a deadline or removing it.
+- Smoke limits: at most 30 checks, 90 s in total. Each test binary runs once with all its checks. Never hide a slow check by raising a deadline or removing it.
+- Network, clone and submodule tests need the helper: run `cargo build --locked -p shovel-askpass` first, also after `cargo clean`.
+
+### Full suite (before Stable, or after shared changes)
+
+`cargo test --locked -p shovel-desktop -- --test-threads=1` and `cargo test --locked -p shovel-core`. Run them before every Stable and after changes to shared infrastructure (scheduler, history cache, workspace layout, the test harnesses). CI does not run them. Fix or delete failures you find; never leave a known-failing test.
 - Tests use disposable repositories and isolated Git configuration. Never touch the owner's real repositories or global Git config.
 - Desktop tests are headless egui input tests and do not open visible windows. Some clone and hook fixtures need a normal shell, not a sandbox. If one is blocked, say so instead of skipping it silently.
 
@@ -26,7 +41,7 @@ git diff --check
 
 ## 3. Stable acceptance run (owner asks, agent performs)
 
-This starts only when the owner says a Beta is ready for Stable. Tell the owner before it starts; the desktop is needed for a while. Use one isolated profile (`--data-directory`) and disposable repositories, including a local bare remote for network actions.
+This starts only when the owner says a Beta is ready for Stable. First run the full suite above on the candidate commit. Tell the owner before the desktop part starts; the desktop is needed for a while. Use one isolated profile (`--data-directory`) and disposable repositories, including a local bare remote for network actions.
 
 1. **Install and update:** install the current Stable, then update in-app to the candidate. Settings, drafts and tabs must be kept. Also check repair and uninstall.
 2. **History:** open small and merge-heavy fixtures; use paging, Home, arrows, stash lane, incoming commits and sidebar navigation.
