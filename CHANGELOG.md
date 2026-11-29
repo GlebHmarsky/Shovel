@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.60.0 - 2026-11-29
+
+- Toolbar icons come from the Phosphor icon set and stay crisp at every scale; Open In shows a curved arrow with a dropdown chevron.
+- History tag labels start with a tag icon on a tinted cell, so a tag never reads as a branch.
+- The repository and branch block in the header no longer touches the repository tabs, and a menu button in its corner opens the Activity log.
+
 ## Rust 0.59.0 - 2026-11-29
 
 - Local Changes diffs start at the top under a file header bar, without Git's header lines or large gaps.
