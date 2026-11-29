@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.63.0 - 2026-11-30
+
+- Dialogs work from the keyboard alone: focus starts on a safe control (Cancel in reviews of destructive actions, the first field in forms), Tab follows the visual order of the buttons, Enter never starts a destructive action on its own, and focused buttons, radios and checkboxes show a visible border. The Commit window follows in a later release.
+- Screen readers name the branch pickers, the stash message field and the compare picker that had no name.
+- Open In and Console track the tools they start: a double click opens one console, a tool that ends shows its exit code in Activity and refreshes the repository, and an editor that fails opens the failure window. The update restart question counts only consoles that are still open.
+
 ## Rust 0.62.0 - 2026-11-29
 
 - The header names what an operation acts on: "Pulling origin/master…", "Fetching upstream…", "Queued: Pull origin/main". Activity, the sign-in prompt and the failure window use the same name.
