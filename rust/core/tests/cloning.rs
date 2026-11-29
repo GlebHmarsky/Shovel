@@ -7,8 +7,61 @@ use shovel_core::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
+/// The Git executable probe runs once per test process.
+fn discovered() -> Git {
+    static GIT: OnceLock<Git> = OnceLock::new();
+    GIT.get_or_init(|| Git::discover(None, &Cancellation::default()).unwrap())
+        .clone()
+}
+/// main (base, then main), feature/topic (base, then feature) and tag v1 on base:
+/// the commits `git add`/`git commit` make at the fixture dates, in one stream.
+const SOURCE: &[u8] = b"commit refs/heads/main
+mark :1
+author Fixture <fixture@example.invalid> 1767225600 +0000
+committer Fixture <fixture@example.invalid> 1767225600 +0000
+data 5
+base
+
+M 100644 inline .gitattributes
+data 21
+*.dat filter=fixture
+
+M 100644 inline asset.dat
+data 4
+\x00\xff\x01\x02
+M 100644 inline file.txt
+data 5
+base
+
+reset refs/tags/v1
+from :1
+
+commit refs/heads/feature/topic
+author Fixture <fixture@example.invalid> 1767225600 +0000
+committer Fixture <fixture@example.invalid> 1767225600 +0000
+data 8
+feature
+
+from :1
+M 100644 inline file.txt
+data 8
+feature
+
+commit refs/heads/main
+author Fixture <fixture@example.invalid> 1767225600 +0000
+committer Fixture <fixture@example.invalid> 1767225600 +0000
+data 5
+main
+
+from :1
+M 100644 inline file.txt
+data 5
+main
+
+done
+";
 struct Fixture {
     temp: tempfile::TempDir,
     git: Git,
@@ -19,7 +72,7 @@ impl Fixture {
         let temp = tempfile::tempdir().unwrap();
         let config = temp.path().join("isolated.config");
         fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n[init]\ndefaultBranch=main\n").unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = discovered();
         git.environment
             .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
         git.environment
@@ -39,18 +92,16 @@ impl Fixture {
         if source.is_none() {
             fs::create_dir(&f.source).unwrap();
             f.command(&f.source, &["init", "--initial-branch=main"]);
-            fs::write(f.source.join("file.txt"), b"base\n").unwrap();
-            fs::write(f.source.join("asset.dat"), [0, 255, 1, 2]).unwrap();
-            fs::write(f.source.join(".gitattributes"), b"*.dat filter=fixture\n").unwrap();
-            f.command(&f.source, &["add", "."]);
-            f.command(&f.source, &["commit", "-m", "base"]);
-            f.command(&f.source, &["tag", "v1"]);
-            f.command(&f.source, &["checkout", "-b", "feature/topic"]);
-            fs::write(f.source.join("file.txt"), b"feature\n").unwrap();
-            f.command(&f.source, &["commit", "-am", "feature"]);
-            f.command(&f.source, &["checkout", "main"]);
-            fs::write(f.source.join("file.txt"), b"main\n").unwrap();
-            f.command(&f.source, &["commit", "-am", "main"]);
+            let mut import = f.git.request(
+                &f.source,
+                ["fast-import", "--quiet", "--done"],
+                Lifetime::AcceptedCommand,
+                65536,
+            );
+            import.input = SOURCE.to_vec();
+            let imported = process::run(&import, &Cancellation::default(), None).unwrap();
+            assert!(imported.success(), "{imported:?}");
+            f.command(&f.source, &["reset", "--hard", "--quiet"]);
         }
         f
     }
