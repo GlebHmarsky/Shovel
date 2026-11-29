@@ -81,7 +81,7 @@ mod tests {
         let version = semver::Version::new(0, 99, 0);
         let frame = |available: bool, events| {
             let mut chosen = false;
-            let output = ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     events,
                     ..Default::default()
@@ -93,12 +93,9 @@ mod tests {
                     });
                 },
             );
-            let nodes = &output
-                .platform_output
-                .accesskit_update
-                .as_ref()
-                .unwrap()
-                .nodes;
+            let tree = output.platform_output.accesskit_update.take();
+            output.drop_without_applying_deltas();
+            let nodes = &tree.unwrap().nodes;
             let bounds = |label| {
                 nodes.iter().find_map(|(_, node)| {
                     (node.label().or_else(|| node.value()) == Some(label))
@@ -108,7 +105,6 @@ mod tests {
             };
             let card = bounds("Update Shovel");
             let repository = bounds("Repository").unwrap();
-            output.drop_without_applying_deltas();
             (card, repository, chosen)
         };
         let (hidden, idle_repository, _) = frame(false, vec![]);

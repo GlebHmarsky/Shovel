@@ -904,9 +904,9 @@ mod tests {
                     (node.label() == Some(label))
                         .then(|| node.bounds())
                         .flatten()
-                })
-                .unwrap_or_else(|| panic!("missing clickable {label}"));
+                });
             output.drop_without_applying_deltas();
+            let bounds = bounds.unwrap_or_else(|| panic!("missing clickable {label}"));
             let pos = egui::pos2(
                 (bounds.x0 + bounds.x1) as f32 / 2.,
                 (bounds.y0 + bounds.y1) as f32 / 2.,
@@ -927,9 +927,11 @@ mod tests {
             }
         };
         let click = |pane: &mut Pane, label: &str| click_with(pane, label, egui::PointerButton::Primary);
-        let output = frame(&mut pane, [1200., 500.], vec![]);
+        let mut output = frame(&mut pane, [1200., 500.], vec![]);
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
         let paints = |label| {
-            output.shapes.iter().any(|shape| {
+            shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
             })
         };
@@ -939,15 +941,15 @@ mod tests {
         for label in ["immutable text", "Path", "Refresh"] {
             assert!(!paints(label), "{label}");
         }
-        output.drop_without_applying_deltas();
 
         click_with(&mut pane, "A file.txt", egui::PointerButton::Secondary);
-        let menu = frame(&mut pane, [1200., 500.], vec![]);
-        let labels = menu.platform_output.accesskit_update.as_ref().unwrap().nodes.iter().filter_map(|(_, node)| node.label()).collect::<Vec<_>>();
-        for key in ["FileMenuOpen", "FileExternalDiff", "FileMenuExplorer", "HistoricalRestore", "FileBlameMenu", "FileHistoryMenu", "HistoricalTree", "HistoricalSave", "FileMenuCopy", "FileMenuCopyFull"] {
-            assert!(labels.contains(&text(key).as_str()), "missing {key}: {labels:?}");
-        }
+        let mut menu = frame(&mut pane, [1200., 500.], vec![]);
+        let tree = menu.platform_output.accesskit_update.take();
         menu.drop_without_applying_deltas();
+        let labels = tree.unwrap().nodes.iter().filter_map(|(_, node)| node.label().map(str::to_owned)).collect::<Vec<_>>();
+        for key in ["FileMenuOpen", "FileExternalDiff", "FileMenuExplorer", "HistoricalRestore", "FileBlameMenu", "FileHistoryMenu", "HistoricalTree", "HistoricalSave", "FileMenuCopy", "FileMenuCopyFull"] {
+            assert!(labels.contains(&text(key)), "missing {key}: {labels:?}");
+        }
         frame(&mut pane, [1200., 500.], vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]).drop_without_applying_deltas();
 
         click(&mut pane, "A file.txt");

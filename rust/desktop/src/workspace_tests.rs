@@ -164,8 +164,10 @@ fn pointer_activation_opens_the_real_commit_view_without_waiting_for_history() {
         screen_rect: Some(screen),
         ..Default::default()
     };
-    let output = ctx.run_ui(input, |ui| workspace.ui(ui, &mut frame));
-    let update = output.platform_output.accesskit_update.as_ref().unwrap();
+    let mut output = ctx.run_ui(input, |ui| workspace.ui(ui, &mut frame));
+    let update = output.platform_output.accesskit_update.take();
+    output.drop_without_applying_deltas();
+    let update = update.unwrap();
     let node = update
         .nodes
         .iter()
@@ -176,7 +178,6 @@ fn pointer_activation_opens_the_real_commit_view_without_waiting_for_history() {
         (bounds.x0 + bounds.x1) as f32 / 2.,
         (bounds.y0 + bounds.y1) as f32 / 2.,
     );
-    output.drop_without_applying_deltas();
     ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(screen),
