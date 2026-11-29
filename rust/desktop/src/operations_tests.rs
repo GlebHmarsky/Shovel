@@ -15,25 +15,42 @@ pub(super) fn command(git: &Git, path: &Path, args: &[&str]) -> String {
         .trim_end()
         .to_owned()
 }
+/// One empty commit on `main` with an empty bare `origin` in `remote.git` inside the work tree.
 pub(super) fn fixture() -> (tempfile::TempDir, Arc<Git>, Snapshot) {
+    fixture_from("operations", |_, _| {})
+}
+/// [`fixture`] then `extend(git, worktree)`, built once as template `name`.
+pub(super) fn fixture_from(
+    name: &str,
+    extend: impl FnOnce(&Git, &Path),
+) -> (tempfile::TempDir, Arc<Git>, Snapshot) {
+    let configured = |path: &Path| {
+        let mut git = crate::history_view::tests::discovered_git();
+        git.environment.insert(
+            "GIT_CONFIG_GLOBAL".into(),
+            Some(path.join("isolated.config").into_os_string()),
+        );
+        git.environment
+            .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        git
+    };
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path();
-    let mut git = Git::discover(None, &Cancellation::default()).unwrap();
-    let config = path.join("isolated.config");
-    fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[push]\ndefault=current\n").unwrap();
-    git.environment
-        .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
-    git.environment
-        .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
-    command(&git, path, &["init", "--initial-branch=main"]);
-    command(&git, path, &["commit", "--allow-empty", "-m", "base"]);
-    let remote = path.join("remote.git");
-    command(&git, path, &["init", "--bare", remote.to_str().unwrap()]);
-    command(
-        &git,
-        path,
-        &["remote", "add", "origin", remote.to_str().unwrap()],
-    );
+    crate::history_view::tests::from_template(name, path, |path| {
+        let git = configured(path);
+        fs::write(path.join("isolated.config"), "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[push]\ndefault=current\n").unwrap();
+        command(&git, path, &["init", "--initial-branch=main"]);
+        command(&git, path, &["commit", "--allow-empty", "-m", "base"]);
+        let remote = path.join("remote.git");
+        command(&git, path, &["init", "--bare", remote.to_str().unwrap()]);
+        command(
+            &git,
+            path,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        extend(&git, path);
+    });
+    let git = configured(path);
     let snapshot = git.inspect(path, &Cancellation::default()).unwrap();
     (temporary, Arc::new(git), snapshot)
 }
@@ -207,6 +224,7 @@ fn network_form_aligns_fields_filters_branch_choices_and_activates_only_focused_
             .drop_without_applying_deltas();
         }
     };
+    // Read before the frame is released; `found` checks it afterwards.
     let rect = |output: &egui::FullOutput, key, by_value: bool| {
         let label = text(key);
         let bounds = output
@@ -221,36 +239,45 @@ fn network_form_aligns_fields_filters_branch_choices_and_activates_only_focused_
                     node.value() == Some(&label) || !by_value && node.label() == Some(&label);
                 matched.then(|| node.bounds()).flatten()
             })
-            .unwrap_or_else(|| panic!("Missing {label}"));
-        egui::Rect::from_min_max(
-            egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
-            egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
-        )
+            .map(|bounds| {
+                egui::Rect::from_min_max(
+                    egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                    egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                )
+            });
+        (label, bounds)
+    };
+    let found = |(label, rect): (String, Option<egui::Rect>)| {
+        rect.unwrap_or_else(|| panic!("Missing {label}"))
     };
     open(&mut controller, &settings, Kind::Pull);
     frame(&mut controller, &mut settings, vec![]).drop_without_applying_deltas();
     let output = frame(&mut controller, &mut settings, vec![]);
-    let remote = rect(&output, "origin", true);
-    let branch = rect(&output, "origin/main", true);
-    let into = rect(&output, "NetworkInto", false);
-    let rebase = rect(&output, "NetworkRebase", false);
-    let stash = rect(&output, "ActionAutoStash", false);
-    let primary = rect(&output, "Pull", false);
-    let cancel = rect(&output, "CancelOperation", false);
-    let close = rect(&output, "WindowClose", false);
+    let rects = [
+        ("origin", true),
+        ("origin/main", true),
+        ("NetworkInto", false),
+        ("NetworkRebase", false),
+        ("ActionAutoStash", false),
+        ("Pull", false),
+        ("CancelOperation", false),
+        ("WindowClose", false),
+    ]
+    .map(|(key, by_value)| rect(&output, key, by_value));
+    let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+    let pull_focused = tree
+        .nodes
+        .iter()
+        .any(|(id, node)| *id == tree.focus && node.label() == Some("Pull"));
+    output.drop_without_applying_deltas();
+    let [remote, branch, into, rebase, stash, primary, cancel, close] = rects.map(found);
     assert!(remote.top() < branch.top() && branch.bottom() <= into.top());
     assert!(into.bottom() <= rebase.top() && rebase.bottom() <= stash.top());
     assert!((remote.left() - branch.left()).abs() < 1.);
     assert!(primary.right() <= cancel.left() && primary.left() > screen.center().x);
     assert!(close.bottom() <= remote.top() && (close.right() - cancel.right()).abs() < 2.);
     assert!(controller.options.as_ref().unwrap().0.auto_stash);
-    let tree = output.platform_output.accesskit_update.as_ref().unwrap();
-    assert!(
-        tree.nodes
-            .iter()
-            .any(|(id, node)| *id == tree.focus && node.label() == Some("Pull"))
-    );
-    output.drop_without_applying_deltas();
+    assert!(pull_focused);
 
     click(&mut controller, &mut settings, rebase.center());
     assert_eq!(
@@ -266,15 +293,15 @@ fn network_form_aligns_fields_filters_branch_choices_and_activates_only_focused_
 
     click(&mut controller, &mut settings, branch.center());
     let output = frame(&mut controller, &mut settings, vec![]);
-    assert!(rect(&output, "review", false).is_positive());
+    let review = rect(&output, "review", false);
     let tree = output.platform_output.accesskit_update.as_ref().unwrap();
-    assert!(
-        !tree
-            .nodes
-            .iter()
-            .any(|(_, node)| node.label() == Some("handbook") || node.label() == Some("HEAD"))
-    );
+    let foreign_listed = tree
+        .nodes
+        .iter()
+        .any(|(_, node)| node.label() == Some("handbook") || node.label() == Some("HEAD"));
     output.drop_without_applying_deltas();
+    assert!(found(review).is_positive());
+    assert!(!foreign_listed);
     tap(&mut controller, &mut settings, egui::Key::Escape);
     assert!(controller.modal_open() && !egui::Popup::is_any_open(&ctx));
     tap(&mut controller, &mut settings, egui::Key::Escape);
@@ -488,7 +515,7 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
             });
         },
     );
-    let node = output
+    let bounds = output
         .platform_output
         .accesskit_update
         .as_ref()
@@ -496,13 +523,13 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
         .nodes
         .iter()
         .find(|(_, n)| n.label() == Some("Push"))
-        .unwrap();
-    let bounds = node.1.bounds().unwrap();
+        .and_then(|(_, node)| node.bounds());
+    output.drop_without_applying_deltas();
+    let bounds = bounds.expect("Push in the toolbar");
     let point = egui::pos2(
         (bounds.x0 + bounds.x1) as f32 / 2.,
         (bounds.y0 + bounds.y1) as f32 / 2.,
     );
-    output.drop_without_applying_deltas();
     for events in [
         vec![egui::Event::PointerMoved(point)],
         vec![egui::Event::PointerButton {
@@ -608,21 +635,20 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
     };
     frame(&mut controller).drop_without_applying_deltas();
     let output = frame(&mut controller);
-    assert!(
-        output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .any(|(_, node)| {
-                node.label()
-                    .or_else(|| node.value())
-                    .is_some_and(|value| value.contains("fixture push rejected"))
-            })
-    );
+    let rejection_shown = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .any(|(_, node)| {
+            node.label()
+                .or_else(|| node.value())
+                .is_some_and(|value| value.contains("fixture push rejected"))
+        });
     output.drop_without_applying_deltas();
+    assert!(rejection_shown);
 }
 #[test]
 fn a_failure_requests_taskbar_attention_once_only_if_every_window_is_inactive() {
@@ -646,11 +672,9 @@ fn a_failure_requests_taskbar_attention_once_only_if_every_window_is_inactive() 
         );
         let output = ctx.run_ui(raw, |_| controller.show_failure(&ctx));
         let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
-        assert!(
-            !commands
-                .iter()
-                .any(|cmd| matches!(cmd, egui::ViewportCommand::Focus))
-        );
+        let focused = commands
+            .iter()
+            .any(|cmd| matches!(cmd, egui::ViewportCommand::Focus));
         let requests = commands
             .iter()
             .filter(|cmd| {
@@ -663,6 +687,7 @@ fn a_failure_requests_taskbar_attention_once_only_if_every_window_is_inactive() 
             })
             .count();
         output.drop_without_applying_deltas();
+        assert!(!focused);
         requests
     };
     for (root, child, expected) in [
@@ -772,7 +797,8 @@ fn password_prompt_masks_accessibility_and_closes_when_broker_finishes() {
     };
     frame(vec![]).drop_without_applying_deltas();
     let output = frame(vec![egui::Event::Text("x".into())]);
-    let update = output.platform_output.accesskit_update.as_ref().unwrap();
+    let update = output.platform_output.accesskit_update.clone().unwrap();
+    output.drop_without_applying_deltas();
     assert!(!format!("{update:?}").contains("fixture-secret"));
     let (input, node) = update.nodes.iter().find(|(_, node)| {
         node.role() == egui::Role::PasswordInput
@@ -782,7 +808,6 @@ fn password_prompt_masks_accessibility_and_closes_when_broker_finishes() {
         node.labelled_by().contains(id) && label.value() == Some(text("AuthResponse").as_str())
     }));
     assert_eq!(controller.prompts.front().unwrap().response.len(), "fixture-secret".len() + 1);
-    output.drop_without_applying_deltas();
     assert!(controller.modal_open());
     closed.cancel();
     controller.poll(&ctx);

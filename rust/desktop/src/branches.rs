@@ -1005,21 +1005,30 @@ mod tests {
             .trim_end()
             .to_owned()
     }
+    /// `main` and `target` at one commit of `tracked.txt` ("base\n").
     fn fixture() -> (tempfile::TempDir, Arc<Git>, Snapshot) {
+        let configured = |root: &Path| {
+            let mut git = crate::history_view::tests::discovered_git();
+            git.environment.insert(
+                "GIT_CONFIG_GLOBAL".into(),
+                Some(root.join("isolated.config").into_os_string()),
+            );
+            git.environment
+                .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+            git
+        };
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let config = root.join("isolated.config");
-        fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
-        git.environment
-            .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
-        git.environment
-            .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
-        command(&git, root, &["init", "--initial-branch=main"]);
-        fs::write(root.join("tracked.txt"), "base\n").unwrap();
-        command(&git, root, &["add", "tracked.txt"]);
-        command(&git, root, &["commit", "-m", "base"]);
-        command(&git, root, &["branch", "target"]);
+        crate::history_view::tests::from_template("branches", root, |root| {
+            fs::write(root.join("isolated.config"), "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
+            let git = configured(root);
+            command(&git, root, &["init", "--initial-branch=main"]);
+            fs::write(root.join("tracked.txt"), "base\n").unwrap();
+            command(&git, root, &["add", "tracked.txt"]);
+            command(&git, root, &["commit", "-m", "base"]);
+            command(&git, root, &["branch", "target"]);
+        });
+        let git = configured(root);
         let snapshot = git.inspect(root, &Cancellation::default()).unwrap();
         (temp, Arc::new(git), snapshot)
     }
@@ -1096,7 +1105,7 @@ mod tests {
             }
             let output = self.visible();
             let update = output.platform_output.accesskit_update.as_ref().unwrap();
-            let node = update
+            let bounds = update
                 .nodes
                 .iter()
                 .find(|(_, n)| {
@@ -1107,22 +1116,19 @@ mod tests {
                             egui::Role::Button | egui::Role::RadioButton | egui::Role::CheckBox
                         )
                 })
-                .unwrap_or_else(|| {
-                    panic!(
-                        "missing control {label}; visible labels: {:?}",
-                        update
-                            .nodes
-                            .iter()
-                            .filter_map(|(_, node)| node.label().or(node.value()))
-                            .collect::<Vec<_>>()
-                    )
-                });
-            let bounds = node.1.bounds().unwrap();
+                .and_then(|(_, node)| node.bounds());
+            let labels = update
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
+                .collect::<Vec<_>>();
+            output.drop_without_applying_deltas();
+            let bounds = bounds
+                .unwrap_or_else(|| panic!("missing control {label}; visible labels: {labels:?}"));
             let point = egui::pos2(
                 (bounds.x0 + bounds.x1) as f32 / 2.,
                 (bounds.y0 + bounds.y1) as f32 / 2.,
             );
-            output.drop_without_applying_deltas();
             self.render(vec![egui::Event::PointerMoved(point)])
                 .drop_without_applying_deltas();
             for pressed in [true, false] {
@@ -1207,6 +1213,12 @@ mod tests {
             .filter_map(|(_, node)| node.value().or(node.label()))
             .collect::<Vec<_>>()
             .join("\n");
+        let mixed_selected = update.nodes.iter().any(|(_, node)| {
+            node.role() == egui::Role::RadioButton
+                && node.label() == Some(text("HistoryResetMixed").as_str())
+                && node.toggled() == Some(egui::accesskit::Toggled::True)
+        });
+        output.drop_without_applying_deltas();
         for required in [
             snapshot.worktree.to_string_lossy().as_ref(),
             "main",
@@ -1221,12 +1233,7 @@ mod tests {
                 "missing confirmation detail {required}"
             );
         }
-        assert!(update.nodes.iter().any(|(_, node)| {
-            node.role() == egui::Role::RadioButton
-                && node.label() == Some(text("HistoryResetMixed").as_str())
-                && node.toggled() == Some(egui::accesskit::Toggled::True)
-        }));
-        output.drop_without_applying_deltas();
+        assert!(mixed_selected);
         h.click(&text("HistoryResetHard"));
         assert!(!h.scheduler.has_accepted_work());
         h.render(vec![egui::Event::Key {
@@ -1298,6 +1305,7 @@ mod tests {
             .filter_map(|(_, n)| n.value().or(n.label()))
             .collect::<Vec<_>>()
             .join("\n");
+        output.drop_without_applying_deltas();
         for required in [
             snapshot.worktree.to_string_lossy().as_ref(),
             "side",
@@ -1305,7 +1313,6 @@ mod tests {
         ] {
             assert!(labels.contains(required));
         }
-        output.drop_without_applying_deltas();
         assert!(!h.scheduler.has_accepted_work());
         h.click(&text("ActionCancel"));
         assert!(root.join(".git/MERGE_HEAD").exists());
@@ -1340,27 +1347,16 @@ mod tests {
             matches!(&h.dialogs.active.as_ref().unwrap().form, Form::Checkout(review) if !review.started && review.receiver.is_none())
         );
         let output = h.visible();
-        assert!(
-            output
-                .platform_output
-                .accesskit_update
-                .as_ref()
-                .unwrap()
-                .nodes
-                .iter()
-                .any(|(_, n)| n.value() == Some(text("CheckoutReading").as_str())),
-            "first frame labels: {:?}",
-            output
-                .platform_output
-                .accesskit_update
-                .as_ref()
-                .unwrap()
-                .nodes
-                .iter()
-                .filter_map(|(_, n)| n.value().or(n.label()))
-                .collect::<Vec<_>>()
-        );
+        let nodes = &output.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        let reading = nodes
+            .iter()
+            .any(|(_, n)| n.value() == Some(text("CheckoutReading").as_str()));
+        let labels = nodes
+            .iter()
+            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
+            .collect::<Vec<_>>();
         output.drop_without_applying_deltas();
+        assert!(reading, "first frame labels: {labels:?}");
         h.ready();
         h.click(&text("CheckoutStash"));
         assert!(matches!(&h.dialogs.active.as_ref().unwrap().form,
@@ -1410,12 +1406,13 @@ mod tests {
             .as_ref()
             .unwrap()
             .nodes;
-        assert!(nodes.iter().any(|(_, n)| n.value().is_some_and(|s| {
+        let confirmation = nodes.iter().any(|(_, n)| n.value().is_some_and(|s| {
             s.contains(&snapshot.worktree.to_string_lossy().to_string())
                 && s.contains(&target.name)
                 && s.contains(&target.hash)
-        })));
+        }));
         output.drop_without_applying_deltas();
+        assert!(confirmation);
         assert!(!h.scheduler.has_accepted_work());
         h.click(&text("ActionCancel"));
         assert!(!h.dialogs.is_open());
@@ -1459,17 +1456,18 @@ mod tests {
             .as_ref()
             .unwrap()
             .nodes;
-        assert!(nodes.iter().any(|(_, n)| n.value() == Some("tracked.txt")));
-        assert!(
-            !nodes
-                .iter()
-                .any(|(_, n)| n.value() == Some("untracked.txt"))
-        );
-        assert!(nodes.iter().any(|(_, n)| {
+        let tracked = nodes.iter().any(|(_, n)| n.value() == Some("tracked.txt"));
+        let untracked = nodes
+            .iter()
+            .any(|(_, n)| n.value() == Some("untracked.txt"));
+        let confirmation = nodes.iter().any(|(_, n)| {
             n.value()
                 .is_some_and(|s| s.contains("Confirm discarding") && s.contains(&target.hash))
-        }));
+        });
         output.drop_without_applying_deltas();
+        assert!(tracked);
+        assert!(!untracked);
+        assert!(confirmation);
         assert!(!h.scheduler.has_accepted_work());
         assert_eq!(
             fs::read_to_string(root.join("tracked.txt")).unwrap(),

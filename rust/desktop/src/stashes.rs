@@ -775,34 +775,54 @@ mod tests {
         assert!(result.success(), "{result:?}");
         String::from_utf8(result.stdout).unwrap().trim_end().into()
     }
+    /// `main` with one commit of `file` ("base\n") in `repo`.
     fn fixture() -> (tempfile::TempDir, Arc<Git>, Snapshot) {
+        fixture_from("stashes", |_, _| {})
+    }
+    /// [`fixture`] then `extend(git, root)`, built once as template `name`.
+    fn fixture_from(
+        name: &str,
+        extend: impl FnOnce(&Git, &Path),
+    ) -> (tempfile::TempDir, Arc<Git>, Snapshot) {
+        let configured = |path: &Path| {
+            let mut git = crate::history_view::tests::discovered_git();
+            git.environment.insert(
+                "GIT_CONFIG_GLOBAL".into(),
+                Some(path.join("isolated.config").into_os_string()),
+            );
+            git.environment
+                .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+            git
+        };
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("repo");
-        fs::create_dir(&root).unwrap();
-        let config = temp.path().join("isolated.config");
-        fs::write(&config, "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
-        git.environment
-            .insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
-        git.environment
-            .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
-        command(&git, &root, &["init", "--initial-branch=main"]);
-        fs::write(root.join("file"), "base\n").unwrap();
-        command(&git, &root, &["add", "file"]);
-        command(&git, &root, &["commit", "-m", "base"]);
-        let snapshot = git.inspect(&root, &Cancellation::default()).unwrap();
+        crate::history_view::tests::from_template(name, temp.path(), |path| {
+            fs::write(path.join("isolated.config"), "[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n[core]\nautocrlf=false\n").unwrap();
+            let git = configured(path);
+            let root = path.join("repo");
+            fs::create_dir(&root).unwrap();
+            command(&git, &root, &["init", "--initial-branch=main"]);
+            fs::write(root.join("file"), "base\n").unwrap();
+            command(&git, &root, &["add", "file"]);
+            command(&git, &root, &["commit", "-m", "base"]);
+            extend(&git, &root);
+        });
+        let git = configured(temp.path());
+        let snapshot = git
+            .inspect(&temp.path().join("repo"), &Cancellation::default())
+            .unwrap();
         (temp, Arc::new(git), snapshot)
     }
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn sidebar_multiselect_confirms_the_count_and_drops_only_selected_stashes() {
         use crate::workspace_interaction_tests::{frame, sidebar_click, sidebar_point, workspace};
-        let (_temp, git, snapshot) = fixture();
+        let (_temp, git, snapshot) = fixture_from("stashes-three", |git, path| {
+            for message in ["one", "two", "three"] {
+                fs::write(path.join("file"), message).unwrap();
+                command(git, path, &["stash", "push", "-m", message]);
+            }
+        });
         let path = &snapshot.worktree;
-        for message in ["one", "two", "three"] {
-            fs::write(path.join("file"), message).unwrap();
-            command(&git, path, &["stash", "push", "-m", message]);
-        }
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         ctx.set_embed_viewports(true);
@@ -922,7 +942,7 @@ mod tests {
         }
         fn click(&mut self, label: &str) {
             let output = self.visible();
-            let node = output
+            let rect = output
                 .platform_output
                 .accesskit_update
                 .as_ref()
@@ -937,13 +957,13 @@ mod tests {
                             egui::Role::Button | egui::Role::CheckBox | egui::Role::RadioButton
                         )
                 })
-                .unwrap_or_else(|| panic!("missing control {label}"));
-            let rect = node.1.bounds().unwrap();
+                .and_then(|(_, node)| node.bounds());
+            output.drop_without_applying_deltas();
+            let rect = rect.unwrap_or_else(|| panic!("missing control {label}"));
             let point = egui::pos2(
                 (rect.x0 + rect.x1) as f32 / 2.,
                 (rect.y0 + rect.y1) as f32 / 2.,
             );
-            output.drop_without_applying_deltas();
             self.render(vec![egui::Event::PointerMoved(point)])
                 .drop_without_applying_deltas();
             for pressed in [true, false] {
@@ -998,17 +1018,16 @@ mod tests {
         assert!(!h.view.reading);
         assert_eq!(h.view.list_generation, 0);
         let output = h.visible();
-        assert!(
-            output
-                .platform_output
-                .accesskit_update
-                .as_ref()
-                .unwrap()
-                .nodes
-                .iter()
-                .any(|(_, n)| n.value() == Some(text("StashNotLoaded").as_str()))
-        );
+        let not_loaded = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.value() == Some(text("StashNotLoaded").as_str()));
         output.drop_without_applying_deltas();
+        assert!(not_loaded);
         h.ready();
         fs::write(root.join("file"), "saved\n").unwrap();
         h.view.message = "submitted message".into();
@@ -1101,6 +1120,7 @@ mod tests {
             .filter_map(|(_, n)| n.value().or(n.label()))
             .collect::<Vec<_>>()
             .join("\n");
+        output.drop_without_applying_deltas();
         for value in [
             root.to_string_lossy().as_ref(),
             &entry.hash,
@@ -1109,7 +1129,6 @@ mod tests {
         ] {
             assert!(labels.contains(value), "missing reviewed target {value}");
         }
-        output.drop_without_applying_deltas();
         assert!(!h.scheduler.has_accepted_work());
         h.click(&text("ActionCancel"));
         assert!(

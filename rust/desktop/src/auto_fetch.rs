@@ -224,10 +224,8 @@ mod tests {
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn scheduled_fetch_rejects_a_replaced_worktree_and_fetches_after_reopening() {
         use crate::history_view::tests::Fixture;
-        let fixture = Fixture::new();
-        let remote = fixture._temp.path().join("source.git");
-        fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()], &[]);
-        fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()], &[]);
+        let fixture = Fixture::with_origin();
+        let remote = fixture._temp.path().join("remote.git");
         let git = Arc::new(fixture.git.clone());
         let observed = git
             .inspect(&fixture.root, &Cancellation::default())
@@ -301,9 +299,15 @@ mod tests {
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn older_due_repositories_take_the_two_slots_and_active_sequences_are_skipped() {
-        use crate::history_view::tests::Fixture;
-        let fixture = Fixture::new();
-        fixture.command(&["remote", "add", "origin", "."], &[]);
+        use crate::history_view::tests::{Fixture, run_git};
+        // The repository fetches from itself; five clones of it sit beside it.
+        let fixture = Fixture::from("history-five-clones", |git, root| {
+            run_git(git, root, &["remote", "add", "origin", "."], &[]);
+            for index in 0..5 {
+                let clone = root.parent().unwrap().join(format!("other-{index}"));
+                run_git(git, root, &["clone", "--quiet", ".", clone.to_str().unwrap()], &[]);
+            }
+        });
         let git = Arc::new(fixture.git.clone());
         let base = git
             .inspect(&fixture.root, &Cancellation::default())
@@ -311,7 +315,6 @@ mod tests {
         let mut snapshots = Vec::new();
         for index in 0..5 {
             let root = fixture._temp.path().join(format!("other-{index}"));
-            fixture.command(&["clone", "--quiet", ".", root.to_str().unwrap()], &[]);
             snapshots.push(git.inspect(&root, &Cancellation::default()).unwrap());
         }
         snapshots[3].operations.push("merge".into());
