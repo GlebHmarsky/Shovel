@@ -1,11 +1,11 @@
 # UI
 
-Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (status badges, no layout jumps, modals) are in [../style-guide.md](../style-guide.md). Rows marked **ask the owner** need the owner's answer before building.
+Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (status badges, no layout jumps, modals) are in [../style-guide.md](../style-guide.md). Owner decisions are dated in the rows.
 
 ## History rows and ref labels
 
 - [ ] **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
-- [ ] **P1** **Ask the owner** (show a proposal first): crowded ref labels shrink and get cut off. Proposal: never shrink a label; show whole labels in priority order (current, local, remote, tags); merge a local branch and its remote on the same commit into one label with a remote marker; collapse the rest into a `+N` chip with a tooltip and a click list; fixed row height, labels capped at about 40% of the row.
+- [ ] **P1** Crowded ref labels shrink and get cut off. Owner approved the proposal (2026-11-29): never shrink a label; show whole labels in priority order (current, local, remote, tags); merge a local branch and its remote on the same commit into one label with a remote marker; collapse the rest into a `+N` chip with a tooltip and a click list; fixed row height, labels capped at about 40% of the row.
 - [ ] **P1** Settings → History → **Commit description in list**: **Marker** (default, owner confirmed) shows a small ↩ after the subject when the commit has a body; **Inline** shows `-` plus the body joined into one pale gray line, cut with an ellipsis at the author column. The subject is never truncated for the description; row height stays fixed. Keep the body in the details pane and tooltip.
 
 ## Header
@@ -19,7 +19,7 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 ## Messages and tools
 
 - [ ] **P1** Open In → a tool without a configured path (e.g. Rider) puts "Application not found…" as undismissable text in the header. Show it in a `show_dialog` modal (close button, Escape, OK) with an **Open Tools settings** button next to OK (owner approved) that opens Settings → Tools.
-- [ ] **P1** Replace the hand-drawn toolbar icons (aliased Fetch/Pull/Push arrows, tangled Branch icon, unfinished Open In square) with one open-source set, Phosphor or Lucide (owner approved), crisp at every scale, its license in the third-party notices. Open In matches Fork: a curved forward arrow (↪) with "Open in" below and a small dropdown chevron.
+- [ ] **P1** Replace the hand-drawn toolbar icons (aliased Fetch/Pull/Push arrows, tangled Branch icon, unfinished Open In square) with the Phosphor icon font (owner chose Phosphor 2026-11-29; MIT), crisp at every scale, its license in the third-party notices. Open In matches Fork: a curved forward arrow (↪) with "Open in" below and a small dropdown chevron.
 - [ ] **P2** The Console icon comes from the same set.
 
 ## Settings
@@ -29,4 +29,4 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 - [ ] **P1** Bring back the muted orange that was the default on 2026-11-28 (find it in the history of `workspace_style.rs`) as the new default; keep the current vivid one as **Bright Orange**.
 - [ ] **P1** Bug: Settings → Git identity shows empty Name and Email although global `user.name`/`user.email` exist. Load them off the UI thread when the page opens.
 - [ ] **P1** Remove **Load Global Identity** and **Apply Global Identity**: the fields show the global identity and the normal Save writes it, keeping the protection against values changed outside Shovel. Label the scope: "Global Git identity (applies to all repositories without their own setting)". Global only for now.
-- [ ] **P1** **Ask the owner** before building: a commit refused for a missing identity. No placeholders and no arguing with Git; idea: the error offers a button that opens Settings → Git identity. Agree the exact flow first.
+- [ ] **P1** A commit refused for a missing identity (owner decided 2026-11-29): the commit-failed modal says the Git identity is missing and offers **Set Git identity…**, which opens Settings → Git identity; the draft is kept and the user commits again. No placeholders, no arguing with Git.
