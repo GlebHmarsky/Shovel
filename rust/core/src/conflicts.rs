@@ -129,7 +129,10 @@ fn regular(root: &Path, relative: &str) -> Result<PathBuf, Error> {
 fn text(bytes: &[u8]) -> Result<&str, Error> {
     std::str::from_utf8(bytes).map_err(|_| Error::Code("GitErrorInvalidOutput"))
 }
-fn working_content(file: &Path) -> Result<Option<Content>, Error> {
+fn working_content(
+    file: &Path,
+    declared: Option<conflict_text::Declared>,
+) -> Result<Option<Content>, Error> {
     let file = match File::open(file) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -137,7 +140,7 @@ fn working_content(file: &Path) -> Result<Option<Content>, Error> {
     };
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    Ok(conflict_text::decode(&bytes))
+    Ok(conflict_text::decode_as(&bytes, declared))
 }
 impl Git {
     fn configured_merge_tool(
@@ -400,7 +403,6 @@ impl Git {
         if sides.iter().all(Option::is_none) {
             return Err(Error::Code("CommitStale"));
         }
-        let working = working_content(&file)?;
         let attributes = self.conflict_attributes(root, &change.path, cancel)?;
         let values = text(&attributes)?
             .split_terminator('\0')
@@ -413,11 +415,20 @@ impl Git {
         {
             return Err(Error::Code("GitErrorInvalidOutput"));
         }
+        // A declared working-tree-encoding decodes the working file; the index
+        // blobs stay in Git's canonical UTF-8 and use ordinary detection.
+        let (declared, known_encoding) = match values[5] {
+            "unset" | "unspecified" => (None, true),
+            value => {
+                let declared = conflict_text::declared(value);
+                (declared, declared.is_some())
+            }
+        };
+        let working = working_content(&file, declared)?;
         let can_edit = working.is_some()
             && sides.iter().flatten().all(|s| s.content.is_some())
-            && [values[2], values[5]]
-                .iter()
-                .all(|s| matches!(*s, "unset" | "unspecified"));
+            && known_encoding
+            && matches!(values[2], "unset" | "unspecified");
         let stash = stash.filter(|stash| stash.matches(snapshot, &change.path, &raw));
         let sources = self.conflict_sources(snapshot, &change.path, &sides, stash, cancel);
         if self.semantic_index(snapshot, cancel)? != context.index_stamp
