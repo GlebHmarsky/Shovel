@@ -239,10 +239,7 @@ impl Workspace {
             TabAction::OpenTool(id, kind) => {
                 if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) {
                     let path = tab.path.clone();
-                    let settings = self.settings.clone();
-                    self.begin_tool_handoff(ctx, move || {
-                        repository_tools::launch(kind, &path, &settings)
-                    });
+                    self.open_tool(kind, path, ctx);
                 }
             }
             TabAction::Marker(id, marker) => self.set_tab_marker(id, marker, ctx),

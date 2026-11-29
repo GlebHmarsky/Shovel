@@ -85,6 +85,8 @@ impl Workspace {
         });
     }
 
+    /// A bare handoff reported as [`Event::ToolFinished`]; Open In uses [`Self::open_tool`].
+    #[cfg(test)]
     pub(super) fn begin_tool_handoff(
         &self,
         ctx: &egui::Context,
@@ -98,6 +100,92 @@ impl Workspace {
             let _ = tx.send(Event::ToolFinished(launch()));
             ctx.request_repaint();
         });
+    }
+
+    /// Open In and Console. A launch already starting for the same tool and
+    /// repository absorbs repeated requests.
+    pub(super) fn open_tool(&mut self, kind: &'static str, path: PathBuf, ctx: &egui::Context) {
+        let settings = self.settings.clone();
+        let root = path.clone();
+        self.open_tool_with(kind, path, ctx, move || {
+            repository_tools::launch(kind, &root, &settings)
+        });
+    }
+
+    /// The launch runs on a worker that holds exit like any handoff. A started
+    /// process is then waited on by its own thread, which does not hold exit:
+    /// the tool is the user's, and Shovel never ends it.
+    pub(crate) fn open_tool_with(
+        &mut self,
+        kind: &'static str,
+        path: PathBuf,
+        ctx: &egui::Context,
+        launch: impl FnOnce() -> Result<repository_tools::Handoff, String> + Send + 'static,
+    ) -> bool {
+        let Some(id) = self.operations.tools.begin(kind, &path) else {
+            return false;
+        };
+        let lease = self.read_workers.start_required();
+        let tx = self.sender.clone();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let mut result = launch();
+            let child = result.as_mut().ok().and_then(|handoff| handoff.child.take());
+            let _ = tx.send(Event::ToolLaunched(Box::new(repository_tools::Launched {
+                id,
+                kind,
+                path,
+                watched: child.is_some(),
+                result,
+            })));
+            ctx.request_repaint();
+            drop(lease);
+            if let Some(mut child) = child {
+                let code = child.wait().ok().and_then(|status| status.code());
+                let _ = tx.send(Event::ToolExited(id, code));
+                ctx.request_repaint();
+            }
+        });
+        true
+    }
+
+    /// An external tool may still be running Git: an untracked handoff, or a console still open.
+    pub(super) fn tools_opened(&self) -> bool {
+        self.external_tools_opened || self.operations.tools.consoles_open()
+    }
+
+    pub(super) fn tool_launched(&mut self, launched: repository_tools::Launched) {
+        self.operations.tools.launched(launched.id);
+        let handoff = match launched.result {
+            Ok(handoff) => handoff,
+            Err(error) => {
+                self.tool_error = Some(error);
+                return;
+            }
+        };
+        let tracked = handoff.tracked && launched.watched;
+        // Only a console whose end Shovel sees stops counting once it closes;
+        // an editor may keep running Git in another instance.
+        self.external_tools_opened |= !tracked;
+        self.updater.tool_opened();
+        let sequence = self.operations.record_tool(
+            launched.path.clone(),
+            repository_tools::label(launched.kind),
+            handoff.command,
+            launched.watched,
+            tracked,
+        );
+        if launched.watched {
+            self.operations.tools.watch(
+                launched.id,
+                repository_tools::Session {
+                    kind: launched.kind,
+                    path: launched.path,
+                    sequence,
+                    tracked,
+                },
+            );
+        }
     }
 
     pub(super) fn open_stashes(&mut self, selected: Option<String>) {

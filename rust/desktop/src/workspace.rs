@@ -24,6 +24,10 @@ pub(crate) enum Event {
     Saved(Box<SettingsStore>, Result<(), String>),
     PreferencesSaved(Box<SettingsStore>, Box<Settings>, Result<(), String>, u64),
     ToolFinished(Result<(), String>),
+    /// An Open In launch finished starting (or failed to start).
+    ToolLaunched(Box<repository_tools::Launched>),
+    /// A started Open In process ended, with its exit code.
+    ToolExited(u64, Option<i32>),
 }
 pub(crate) struct Tab {
     pub(crate) id: u64,

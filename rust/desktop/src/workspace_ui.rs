@@ -242,7 +242,7 @@ impl eframe::App for Workspace {
             && !self.branches.is_open() && !self.remotes.is_open()
             && self.repository_dialog.is_none() && !self.operations.modal_open();
         if can_show_update || !self.updater.open {
-            self.updater.show(&ctx, update_blocked, self.external_tools_opened);
+            self.updater.show(&ctx, update_blocked, self.tools_opened());
         }
         if self.updater.restart_requested && !self.closing {
             self.close(&ctx);
