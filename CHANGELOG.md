@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.64.0 - 2026-11-30
+
+- Pull and Push are now one Sync button, and this update switches you to it once. Sync fetches, pulls when there are incoming commits and pushes when there are outgoing ones, with your saved Pull and Push options. It never pushes after a failed or conflicted pull and never force pushes. To get the separate buttons back, choose Settings → Git → Network buttons → Separate Pull and Push; Shovel keeps that choice.
+- The Sync button shows its state in color: green in sync, yellow with commits to pull or push, red during a conflict or paused rebase or merge, gray with no upstream. Its counter reads "↓2 ↑1" and hides zero counts. Its menu offers Pull only, Push only and Sync options…, a dialog with the Pull options on the left and the Push options on the right.
+- A branch with no upstream shows Publish, which pushes and sets the upstream.
+
 ## Rust 0.63.1 - 2026-11-30
 
 - Pull and Push show filled curved arrows again, and Fetch the same arrow as a hollow outline.
