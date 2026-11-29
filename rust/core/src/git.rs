@@ -574,9 +574,13 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<bool, Error> {
         let root = &expected.worktree;
-        let current = self.inspect_directories(root, cancel)?;
-        if current.identity != expected.identity
-            || operation_markers(&current.git_directory) != expected.operations
+        // The identity fingerprint pins the worktree, Git directory and common
+        // directory by file ID and pointer, as `rev-parse` confirmed when
+        // `expected` was read. Only configuration (core.worktree) could make Git
+        // see them differently, and every caller also compares the config stamp,
+        // so no second `rev-parse` runs here.
+        if crate::identity::read(root)? != expected.identity
+            || operation_markers(&expected.git_directory) != expected.operations
         {
             return Ok(false);
         }

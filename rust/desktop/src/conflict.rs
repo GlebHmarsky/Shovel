@@ -56,6 +56,10 @@ pub struct Pane {
     pub status: String,
     pub output: String,
     context: Arc<Context>,
+    /// The editor's newer read that made the shown preview stale, tried before a scan of its own.
+    observed: Option<Arc<Context>>,
+    /// The observed read the load in flight is built from.
+    loading_from: Option<Arc<Context>>,
     change: Change,
     git: Arc<Git>,
     scheduler: Scheduler,
@@ -126,6 +130,8 @@ impl Pane {
             status: text("ConflictLoading"),
             output: String::new(),
             context,
+            observed: None,
+            loading_from: None,
             change,
             git,
             scheduler,
@@ -159,11 +165,17 @@ impl Pane {
         }
     }
     pub fn observe(&mut self, context: &Arc<Context>) {
+        // A load already reading an equivalent observed state needs no restart.
+        let shown = self
+            .loading_from
+            .as_ref()
+            .filter(|_| self.busy)
+            .unwrap_or(&self.context);
         if !self.mutating
-            && (context.index_stamp != self.context.index_stamp
-                || context.config_stamp != self.context.config_stamp
-                || context.repository.head != self.context.repository.head
-                || context.repository.recovery != self.context.repository.recovery)
+            && (context.index_stamp != shown.index_stamp
+                || context.config_stamp != shown.config_stamp
+                || context.repository.head != shown.repository.head
+                || context.repository.recovery != shown.repository.recovery)
         {
             self.cancel.cancel();
             self.generation += 1;
@@ -172,6 +184,7 @@ impl Pane {
             if !self.dirty {
                 self.started = false;
             }
+            self.observed = Some(context.clone());
             self.status = text("ConflictReloadRequired");
         }
     }
@@ -196,6 +209,8 @@ impl Pane {
             ctx.clone(),
         );
         let stash_conflict = self.stash_conflict.clone();
+        let observed = self.observed.take().filter(|_| fresh);
+        self.loading_from.clone_from(&observed);
         let saved_path =
             (self.saved_tool.mode == 1).then(|| self.saved_tool.executable_path.clone());
         let lease = self.read_workers.start(cancel.clone());
@@ -203,22 +218,36 @@ impl Pane {
             let _lease = lease;
             #[cfg(test)]
             crate::history_cache::tests::wait_for_read(&context.repository.worktree);
+            let unmerged = |context: &Context, path: &str| {
+                context
+                    .entries
+                    .iter()
+                    .find(|e| e.path == path && e.group == Group::Conflicted)
+                    .cloned()
+            };
+            // The editor's own newer read usually still matches the repository, which
+            // saves a working-copy scan. Anything else gets the scan as before.
+            let adopted = observed.and_then(|observed| {
+                let change = unmerged(&observed, &change.path)?;
+                git.read_conflict_with_stash(observed, &change, stash_conflict.as_deref(), &cancel)
+                    .ok()
+            });
             let result = (|| -> Result<Loaded, String> {
-                if fresh {
-                    context = Arc::new(
-                        git.working_copy(&context.repository.worktree, &cancel)
-                            .map_err(|e| text(&e.to_string()))?,
-                    );
-                    change = context
-                        .entries
-                        .iter()
-                        .find(|e| e.path == change.path && e.group == Group::Conflicted)
-                        .cloned()
-                        .ok_or_else(|| text("ConflictNoLongerUnmerged"))?;
-                }
-                let preview = git
-                    .read_conflict_with_stash(context, &change, stash_conflict.as_deref(), &cancel)
-                    .map_err(|e| text(&e.code()))?;
+                let preview = match adopted {
+                    Some(preview) => preview,
+                    None => {
+                        if fresh {
+                            context = Arc::new(
+                                git.working_copy_after(&context.repository.worktree, Some(&context), &cancel)
+                                    .map_err(|e| text(&e.to_string()))?,
+                            );
+                            change = unmerged(&context, &change.path)
+                                .ok_or_else(|| text("ConflictNoLongerUnmerged"))?;
+                        }
+                        git.read_conflict_with_stash(context, &change, stash_conflict.as_deref(), &cancel)
+                            .map_err(|e| text(&e.code()))?
+                    }
+                };
                 Ok(Loaded {
                     preview: Arc::new(preview),
                     saved_path_available: saved_path

@@ -129,6 +129,11 @@ fn regular(root: &Path, relative: &str) -> Result<PathBuf, Error> {
 fn text(bytes: &[u8]) -> Result<&str, Error> {
     std::str::from_utf8(bytes).map_err(|_| Error::Code("GitErrorInvalidOutput"))
 }
+/// A `merge.guitool` or `merge.tool` value that can name a tool.
+fn configured_tool_name(value: &str) -> Option<String> {
+    let name = value.trim();
+    (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_owned())
+}
 fn working_content(
     file: &Path,
     declared: Option<conflict_text::Declared>,
@@ -158,24 +163,56 @@ impl Git {
                 return Err(Error::Code("ActionReadFailed"));
             }
             if result.exit_code == 0 {
-                let name = text(&result.stdout)?.trim();
-                return Ok((!name.is_empty() && !name.chars().any(char::is_control))
-                    .then(|| name.to_owned()));
+                return Ok(configured_tool_name(text(&result.stdout)?));
             }
         }
         Ok(None)
     }
 
-    fn conflict_source(
+    /// The commits of both sides from one `log --no-walk`. When that read fails,
+    /// each side is read alone, so one unreadable commit only costs its own card.
+    fn source_commits(
+        &self,
+        root: &Path,
+        revisions: [Option<&str>; 2],
+        cancel: &Cancellation,
+    ) -> [Option<Commit>; 2] {
+        let read = |wanted: &[&str]| {
+            let mut args = vec!["log".into(), "--no-walk=unsorted".into()];
+            args.extend(git::log_options());
+            args.extend(wanted.iter().map(|revision| (*revision).to_owned()));
+            args.push("--".into());
+            let raw = self.read(root, args, cancel, 1024 * 1024).ok()?;
+            git::parse_commits(&raw.stdout, wanted.len()).ok()
+        };
+        let mut wanted = revisions.iter().flatten().copied().collect::<Vec<_>>();
+        wanted.dedup();
+        let commits = match read(&wanted) {
+            Some(commits) => commits,
+            None if wanted.len() > 1 => wanted
+                .iter()
+                .filter_map(|revision| read(&[revision])?.pop())
+                .collect(),
+            None => Vec::new(),
+        };
+        revisions.map(|revision| {
+            commits
+                .iter()
+                .find(|commit| Some(commit.hash.as_str()) == revision)
+                .cloned()
+        })
+    }
+
+    fn conflict_reference(
         &self,
         root: &Path,
         reference: Option<String>,
-        revision: Option<String>,
+        revision: Option<&String>,
         find_ref: bool,
         cancel: &Cancellation,
-    ) -> Source {
-        let reference = reference.or_else(|| {
-            let revision = revision.as_ref().filter(|_| find_ref)?;
+    ) -> Option<String> {
+        reference.or_else(|| {
+            let revision = revision.filter(|_| find_ref)?;
             let names = self
                 .local_read(
                     root,
@@ -195,20 +232,7 @@ impl Git {
             let name = names.next()?;
             // Multiple branch aliases at the same object cannot identify the source ref.
             names.next().is_none().then(|| name.to_owned())
-        });
-        let commit = revision.as_deref().and_then(|revision| {
-            let mut args = vec!["log".into(), "--no-walk=unsorted".into()];
-            args.extend(git::log_options());
-            args.extend([revision.into(), "--".into()]);
-            let raw = self.read(root, args, cancel, 1024 * 1024).ok()?;
-            let commit = git::parse_commits(&raw.stdout, 1).ok()?.pop()?;
-            (commit.hash == revision).then_some(commit)
-        });
-        Source {
-            reference,
-            revision,
-            commit,
-        }
+        })
     }
 
     fn conflict_sources(
@@ -281,10 +305,131 @@ impl Git {
         } else {
             (None, None, false)
         };
+        let current_ref =
+            self.conflict_reference(root, snapshot.branch.clone(), current.as_ref(), rebase, cancel);
+        let incoming_ref =
+            self.conflict_reference(root, incoming_ref, incoming.as_ref(), find_ref, cancel);
+        let [current_commit, incoming_commit] =
+            self.source_commits(root, [current.as_deref(), incoming.as_deref()], cancel);
         [
-            self.conflict_source(root, snapshot.branch.clone(), current, rebase, cancel),
-            self.conflict_source(root, incoming_ref, incoming, find_ref, cancel),
+            Source {
+                reference: current_ref,
+                revision: current,
+                commit: current_commit,
+            },
+            Source {
+                reference: incoming_ref,
+                revision: incoming,
+                commit: incoming_commit,
+            },
         ]
+    }
+
+    /// The unmerged stages of `path`, as plain `ls-files --unmerged -z` records and
+    /// as sides. Sizes come with the stage listing and every blob small enough to
+    /// show comes from one `cat-file --batch`: two Git starts instead of seven.
+    fn conflict_sides(
+        &self,
+        root: &Path,
+        path: &str,
+        cancel: &Cancellation,
+    ) -> Result<(Vec<u8>, [Option<Side>; 3]), Error> {
+        let stale = || Error::Code("CommitStale");
+        let invalid = || Error::Code("GitErrorInvalidOutput");
+        let listing = self
+            .read(
+                root,
+                [
+                    "--literal-pathspecs",
+                    "ls-files",
+                    "--unmerged",
+                    "-z",
+                    "--format=%(objectmode) %(objectname) %(stage) %(objectsize)%x09%(path)",
+                    "--",
+                    path,
+                ],
+                cancel,
+                1024 * 1024,
+            )?
+            .stdout;
+        if !listing.is_empty() && !listing.ends_with(&[0]) {
+            return Err(stale());
+        }
+        let mut raw = Vec::new();
+        let mut sides: [Option<Side>; 3] = [None, None, None];
+        let mut small = Vec::new();
+        for record in text(&listing)?.split_terminator('\0') {
+            let (metadata, name) = record.split_once('\t').ok_or_else(stale)?;
+            let fields = metadata.split(' ').collect::<Vec<_>>();
+            if fields.len() != 4 || name != path || !oid(fields[1]) {
+                return Err(stale());
+            }
+            let stage = fields[2]
+                .parse::<usize>()
+                .ok()
+                .filter(|s| (1..=3).contains(s))
+                .ok_or_else(stale)?;
+            if sides[stage - 1].is_some() {
+                return Err(stale());
+            }
+            if !matches!(fields[0], "100644" | "100755") {
+                return Err(Error::Code("ConflictUnsupported"));
+            }
+            let size = fields[3].parse::<u64>().map_err(|_| invalid())?;
+            raw.extend_from_slice(format!("{} {} {}\t{name}\0", fields[0], fields[1], fields[2]).as_bytes());
+            if size <= MAX_BYTES as u64 {
+                small.push(stage - 1);
+            }
+            sides[stage - 1] = Some(Side {
+                stage,
+                hash: fields[1].into(),
+                mode: fields[0].into(),
+                content: None,
+                bytes: size,
+                lfs: false,
+            });
+        }
+        if sides.iter().all(Option::is_none) {
+            return Err(stale());
+        }
+        if small.is_empty() {
+            return Ok((raw, sides));
+        }
+        let side = |index: usize| sides[index].as_ref().expect("listed side");
+        let capacity = small.iter().map(|&i| side(i).bytes as usize + 128).sum();
+        let mut request = self.request(root, ["cat-file", "--batch"], Lifetime::Read, capacity);
+        request.input = small
+            .iter()
+            .map(|&i| format!("{}\n", side(i).hash))
+            .collect::<String>()
+            .into_bytes();
+        let output = git::require(process::run(&request, cancel, None)?)?.stdout;
+        let mut rest = output.as_slice();
+        for index in small {
+            let side = sides[index].as_mut().expect("listed side");
+            // "<object> blob <size>\n<content>\n"
+            let end = rest.iter().position(|&b| b == b'\n').ok_or_else(invalid)?;
+            let size = text(&rest[..end])?
+                .strip_prefix(&format!("{} blob ", side.hash))
+                .and_then(|size| size.parse::<u64>().ok())
+                .filter(|size| *size == side.bytes)
+                .ok_or_else(invalid)? as usize;
+            let blob = rest.get(end + 1..end + 1 + size).ok_or_else(invalid)?;
+            if rest.get(end + 1 + size) != Some(&b'\n') {
+                return Err(invalid());
+            }
+            rest = &rest[end + 2 + size..];
+            let lfs_bytes = diff::lfs_size(blob);
+            if lfs_bytes.is_none() {
+                side.content = conflict_text::decode(blob);
+            }
+            side.bytes = lfs_bytes.unwrap_or(side.bytes);
+            side.lfs = lfs_bytes.is_some();
+        }
+        if !rest.is_empty() {
+            return Err(invalid());
+        }
+        Ok((raw, sides))
     }
 
     fn conflict_attributes(
@@ -333,76 +478,12 @@ impl Git {
         let root = &snapshot.worktree;
         let file = regular(root, &change.path)?;
         if identity::read(root)? != snapshot.identity
-            || self.semantic_index(snapshot, cancel)? != context.index_stamp
+            || !self.index_unchanged(&context, cancel)?
         {
             return Err(Error::Code("CommitStale"));
         }
         let worktree_stamp = diff::content_stamp(root, &change.path, cancel)?;
-        let raw = self
-            .read(
-                root,
-                [
-                    "--literal-pathspecs",
-                    "ls-files",
-                    "--unmerged",
-                    "-z",
-                    "--",
-                    &change.path,
-                ],
-                cancel,
-                1024 * 1024,
-            )?
-            .stdout;
-        if !raw.is_empty() && !raw.ends_with(&[0]) {
-            return Err(Error::Code("CommitStale"));
-        }
-        let mut sides: [Option<Side>; 3] = [None, None, None];
-        for record in text(&raw)?.split_terminator('\0') {
-            let (metadata, path) = record.split_once('\t').ok_or(Error::Code("CommitStale"))?;
-            let fields = metadata.split(' ').collect::<Vec<_>>();
-            if fields.len() != 3 || path != change.path || !oid(fields[1]) {
-                return Err(Error::Code("CommitStale"));
-            }
-            let stage = fields[2]
-                .parse::<usize>()
-                .ok()
-                .filter(|s| (1..=3).contains(s))
-                .ok_or(Error::Code("CommitStale"))?;
-            if sides[stage - 1].is_some() {
-                return Err(Error::Code("CommitStale"));
-            }
-            if !matches!(fields[0], "100644" | "100755") {
-                return Err(Error::Code("ConflictUnsupported"));
-            }
-            let size = self
-                .local_read(root, &["cat-file", "-s", fields[1]], cancel)?
-                .trim()
-                .parse::<u64>()
-                .map_err(|_| Error::Code("GitErrorInvalidOutput"))?;
-            let (content, lfs_bytes) = if size <= MAX_BYTES as u64 {
-                let blob = self.read(root, ["cat-file", "blob", fields[1]], cancel, MAX_BYTES)?;
-                let lfs_bytes = diff::lfs_size(&blob.stdout);
-                let content = if lfs_bytes.is_none() {
-                    conflict_text::decode(&blob.stdout)
-                } else {
-                    None
-                };
-                (content, lfs_bytes)
-            } else {
-                (None, None)
-            };
-            sides[stage - 1] = Some(Side {
-                stage,
-                hash: fields[1].into(),
-                mode: fields[0].into(),
-                content,
-                bytes: lfs_bytes.unwrap_or(size),
-                lfs: lfs_bytes.is_some(),
-            });
-        }
-        if sides.iter().all(Option::is_none) {
-            return Err(Error::Code("CommitStale"));
-        }
+        let (raw, sides) = self.conflict_sides(root, &change.path, cancel)?;
         let attributes = self.conflict_attributes(root, &change.path, cancel)?;
         let values = text(&attributes)?
             .split_terminator('\0')
@@ -431,7 +512,7 @@ impl Git {
             && matches!(values[2], "unset" | "unspecified");
         let stash = stash.filter(|stash| stash.matches(snapshot, &change.path, &raw));
         let sources = self.conflict_sources(snapshot, &change.path, &sides, stash, cancel);
-        if self.semantic_index(snapshot, cancel)? != context.index_stamp
+        if !self.index_unchanged(&context, cancel)?
             || diff::content_stamp(root, &change.path, cancel)? != worktree_stamp
             || identity::read(root)? != snapshot.identity
         {
@@ -449,14 +530,15 @@ impl Git {
         .map(str::to_owned)
         .into_iter()
         .collect::<BTreeSet<_>>();
+        // One read for the tool definitions and the configured choice.
         let result = process::run(
             &self.request(
                 root,
                 [
                     "config",
-                    "--name-only",
+                    "--null",
                     "--get-regexp",
-                    r"^mergetool\..*\.(cmd|path)$",
+                    r"^(mergetool\..*\.(cmd|path)|merge\.(guitool|tool))$",
                 ],
                 Lifetime::Read,
                 1024 * 1024,
@@ -467,15 +549,30 @@ impl Git {
         if result.outcome != process::Outcome::Exited || result.exit_code > 1 {
             return Err(Error::Code("ActionReadFailed"));
         }
-        for key in text(&result.stdout)?.lines() {
+        let (mut gui_tool, mut merge_tool) = (None, None);
+        for entry in result.stdout.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
+            // "<key>\n<value>", or "<key>" alone for a key without a value.
+            let (key, value) = match entry.iter().position(|byte| *byte == b'\n') {
+                Some(end) => (&entry[..end], Some(&entry[end + 1..])),
+                None => (entry, None),
+            };
+            let key = text(key)?;
             if let Some(rest) = key.strip_prefix("mergetool.")
                 && let Some((name, _)) = rest.rsplit_once('.')
                 && valid_tool_name(name)
             {
                 tools.insert(name.into());
             }
+            // `config --get` reports the last value of a key.
+            match key {
+                "merge.guitool" => gui_tool = Some(value),
+                "merge.tool" => merge_tool = Some(value),
+                _ => {}
+            }
         }
-        let configured_tool = self.configured_merge_tool(root, cancel).ok().flatten();
+        let configured_tool = gui_tool
+            .or(merge_tool)
+            .and_then(|value| configured_tool_name(text(value.unwrap_or_default()).ok()?));
         Ok(Preview {
             context,
             change: change.clone(),
@@ -498,13 +595,14 @@ impl Git {
         let context = &preview.context;
         let root = &context.repository.worktree;
         regular(root, &preview.change.path)?;
-        let fresh = self.inspect(root, cancel)?;
+        // Remote names play no part in this check.
+        let fresh = self.inspect_refs(self.inspect_directories(root, cancel)?, cancel)?;
         if fresh.identity != context.repository.identity
             || fresh.head != context.repository.head
             || fresh.branch != context.repository.branch
             || fresh.operations != context.repository.operations
             || fresh.recovery != context.repository.recovery
-            || self.semantic_index(&fresh, cancel)? != context.index_stamp
+            || !self.index_unchanged(context, cancel)?
             || self.config_stamp(root, cancel)? != context.config_stamp
             || self.conflict_attributes(root, &preview.change.path, cancel)? != preview.attributes
         {
@@ -701,7 +799,7 @@ impl Git {
         Ok(Completed {
             operation,
             resolved,
-            updated: self.working_copy(root, &cancel),
+            updated: self.working_copy_after(root, Some(context), &cancel),
         })
     }
 }
