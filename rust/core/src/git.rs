@@ -271,18 +271,18 @@ impl Git {
         lifetime: Lifetime,
         max: usize,
     ) -> Request {
+        let lazy_fetch = lazy_fetch_allowed(root);
         let mut request = Request::new(
             self.executable.clone(),
             root.to_path_buf(),
-            [
-                "--no-pager",
-                "--no-lazy-fetch",
-                "-c",
-                "gc.auto=0",
-                "-c",
-                "maintenance.auto=false",
-            ],
+            ["--no-pager"],
         );
+        if !lazy_fetch {
+            request.arguments.push("--no-lazy-fetch".into());
+        }
+        request
+            .arguments
+            .extend(["-c", "gc.auto=0", "-c", "maintenance.auto=false"].map(OsString::from));
         if lifetime == Lifetime::Read {
             request
                 .arguments
@@ -311,9 +311,11 @@ impl Git {
                 request.environment.insert(name, None);
             }
         }
-        request
-            .environment
-            .insert("GIT_NO_LAZY_FETCH".into(), Some("1".into()));
+        if !lazy_fetch {
+            request
+                .environment
+                .insert("GIT_NO_LAZY_FETCH".into(), Some("1".into()));
+        }
         for key in ["GIT_ASKPASS", "SSH_ASKPASS"] {
             request.environment.insert(key.into(), Some("".into()));
         }
@@ -733,6 +735,7 @@ impl Git {
         }
         snapshot.fingerprint = format!("{:x}", digest.finalize());
         snapshot.shallow = !shallow.is_empty();
+        remember_partial_clone(&snapshot.worktree, partial_clone(&snapshot.common_directory));
         snapshot.head = head;
         snapshot.branch = branch;
         snapshot.upstream_target = upstream_target;
@@ -976,6 +979,46 @@ pub(crate) fn log_options() -> Vec<String> {
     ]
     .map(str::to_owned)
     .to_vec()
+}
+/// Worktrees (by path key) of partial clones, recorded by every ref refresh.
+/// Shovel turns lazy fetching off so reads never reach the network; a partial
+/// clone needs it on, or diffs, checkouts and blame fail on objects Git would
+/// fetch from its promisor remote. Such fetches still run without prompts and
+/// within each request's deadline, so they cannot hang.
+static PARTIAL_CLONES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn worktree_key(root: &Path) -> String {
+    crate::case::path_key(root).trim_end_matches('\\').to_owned()
+}
+fn lazy_fetch_allowed(root: &Path) -> bool {
+    let clones = PARTIAL_CLONES.lock().unwrap_or_else(|e| e.into_inner());
+    !clones.is_empty() && clones.contains(&worktree_key(root))
+}
+fn remember_partial_clone(root: &Path, partial: bool) {
+    let mut clones = PARTIAL_CLONES.lock().unwrap_or_else(|e| e.into_inner());
+    if partial {
+        clones.insert(worktree_key(root));
+    } else if !clones.is_empty() {
+        clones.remove(&worktree_key(root));
+    }
+}
+/// A partial clone names a promisor remote (or the older `extensions.partialClone`)
+/// in its config and keeps `.promisor` packs. Read from disk: no Git process.
+fn partial_clone(common: &Path) -> bool {
+    let config = bounded_file(&common.join("config"), 1024 * 1024).unwrap_or_default();
+    let config = String::from_utf8_lossy(&config)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    config.contains("promisor=true")
+        || config.contains("partialclone=")
+        || fs::read_dir(common.join("objects").join("pack")).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                Path::new(&entry.file_name()).extension() == Some(OsStr::new("promisor"))
+            })
+        })
 }
 fn bounded_file(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
     let file = match fs::File::open(path) {
