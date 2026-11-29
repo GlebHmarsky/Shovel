@@ -13,4 +13,4 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Disk (owner's computer, not Git)
 
-- [ ] **P1** Prune local C# branches and refs (`git branch -D`, `git remote prune`) and leave the GitHub branch alone.
+- [ ] **P1 (owner)** Old Codex worktrees under `~/.codex/worktrees/` (`codex/task-1..3`, from October) and `artifacts/windows-installer-updates` predate the Rust rewrite. Check them for uncommitted work, then remove the worktrees and their local branches. The local C# archive branch is already gone; the GitHub one stays.
