@@ -1907,7 +1907,7 @@ mod tests {
                 "{}",
                 editor.status.as_deref().unwrap_or("timeout")
             );
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(5));
         }
     }
     #[test]
@@ -2172,7 +2172,7 @@ mod tests {
         while !root.join("hook-started").exists() {
             editor.poll(&ctx);
             assert!(start.elapsed() < Duration::from_secs(20));
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(5));
         }
         assert!(scheduler.has_accepted_work());
         editor.activate();
