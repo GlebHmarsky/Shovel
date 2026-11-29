@@ -40,6 +40,7 @@ mod stashes;
 mod strings;
 mod ui_scale;
 mod updater;
+mod update_check;
 mod update_restart;
 mod update_transfer;
 mod native_windows;

@@ -126,7 +126,8 @@ pub(super) fn copy_response(
 mod tests {
     use super::*;
     use crate::strings::text;
-    use crate::updater::{CHECK_HTTP_TIMEOUT, download_error};
+    use crate::update_check::CHECK_HTTP_TIMEOUT;
+    use crate::updater::download_error;
     use shovel_core::updates::{self, Channel};
 
     #[test]

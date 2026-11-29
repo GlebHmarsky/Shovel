@@ -1,5 +1,9 @@
 //! Rust-only signed update transport. Velopack receives only a frozen verified offer.
 use crate::strings::{format, text};
+use crate::update_check::{
+    CachedPackage, CheckError, Discovered, Offer, check, discover, failure, open_package_read_only,
+    recheck_offer,
+};
 use crate::update_transfer::{ResponseSize, transfer};
 use eframe::egui;
 use shovel_core::{
@@ -8,11 +12,9 @@ use shovel_core::{
 };
 use std::{
     ffi::OsString,
-    fs::{File, OpenOptions},
-    io::Read,
-    os::windows::fs::OpenOptionsExt,
+    fs::File,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::Path,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -20,7 +22,6 @@ use velopack::{
     UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed, sources::UpdateSource,
 };
 const CHECK_INTERVAL: Duration = Duration::from_secs(3600);
-pub(super) const CHECK_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const UPDATE_CARD_WIDTH: f32 = 116.;
 
 pub(super) fn offer_card(ui: &mut egui::Ui, version: Option<&semver::Version>) -> bool {
@@ -39,30 +40,6 @@ pub(super) fn offer_card(ui: &mut egui::Ui, version: Option<&semver::Version>) -
     )
     .on_hover_text(format("RustUpdateActionHelp", &[&version.to_string()]))
     .clicked()
-}
-#[derive(Clone)]
-struct Offer {
-    release: VerifiedRelease,
-    asset: VelopackAsset,
-}
-fn failure(_: impl std::fmt::Display) -> String {
-    text("RustUpdateFailed")
-}
-fn bytes(url: &str, max: u64, cancel: &Cancellation) -> Result<Vec<u8>, CheckError> {
-    let mut output = Vec::new();
-    transfer(
-        url,
-        &mut output,
-        ResponseSize::AtMost(max),
-        CHECK_HTTP_TIMEOUT,
-        cancel,
-        None,
-    )
-    .map_err(|key| match key {
-        "RustUpdateInvalid" => CheckError::Rejected(key),
-        _ => CheckError::Unavailable(text(key)),
-    })?;
-    Ok(output)
 }
 fn background_result<T, E: From<String>>(run: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     catch_unwind(AssertUnwindSafe(run))
@@ -86,73 +63,6 @@ fn with_progress(
         worker.join().map_err(|_| text("RustUpdateWorkerFailed"))?;
         result
     })
-}
-fn trusted_directory() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("ShovelRust/TrustedUpdates")
-}
-#[derive(Debug)]
-enum CheckError {
-    Unavailable(String),
-    Rejected(&'static str),
-}
-impl From<String> for CheckError {
-    fn from(error: String) -> Self {
-        Self::Unavailable(error)
-    }
-}
-impl From<updates::UpdateError> for CheckError {
-    fn from(error: updates::UpdateError) -> Self {
-        use std::io::ErrorKind;
-        use updates::UpdateError;
-        match error {
-            UpdateError::Replay => Self::Rejected("RustUpdateReplay"),
-            UpdateError::Io(e) => Self::Unavailable(text(match e.kind() {
-                ErrorKind::Interrupted => "ActionResultCancelled",
-                ErrorKind::WouldBlock => "RustUpdateCheckingElsewhere",
-                _ => "RustUpdateFloorUnavailable",
-            })),
-            _ => Self::Rejected("RustUpdateInvalid"),
-        }
-    }
-}
-fn recheck_offer(offer: &Offer, cancel: &Cancellation) -> Result<(), String> {
-    updates::floor::recheck(&trusted_directory(), &offer.release, cancel).map_err(|error| {
-        match CheckError::from(error) {
-            CheckError::Unavailable(message) => message,
-            CheckError::Rejected(key) => text(key),
-        }
-    })
-}
-fn check(channel: Channel, cancel: &Cancellation) -> Result<Option<Offer>, CheckError> {
-    check_for_installation(
-        channel,
-        &semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap(),
-        &trusted_directory(),
-        cancel,
-    )
-}
-fn check_for_installation(
-    channel: Channel,
-    installed: &semver::Version,
-    trusted: &Path,
-    cancel: &Cancellation,
-) -> Result<Option<Offer>, CheckError> {
-    let feed = bytes(&channel.feed_url(), updates::MAX_FEED_BYTES as u64, cancel)?;
-    let signature = bytes(&format!("{}.sig", channel.feed_url()), 2048, cancel)?;
-    let release = updates::floor::verify_and_record(trusted, channel, &feed, &signature, cancel)?;
-    if !release.is_newer_than(installed) {
-        return Ok(None);
-    }
-    let feed: VelopackAssetFeed = serde_json::from_slice(&feed).map_err(failure)?;
-    let asset = feed
-        .Assets
-        .into_iter()
-        .next()
-        .ok_or(CheckError::Rejected("RustUpdateInvalid"))?;
-    Ok(Some(Offer { release, asset }))
 }
 #[derive(Clone)]
 struct FrozenSource {
@@ -248,114 +158,6 @@ fn manager(offer: &Offer, cancel: Cancellation) -> Result<UpdateManager, String>
 fn installed_locator() -> Result<velopack::locator::VelopackLocator, String> {
     velopack::locator::auto_locate_app_manifest(velopack::locator::LocationContext::FromCurrentExe)
         .map_err(|_| text("RustUpdateInstallNeeded"))
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CachedPackage {
-    Verified,
-    MissingOrDamaged,
-    Unavailable,
-}
-
-struct Discovered {
-    offer: Offer,
-    cached: CachedPackage,
-}
-
-fn discover(channel: Channel, cancel: Cancellation) -> Result<Option<Discovered>, CheckError> {
-    check(channel, &cancel).map(|offer| {
-        offer.map(|offer| {
-            let cached = std::env::current_exe()
-                .ok()
-                .and_then(|executable| installed_cache_for_check(&executable))
-                .map_or(CachedPackage::Unavailable, |directory| {
-                    let package = directory.join(offer.release.file_name());
-                    inspect_cached_package(&package, &offer.release, &cancel)
-                });
-            Discovered { offer, cached }
-        })
-    })
-}
-
-fn installed_cache_for_check(executable: &Path) -> Option<PathBuf> {
-    use windows_sys::Win32::Storage::FileSystem::{FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS};
-
-    let directory = executable.parent()?;
-    let root = if directory.join("Update.exe").is_file() {
-        directory
-    } else {
-        directory
-            .ancestors()
-            .find(|path| {
-                path.file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("current"))
-            })?
-            .parent()?
-    };
-    let config = velopack::locator::create_config_from_root_dir(root);
-    if !config.UpdateExePath.is_file() {
-        return None;
-    }
-    let mut manifest = String::new();
-    const MAX_MANIFEST: u64 = 64 * 1024;
-    File::open(&config.ManifestPath)
-        .ok()?
-        .take(MAX_MANIFEST + 1)
-        .read_to_string(&mut manifest)
-        .ok()?;
-    if manifest.len() as u64 > MAX_MANIFEST
-        || velopack::bundle::read_manifest_from_string(&manifest)
-            .ok()?
-            .id
-            != updates::PRODUCT
-    {
-        return None;
-    }
-
-    // Velopack's locator can create a probe file and copy an updater to
-    // LocalAppData. Discovery only opens existing paths.
-    if OpenOptions::new()
-        .access_mode(FILE_ADD_FILE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(root)
-        .is_ok()
-    {
-        return Some(config.PackagesDir);
-    }
-    let fallback = velopack::known_path::get_local_app_data()
-        .ok()?
-        .join(updates::PRODUCT);
-    fallback
-        .join("Update.exe")
-        .is_file()
-        .then(|| fallback.join("packages"))
-}
-
-fn open_package_read_only(package: &Path) -> std::io::Result<File> {
-    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-
-    OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(package)
-}
-
-fn inspect_cached_package(
-    package: &Path,
-    release: &VerifiedRelease,
-    cancel: &Cancellation,
-) -> CachedPackage {
-    let file = match open_package_read_only(package) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return CachedPackage::MissingOrDamaged;
-        }
-        Err(_) => return CachedPackage::Unavailable,
-    };
-    match release.verify_package_cancellable(file, || cancel.is_cancelled()) {
-        Ok(()) => CachedPackage::Verified,
-        Err(updates::UpdateError::PackageMismatch) => CachedPackage::MissingOrDamaged,
-        Err(_) => CachedPackage::Unavailable,
-    }
 }
 
 #[derive(Debug)]
@@ -1078,7 +880,9 @@ mod tests {
         assert!(discover(&version).unwrap().is_none());
     }
     use super::*;
+    use crate::update_check::{check_for_installation, inspect_cached_package};
     use crate::update_transfer::copy_response;
+    use std::{fs::OpenOptions, io::Read};
 
     fn published_offer(feed: &[u8], signature: &[u8]) -> Offer {
         Offer {
@@ -1120,36 +924,6 @@ mod tests {
             assert_eq!(controller.ready, ready);
             assert!(!controller.restart_requested && !controller.exit_ready());
         }
-    }
-
-    #[test]
-    fn install_cache_discovery_reads_the_manifest_without_touching_installation_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        let current = root.join("current");
-        std::fs::create_dir(&current).unwrap();
-        let app = current.join("Shovel.exe");
-        let updater = root.join("Update.exe");
-        std::fs::write(&updater, b"fixture placeholder").unwrap();
-        let marker = root.join(".velopack_dir_test");
-        std::fs::write(&marker, b"keep these bytes").unwrap();
-        let manifest = current.join("sq.version");
-        let set_product = |product| {
-            std::fs::write(
-                &manifest,
-                format!(
-                    "<package><metadata><id>{product}</id><version>0.50.17</version>+                     <mainExe>Shovel.exe</mainExe></metadata></package>"
-                ),
-            )
-            .unwrap();
-        };
-        set_product("Shovel");
-        assert_eq!(installed_cache_for_check(&app), None);
-        set_product(updates::PRODUCT);
-        assert_eq!(installed_cache_for_check(&app), Some(root.join("packages")));
-        assert_eq!(std::fs::read(&marker).unwrap(), b"keep these bytes");
-        assert_eq!(std::fs::read(&updater).unwrap(), b"fixture placeholder");
-        assert!(!root.join("packages").exists());
     }
 
     #[test]
