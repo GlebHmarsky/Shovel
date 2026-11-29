@@ -412,11 +412,17 @@ impl Git {
     pub(crate) fn inspect_metadata(
         &self,
         root: &Path,
-        mut snapshot: Snapshot,
+        snapshot: Snapshot,
         cancel: &Cancellation,
     ) -> Result<Snapshot, Error> {
-        self.refresh_refs(&mut snapshot, cancel)?;
+        let snapshot = self.inspect_refs(snapshot, cancel)?;
         self.inspect_remotes(root, snapshot, cancel)
+    }
+    /// The refs half of [`Self::inspect_metadata`], for a caller that takes the
+    /// remote names from a config listing it reads anyway.
+    pub(crate) fn inspect_refs(&self, mut snapshot: Snapshot, cancel: &Cancellation) -> Result<Snapshot, Error> {
+        self.refresh_refs(&mut snapshot, cancel)?;
+        Ok(snapshot)
     }
 
     fn inspect_remotes(
