@@ -49,6 +49,10 @@ impl Dialog {
             identity_then_save: false,
         }
     }
+    /// Switches to Settings > Git identity (from a commit refused for a missing identity).
+    pub fn show_identity(&mut self) {
+        self.page = Page::Identity;
+    }
     pub fn merge(&self, target: &mut Settings) {
         for key in KEYS {
             if let Some(v) = self.values.get(key) {

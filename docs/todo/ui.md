@@ -25,4 +25,3 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 - [ ] **P1** Accent color: a row of small color circles instead of the dropdown, with selected, hover and focus states and an accessible name per color.
 - [ ] **P1** Apply the accent live while Settings is open; Cancel reverts to the saved accent, Save keeps it.
 - [ ] **P1** Bring back the muted orange that was the default on 2026-11-28 (find it in the history of `workspace_style.rs`) as the new default; keep the current vivid one as **Bright Orange**.
-- [ ] **P1** A commit refused for a missing identity (owner decided 2026-11-29): the commit-failed modal says the Git identity is missing and offers **Set Git identity…**, which opens Settings → Git identity; the draft is kept and the user commits again. No placeholders, no arguing with Git.

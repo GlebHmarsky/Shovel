@@ -310,6 +310,11 @@ impl Controller {
         self.next_failure().map(|i| self.runs[i].path.as_path())
     }
 
+    /// Taken once: the user asked to set the Git identity from a failed commit.
+    pub fn take_identity_request(&mut self) -> bool {
+        std::mem::take(&mut self.identity_requested)
+    }
+
     pub fn show_failure(&mut self, ctx: &egui::Context) {
         let Some(index) = self.next_failure() else {
             return;
@@ -367,7 +372,16 @@ impl Controller {
                             );
                         });
                 }
-                dismiss = ui.button(text("OperationAttentionDismiss")).clicked();
+                ui.horizontal(|ui| {
+                    dismiss = ui.button(text("OperationAttentionDismiss")).clicked();
+                    if missing_identity(&run.output) || missing_identity(&run.status) {
+                        // Git needs user.name and user.email; offer the page that sets them.
+                        if ui.button(text("CommitSetIdentity")).clicked() {
+                            self.identity_requested = true;
+                            dismiss = true;
+                        }
+                    }
+                });
         });
         run.show_failure = open && !dismiss;
         if !run.show_failure {

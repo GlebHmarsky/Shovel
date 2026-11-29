@@ -204,6 +204,8 @@ pub struct Controller {
     next: u64,
     runs: Vec<Run>,
     active_failure: Option<u64>,
+    /// The user chose Set Git identity… in a failure window; the workspace opens Settings.
+    identity_requested: bool,
     prompts: VecDeque<Question>,
     sender: Sender<Event>,
     receiver: Receiver<Event>,
@@ -225,6 +227,7 @@ impl Default for Controller {
             next: 1,
             runs: vec![],
             active_failure: None,
+            identity_requested: false,
             prompts: VecDeque::new(),
             sender,
             receiver,
@@ -1241,6 +1244,19 @@ impl Controller {
         self.runs.iter().filter(|run| run.background).count()
     }
 
+}
+
+/// Git refused to commit because `user.name` or `user.email` is missing.
+pub(crate) fn missing_identity(output: &str) -> bool {
+    [
+        "Author identity unknown",
+        "Committer identity unknown",
+        "Please tell me who you are",
+        "empty ident name",
+        "unable to auto-detect email address",
+    ]
+    .iter()
+    .any(|message| output.contains(message))
 }
 
 pub(crate) fn authentication_error(failure: authentication::Failure) -> &'static str {

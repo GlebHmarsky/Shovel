@@ -273,6 +273,10 @@ impl eframe::App for Workspace {
         if !modal_open && failure_editor.is_none() {
             self.operations.show_failure(&ctx);
         }
+        if self.operations.take_identity_request() {
+            let dialog = self.settings_dialog.get_or_insert_with(|| settings_ui::Dialog::new(&self.settings));
+            dialog.show_identity();
+        }
         self.operations.show_prompt(&ctx);
         if popup_was_open && !egui::Popup::is_any_open(&ctx) {
             ctx.request_repaint();

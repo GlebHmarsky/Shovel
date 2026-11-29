@@ -1185,6 +1185,7 @@
   "SettingsBashApp": "Git Bash",
   "SettingsAutoDetect": "Auto-detect",
   "SettingsMergeMode": "Use",
+  "CommitSetIdentity": "Set Git identity…",
   "SettingsGlobalIdentity": "Global Git identity (applies to all repositories without their own setting)",
   "SettingsUpdateChannelGroup": "Release channel",
   "SettingsUpdateChecks": "Automatic checks",

@@ -784,3 +784,39 @@ fn password_prompt_masks_accessibility_and_closes_when_broker_finishes() {
     controller.poll(&ctx);
     assert!(!controller.modal_open());
 }
+
+#[test]
+fn commit_refused_for_a_missing_identity_offers_the_identity_page() {
+    use egui::accesskit::{Action, ActionRequest};
+    assert!(missing_identity("Author identity unknown\n\n*** Please tell me who you are."));
+    assert!(!missing_identity("error: pathspec 'x' did not match any file(s) known to git"));
+    for (log, offered) in [
+        ("Author identity unknown\n\n*** Please tell me who you are.\nfatal: unable to auto-detect email address", true),
+        ("error: failed to push some refs", false),
+    ] {
+        let mut controller = Controller::default();
+        controller.record_local(PathBuf::from("C:/repo"), "Commit failed".into(), log.into(), Some("Commit"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let render = |controller: &mut Controller, events| {
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |_| controller.show_failure(&ctx))
+        };
+        render(&mut controller, vec![]).drop_without_applying_deltas();
+        let output = render(&mut controller, vec![]);
+        let tree = output.platform_output.accesskit_update.clone().unwrap();
+        output.drop_without_applying_deltas();
+        let button = tree.nodes.iter().find(|(_, node)| node.label() == Some(text("CommitSetIdentity").as_str()));
+        assert_eq!(button.is_some(), offered, "{log}");
+        if let Some((target, _)) = button {
+            render(&mut controller, vec![egui::Event::AccessKitActionRequest(ActionRequest {
+                action: Action::Click,
+                target_tree: tree.tree_id,
+                target_node: *target,
+                data: None,
+            })]).drop_without_applying_deltas();
+            assert!(controller.take_identity_request());
+            assert!(!controller.take_identity_request(), "the request is taken once");
+            assert!(!controller.runs[0].show_failure, "the failure window closes");
+        }
+    }
+}
