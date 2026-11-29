@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.58.0 - 2026-11-29
+
+- If graphics fail to start, Shovel starts once more with DirectX 12 or OpenGL and prefers the Windows software renderer, so it opens on old GPUs, virtual machines and Remote Desktop. Activity names the graphics adapter in use.
+- Stable releases are promoted with one reviewed script that keeps the approved Beta files unchanged.
+
 ## Rust 0.57.0 - 2026-11-29
 
 - Local Changes keeps keyboard focus on the file list when a status refresh fails, so Copy, Delete and Enter keep working without another click.
