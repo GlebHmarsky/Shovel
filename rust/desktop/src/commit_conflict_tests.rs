@@ -23,8 +23,16 @@ impl Harness {
     fn new() -> Self {
         Self::with_files("", [b"base\n", b"incoming\n", b"current\n"])
     }
-    /// `contents` are the base, incoming and current working-tree bytes.
+    /// The same clean `main` and `side` branches before `git merge` runs.
+    fn before_merge() -> Self {
+        Self::build("", [b"base\n", b"incoming\n", b"current\n"], false)
+    }
+    /// `contents` are the base, incoming and current blob bytes of `conflict.txt`
+    /// (what Git stores, before any `working-tree-encoding` conversion).
     fn with_files(attributes: &str, contents: [&[u8]; 3]) -> Self {
+        Self::build(attributes, contents, true)
+    }
+    fn build(attributes: &str, contents: [&[u8]; 3], merge: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
         fs::create_dir(&root).unwrap();
@@ -36,21 +44,58 @@ impl Harness {
         git.environment
             .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         ok(&git, &root, &["init", "--initial-branch=main"]);
+        // One fast-import stream writes base, side ("incoming") and main ("current")
+        // instead of six add/commit/switch processes; checkout and merge stay native.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut stream = Vec::new();
+        let data = |stream: &mut Vec<u8>, bytes: &[u8]| {
+            stream.extend_from_slice(format!("data {}\n", bytes.len()).as_bytes());
+            stream.extend_from_slice(bytes);
+            stream.push(b'\n');
+        };
+        let commit = |stream: &mut Vec<u8>, branch: &str, message: &str, from: Option<&str>| {
+            let signature = format!("Fixture <fixture@example.invalid> {now} +0000");
+            stream.extend_from_slice(
+                format!("commit refs/heads/{branch}\nauthor {signature}\ncommitter {signature}\n")
+                    .as_bytes(),
+            );
+            data(stream, format!("{message}\n").as_bytes());
+            if let Some(parent) = from {
+                stream.extend_from_slice(format!("from refs/heads/{parent}\n").as_bytes());
+            }
+        };
+        let file = |stream: &mut Vec<u8>, path: &str, bytes: &[u8]| {
+            stream.extend_from_slice(format!("M 100644 inline {path}\n").as_bytes());
+            data(stream, bytes);
+        };
+        commit(&mut stream, "main", "base", None);
         if !attributes.is_empty() {
-            fs::write(root.join(".gitattributes"), attributes).unwrap();
+            file(&mut stream, ".gitattributes", attributes.as_bytes());
         }
-        fs::write(root.join("conflict.txt"), contents[0]).unwrap();
-        fs::write(root.join("other.txt"), "keep\n").unwrap();
-        ok(&git, &root, &["add", "--all"]);
-        ok(&git, &root, &["commit", "-m", "base"]);
-        ok(&git, &root, &["switch", "-c", "side"]);
-        fs::write(root.join("conflict.txt"), contents[1]).unwrap();
-        ok(&git, &root, &["commit", "-am", "incoming"]);
-        ok(&git, &root, &["switch", "main"]);
-        fs::write(root.join("conflict.txt"), contents[2]).unwrap();
-        ok(&git, &root, &["commit", "-am", "current"]);
-        assert!(!command(&git, &root, &["merge", "--no-edit", "side"]).success());
-        fs::write(root.join("other.txt"), "keep changed\n").unwrap();
+        file(&mut stream, "conflict.txt", contents[0]);
+        file(&mut stream, "other.txt", b"keep\n");
+        commit(&mut stream, "side", "incoming", Some("main"));
+        file(&mut stream, "conflict.txt", contents[1]);
+        commit(&mut stream, "main", "current", None);
+        file(&mut stream, "conflict.txt", contents[2]);
+        stream.extend_from_slice(b"done\n");
+        let mut import = git.request(
+            &root,
+            ["-c", "fastimport.unpackLimit=0", "fast-import", "--done", "--quiet"],
+            Lifetime::AcceptedCommand,
+            65536,
+        );
+        import.input = stream;
+        let imported = process::run(&import, &Cancellation::default(), None).unwrap();
+        assert!(imported.success(), "{imported:?}");
+        ok(&git, &root, &["reset", "--hard", "--quiet"]);
+        if merge {
+            assert!(!command(&git, &root, &["merge", "--no-edit", "side"]).success());
+            fs::write(root.join("other.txt"), "keep changed\n").unwrap();
+        }
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         ctx.set_embed_viewports(true);
@@ -98,7 +143,7 @@ impl Harness {
                 self.editor.status,
                 self.editor.conflict.as_ref().map(|p| &p.status)
             );
-            thread::sleep(Duration::from_millis(15));
+            thread::sleep(Duration::from_millis(5));
         }
     }
     fn point(&mut self, predicate: impl Fn(&egui::accesskit::Node) -> bool) -> egui::Pos2 {
@@ -109,11 +154,18 @@ impl Harness {
             .as_ref()
             .unwrap()
             .nodes;
-        let node = nodes
+        let point = nodes
             .iter()
             .find(|(_, n)| n.bounds().is_some() && predicate(n))
-            .unwrap_or_else(|| {
-                panic!(
+            .map(|(_, node)| {
+                let rect = node.bounds().unwrap();
+                egui::pos2(
+                    (rect.x0 + rect.x1) as f32 / 2.,
+                    (rect.y0 + rect.y1) as f32 / 2.,
+                )
+            })
+            .ok_or_else(|| {
+                format!(
                     "missing control: {:?}",
                     nodes
                         .iter()
@@ -121,13 +173,8 @@ impl Harness {
                         .collect::<Vec<_>>()
                 )
             });
-        let rect = node.1.bounds().unwrap();
-        let point = egui::pos2(
-            (rect.x0 + rect.x1) as f32 / 2.,
-            (rect.y0 + rect.y1) as f32 / 2.,
-        );
         output.drop_without_applying_deltas();
-        point
+        point.unwrap_or_else(|missing| panic!("{missing}"))
     }
     fn at(&mut self, point: egui::Pos2) {
         self.render(vec![egui::Event::PointerMoved(point)])
@@ -191,82 +238,19 @@ impl Harness {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn conflict_summary_shows_verified_sources_and_only_selected_connector_paths() {
-    let mut h = Harness::new();
-    h.open();
-    let palette = crate::workspace_style::Palette::for_mode(h.ctx.global_style().visuals.dark_mode);
-    let focus_paths = |output: &egui::FullOutput| {
-        output
-            .shapes
-            .iter()
-            .filter(|shape| {
-                matches!(&shape.shape, egui::Shape::Path(path)
-                    if path.points.len() == 3 && matches!(path.stroke.color,
-                        egui::epaint::ColorMode::Solid(color) if color == palette.focus)
-                )
-            })
-            .count()
-    };
-    let out = h.render(vec![]);
-    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
-    assert!(
-        nodes
-            .iter()
-            .any(|(_, node)| node.label() == Some("conflict.txt"))
-    );
-    assert!(nodes.iter().any(|(_, node)| {
-        node.label() == Some(text("ConflictMergeAction").as_str()) && node.is_disabled()
-    }));
-    assert!(
-        !nodes
-            .iter()
-            .any(|(_, node)| node.value().is_some_and(|value| value.contains("<<<<<<<")))
-    );
-    let labels = out
-        .shapes
-        .iter()
-        .filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(label) => Some(label.galley.text()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    for branch in ["main", "side"] {
-        assert!(labels.contains(&branch));
-    }
-    assert_eq!(
-        labels
-            .iter()
-            .filter(|label| label.starts_with("Fixture · "))
-            .count(),
-        2
-    );
-    assert_eq!(focus_paths(&out), 2);
-    out.drop_without_applying_deltas();
-
-    h.click(&text("ConflictCurrentSide"));
-    let out = h.render(vec![]);
-    assert_eq!(focus_paths(&out), 1);
-    out.drop_without_applying_deltas();
-    let incoming = h.point(|node| node.label() == Some(text("ConflictIncomingSide").as_str()));
-    let select = h.point(|node| node.label() == Some(text("ConflictUseTheirs").as_str()));
-    assert!(incoming.y < select.y);
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
     use shovel_core::stashes::{Action, Target};
-    let mut h = Harness::new();
+    let mut h = Harness::before_merge();
     let root = h.editor.path.clone();
     let git = h.editor.git.clone();
-    ok(&git, &root, &["merge", "--abort"]);
-    ok(&git, &root, &["restore", "other.txt"]);
-    ok(&git, &root, &["config", "user.name", "Stash Author"]);
     fs::write(root.join("conflict.txt"), "stash content\n").unwrap();
-    ok(&git, &root, &["stash", "push", "-m", "Known stash source"]);
-    ok(&git, &root, &["config", "user.name", "Checkout Author"]);
+    ok(&git, &root, &["-c", "user.name=Stash Author", "stash", "push", "-m", "Known stash source"]);
     fs::write(root.join("conflict.txt"), "checkout content\n").unwrap();
-    ok(&git, &root, &["commit", "-am", "Changes after stash"]);
+    ok(&git, &root, &["-c", "user.name=Checkout Author", "commit", "-am", "Changes after stash"]);
+    // The repository keeps the checkout author, as `git config user.name` would leave it.
+    let mut config = fs::read_to_string(root.join(".git/config")).unwrap();
+    config.push_str("[user]\n\tname = Checkout Author\n");
+    fs::write(root.join(".git/config"), config).unwrap();
     let cancel = Cancellation::default();
     let snapshot = git.inspect(&root, &cancel).unwrap();
     let list = git.stashes(&snapshot, &cancel).unwrap();
@@ -292,7 +276,7 @@ fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
     while operations.stash_conflict(&root).is_none() || h.editor.scheduler.has_accepted_work() {
         operations.poll(&h.ctx);
         assert!(started.elapsed() < Duration::from_secs(25));
-        thread::sleep(Duration::from_millis(15));
+        thread::sleep(Duration::from_millis(5));
     }
     h.editor
         .observe_stash_conflict(operations.stash_conflict(&root));
@@ -302,11 +286,12 @@ fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
         .shapes
         .iter()
         .filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(label) => Some(label.galley.text()),
+            egui::Shape::Text(label) => Some(label.galley.text().to_owned()),
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(labels.contains(&"stash@{0}"));
+    out.drop_without_applying_deltas();
+    assert!(labels.iter().any(|label| label == "stash@{0}"));
     assert!(
         labels
             .iter()
@@ -317,12 +302,11 @@ fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
             .iter()
             .any(|label| label.starts_with("Checkout Author · "))
     );
-    out.drop_without_applying_deltas();
 }
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
+fn summary_and_checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
     let mut h = Harness::new();
     h.render(vec![]).drop_without_applying_deltas();
     assert!(
@@ -332,7 +316,62 @@ fn checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
     h.open();
     let before = fs::read(h.editor.path.join("conflict.txt")).unwrap();
     let index = h.editor.context.as_ref().unwrap().index_stamp.clone();
+    // The summary shows verified sources and only the selected sides' connector paths.
+    let palette = crate::workspace_style::Palette::for_mode(h.ctx.global_style().visuals.dark_mode);
+    let focus_paths = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Path(path)
+                    if path.points.len() == 3 && matches!(path.stroke.color,
+                        egui::epaint::ColorMode::Solid(color) if color == palette.focus)
+                )
+            })
+            .count()
+    };
+    let out = h.render(vec![]);
+    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    let file_label = nodes
+        .iter()
+        .any(|(_, node)| node.label() == Some("conflict.txt"));
+    let merge_disabled = nodes.iter().any(|(_, node)| {
+        node.label() == Some(text("ConflictMergeAction").as_str()) && node.is_disabled()
+    });
+    let markers_shown = nodes
+        .iter()
+        .any(|(_, node)| node.value().is_some_and(|value| value.contains("<<<<<<<")));
+    let labels = out
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(label) => Some(label.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let both_focused = focus_paths(&out);
+    out.drop_without_applying_deltas();
+    assert!(file_label && merge_disabled && !markers_shown);
+    for branch in ["main", "side"] {
+        assert!(labels.iter().any(|label| label == branch));
+    }
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.starts_with("Fixture · "))
+            .count(),
+        2
+    );
+    assert_eq!(both_focused, 2);
+
     h.click(&text("ConflictCurrentSide"));
+    let out = h.render(vec![]);
+    let one_focused = focus_paths(&out);
+    out.drop_without_applying_deltas();
+    assert_eq!(one_focused, 1);
+    let incoming = h.point(|node| node.label() == Some(text("ConflictIncomingSide").as_str()));
+    let select = h.point(|node| node.label() == Some(text("ConflictUseTheirs").as_str()));
+    assert!(incoming.y < select.y);
     assert_eq!(
         fs::read(h.editor.path.join("conflict.txt")).unwrap(),
         before
@@ -367,18 +406,17 @@ fn checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn legacy_encoded_result_shows_code_page_refuses_unrepresentable_text_and_saves_exact_bytes() {
-    // Windows-1251 working files ("база", "входящий", "текущий"); Git keeps
-    // UTF-8 in the index through working-tree-encoding.
+    // Git keeps UTF-8 in the index; working-tree-encoding checks the files out
+    // as Windows-1251.
     let mut h = Harness::with_files(
         "conflict.txt working-tree-encoding=cp1251\n",
-        [
-            b"\xe1\xe0\xe7\xe0\n",
-            b"\xe2\xf5\xee\xe4\xff\xf9\xe8\xe9\n",
-            b"\xf2\xe5\xea\xf3\xf9\xe8\xe9\n",
-        ],
+        ["база\n".as_bytes(), "входящий\n".as_bytes(), "текущий\n".as_bytes()],
     );
     h.open();
     let conflicted = fs::read(h.editor.path.join("conflict.txt")).unwrap();
+    for side in [&b"\xf2\xe5\xea\xf3\xf9\xe8\xe9\n"[..], b"\xe2\xf5\xee\xe4\xff\xf9\xe8\xe9\n"] {
+        assert!(conflicted.windows(side.len()).any(|bytes| bytes == side));
+    }
     h.edit("решено 日本\n");
     let label = strings::format("ConflictResultEncoding", &["Windows-1251"]);
     h.point(|n| n.role() == egui::Role::Label && n.value() == Some(label.as_str()));
@@ -429,34 +467,11 @@ fn stage_all_skips_conflicted_file_and_unchecking_both_sides_restores_base() {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn refreshing_after_external_conflict_resolution_removes_the_retained_conflict_diff() {
-    let mut h = Harness::new();
-    h.until(|e| e.draft_loaded && e.context.is_some() && !e.loading);
-    h.click("Unstaged · Modified · other.txt");
-    h.until(|e| e.diff_current);
-    h.open();
-    assert!(
-        h.editor.diff.is_some(),
-        "the comparison behind the resolver is retained"
-    );
-    ok(&h.editor.git, &h.editor.path, &["merge", "--abort"]);
-    h.editor.refresh(&h.ctx);
-    h.until(|e| !e.loading && e.focused.is_none());
-    assert!(h.editor.conflict.is_none());
-    assert!(h.editor.diff.is_none());
-    assert!(h.editor.displayed_file.is_none());
-    assert!(h.editor.path.join("conflict.txt").is_file());
-}
-
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recovery_controls_appear_below_tabs_after_rebase_pauses() {
     use crate::workspace_interaction_tests::{sidebar_point, workspace};
-    let h = Harness::new();
+    let h = Harness::before_merge();
     let git = &h.editor.git;
     let path = &h.editor.path;
-    ok(git, path, &["merge", "--abort"]);
-    ok(git, path, &["restore", "other.txt"]);
     assert!(!command(git, path, &["rebase", "side"]).success());
     let mut app = workspace();
     app.tabs.clear();
@@ -499,7 +514,14 @@ fn recovery_controls_appear_below_tabs_after_rebase_pauses() {
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation() {
     let mut h = Harness::new();
+    h.until(|e| e.draft_loaded && e.context.is_some() && !e.loading);
+    h.click("Unstaged · Modified · other.txt");
+    h.until(|e| e.diff_current);
     h.open();
+    assert!(
+        h.editor.diff.is_some(),
+        "the comparison behind the resolver is retained"
+    );
     h.edit("resolved by editor\n");
     h.click("Unstaged · Modified · other.txt");
     assert!(h.editor.leave.is_some());
@@ -544,6 +566,15 @@ fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation()
     h.editor.activate();
     h.open();
     assert!(!h.editor.unsaved_conflict());
+
+    // Refreshing after an external resolution removes the retained conflict diff.
+    ok(&h.editor.git, &h.editor.path, &["merge", "--abort"]);
+    h.editor.refresh(&h.ctx);
+    h.until(|e| !e.loading && e.focused.is_none());
+    assert!(h.editor.conflict.is_none());
+    assert!(h.editor.diff.is_none());
+    assert!(h.editor.displayed_file.is_none());
+    assert!(h.editor.path.join("conflict.txt").is_file());
 }
 
 #[test]
