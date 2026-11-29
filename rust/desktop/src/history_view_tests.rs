@@ -1179,3 +1179,30 @@ fn a_settled_repository_window_requests_no_repaints() {
         thread::sleep(delay.clamp(Duration::from_millis(1), Duration::from_millis(500)));
     }
 }
+
+#[test]
+fn bare_repository_tab_explains_that_there_is_no_working_tree() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+    git.environment
+        .insert("GIT_CONFIG_GLOBAL".into(), Some(temp.path().join("none").into_os_string()));
+    git.environment
+        .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+    let bare = temp.path().join("remote.git");
+    let request = git.request(
+        temp.path(),
+        ["init", "--bare", "--initial-branch=main", bare.to_str().unwrap()],
+        Lifetime::AcceptedCommand,
+        65536,
+    );
+    assert!(process::run(&request, &Cancellation::default(), None).unwrap().success());
+    let ctx = egui::Context::default();
+    let mut app = workspace();
+    app.tabs.clear();
+    app.settings.set("AutoFetchEnabled", serde_json::json!(false));
+    app.git = Some(Arc::new(git));
+    app.open(bare.clone(), &ctx);
+    wait(&mut app, &ctx);
+    assert!(app.tabs[0].view.identity_blocked);
+    assert_eq!(app.tabs[0].error.as_deref(), Some(strings::text("IdentityBareRepository").as_str()));
+}

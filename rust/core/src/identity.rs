@@ -134,6 +134,36 @@ fn append(hash: &mut Sha256, text: &str) {
     hash.update((text.len() as u32).to_le_bytes());
     hash.update(text.as_bytes());
 }
+/// Whether `path` is the directory of a bare repository: Git metadata with
+/// `core.bare = true` and no `.git` entry. Such a folder has no working tree,
+/// so [`read`] refuses it; callers use this to explain why. Reads files only.
+pub fn bare_repository(path: &Path) -> bool {
+    if entry_exists(&path.join(".git")).unwrap_or(true)
+        || !path.join("HEAD").is_file()
+        || !(path.join("objects").is_dir() || path.join("reftable").is_dir())
+    {
+        return false;
+    }
+    let mut config = Vec::new();
+    if File::open(path.join("config"))
+        .and_then(|file| file.take(1024 * 1024).read_to_end(&mut config))
+        .is_err()
+    {
+        return false;
+    }
+    let mut section = String::new();
+    String::from_utf8_lossy(&config).lines().any(|line| {
+        let line = line.trim().to_ascii_lowercase();
+        if line.starts_with('[') {
+            section = line.chars().filter(|c| !c.is_whitespace()).collect();
+            return false;
+        }
+        section == "[core]"
+            && line
+                .split_once('=')
+                .is_some_and(|(key, value)| key.trim() == "bare" && value.trim() == "true")
+    })
+}
 pub fn read(path: &Path) -> std::io::Result<Identity> {
     read_with(path, pointer)
 }
@@ -331,6 +361,23 @@ mod tests {
         fs::remove_dir(&marker).unwrap();
         assert_eq!(reads.get(), 2);
         assert!(observed.is_err(), "late dangling pointer yielded {observed:?}");
+    }
+
+    #[test]
+    fn bare_layout_is_recognized_but_a_worktree_metadata_folder_is_not() {
+        let temp = tempfile::tempdir().unwrap();
+        let bare = temp.path().join("bare.git");
+        fs::create_dir_all(bare.join("objects")).unwrap();
+        fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(bare.join("config"), "[core]\n\tbare = true\n").unwrap();
+        assert!(bare_repository(&bare));
+        assert!(read(&bare).is_err());
+        // The .git folder of a normal repository has the same files but is not bare.
+        fs::write(bare.join("config"), "[core]\n\tbare = false\n[remote \"x\"]\n\tbare = true\n").unwrap();
+        assert!(!bare_repository(&bare));
+        fs::write(bare.join("config"), "[core]\n\tbare = true\n").unwrap();
+        fs::create_dir(bare.join(".git")).unwrap();
+        assert!(!bare_repository(&bare));
     }
 
     #[test]

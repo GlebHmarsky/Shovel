@@ -195,7 +195,16 @@ pub(super) fn read_expected(
     initial_history: Option<&dyn Fn(&Page)>,
     cancel: &Cancellation,
 ) -> Result<Read, Failure> {
-    let identity = shovel_core::identity::read(path).map_err(|_| identity_failure(false))?;
+    let identity = shovel_core::identity::read(path).map_err(|_| {
+        if shovel_core::identity::bare_repository(path) {
+            Failure {
+                message: strings::text("IdentityBareRepository"),
+                identity: true,
+            }
+        } else {
+            identity_failure(false)
+        }
+    })?;
     if expected_identity.is_some_and(|expected| !identity.matches_recorded_fingerprint(expected))
         || previous.is_some_and(|(previous, _)| previous != &identity)
     {
