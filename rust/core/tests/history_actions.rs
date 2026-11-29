@@ -360,6 +360,52 @@ fn merge_revert_requires_explicit_original_parent_and_preserves_other_parent_cha
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn shallow_boundary_merge_reverts_and_cherry_picks_as_a_root_commit() {
+    // The clone holds only the merge; its object names two parents it lacks.
+    let merged = commit("side", 3, &[1], "side", &[("side-file", "side\n")])
+        + &commit("main", 4, &[2, 3], "Merge branch 'side'", &[("side-file", "side\n")]);
+    let (source, marks) = Fixture::build(&merged, "main", 4);
+    let merge = marks[3].clone();
+    let url = format!("file:///{}", source.root.to_string_lossy().replace('\\', "/"));
+    let clone = source._temp.path().join("shallow");
+    let clone_path = clone.to_string_lossy().into_owned();
+    source.cmd(&["clone", "--quiet", "--depth", "1", &url, &clone_path]);
+    let f = Fixture {
+        root: clone,
+        base: merge.clone(),
+        tip: merge.clone(),
+        git: source.git.clone(),
+        _temp: source._temp,
+    };
+    assert_eq!(f.cmd(&["rev-parse", "--is-shallow-repository"]), "true");
+    let revert = |mainline| {
+        f.run(Action::Revert {
+            target: merge.clone(),
+            mainline,
+        })
+    };
+    assert_eq!(revert(1).err().unwrap().code(), "HistoryRevertMainlineRequired");
+    let result = revert(0).unwrap();
+    assert!(result.succeeded(), "{} {:?}", result.output, result.message);
+    assert_eq!(f.cmd(&["rev-parse", "HEAD^"]), merge);
+    assert!(!f.root.join("file").exists() && !f.root.join("side-file").exists());
+
+    f.cmd(&["switch", "--quiet", "--orphan", "pick"]);
+    f.cmd(&["commit", "--quiet", "--allow-empty", "-m", "empty start"]);
+    let result = f
+        .run(Action::CherryPick {
+            target: merge.clone(),
+            mainline: 0,
+            commit: true,
+            append_origin: false,
+        })
+        .unwrap();
+    assert!(result.succeeded(), "{} {:?}", result.output, result.message);
+    assert_eq!(f.cmd(&["show", "HEAD:side-file"]), "side");
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn conflicted_revert_keeps_sequence_index_and_original_head() {
     let (f, marks) = Fixture::build(&later(), "main", 3);
     let head = marks[2].clone();
