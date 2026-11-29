@@ -214,12 +214,17 @@ fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
         context.entries.push(entry);
     }
     let list = file_list::FileList::new(Some(&context), false);
-    assert_eq!((list.count(), list.row_count()), (19_999, 20_001));
-    let Some(file_list::Row::File(last)) = list.row(20_000) else {
-        panic!("last untracked path")
+    // Untracked files share the Unstaged list in path order: only Conflicted keeps a heading.
+    assert_eq!((list.count(), list.row_count()), (19_999, 20_000));
+    let Some(file_list::Row::File(first)) = list.row(2) else {
+        panic!("first untracked path")
     };
-    assert!(std::ptr::eq(last, context.entries.last().unwrap()));
-    assert!(list.row(20_001).is_none());
+    assert_eq!(first.path, "nested/new-00000.txt");
+    let Some(file_list::Row::File(last)) = list.row(19_999) else {
+        panic!("last path")
+    };
+    assert!(std::ptr::eq(last, &context.entries[2]), "src/ sorts after nested/");
+    assert!(list.row(20_000).is_none());
     h.editor.context = Some(Arc::new(context));
     for light in [false, true] {
         crate::workspace_style::apply(&h.ctx, light);
@@ -233,11 +238,10 @@ fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
         for expected in [
             "Conflicted (1)",
             "Unstaged (19999)",
-            "Untracked (19997)",
             "Conflicted · Unmerged · conflict.txt",
-            "Unstaged · Modified · \u{2066}src/שלום.txt\u{2069}",
             "Staged · Renamed · src/новое.rs\nOriginal path: old/name.rs",
             "Untracked · nested/new-00000.txt",
+            "Untracked · nested/new-00001.txt",
         ] {
             assert!(
                 labels.contains(&expected),

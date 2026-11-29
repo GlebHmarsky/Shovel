@@ -2042,10 +2042,11 @@ fn shift_selects_a_file_range_and_window_focus_controls_its_color() {
     let new = "Untracked · new.txt";
     let last = "Untracked · z-last.txt";
 
+    // Untracked files sort into the Unstaged list by path: new, one, two, z-last.
     h.click(one);
     h.modifiers.shift = true;
     h.click(last);
-    assert_eq!(h.editor.selection.len(), 4);
+    assert_eq!(h.editor.selection.len(), 3);
     h.click(two);
     assert_eq!(h.editor.selection.len(), 2);
 
@@ -2087,7 +2088,7 @@ fn shift_selects_a_file_range_and_window_focus_controls_its_color() {
         output.drop_without_applying_deltas();
         assert_eq!(filled, [true; 3], "window focus = {focused}");
         assert_eq!(unstaged, 1);
-        assert!(subgroup);
+        assert!(!subgroup, "untracked files have no subheading of their own");
         assert!(!duplicate);
     }
 }

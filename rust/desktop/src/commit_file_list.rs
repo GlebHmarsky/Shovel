@@ -1,9 +1,10 @@
 use super::*;
 use crate::workspace_style::Palette;
 
-/// The two panes borrow sorted slices from the same reviewed snapshot.
+/// The two panes borrow rows from the same reviewed snapshot. Conflicts keep their own
+/// heading; unstaged and untracked files share one list sorted by path, told apart by badge.
 pub(super) struct FileList<'a> {
-    groups: [&'a [Change]; 3],
+    groups: [Vec<&'a Change>; 2],
 }
 pub(super) enum Row<'a> {
     Heading(Group, usize),
@@ -21,18 +22,26 @@ impl<'a> FileList<'a> {
             &remaining[..remaining.partition_point(|entry| entry.group == group)]
         };
         let groups = if staged {
-            [rows(Group::Staged), &[], &[]]
+            [rows(Group::Staged).iter().collect(), vec![]]
         } else {
-            [
-                rows(Group::Conflicted),
-                rows(Group::Unstaged),
-                rows(Group::Untracked),
-            ]
+            // Both groups arrive sorted by path; merge them in that order.
+            let (mut unstaged, mut untracked) = (rows(Group::Unstaged).iter().peekable(), rows(Group::Untracked).iter().peekable());
+            let mut merged = Vec::with_capacity(unstaged.len() + untracked.len());
+            loop {
+                let next = match (unstaged.peek(), untracked.peek()) {
+                    (Some(a), Some(b)) if b.path < a.path => untracked.next(),
+                    (Some(_), _) => unstaged.next(),
+                    (None, _) => untracked.next(),
+                };
+                let Some(entry) = next else { break };
+                merged.push(entry);
+            }
+            [rows(Group::Conflicted).iter().collect(), merged]
         };
         Self { groups }
     }
     pub fn count(&self) -> usize {
-        self.groups.iter().map(|group| group.len()).sum()
+        self.groups.iter().map(Vec::len).sum()
     }
     pub fn row_count(&self) -> usize {
         self.count()
@@ -41,7 +50,7 @@ impl<'a> FileList<'a> {
             }).count()
     }
     pub fn row(&self, mut index: usize) -> Option<Row<'a>> {
-        for group in self.groups {
+        for group in &self.groups {
             let Some(first) = group.first() else { continue };
             if has_heading(first.group) {
                 if index == 0 {
@@ -56,8 +65,8 @@ impl<'a> FileList<'a> {
         }
         None
     }
-    pub fn entries(&self) -> impl Iterator<Item = &'a Change> {
-        self.groups.into_iter().flatten()
+    pub fn entries(&self) -> impl Iterator<Item = &'a Change> + '_ {
+        self.groups.iter().flatten().copied()
     }
     pub fn inclusive_range(
         &self,
@@ -76,7 +85,7 @@ impl<'a> FileList<'a> {
     }
 }
 fn has_heading(group: Group) -> bool {
-    matches!(group, Group::Conflicted | Group::Untracked)
+    group == Group::Conflicted
 }
 fn group_name(group: Group) -> String {
     text(match group {

@@ -4,7 +4,6 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 
 ## Local Changes and commit editor
 
-- [ ] **P1** Remove the Untracked subgroup inside Unstaged: new files join the one Unstaged list with modified and deleted files, marked only by their badge, sorted by path.
 - [ ] **P1** The commit message editor leaves a large empty gray area (about 200 px) below the Commit button. End the block with normal padding in sidebar Local Changes and the Commit window at several heights; add a layout assertion.
 
 ## File status badges
