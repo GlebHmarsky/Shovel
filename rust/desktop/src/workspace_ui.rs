@@ -69,10 +69,11 @@ impl eframe::App for Workspace {
             let ((exit, stay), dismissed) = workspace_style::show_dialog(
                 &ctx, egui::Id::unique("exit-save-failed"), &title, 420., !authenticating, !authenticating, |ui| {
                     workspace_style::dialog_body(ui, |ui| ui.label(strings::text("SettingsSaveFailedQuestion")));
-                    workspace_style::dialog_actions(ui, |ui| {
-                        let stay = ui.button(strings::text("RustStayOpen")).clicked();
-                        let exit = ui.button(strings::text("RustExitWithoutSaving")).clicked();
-                        (exit, stay)
+                    workspace_style::dialog_footer(ui, |ui| {
+                        let exit = ui.button(strings::text("RustExitWithoutSaving"));
+                        let stay = ui.button(strings::text("RustStayOpen"));
+                        workspace_style::dialog_initial_focus(ui, (), &[&stay]);
+                        (exit.clicked(), stay.clicked())
                     })
                 }
             );
@@ -303,10 +304,11 @@ impl Workspace {
                 workspace_style::dialog_body(ui, |ui| {
                     ui.add(egui::Label::new(&error).wrap());
                 });
-                workspace_style::dialog_actions(ui, |ui| {
-                    let ok = ui.add(egui::Button::new(strings::text("OK")).min_size(egui::vec2(70., 28.))).clicked();
-                    let tools = ui.button(strings::text("ToolErrorOpenSettings")).clicked();
-                    (ok, tools)
+                workspace_style::dialog_footer(ui, |ui| {
+                    let tools = ui.button(strings::text("ToolErrorOpenSettings"));
+                    let ok = ui.add(egui::Button::new(strings::text("OK")).min_size(egui::vec2(70., 28.)));
+                    workspace_style::dialog_initial_focus(ui, (), &[&ok]);
+                    (ok.clicked(), tools.clicked())
                 })
             },
         );

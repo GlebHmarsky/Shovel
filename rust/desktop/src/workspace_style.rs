@@ -432,6 +432,21 @@ pub fn show_dialog<T>(
     let width = (ctx.content_rect().width() - 44.)
         .min(preferred_width)
         .max(1.);
+    // A dialog that was not shown in the previous pass has just opened: its
+    // initial focus is given again (see `dialog_initial_focus`).
+    let focus_id = id.with("dialog-initial-focus");
+    let pass = ctx.cumulative_pass_nr();
+    let mut focus = ctx
+        .data(|data| data.get_temp::<DialogFocus>(focus_id))
+        .unwrap_or_default();
+    if focus.pass + 1 != pass {
+        focus.given = None;
+    }
+    focus.pass = pass;
+    ctx.data_mut(|data| {
+        data.insert_temp(focus_id, focus);
+        data.insert_temp(current_dialog_key(), focus_id);
+    });
     let response = egui::Modal::new(id)
         .frame(egui::Frame::window(&ctx.style_of(ctx.theme())).inner_margin(12))
         .show(ctx, |ui| {
@@ -444,12 +459,78 @@ pub fn show_dialog<T>(
             let close = dialog_heading(ui, title, dismissible);
             (contents(ui), close)
         });
+    ctx.data_mut(|data| data.remove::<egui::Id>(current_dialog_key()));
     let escape = enabled
         && dismissible
         && response.is_top_modal
         && !response.any_popup_open
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     (response.inner.0, response.inner.1 || escape)
+}
+
+#[derive(Clone, Copy, Default)]
+struct DialogFocus {
+    pass: u64,
+    given: Option<egui::Id>,
+}
+
+fn current_dialog_key() -> egui::Id {
+    egui::Id::unique("current-dialog-initial-focus")
+}
+
+/// Inside `show_dialog`: focuses the first enabled candidate once when the
+/// dialog opens, and again whenever `key` changes (a dialog that swaps forms).
+/// List the safe default first; never a destructive action.
+pub fn dialog_initial_focus(ui: &egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, candidates: &[&egui::Response]) {
+    if ui.is_sizing_pass() {
+        return;
+    }
+    let ctx = ui.ctx();
+    let Some(focus_id) = ctx.data(|data| data.get_temp::<egui::Id>(current_dialog_key())) else {
+        return;
+    };
+    let key = egui::Id::unique(key);
+    let mut focus = ctx
+        .data(|data| data.get_temp::<DialogFocus>(focus_id))
+        .unwrap_or_default();
+    if focus.given == Some(key) {
+        return;
+    }
+    if let Some(target) = candidates.iter().find(|response| response.enabled()) {
+        target.request_focus();
+        focus.given = Some(key);
+        ctx.data_mut(|data| data.insert_temp(focus_id, focus));
+    }
+}
+
+/// The footer row: right-aligned buttons laid out left to right, so Tab and
+/// Shift+Tab follow their visual order. Add the primary action before Cancel.
+pub fn dialog_footer<T>(ui: &mut egui::Ui, actions: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    ui.separator();
+    trailing_row(ui, actions)
+}
+
+/// A right-aligned row whose controls are added, and tabbed, left to right.
+pub fn trailing_row<T>(ui: &mut egui::Ui, actions: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    let id = ui.scope_id().with("trailing-row-width");
+    let width = ui.data(|data| data.get_temp::<f32>(id));
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), ui.spacing().interact_size.y.max(29.)),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.add_space((ui.available_width() - width.unwrap_or(0.)).max(0.));
+            let start = ui.cursor().min.x;
+            let inner = actions(ui);
+            let used = (ui.min_rect().right() - start).max(0.);
+            if width.is_none_or(|width| (width - used).abs() > 0.5) {
+                ui.data_mut(|data| data.insert_temp(id, used));
+                // Lay the row out again at its measured width before it is shown.
+                ui.ctx().request_discard("dialog footer width");
+            }
+            inner
+        },
+    )
+    .inner
 }
 
 pub fn dialog_body<T>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> T) -> T {
@@ -460,6 +541,8 @@ pub fn dialog_body<T>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) ->
         .inner
 }
 
+/// Right-to-left footer: Tab visits the buttons against their visual order.
+/// Only the Commit window still uses it; new forms use `dialog_footer`.
 pub fn dialog_actions<T>(ui: &mut egui::Ui, actions: impl FnOnce(&mut egui::Ui) -> T) -> T {
     ui.separator();
     ui.allocate_ui_with_layout(
@@ -551,6 +634,9 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
         widget.corner_radius = 4.into();
         widget.expansion = 0.;
     }
+    // egui paints a focused button, radio or checkbox with the active style;
+    // the focus color keeps keyboard focus visible where Light's fill matches rest.
+    v.widgets.active.bg_stroke = Stroke::new(1.5, p.focus);
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.button_padding = egui::vec2(8., 3.);

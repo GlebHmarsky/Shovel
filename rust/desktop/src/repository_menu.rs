@@ -592,14 +592,13 @@ impl Dialog {
                         self.browse(ctx, workers);
                     }
                 });
-                workspace_style::dialog_actions(ui, |ui| {
-                    dismissed = ui.button(strings::text("Cancel")).clicked();
+                workspace_style::dialog_footer(ui, |ui| {
                     if is_bisecting {
                         for (key, step) in [
-                            ("RepositoryBisectGood", Bisect::Good),
-                            ("RepositoryBisectBad", Bisect::Bad),
-                            ("RepositoryBisectSkip", Bisect::Skip),
                             ("RepositoryBisectReset", Bisect::Reset),
+                            ("RepositoryBisectSkip", Bisect::Skip),
+                            ("RepositoryBisectBad", Bisect::Bad),
+                            ("RepositoryBisectGood", Bisect::Good),
                         ] {
                             if ui.button(strings::text(key)).clicked() {
                                 submission = Some(Submission::Repository(Action::Bisect(step)));
@@ -614,6 +613,10 @@ impl Dialog {
                     {
                         submission = self.submission();
                     }
+                    let cancel = ui.button(strings::text("Cancel"));
+                    // A form without fields starts on Cancel, never on its command.
+                    workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+                    dismissed = cancel.clicked();
                 });
             },
         );
@@ -694,14 +697,17 @@ impl Dialog {
     }
 }
 
+/// A labelled text field; the dialog's first field takes initial focus.
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
     let label = ui.label(strings::text(label));
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .desired_width(f32::INFINITY)
-            .char_limit(4096),
-    )
-    .labelled_by(label.id);
+    let field = ui
+        .add(
+            egui::TextEdit::singleline(value)
+                .desired_width(f32::INFINITY)
+                .char_limit(4096),
+        )
+        .labelled_by(label.id);
+    workspace_style::dialog_initial_focus(ui, (), &[&field]);
 }
 
 pub(super) fn open_help(ctx: &egui::Context, key: &'static str) {
@@ -815,6 +821,16 @@ mod tests {
             },
         ];
         frame(&ctx, &mut app, input).drop_without_applying_deltas();
+        {
+            use crate::dialog_keyboard_tests::{assert_reading_order, focused, from_close, names, tab_cycle};
+            let mut render = |events| frame(&ctx, &mut app, events);
+            let name = strings::text("RepositoryTagName");
+            assert_eq!(focused(&mut render).unwrap().name, name, "the first field has focus");
+            let cycle = from_close(tab_cycle(&mut render));
+            assert_eq!(names(&cycle)[1], name);
+            assert_eq!(names(&cycle).last(), Some(&strings::text("Cancel").as_str()));
+            assert_reading_order(&cycle);
+        }
         let dialog = app
             .repository_dialog
             .as_mut()

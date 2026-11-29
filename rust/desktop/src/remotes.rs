@@ -263,15 +263,13 @@ impl Dialogs {
                             }
                             readiness
                         });
-                        workspace_style::dialog_actions(ui, |ui| {
+                        workspace_style::dialog_footer(ui, |ui| {
+                            let add = ui.add_enabled(
+                                readiness == "RemoteAddReady",
+                                egui::Button::new(text("RemoteAddSubmit")),
+                            );
                             close |= ui.button(text("Cancel")).clicked();
-                            if ui
-                                .add_enabled(
-                                    readiness == "RemoteAddReady",
-                                    egui::Button::new(text("RemoteAddSubmit")),
-                                )
-                                .clicked()
-                            {
+                            if add.clicked() {
                                 submitted = Some((
                                     "RemoteAddSubmit",
                                     Action::Add {
@@ -299,15 +297,19 @@ impl Dialogs {
                                     ));
                                 }
                             });
-                            workspace_style::dialog_actions(ui, |ui| {
-                                if ui.button(text("Cancel")).clicked() {
-                                    *confirm = false;
-                                }
+                            workspace_style::dialog_footer(ui, |ui| {
                                 let remove = egui::Button::new(
                                     egui::RichText::new(text("ActionTitleRemoveRemote"))
                                         .color(Palette::current(ui).diff_removed_text),
                                 );
-                                if ui.add_enabled(remote.is_some(), remove).clicked()
+                                let remove = ui.add_enabled(remote.is_some(), remove);
+                                let cancel = ui.button(text("Cancel"));
+                                // Removal starts on Cancel: Enter never removes unprompted.
+                                workspace_style::dialog_initial_focus(ui, "confirm", &[&cancel]);
+                                if cancel.clicked() {
+                                    *confirm = false;
+                                }
+                                if remove.clicked()
                                     && let Some(remote) = remote
                                 {
                                     submitted = Some((
@@ -340,9 +342,8 @@ impl Dialogs {
                                     }
                                 });
                             let input = picker.response.labelled_by(label.id);
-                            if dialog.focus && visible {
-                                input.request_focus();
-                            }
+                            // Also when Cancel returns from the removal review.
+                            workspace_style::dialog_initial_focus(ui, "manage", &[&input]);
                             let remote = &reviewed.remotes[*selected];
                             if *selected != before {
                                 location.clone_from(&remote.location);
@@ -366,14 +367,20 @@ impl Dialogs {
                             }
                             (Some(remote), problem)
                         });
-                        workspace_style::dialog_actions(ui, |ui| {
-                            close |= ui.button(text("Cancel")).clicked();
-                            if ui
-                                .add_enabled(
-                                    remote.is_some() && readiness.is_none(),
-                                    egui::Button::new(text("RemoteSave")),
-                                )
-                                .clicked()
+                        workspace_style::dialog_footer(ui, |ui| {
+                            let remove = ui.add_enabled(
+                                remote.is_some(),
+                                egui::Button::new(text("ActionTitleRemoveRemote")),
+                            );
+                            let save = ui.add_enabled(
+                                remote.is_some() && readiness.is_none(),
+                                egui::Button::new(text("RemoteSave")),
+                            );
+                            let cancel = ui.button(text("Cancel"));
+                            // Without remotes there is no picker to start on.
+                            workspace_style::dialog_initial_focus(ui, "manage", &[&cancel]);
+                            close |= cancel.clicked();
+                            if save.clicked()
                                 && let Some(remote) = remote
                             {
                                 submitted = Some((
@@ -387,13 +394,7 @@ impl Dialogs {
                                     },
                                 ));
                             }
-                            if ui
-                                .add_enabled(
-                                    remote.is_some(),
-                                    egui::Button::new(text("ActionTitleRemoveRemote")),
-                                )
-                                .clicked()
-                            {
+                            if remove.clicked() {
                                 *confirm = true;
                             }
                         });

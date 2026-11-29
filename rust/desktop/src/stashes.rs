@@ -356,12 +356,13 @@ impl View {
                     ui.heading(text("Stashes"));
                     ui.label(self.path.to_string_lossy());
                     ui.horizontal(|ui| {
-                        ui.label(text("StashMessage"));
+                        let label = ui.label(text("StashMessage"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.message)
                                 .char_limit(4096)
                                 .desired_width(f32::INFINITY),
-                        );
+                        )
+                        .labelled_by(label.id);
                     });
                     ui.horizontal_wrapped(|ui| {
                         ui.checkbox(&mut self.include_untracked, text("StashIncludeUntracked"));
@@ -551,10 +552,11 @@ impl View {
                                     .on_hover_text(&entry.hash);
                                 ui.label(text("StashDropEffect"));
                             });
-                            crate::workspace_style::dialog_actions(ui, |ui| {
-                                let cancel = ui.button(text("ActionCancel")).clicked();
-                                let remove = ui.button(text("RustConfirmStashDrop")).clicked();
-                                (remove, cancel)
+                            crate::workspace_style::dialog_footer(ui, |ui| {
+                                let remove = ui.button(text("RustConfirmStashDrop"));
+                                let cancel = ui.button(text("ActionCancel"));
+                                crate::workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+                                (remove.clicked(), cancel.clicked())
                             })
                         },
                     );
@@ -1130,7 +1132,17 @@ mod tests {
             assert!(labels.contains(value), "missing reviewed target {value}");
         }
         assert!(!h.scheduler.has_accepted_work());
-        h.click(&text("ActionCancel"));
+        // The review starts on Cancel, so Enter keeps the stash.
+        let order = ["WindowClose", "RustConfirmStashDrop", "ActionCancel"].map(text);
+        let mut render = |e| h.render(e);
+        crate::dialog_keyboard_tests::assert_keyboard_path(
+            &mut render,
+            &order[2],
+            &order.each_ref().map(String::as_str),
+        );
+        crate::dialog_keyboard_tests::tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+        drop(render);
+        assert!(h.view.confirm.is_none() && !h.scheduler.has_accepted_work());
         assert!(
             git.stashes(&snapshot, &Cancellation::default())
                 .unwrap()

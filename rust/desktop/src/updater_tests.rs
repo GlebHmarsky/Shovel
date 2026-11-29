@@ -235,7 +235,7 @@ fn channel_change_cannot_forget_old_worker_and_checks_resume_after_drain() {
 
 #[test]
 fn later_closes_updates_and_preserves_the_verified_offer() {
-    use crate::workspace_interaction_tests::{frame, sidebar_click, workspace};
+    use crate::workspace_interaction_tests::{frame, workspace};
 
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
@@ -248,12 +248,16 @@ fn later_closes_updates_and_preserves_the_verified_offer() {
         include_bytes!("../../core/tests/fixtures/beta-0.50.14.json.sig"),
     ));
     frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
-    sidebar_click(
-        &ctx,
-        &mut app,
-        &text("RustUpdateLater"),
-        egui::PointerButton::Primary,
-    );
+    // Later, not the restart, takes initial focus and Enter; Tab reads in order.
+    use crate::dialog_keyboard_tests::{assert_reading_order, focused, from_close, names, tab_cycle, tap};
+    let mut render = |events| frame(&ctx, &mut app, events);
+    assert_eq!(focused(&mut render).unwrap().name, text("RustUpdateLater"));
+    let cycle = from_close(tab_cycle(&mut render));
+    assert_eq!(names(&cycle).last(), Some(&text("RustUpdateLater").as_str()));
+    assert!(names(&cycle).contains(&text("RustUpdateRestart").as_str()));
+    assert_reading_order(&cycle);
+    tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+    drop(render);
 
     assert!(!app.updater.open && app.updater.ready);
     assert_eq!(

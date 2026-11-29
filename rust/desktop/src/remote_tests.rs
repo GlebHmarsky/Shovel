@@ -478,3 +478,44 @@ fn cache_discards_late_generation_and_preserves_values_on_read_failure() {
     assert!(cache.error.is_some());
     assert_eq!(cache.value.as_ref().unwrap().remotes[0].name, "origin");
 }
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn keyboard_reaches_removal_through_its_review_and_enter_there_cancels() {
+    use crate::dialog_keyboard_tests::{assert_keyboard_path, focused, tap};
+    use egui::{Key, Modifiers};
+    let f = Fixture::new();
+    f.command(&["remote", "add", "origin", "../kept"], &[]);
+    let snapshot = f.git.inspect(&f.root, &Cancellation::default()).unwrap();
+    let config = f
+        .git
+        .remote_configuration(&snapshot, &Cancellation::default())
+        .unwrap();
+    let mut h = Harness::new(f.git.clone());
+    h.dialogs.manage(&snapshot, &config, Some("origin"));
+    let [close, name, fetch, push, remove, save, cancel] = [
+        "WindowClose",
+        "RemoteAddName",
+        "RemoteFetchUrl",
+        "RemotePushUrl",
+        "ActionTitleRemoveRemote",
+        "RemoteSave",
+        "Cancel",
+    ]
+    .map(text);
+    let mut render = |e| h.render(e);
+    assert_keyboard_path(&mut render, &name, &[&close, &name, &fetch, &push, &remove, &save, &cancel]);
+    for _ in 0..4 {
+        tap(&mut render, Key::Tab, Modifiers::SHIFT);
+    }
+    assert_eq!(focused(&mut render).unwrap().name, remove);
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    // The review starts on Cancel, so a second Enter cannot remove the remote.
+    assert_keyboard_path(&mut render, &cancel, &[&close, &remove, &cancel]);
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    assert_eq!(focused(&mut render).unwrap().name, name);
+    tap(&mut render, Key::Escape, Modifiers::NONE);
+    drop(render);
+    assert!(!h.dialogs.is_open());
+    assert!(h.scheduler.records().is_empty());
+    assert_eq!(f.command(&["remote"], &[]), "origin");
+}
