@@ -487,6 +487,10 @@ impl Git {
         );
         std::thread::scope(|scope| {
             let (confirmed, directory_ready) = std::sync::mpsc::channel();
+            // The config listing is not needed for the first rows: on a first open it
+            // waits until the first page's log has run, so it never takes a read slot
+            // ahead of it. The sender drops when the rows end early.
+            let (page_done, first_page) = std::sync::mpsc::channel::<()>();
             let show_initial = initial_page.is_some();
             let directories = std::thread::Builder::new().spawn_scoped(scope, move || {
                 let mut native = self.inspect_directories(root, cancel)?;
@@ -495,6 +499,7 @@ impl Git {
                 }
                 if show_initial {
                     let _ = confirmed.send(());
+                    let _ = first_page.recv();
                 }
                 let listing = self.config_listing(root, cancel)?;
                 native.remotes = crate::remotes::names(&listing);
@@ -521,6 +526,7 @@ impl Git {
                     {
                         publish(page);
                     }
+                    let _ = page_done.send(());
                 };
                 let page = self.page_from_observed_refs(
                     &history,
@@ -531,6 +537,7 @@ impl Git {
                 )?;
                 Ok::<_, Error>(HistoryRead::Page(Box::new(history), Box::new(page)))
             })();
+            drop(page_done);
             let (native, configuration) = directories
                 .join()
                 .map_err(|_| std::io::Error::other("repository directory worker stopped"))??;
