@@ -273,6 +273,7 @@ fn retained_operation_output_does_not_push_down_repository_tabs() {
     app.tabs[app.selected].loading = false;
     for seq in 1..=8 {
         app.operations.runs.push(Run {
+            target: None,
             background: false,
             sequence: seq,
             request: seq,

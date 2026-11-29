@@ -12,6 +12,24 @@ enum LocalAction {
     Repository(shovel_core::repository_actions::Action),
 }
 impl LocalAction {
+    /// The branch or commit a branch action names in the header; other local actions name none.
+    fn target(&self) -> Option<String> {
+        use shovel_core::branches::{Action, Checkout};
+        let branch = |name: &str| {
+            let name = name.strip_prefix("refs/heads/").or_else(|| name.strip_prefix("refs/remotes/")).unwrap_or(name);
+            name.to_owned()
+        };
+        match self {
+            Self::Branch(Action::Create { name, .. })
+            | Self::Branch(Action::Checkout { target: Checkout::New { name, .. }, .. }) => Some(name.clone()),
+            Self::Branch(Action::Checkout { target: Checkout::Branch(reference), .. })
+            | Self::Branch(Action::Manage { branch: reference, .. }) => Some(branch(&reference.name)),
+            Self::Branch(Action::Checkout { target: Checkout::Detached(commit), .. }) => {
+                Some(commit.chars().take(8).collect())
+            }
+            _ => None,
+        }
+    }
     fn key(&self) -> String {
         use shovel_core::branches::Action;
         match self {
@@ -78,7 +96,7 @@ impl Controller {
     }
 
     pub(super) fn activate_network(
-        &self,
+        &mut self,
         (request, sequence): (u64, u64),
         options: Options,
         snapshot: &Snapshot,
@@ -87,6 +105,12 @@ impl Controller {
         ctx: &egui::Context,
     ) {
         let action = options.action();
+        if let Some(run) = self.runs.iter_mut().find(|run| run.sequence == sequence) {
+            run.target = options.header_target(snapshot);
+        }
+        // A default Push resolves its remote and branch from configuration the snapshot does not
+        // cache; the worker names them once Git has read it.
+        let resolve_push = options.kind == Kind::Push && !options.explicit;
         let captured = snapshot.clone();
         let helper = self.helper.clone();
         let sender = self.sender.clone();
@@ -121,6 +145,16 @@ impl Controller {
                     || review.repository.branch != captured.branch
                 {
                     return Err(text("ActionChanged"));
+                }
+                if resolve_push
+                    && let Ok(target) = git.default_push(&review, &Cancellation::default())
+                {
+                    let destination = target.destination;
+                    let _ = sender.send(Event::Target(
+                        sequence,
+                        format!("{}/{}", destination.remote, destination.branch),
+                    ));
+                    ctx.request_repaint();
                 }
                 git.execute_network(&review, &action, Some(&auth), Some(progress))
                     .map_err(|e| error_log(&e))
@@ -271,6 +305,7 @@ impl Controller {
     ) -> Option<u64> {
         let sequence = self.next;
         self.next += 1;
+        let target = action.target();
         let captured = snapshot.clone();
         let helper = self.helper.clone();
         let sender = self.sender.clone();
@@ -417,6 +452,7 @@ impl Controller {
                 request,
                 path: snapshot.worktree.clone(),
                 label,
+                target,
                 status: text("OperationWaiting"),
                 output: String::new(),
                 done: false,

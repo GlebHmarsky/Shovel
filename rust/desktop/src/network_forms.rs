@@ -143,6 +143,29 @@ impl Options {
         entries.truncate(60);
         settings.set("NetworkActions", serde_json::Value::Array(entries));
     }
+    /// The target the header names, from the form or the cached upstream Git resolves for a
+    /// default Fetch or Pull. A default Push reads more configuration; its worker names it.
+    pub(super) fn header_target(&self, snapshot: &Snapshot) -> Option<String> {
+        let named = |remote: &str, branch: &str| {
+            (!remote.is_empty() && !branch.is_empty()).then(|| format!("{remote}/{branch}"))
+        };
+        let upstream = snapshot.upstream_target.as_ref();
+        match self.kind {
+            Kind::Fetch if self.all_remotes => Some(text("HeaderAllRemotes")),
+            Kind::Fetch if self.explicit => Some(self.remote.clone()).filter(|r| !r.is_empty()),
+            Kind::Fetch => upstream.map(|t| t.remote.clone()).or_else(|| {
+                let remotes = &snapshot.remotes;
+                remotes
+                    .iter()
+                    .find(|r| *r == "origin")
+                    .or(remotes.first().filter(|_| remotes.len() == 1))
+                    .cloned()
+            }),
+            Kind::Pull | Kind::Push if self.explicit => named(&self.remote, &self.branch),
+            Kind::Pull => upstream.and_then(|t| named(&t.remote, &t.branch)),
+            Kind::Push => None,
+        }
+    }
     pub(super) fn action(&self) -> Action {
         let target = Target {
             remote: self.remote.clone(),

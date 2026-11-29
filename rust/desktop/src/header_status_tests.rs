@@ -63,16 +63,67 @@ fn back_to_back_operations_swap_text_in_place_and_count_the_queue() {
     let reversing = roll.update(out + ROLL_SECONDS / 2., owner, busy("Pulling…"), &mut animated());
     assert!((reversing.position - 0.5).abs() < 1e-6 && reversing.busy == busy("Pulling…"));
 
-    let several = Busy::choose(
-        Some(Activity { label: "Pull", status: "Fetching".into(), running: true, queued: 2 }),
-        false,
-    )
-    .unwrap();
-    assert_eq!(several.title, text("HeaderPulling"));
+    let activity = |label, target: Option<&str>, running, queued| Activity {
+        label,
+        target: target.map(str::to_owned),
+        status: if running { "Fetching" } else { "Waiting" }.into(),
+        running,
+        queued,
+    };
+    let several = Busy::choose(Some(activity("Pull", Some("origin/master"), true, 2)), false).unwrap();
+    assert_eq!(several.title, "Pulling origin/master…");
     assert_eq!(several.detail_line().unwrap(), format!("Fetching · {}", strings::format("HeaderQueued", &["2"])));
-    let waiting = Busy::choose(Some(Activity { label: "Push", status: "Waiting".into(), running: false, queued: 0 }), false)
-        .unwrap();
+    let waiting = Busy::choose(Some(activity("Push", None, false, 0)), false).unwrap();
     assert_eq!((waiting.detail_line(), waiting.title), (None, strings::format("ActionQueued", &[&text("Push")])));
+    let titles = [
+        activity("Fetch", Some("upstream"), true, 0),
+        activity("Push", Some("origin/topic"), false, 0),
+        activity("ActionTitleSwitchBranch", Some("feature"), true, 0),
+        activity("ActionTitleStashDrop", None, true, 0),
+    ]
+    .map(|activity| Busy::choose(Some(activity), false).unwrap().title);
+    assert_eq!(
+        titles,
+        ["Fetching upstream…", "Queued: Push origin/topic", "Switch branch feature…", "Drop…"],
+    );
+}
+
+#[test]
+fn a_long_target_truncates_inside_the_header_and_stays_whole_for_screen_readers() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let title = format!("Pulling origin/{}…", "very-long-branch-name-".repeat(8));
+    let busy = Busy { title: title.clone(), detail: Some("Fetching".into()), ..Default::default() };
+    let frame = |ctx: &egui::Context| {
+        ctx.run_ui(Default::default(), |ui| {
+            show(ui, 220., Some(Path::new("Bravo")), Some(busy.clone()), None, None, &Palette::for_mode(true));
+        })
+    };
+    // The roll starts busy for a newly shown repository, so the first frame is settled.
+    frame(&ctx).drop_without_applying_deltas();
+    let out = frame(&ctx);
+    let painted: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(t) => Some((t.galley.clone(), t.visual_bounding_rect(), clipped.clip_rect)),
+            _ => None,
+        })
+        .collect();
+    let spoken = out
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .is_some_and(|update| update.nodes.iter().any(|(_, node)| node.value() == Some(title.as_str())));
+    let progress = out.platform_output.accesskit_update.as_ref().is_some_and(|update| {
+        update.nodes.iter().any(|(_, node)| node.role() == egui::accesskit::Role::ProgressIndicator)
+    });
+    out.drop_without_applying_deltas();
+    let (drawn, bounds, clip) =
+        painted.iter().find(|(t, ..)| t.text().starts_with("Pulling origin/")).expect("busy title");
+    assert!(drawn.elided && drawn.rows.len() == 1, "one elided row");
+    assert!(bounds.right() <= clip.right() + 0.5 && bounds.width() <= 220., "{bounds:?} in {clip:?}");
+    assert!(spoken && progress, "full title and spinner reach screen readers");
 }
 
 #[test]

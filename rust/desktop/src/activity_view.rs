@@ -11,7 +11,7 @@ impl Controller {
         runs.clone()
             .find(|r| !r.done)
             .or_else(|| runs.next())
-            .map(|r| format!("{} · {}", text(r.label), r.status))
+            .map(|r| format!("{} · {}", r.title(), r.status))
     }
 
     pub fn progress(&self, path: &Path, scheduler: &Scheduler) -> Option<String> {
@@ -37,9 +37,9 @@ impl Controller {
             }
         }
         let mut message = if let Some(run) = running {
-            format!("{} · {}", text(run.label), run.status)
+            format!("{} · {}", run.title(), run.status)
         } else {
-            strings::format("ActionQueued", &[&text(waiting?.label)])
+            strings::format("ActionQueued", &[&waiting?.title()])
         };
         if queued > usize::from(running.is_none()) {
             message.push_str(" · ");
@@ -78,21 +78,55 @@ impl Controller {
         let shown = running.or_else(|| waiting.first().copied())?;
         Some(crate::header_status::Activity {
             label: shown.label,
+            target: shown.target.clone(),
             status: shown.status.clone(),
             running: running.is_some(),
             queued: waiting.len() - usize::from(running.is_none()),
         })
     }
 
+    fn shown(&self, run: &Run, path: Option<&PathBuf>) -> bool {
+        path.is_none_or(|path| crate::Workspace::same_path(&run.path, path))
+            && match self.filter {
+                ActivityFilter::All => true,
+                ActivityFilter::User => !run.background,
+                ActivityFilter::Background => run.background,
+            }
+    }
+
     pub(super) fn activity_runs<'a>(&'a self, path: Option<&'a PathBuf>) -> impl Iterator<Item = &'a Run> {
-        self.runs.iter().rev().filter(move |run| {
-            path.is_none_or(|path| crate::Workspace::same_path(&run.path, path))
-                && match self.filter {
-                    ActivityFilter::All => true,
-                    ActivityFilter::User => !run.background,
-                    ActivityFilter::Background => run.background,
-                }
-        })
+        self.runs.iter().rev().filter(move |run| self.shown(run, path))
+    }
+
+    /// Automatic fetches the scheduler holds now. Their entries are recorded only when they end,
+    /// so these rows show a waiting or running one; a waiting one can be removed.
+    fn live_automatic_fetches(records: &[shovel_core::scheduler::Record]) -> Vec<Run> {
+        records
+            .iter()
+            .filter(|record| record.is_automatic_fetch())
+            .filter_map(|record| {
+                let path = record.key.strip_prefix("automatic-fetch:")?;
+                Some(Run {
+                    background: true,
+                    // Stable across frames, apart from recorded entries, so selection holds.
+                    sequence: u64::MAX - record.id,
+                    request: record.id,
+                    path: PathBuf::from(path),
+                    label: "RustAutomaticFetch",
+                    target: None,
+                    status: text(if record.running {
+                        "ActionStageFetching"
+                    } else {
+                        "OperationWaiting"
+                    }),
+                    output: String::new(),
+                    done: false,
+                    dialog_open: false,
+                    reopen_commit: None,
+                    show_failure: false,
+                })
+            })
+            .collect()
     }
 
     pub fn activity(
@@ -102,7 +136,14 @@ impl Controller {
         scheduler: &Scheduler,
     ) -> Option<(PathBuf, String)> {
         let key = ui.scope_id().with("selected-run");
-        let runs: Vec<_> = self.activity_runs(path).collect();
+        let records = scheduler.active_records();
+        let live = Self::live_automatic_fetches(&records);
+        let runs: Vec<_> = live
+            .iter()
+            .rev()
+            .filter(|run| self.shown(run, path))
+            .chain(self.activity_runs(path))
+            .collect();
         let remembered = ui.ctx().data(|data| data.get_temp::<u64>(key));
         let Some(mut selected) = runs
             .iter()
@@ -131,7 +172,7 @@ impl Controller {
                                 .unwrap_or(run.path.as_os_str())
                                 .to_string_lossy();
                             let name = PathText::new(ui.ctx(), &name);
-                            let label = text(run.label);
+                            let label = run.title();
                             let summary = |target| {
                                 strings::format("ActivityRunSummary", &[target, &label, &run.status])
                             };
@@ -160,10 +201,9 @@ impl Controller {
             });
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.strong(text(selected.label));
+                ui.strong(selected.title());
                 if !selected.done
-                    && scheduler
-                        .active_records()
+                    && records
                         .iter()
                         .any(|record| record.id == selected.request && !record.running)
                     && ui.button(text("CancelWaitingRequest")).clicked()
@@ -214,7 +254,7 @@ impl Controller {
                     .to_string_lossy();
                 let path = PathText::new(ui.ctx(), &path);
                 let name = PathText::new(ui.ctx(), &name);
-                let label = text(run.label);
+                let label = run.title();
                 let summary = |target| {
                     strings::format("ActivityRunSummary", &[target, &label, &run.status])
                 };
@@ -268,7 +308,7 @@ impl Controller {
             if let Some(run) = self.runs.iter().find(|r| r.sequence == question.run) {
                 let path = run.path.to_string_lossy();
                 let path = PathText::new(ctx, &path);
-                let label = text(run.label);
+                let label = run.title();
                 let context = |target| strings::format("AuthContext", &[target, &label]);
                 path_text::label(
                     ui,
@@ -380,7 +420,7 @@ impl Controller {
             .order(egui::Order::Foreground)
             .default_width(580.);
         crate::workspace_style::show_closable_window(ctx, window, &title, &mut open, |ui| {
-                ui.heading(text(run.label));
+                ui.heading(run.title());
                 let path = run.path.to_string_lossy();
                 let display = PathText::new(ctx, &path);
                 if display.reordered() {
