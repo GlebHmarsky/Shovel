@@ -1,9 +1,9 @@
 # Offline packaging regressions. Only disposable paths and local Git refs are used.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Assert-RustReleaseArtifacts.ps1')
-. (Join-Path $PSScriptRoot 'Assert-RustPublicationAssets.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustReleaseTag.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustReleasePlan.ps1')
+. (Join-Path $PSScriptRoot 'Assert-ReleaseArtifacts.ps1')
+. (Join-Path $PSScriptRoot 'Assert-PublicationAssets.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleaseTag.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleasePlan.ps1')
 function Assert-Refusal([scriptblock]$Action, [string]$Expected) {
     try { & $Action } catch {
         if ($_.Exception.Message -like $Expected) { return }
@@ -139,7 +139,7 @@ try {
     Assert-Refusal { Get-RustChangelogNotes $history '0.2.0' } 'Expected one nonempty*'
     Assert-Refusal { Get-RustChangelogNotes ($history + [Environment]::NewLine + $history) '0.1.0' } 'Expected one nonempty*'
     Assert-Refusal { Get-RustChangelogNotes ("## Rust 0.1.0 - 2026-11-18" + [Environment]::NewLine) '0.1.0' } 'Expected one nonempty*'
-    & (Join-Path $PSScriptRoot 'Test-RustWorkflowPublication.ps1') -Fixture $fixture -Plan $plan
+    & (Join-Path $PSScriptRoot 'Test-WorkflowPublication.ps1') -Fixture $fixture -Plan $plan
     Write-Output 'PASS release provenance, installer inventory, versioned changelog, draft recovery, immutable public assets and tag fixtures.'
 } finally {
     $env:GIT_CONFIG_GLOBAL = $priorGlobal

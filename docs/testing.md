@@ -13,15 +13,15 @@ Testing time is a cost the owner pays on every change, so it is capped. Do not a
 
 ## 1. Every change and every Beta (automated, no desktop)
 
-Run these on the owner's computer or in CI, from the repository root, in PowerShell 7.4+ (`pwsh`). Cargo is not on the owner's PATH: dot-source `scripts/Use-RustToolchain.ps1` first, which uses the pinned toolchain in the ignored `artifacts/rust-tools/`.
+Run these on the owner's computer or in CI, from the repository root, in PowerShell 7.4+ (`pwsh`). Cargo is not on the owner's PATH: dot-source `scripts/Use-Toolchain.ps1` first, which uses the pinned toolchain in the ignored `artifacts/rust-tools/`.
 
 ```powershell
-. ./scripts/Use-RustToolchain.ps1
+. ./scripts/Use-Toolchain.ps1
 cargo test --locked -p <crate> <focused filter> -- --test-threads=1   # tests for what you changed
 cargo clippy --locked --workspace --all-targets -- -D warnings
 git diff --check
-./scripts/Test-RustReleasePolicy.ps1
-./scripts/Test-RustSmoke.ps1        # once, on the final source
+./scripts/Test-ReleasePolicy.ps1
+./scripts/Test-Smoke.ps1        # once, on the final source
 ```
 
 - Smoke limits: at most 30 checks, 90 s in total. Each test binary runs once with all its checks. Never hide a slow check by raising a deadline or removing it.
@@ -36,7 +36,7 @@ git diff --check
 ## 2. Beta (automated only)
 
 - Pushing a new version to master publishes a Beta to the tester group. CI runs release policy, focused regressions, Clippy and smoke before packaging.
-- Afterwards, `scripts/Test-RustPublicBeta.ps1` can verify the published assets (see [releases.md](releases.md)).
+- Afterwards, `scripts/Test-PublicBeta.ps1` can verify the published assets (see [releases.md](releases.md)).
 - No desktop takeover for Beta. The owner's computer must stay usable.
 
 ## 3. Stable acceptance run (owner asks, agent performs)

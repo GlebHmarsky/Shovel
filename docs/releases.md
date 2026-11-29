@@ -11,7 +11,7 @@ Shovel is published as free GitHub releases of `GlebHmarsky/Shovel`. Installed c
 
 - A push without a version bump only produces a build artifact.
 - **Interrupted publication:** rerun the workflow on the same tagged commit. It restores the original installer and finishes the upload or feed.
-- **Verify a published Beta** (optional): build the verifier with `cargo build --locked -p shovel-core --example verify_update_bundle`, then run `scripts/Test-RustPublicBeta.ps1` with the version, source commit, run ID and that verifier.
+- **Verify a published Beta** (optional): build the verifier with `cargo build --locked -p shovel-core --example verify_update_bundle`, then run `scripts/Test-PublicBeta.ps1` with the version, source commit, run ID and that verifier.
 
 ## Stable
 
@@ -19,8 +19,7 @@ Stable happens only when the owner asks for it in chat.
 
 1. Run the [Stable acceptance run](testing.md#3-stable-acceptance-run-owner-asks-agent-performs) on the exact Beta build.
 2. The owner gives the go-ahead. Record it as `distribution/rust-stable-<version>-approval.json` (version, source commit, Beta package SHA-256, the owner's words).
-3. Promote: download the approved Beta package, check its hash against the approval, repackage the unchanged binaries for the Stable channel, sign the Stable feed, publish `rust-v<version>-win-rust-stable` and mark it GitHub Latest. The Cargo version does not change.
-   - **Known gap:** there is no reusable script yet. `scripts/Promote-RustStable.ps1` is hard-coded to 0.50.3, and 0.51.8 and 0.54.0 used one-off copies in the untracked `Build/` folder. Before the next Stable, replace them with one `Promote-Stable.ps1 -Version <v>` ([todo/updates.md](todo/updates.md)).
+3. Promote with `./scripts/Promote-Stable.ps1 -Version <v>`. It reads the approval, downloads that Beta, checks the package hash and signature, repackages the unchanged binaries for the Stable channel, signs the Stable feed and proves the application files are unchanged. Everything stays in `Build/stable-promotion-<v>/` until you add `-Publish`, which publishes `rust-v<version>-win-rust-stable` as GitHub Latest, then replaces the `rust-stable` feed and verifies both anonymously. It never overwrites a published version or offers an older one. The Cargo version does not change.
 
 Past Stable versions: 0.50.3, 0.51.8, 0.54.0.
 

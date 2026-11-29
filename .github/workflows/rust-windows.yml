@@ -47,7 +47,7 @@ jobs:
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Release policy
-        run: ./scripts/Test-RustReleasePolicy.ps1
+        run: ./scripts/Test-ReleasePolicy.ps1
       - name: Automatic-fetch regression
         run: cargo test --locked -j 1 -p shovel-core --test network automatic_fetch_updates_refs_without_touching_worktree_and_honors_cancellation -- --exact --nocapture
       - name: Lint
@@ -61,12 +61,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Desktop regression failed: $filter" }
           }
       - name: Bounded smoke suite
-        run: ./scripts/Test-RustSmoke.ps1
+        run: ./scripts/Test-Smoke.ps1
       - name: Build verified native payload
         run: |
-          . ./scripts/Get-RustSourceFingerprint.ps1
+          . ./scripts/Get-SourceFingerprint.ps1
           $version = Get-RustVersion $PWD
-          ./scripts/Build-RustPayload.ps1 -OutputDirectory (Join-Path $PWD "Build/rust-$version-win-x64")
+          ./scripts/Build-Payload.ps1 -OutputDirectory (Join-Path $PWD "Build/rust-$version-win-x64")
       - name: Cache compiled dependencies
         if: always() && steps.cache.outputs.cache-primary-key != '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -85,7 +85,7 @@ jobs:
           try {
             [IO.File]::WriteAllText($key, $env:UPDATE_KEY)
             ./scripts/Build-Release.ps1 -Channel win-rust-beta -PackageOnly -PrivateKeyPath $key
-            . ./scripts/Get-RustSourceFingerprint.ps1
+            . ./scripts/Get-SourceFingerprint.ps1
             "version=$(Get-RustVersion $PWD)" >> $env:GITHUB_OUTPUT
           } finally {
             Remove-Item -LiteralPath $key -ErrorAction SilentlyContinue
@@ -108,7 +108,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHOVEL_VERSION: ${{ steps.package.outputs.version }}
-        run: ./scripts/Get-RustWorkflowPublication.ps1 -Version $env:SHOVEL_VERSION
+        run: ./scripts/Get-WorkflowPublication.ps1 -Version $env:SHOVEL_VERSION
       - name: Restore the draft's original signed installer
         if: steps.publication.outputs.archive != ''
         id: recovery
@@ -129,4 +129,4 @@ jobs:
         run: |
           $version = $env:SHOVEL_VERSION
           $source = if ($env:SHOVEL_RECOVERY) { $env:SHOVEL_RECOVERY } else { "$PWD/Build" }
-          ./scripts/Publish-RustRelease.ps1 -ArtifactDirectory "$source/rust-$version-installer-win-rust-beta" -PayloadDirectory "$PWD/Build/rust-$version-win-x64" -Resume -BuildArtifactId $env:SHOVEL_ARCHIVE_ID
+          ./scripts/Publish-Release.ps1 -ArtifactDirectory "$source/rust-$version-installer-win-rust-beta" -PayloadDirectory "$PWD/Build/rust-$version-win-x64" -Resume -BuildArtifactId $env:SHOVEL_ARCHIVE_ID

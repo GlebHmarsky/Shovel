@@ -4,9 +4,9 @@
 param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'Use-RustToolchain.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustSourceFingerprint.ps1')
-. (Join-Path $PSScriptRoot 'Test-RustNativeExecutable.ps1')
+. (Join-Path $PSScriptRoot 'Use-Toolchain.ps1')
+. (Join-Path $PSScriptRoot 'Get-SourceFingerprint.ps1')
+. (Join-Path $PSScriptRoot 'Test-NativeExecutable.ps1')
 $version = Get-RustVersion $root
 $fingerprint = Get-RustSourceFingerprint $root
 $commit = git -C $root rev-parse HEAD
@@ -40,7 +40,7 @@ try {
     $metadata | Set-Content -LiteralPath $metadataPath -Encoding utf8NoBOM
     $toolchain = & rustc --print sysroot
     if ($LASTEXITCODE -ne 0) { throw 'Pinned Rust toolchain metadata failed.' }
-    $notices = & (Join-Path $PSScriptRoot 'Export-RustNotices.ps1') -MetadataPath $metadataPath -OutputDirectory $app -ToolchainDirectory $toolchain
+    $notices = & (Join-Path $PSScriptRoot 'Export-Notices.ps1') -MetadataPath $metadataPath -OutputDirectory $app -ToolchainDirectory $toolchain
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE'),(Join-Path $root 'third-party/VELOPACK-LICENSE.txt') -Destination $app
     if ((Get-RustSourceFingerprint $root) -ne $fingerprint -or (git -C $root rev-parse HEAD) -ne $commit) { throw 'Source inputs changed during native payload compilation.' }
     $files = @(Get-ChildItem -LiteralPath $app -Recurse -File | Sort-Object FullName | ForEach-Object {

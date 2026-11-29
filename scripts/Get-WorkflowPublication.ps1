@@ -3,7 +3,7 @@
 # its original installer archive. The verifier always comes from the fresh build.
 param([Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Assert-RustPublicationAssets.ps1')
+. (Join-Path $PSScriptRoot 'Assert-PublicationAssets.ps1')
 $repository = 'GlebHmarsky/Shovel'
 $tag = "rust-v$Version-win-rust-beta"
 $releases = gh api --paginate "repos/$repository/releases" --jq '.[] | [.tag_name, .draft, .id] | @tsv'

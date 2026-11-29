@@ -8,9 +8,9 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'Get-RustReleasePlan.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustSourceFingerprint.ps1')
-. (Join-Path $PSScriptRoot 'Assert-RustReleaseArtifacts.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleasePlan.ps1')
+. (Join-Path $PSScriptRoot 'Get-SourceFingerprint.ps1')
+. (Join-Path $PSScriptRoot 'Assert-ReleaseArtifacts.ps1')
 $branch=git -C $root branch --show-current
 $commit=git -C $root rev-parse HEAD
 $pending=git -C $root status --porcelain

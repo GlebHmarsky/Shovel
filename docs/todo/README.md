@@ -10,7 +10,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 
 | File | Covers | Top item |
 | --- | --- | --- |
-| [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P1: rename release scripts with `Promote-Stable.ps1` |
+| [cleanup.md](cleanup.md) | Removing C# leftovers and "Rust" naming, deleting old docs, disk | P1: trim C#-era CHANGELOG entries |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | P2: split `operations.rs` queue |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P1: conflict editor encodings |
 | [platform.md](platform.md) | DPI, accessibility, idle CPU | P1: idle CPU |

@@ -2,8 +2,8 @@
 # Explicit, bounded preview checks. No real repositories, desktop windows, network or installation.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'Use-RustToolchain.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustSourceFingerprint.ps1')
+. (Join-Path $PSScriptRoot 'Use-Toolchain.ps1')
+. (Join-Path $PSScriptRoot 'Get-SourceFingerprint.ps1')
 $fingerprint=Get-RustSourceFingerprint $root
 Push-Location $root
 try{

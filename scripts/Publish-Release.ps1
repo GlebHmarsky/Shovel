@@ -5,11 +5,11 @@ param([Parameter(Mandatory)][string]$ArtifactDirectory,[Parameter(Mandatory)][st
     [ValidatePattern('^[1-9][0-9]*$')][string]$BuildArtifactId)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'Get-RustReleasePlan.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustSourceFingerprint.ps1')
-. (Join-Path $PSScriptRoot 'Assert-RustReleaseArtifacts.ps1')
-. (Join-Path $PSScriptRoot 'Assert-RustPublicationAssets.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustReleaseTag.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleasePlan.ps1')
+. (Join-Path $PSScriptRoot 'Get-SourceFingerprint.ps1')
+. (Join-Path $PSScriptRoot 'Assert-ReleaseArtifacts.ps1')
+. (Join-Path $PSScriptRoot 'Assert-PublicationAssets.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleaseTag.ps1')
 $directory=(Resolve-Path -LiteralPath $ArtifactDirectory).Path
 $commit=git -C $root rev-parse HEAD
 $branch=git -C $root branch --show-current

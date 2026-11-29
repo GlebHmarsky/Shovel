@@ -8,6 +8,17 @@ function Get-RustChangelogNotes([string]$Changelog, [string]$Version) {
     return $sections[0].Groups['notes'].Value.Trim()
 }
 
+# Owner approval for one Stable promotion, recorded as distribution/rust-stable-<version>-approval.json.
+function Get-StableApproval([string]$Path, [string]$Version) {
+    if (!(Test-Path -LiteralPath $Path)) { throw "No owner approval is recorded for $Version at $Path." }
+    $approval = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if ($approval.Version -cne $Version) { throw 'The approval names a different version.' }
+    if ($approval.SourceCommit -cnotmatch '^[0-9a-f]{40}$') { throw 'The approval needs the exact 40-character source commit.' }
+    if ($approval.BetaPackageSHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'The approval needs the approved Beta package SHA-256.' }
+    if ([string]::IsNullOrWhiteSpace($approval.OwnerApproval)) { throw "The approval must quote the owner's go-ahead." }
+    return $approval
+}
+
 function Get-RustReleasePlan {
     [CmdletBinding()]
     param(

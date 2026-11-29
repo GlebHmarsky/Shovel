@@ -12,8 +12,8 @@ Prerequisites: Windows with MSVC build tools, Git for Windows, PowerShell 7.4+, 
 
 ```powershell
 cargo run -p shovel-desktop -- --data-directory "$PWD/Build/dev-profile"   # run with an isolated profile
-./scripts/Test-RustSmoke.ps1                                               # bounded smoke checks
-./scripts/Build-RustPayload.ps1 -OutputDirectory "$PWD/Build/local-test"   # optimized payload
+./scripts/Test-Smoke.ps1                                               # bounded smoke checks
+./scripts/Build-Payload.ps1 -OutputDirectory "$PWD/Build/local-test"   # optimized payload
 ./scripts/Build-Release.ps1 -PackageOnly                                   # signed installer, no publication
 ```
 

@@ -1,5 +1,5 @@
 # Validate the immutable GitHub release before publishing its feed or resuming an interrupted publication.
-# Source this file together with Assert-RustReleaseArtifacts.ps1.
+# Source this file together with Assert-ReleaseArtifacts.ps1.
 function Get-RustReleaseAssetMap($Release, $Plan) {
     if ($Release.tag_name -cne $Plan.Tag -or $Release.target_commitish -cne $Plan.SourceCommit -or
         $Release.prerelease -ne $Plan.GitHubPrerelease -or $Release.draft -isnot [bool]) {

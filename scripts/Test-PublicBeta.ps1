@@ -7,10 +7,10 @@ param(
     [securestring]$MetadataToken
 )
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Get-RustReleasePlan.ps1')
-. (Join-Path $PSScriptRoot 'Get-RustReleaseTag.ps1')
-. (Join-Path $PSScriptRoot 'Assert-RustReleaseArtifacts.ps1')
-. (Join-Path $PSScriptRoot 'Assert-RustPublicationAssets.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleasePlan.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleaseTag.ps1')
+. (Join-Path $PSScriptRoot 'Assert-ReleaseArtifacts.ps1')
+. (Join-Path $PSScriptRoot 'Assert-PublicationAssets.ps1')
 
 $root = Split-Path -Parent $PSScriptRoot
 $verifierPath = (Resolve-Path -LiteralPath $Verifier).Path

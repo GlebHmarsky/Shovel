@@ -48,7 +48,7 @@ $text += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'rust-beta-0.49.2-lifec
 $main=Join-Path $source 'rust/desktop/src/main.rs'
 $text=[IO.File]::ReadAllText($main).Replace('    let options = eframe::NativeOptions {','    if updater::acceptance_probe() { return Ok(()); }'+[Environment]::NewLine+'    let options = eframe::NativeOptions {')
 [IO.File]::WriteAllText($main,$text)
-. (Join-Path $root 'scripts/Use-RustToolchain.ps1')
+. (Join-Path $root 'scripts/Use-Toolchain.ps1')
 $env:CARGO_TARGET_DIR=Join-Path $root 'target'
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS='-C target-feature=+crt-static'
 $env:SHOVEL_LIFECYCLE_ROOT=$kit

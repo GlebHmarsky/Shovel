@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-. (Join-Path $PSScriptRoot 'Get-RustReleasePlan.ps1')
+. (Join-Path $PSScriptRoot 'Get-ReleasePlan.ps1')
 $arguments=@{Version='0.48.0';SourceCommit=('a'*40);SourceBranch='master'}
 $beta=Get-RustReleasePlan @arguments -Channel win-rust-beta
 if ($beta.FeedTag -ne 'rust-beta' -or $beta.ReleaseBranch -ne 'codex/rust-beta' -or $beta.Product -ne 'ShovelRust' -or !$beta.GitHubPrerelease -or $beta.MakeLatest -ne 'false') {throw 'Rust Beta identity isolation failed'}
@@ -24,5 +24,24 @@ foreach ($plan in @($beta,$stable)) {
     $entry=@($config.Channels | Where-Object Channel -eq $plan.Channel)
     if ($entry.Count -ne 1 -or $entry[0].Branch -ne $plan.ReleaseBranch -or $entry[0].FeedTag -ne $plan.FeedTag -or $entry[0].Feed -ne $plan.Feed -or $entry[0].GitHubPrerelease -ne $plan.GitHubPrerelease -or $entry[0].MakeLatest) {throw 'Channel manifest differs from release policy'}
 }
-Write-Output 'PASS Rust release identity, Beta/Stable branch policy, Stable approval requirement and channel isolation (8 checks). No publication.'
-& (Join-Path $PSScriptRoot 'Test-RustReleaseArtifacts.ps1')
+foreach ($file in Get-ChildItem (Join-Path $PSScriptRoot '../distribution') -Filter 'rust-stable-*-approval.json') {
+    $version = $file.Name -replace '^rust-stable-(.+)-approval\.json$','$1'
+    $null = Get-StableApproval $file.FullName $version
+}
+$valid = [ordered]@{Version='0.48.0'; SourceCommit=('a'*40); BetaPackageSHA256=('B'*64); OwnerApproval='TEST ONLY'}
+$approvalCases = @{ 'other-version'=@{Version='0.48.1'}; 'short-commit'=@{SourceCommit='abc123'}; 'missing-hash'=@{BetaPackageSHA256=''}; 'no-owner-words'=@{OwnerApproval=' '} }
+$approvalFile = Join-Path ([IO.Path]::GetTempPath()) ('stable-approval-'+[guid]::NewGuid().ToString('N')+'.json')
+try {
+    foreach ($case in $approvalCases.Keys) {
+        $candidate = [ordered]@{} + $valid; foreach ($field in $approvalCases[$case].Keys) { $candidate[$field] = $approvalCases[$case][$field] }
+        $candidate | ConvertTo-Json | Set-Content -LiteralPath $approvalFile -Encoding utf8NoBOM
+        $rejected = $false; try { Get-StableApproval $approvalFile '0.48.0' | Out-Null } catch { $rejected = $true }
+        if (!$rejected) { throw "Stable approval check admitted $case" }
+    }
+    $valid | ConvertTo-Json | Set-Content -LiteralPath $approvalFile -Encoding utf8NoBOM
+    $null = Get-StableApproval $approvalFile '0.48.0'
+    $missing = $false; try { Get-StableApproval (Join-Path ([IO.Path]::GetTempPath()) 'no-such-approval.json') '0.48.0' | Out-Null } catch { $missing = $true }
+    if (!$missing) { throw 'Stable approval check admitted a missing file' }
+} finally { Remove-Item -LiteralPath $approvalFile -ErrorAction SilentlyContinue }
+Write-Output 'PASS Rust release identity, Beta/Stable branch policy, Stable approval requirement and records, and channel isolation (14 checks). No publication.'
+& (Join-Path $PSScriptRoot 'Test-ReleaseArtifacts.ps1')

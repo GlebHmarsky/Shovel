@@ -25,7 +25,7 @@ try {
     $env:GITHUB_OUTPUT = Join-Path $Fixture 'workflow-output'
     function Invoke-Selection {
         [IO.File]::WriteAllText($env:GITHUB_OUTPUT, '')
-        & (Join-Path $PSScriptRoot 'Get-RustWorkflowPublication.ps1') -Version $Plan.Version
+        & (Join-Path $PSScriptRoot 'Get-WorkflowPublication.ps1') -Version $Plan.Version
         @(Get-Content -LiteralPath $env:GITHUB_OUTPUT) -join ','
     }
     if ((Invoke-Selection) -cne 'publish=true') { throw 'New version was skipped.' }
