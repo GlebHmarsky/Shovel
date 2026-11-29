@@ -15,7 +15,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [ui.md](ui.md) | Owner-reported layout, header, labels, badges, icons and settings | P1: owner review of tag and Orange colors |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P2: shallow-safe revert and cherry-pick |
 | [platform.md](platform.md) | DPI, accessibility, idle CPU | P1: idle CPU |
-| [testing.md](testing.md) | Test speed and suite size | P2: speed up the slow tier |
+| [testing.md](testing.md) | Test speed and suite size | P1: full run under 10 minutes |
 | [performance.md](performance.md) | Startup and history speed | P2: first rows under 0.4 s |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |

@@ -3,7 +3,7 @@
 There are two test tiers and one desktop run:
 
 - **Smoke** (every change and every Beta): every test not marked slow, in parallel. About 225 tests in under 60 s on the owner's computer, under 75 s with the build.
-- **Slow tier** (before Stable): about 280 long end-to-end Git scenarios behind the `slow-tests` feature. `Test-Slow.ps1` runs it with smoke, about 510 tests, in about 19 minutes.
+- **Slow tier** (before Stable): about 280 long end-to-end Git scenarios behind the `slow-tests` feature. `Test-Slow.ps1` runs it with smoke, about 525 tests, in about 12 minutes.
 - **Stable acceptance run** (level 3 below): the desktop checks by hand.
 
 ## Time budget

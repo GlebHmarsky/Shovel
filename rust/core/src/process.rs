@@ -627,7 +627,9 @@ mod tests {
             .unwrap();
         } else if mode == "hold" {
             std::fs::write("started", "").unwrap();
-            let end = Instant::now() + Duration::from_secs(15);
+            // Hold until released; outlast the tests' 60 s start guards so a slow
+            // start elsewhere never frees this slot early. Only bounds an orphan.
+            let end = Instant::now() + Duration::from_secs(90);
             while !std::path::Path::new("release").exists() && Instant::now() < end {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -643,7 +645,8 @@ mod tests {
                 .spawn()
                 .unwrap();
             std::fs::write("descendant-pid", child.id().to_string()).unwrap();
-            let end = Instant::now() + Duration::from_secs(20);
+            // Like "hold": outlast the 60 s guard for the descendant to start.
+            let end = Instant::now() + Duration::from_secs(90);
             while !std::path::Path::new("root-release").exists() && Instant::now() < end {
                 thread::sleep(Duration::from_millis(5));
             }

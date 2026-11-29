@@ -1,7 +1,6 @@
 # Testing: speed and size
 
-Smoke: about 225 tests in under 60 s. Full run before Stable: `Test-Slow.ps1`, about 19 minutes ([../testing.md](../testing.md#time-budget)).
+Smoke: about 237 tests in about 45 s. Full run before Stable: `Test-Slow.ps1`, 524 tests in about 12 minutes (2026-11-29, 6 jobs) ([../testing.md](../testing.md#time-budget)).
 
-- [ ] **P1** Confirm `Test-Slow.ps1` passes end to end. Last finished run (2026-11-29, 6 jobs): 506 of 510 passed in 18.3 min; the 4 failures were hang guards under load (all polling deadlines in tests are now 60 s) plus one stale test fixed since. The confirming run was stopped part way. If guards still trip, try `-Jobs 4` before raising them further.
-- [ ] **P2** Full run: the longest scenarios take 100+ s each (`Build/slow-test-times.json`). Merge tests that build the same fixture and share read-only fixtures per binary. Never weaken what a kept test checks.
+- [ ] **P1** Full run speed (next batch, owner 2026-11-29): the longest scenarios take 50–110 s each (`Build/slow-test-times.json`), mostly building fixtures with many Git starts. Build fixtures with one `git fast-import` stream, merge tests that build the same fixture, share read-only fixtures per binary and split the longest scenarios. Target about 8–10 minutes. Never weaken what a kept test checks.
 - [ ] **P2** Many desktop tests assert while an egui frame is alive; a failure there aborts the run instead of reporting (see the testing rule). Fix them as they are touched.

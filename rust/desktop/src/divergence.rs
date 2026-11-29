@@ -308,7 +308,7 @@ mod tests {
             {
                 break;
             }
-            assert!(start.elapsed() < Duration::from_secs(20));
+            assert!(start.elapsed() < Duration::from_secs(60), "hang guard");
             thread::sleep(Duration::from_millis(10));
         }
         let local = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
@@ -387,7 +387,7 @@ mod tests {
                 break row(&incoming).clone();
             }
             output.drop_without_applying_deltas();
-            assert!(start.elapsed() < Duration::from_secs(20));
+            assert!(start.elapsed() < Duration::from_secs(60), "hang guard");
             thread::sleep(Duration::from_millis(10));
         };
         sidebar_click(
