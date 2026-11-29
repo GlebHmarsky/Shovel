@@ -89,57 +89,76 @@ impl Dialog {
                     ui.set_height(height);
                     let p = Palette::current(ui);
                     let nav_width = (ui.available_width() * 0.26).clamp(88., 148.);
-                    egui::Panel::bottom("settings-footer")
+                    // The footer is laid out last so Tab reaches Cancel and Save
+                    // after the page; its height from the previous pass reserves room.
+                    let footer_id = ui.scope_id().with("settings-footer-height");
+                    let footer_height = ui.data(|data| data.get_temp::<f32>(footer_id));
+                    let area = ui.max_rect();
+                    let split = area.bottom() - footer_height.unwrap_or(47.);
+                    let footer_area = egui::Rect::from_x_y_ranges(area.x_range(), split..=area.bottom());
+                    let content = egui::Rect::from_x_y_ranges(area.x_range(), area.top()..=split);
+                    let footer_git = git.clone();
+                    let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+                    {
+                        let ui = &mut content_ui;
+                        let active_tab = egui::Panel::left("settings-categories")
+                            .exact_size(nav_width)
+                            .resizable(false)
+                            .frame(egui::Frame::new().fill(p.sidebar).inner_margin(5))
+                            .show(ui, |ui| {
+                                ui.add_enabled_ui(!self.saving, |ui| {
+                                    ui.add_space(5.);
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("settings-navigation")
+                                        .show(ui, |ui| self.category_tabs(ui, &p))
+                                        .inner
+                                })
+                                .inner
+                            })
+                            .inner;
+                        let margin = if ui.available_width() < 390. { 10 } else { 18 };
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::new().fill(p.panel).inner_margin(margin))
+                            .show(ui, |ui| {
+                                ui.add_enabled_ui(!self.saving, |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt(("settings-page", self.page))
+                                        .show(ui, |ui| {
+                                            let panel = ui.unique_id();
+                                            ctx.accesskit_node_builder(panel, |node| {
+                                                node.set_role(egui::Role::TabPanel);
+                                                node.set_labelled_by(vec![active_tab.accesskit_id()]);
+                                            });
+                                            ctx.accesskit_node_builder(active_tab, |node| {
+                                                node.set_controls(vec![panel.accesskit_id()]);
+                                            });
+                                            ui.set_min_width(ui.available_width());
+                                            ui.spacing_mut().item_spacing.y = 6.;
+                                            ui.heading(text(self.page.key()));
+                                            ui.add_space(5.);
+                                            match self.page {
+                                                Page::Appearance => appearance(ui, &mut self.values),
+                                                Page::History => history(ui, &mut self.values),
+                                                Page::Diff => diff(ui, &mut self.values),
+                                                Page::Git => fetch(ui, &mut self.values),
+                                                Page::Identity => self.identity.show(ui, git),
+                                                Page::Tools => tools(ui, &mut self.values),
+                                                Page::Updates => updates(ui, &mut self.values),
+                                            }
+                                        });
+                                });
+                            });
+                    }
+                    let mut footer_ui = ui.new_child(egui::UiBuilder::new().max_rect(footer_area));
+                    let footer = egui::Panel::bottom("settings-footer")
                         .resizable(false)
                         .frame(egui::Frame::new().fill(p.panel).inner_margin(9))
-                        .show(ui, |ui| result = self.footer(ui, git.clone()));
-                    let active_tab = egui::Panel::left("settings-categories")
-                        .exact_size(nav_width)
-                        .resizable(false)
-                        .frame(egui::Frame::new().fill(p.sidebar).inner_margin(5))
-                        .show(ui, |ui| {
-                            ui.add_enabled_ui(!self.saving, |ui| {
-                                ui.add_space(5.);
-                                egui::ScrollArea::vertical()
-                                    .id_salt("settings-navigation")
-                                    .show(ui, |ui| self.category_tabs(ui, &p))
-                                    .inner
-                            })
-                            .inner
-                        })
-                        .inner;
-                    let margin = if ui.available_width() < 390. { 10 } else { 18 };
-                    egui::CentralPanel::default()
-                        .frame(egui::Frame::new().fill(p.panel).inner_margin(margin))
-                        .show(ui, |ui| {
-                            ui.add_enabled_ui(!self.saving, |ui| {
-                                egui::ScrollArea::vertical()
-                                    .id_salt(("settings-page", self.page))
-                                    .show(ui, |ui| {
-                                        let panel = ui.unique_id();
-                                        ctx.accesskit_node_builder(panel, |node| {
-                                            node.set_role(egui::Role::TabPanel);
-                                            node.set_labelled_by(vec![active_tab.accesskit_id()]);
-                                        });
-                                        ctx.accesskit_node_builder(active_tab, |node| {
-                                            node.set_controls(vec![panel.accesskit_id()]);
-                                        });
-                                        ui.set_min_width(ui.available_width());
-                                        ui.spacing_mut().item_spacing.y = 6.;
-                                        ui.heading(text(self.page.key()));
-                                        ui.add_space(5.);
-                                        match self.page {
-                                            Page::Appearance => appearance(ui, &mut self.values),
-                                            Page::History => history(ui, &mut self.values),
-                                            Page::Diff => diff(ui, &mut self.values),
-                                            Page::Git => fetch(ui, &mut self.values),
-                                            Page::Identity => self.identity.show(ui, git),
-                                            Page::Tools => tools(ui, &mut self.values),
-                                            Page::Updates => updates(ui, &mut self.values),
-                                        }
-                                    });
-                            });
-                        });
+                        .show(&mut footer_ui, |ui| result = self.footer(ui, footer_git));
+                    let measured = footer.response.rect.height();
+                    if footer_height.is_none_or(|known| (known - measured).abs() > 0.5) {
+                        ui.data_mut(|data| data.insert_temp(footer_id, measured));
+                        ui.ctx().request_discard("settings footer height");
+                    }
                 });
             },
         );
@@ -191,6 +210,7 @@ impl Dialog {
             .iter()
             .position(|page| *page == self.page)
             .expect("every settings page has a tab");
+        crate::workspace_style::dialog_initial_focus(ui, (), &[&tabs[active]]);
         for (index, tab) in tabs.iter().enumerate() {
             let selected = index == active;
             ui.ctx().accesskit_node_builder(tab.id, |node| {
@@ -222,14 +242,30 @@ impl Dialog {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::workspace_style::trailing_row(ui, |ui| {
+            if self.saving {
+                ui.label(text("SettingsSaving"));
+            }
             ui.add_enabled_ui(!self.saving && !self.identity.busy, |ui| {
+                result.1 = ui
+                    .add(egui::Button::new(text("Cancel")).min_size(egui::vec2(70., 28.)))
+                    .clicked();
                 let save =
                     egui::Button::new(egui::RichText::new(text("SettingsSave")).color(p.text))
                         .fill(p.raised)
                         .stroke((1., p.accent))
                         .min_size(egui::vec2(76., 28.));
-                if ui.add(save).clicked() {
+                let save = ui.add(save);
+                if save.has_focus() {
+                    // The accent outline hides egui's own focus look.
+                    ui.painter().rect_stroke(
+                        save.rect.expand(2.),
+                        4.,
+                        egui::Stroke::new(1.5, p.focus),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if save.clicked() {
                     match self.validate() {
                         Ok(()) if self.identity.dirty() => {
                             self.error = None;
@@ -245,13 +281,7 @@ impl Dialog {
                         Err(error) => self.error = Some(error),
                     }
                 }
-                result.1 = ui
-                    .add(egui::Button::new(text("Cancel")).min_size(egui::vec2(70., 28.)))
-                    .clicked();
             });
-            if self.saving {
-                ui.label(text("SettingsSaving"));
-            }
         });
         result
     }

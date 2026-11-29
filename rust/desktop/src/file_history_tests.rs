@@ -152,7 +152,12 @@ fn revision_menu_opens_independent_history_and_restores_only_the_reviewed_workin
     h.until(|v| v.comparison.actions.modal());
     let root = h.view.context.repository.worktree.clone();
     let index = fs::read(root.join(".git/index")).unwrap();
-    h.click(&text("ActionCancel"));
+    // Restoring starts on Cancel: Enter keeps the working file.
+    let order = ["WindowClose", "HistoricalRestoreButton", "ActionCancel"].map(text);
+    let mut render = |e| h.render(e, egui::vec2(1400., 1000.));
+    crate::dialog_keyboard_tests::assert_keyboard_path(&mut render, &order[2], &order.each_ref().map(String::as_str));
+    crate::dialog_keyboard_tests::tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+    drop(render);
     assert!(!h.view.comparison.actions.modal());
     assert_eq!(fs::read(root.join("tracked.txt")).unwrap(), b"uncommitted edit\n");
     h.revision_menu("change both files"); h.click(&text("HistoricalRestoreAt"));

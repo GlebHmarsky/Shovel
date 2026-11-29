@@ -409,7 +409,7 @@ impl Pane {
                 }
                 return;
             }
-            ui.label(text("CommitFilesCompare"));
+            let compare = ui.label(text("CommitFilesCompare"));
             let old = self.parent;
             egui::ComboBox::from_id_salt("parent")
                 .selected_text(
@@ -435,7 +435,9 @@ impl Pane {
                             ),
                         );
                     }
-                });
+                })
+                .response
+                .labelled_by(compare.id);
             if old != self.parent {
                 self.load_files(&ctx);
             }

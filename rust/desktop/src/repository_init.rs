@@ -275,12 +275,14 @@ impl Controller {
                     ui.separator();
                     if self.kind == Kind::Clone {
                         let source_label = ui.label(text("CloneSource"));
-                        ui.add_enabled(
-                            !self.picking,
-                            egui::TextEdit::singleline(&mut form.source)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .labelled_by(source_label.id);
+                        let source = ui
+                            .add_enabled(
+                                !self.picking,
+                                egui::TextEdit::singleline(&mut form.source)
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .labelled_by(source_label.id);
+                        crate::workspace_style::dialog_initial_focus(ui, (), &[&source]);
                     }
                     let directory_label = ui.label(text(if self.kind == Kind::Clone {
                         "CloneDirectory"
@@ -288,12 +290,14 @@ impl Controller {
                         "InitDirectory"
                     }));
                     ui.horizontal(|ui| {
-                        ui.add_enabled(
-                            !self.picking,
-                            egui::TextEdit::singleline(&mut form.directory)
-                                .desired_width((ui.available_width() - 93.).max(45.)),
-                        )
-                        .labelled_by(directory_label.id);
+                        let directory = ui
+                            .add_enabled(
+                                !self.picking,
+                                egui::TextEdit::singleline(&mut form.directory)
+                                    .desired_width((ui.available_width() - 93.).max(45.)),
+                            )
+                            .labelled_by(directory_label.id);
+                        crate::workspace_style::dialog_initial_focus(ui, (), &[&directory]);
                         if ui
                             .add_enabled(!self.picking, egui::Button::new(text("InitBrowse")))
                             .clicked()
@@ -331,8 +335,7 @@ impl Controller {
                         (Kind::Clone, false) => "CloneInvalid",
                     }));
                 });
-                crate::workspace_style::dialog_actions(ui, |ui| {
-                    close = ui.button(text("ActionCancel")).clicked();
+                crate::workspace_style::dialog_footer(ui, |ui| {
                     create = ui
                         .add_enabled(
                             ready && !self.picking && git.is_some(),
@@ -343,6 +346,7 @@ impl Controller {
                             })),
                         )
                         .clicked();
+                    close = ui.button(text("ActionCancel")).clicked();
                 });
             },
         );

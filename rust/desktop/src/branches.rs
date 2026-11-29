@@ -181,6 +181,14 @@ impl Drop for Review {
         self.cancel.cancel();
     }
 }
+/// The control a branch form starts on. Reviews of destructive or history
+/// rewriting work start on Cancel, so Enter never confirms them unprompted.
+enum InitialFocus {
+    Control(egui::Response),
+    Primary,
+    Cancel,
+}
+
 enum Form {
     HistoryReview(crate::history_review::Review),
     StashDrop {
@@ -544,6 +552,7 @@ impl Dialogs {
         };
         let mut visible = false;
         let snapshot = &dialog.snapshot;
+        let form_kind = std::mem::discriminant(&dialog.form);
         let ((request, canceled), dismissed) = crate::workspace_style::show_dialog(
             ctx,
             dialog.id,
@@ -553,7 +562,7 @@ impl Dialogs {
             true,
             |ui| {
                 visible = ui.is_visible() && !ui.is_sizing_pass();
-                let (label, request) = crate::workspace_style::dialog_body(ui, |ui| {
+                let (label, request, initial) = crate::workspace_style::dialog_body(ui, |ui| {
                     ui.add(egui::Label::new(snapshot.worktree.to_string_lossy()).truncate())
                         .on_hover_text(snapshot.worktree.to_string_lossy());
                     match &mut dialog.form {
@@ -578,12 +587,17 @@ impl Dialogs {
                             ))
                             .on_hover_text(target);
                             crate::history_review::commit_card(ui, commit, snapshot);
-                            (text(title), Some(Submission::History(action.clone())))
+                            (
+                                text(title),
+                                Some(Submission::History(action.clone())),
+                                InitialFocus::Cancel,
+                            )
                         }
                         Form::Rename { branch, name } => {
                             ui.label(branch.name.trim_start_matches("refs/heads/"));
                             let label = ui.label(text("RepositoryBranchName"));
-                            ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY))
+                            let field = ui
+                                .add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY))
                                 .labelled_by(label.id);
                             let valid = !name.trim().is_empty()
                                 && name.trim() != branch.name.trim_start_matches("refs/heads/");
@@ -595,6 +609,7 @@ impl Dialogs {
                                         action: Manage::Rename(name.trim().to_owned()),
                                     })
                                 }),
+                                InitialFocus::Control(field),
                             )
                         }
                         Form::StashDrop { target, message } => {
@@ -608,6 +623,7 @@ impl Dialogs {
                                 Some(Submission::Stash(shovel_core::stashes::Action::Drop(
                                     target.clone(),
                                 ))),
+                                InitialFocus::Cancel,
                             )
                         }
                         Form::StashesDrop(targets) => {
@@ -629,6 +645,7 @@ impl Dialogs {
                                 Some(Submission::Stash(shovel_core::stashes::Action::DropMany(
                                     targets.clone(),
                                 ))),
+                                InitialFocus::Cancel,
                             )
                         }
                         Form::Recovery(action) => {
@@ -662,10 +679,11 @@ impl Dialogs {
                                     text(submit),
                                     (*action != recovery::Action::Skip || state.can_skip())
                                         .then_some(Submission::Recovery(*action)),
+                                    InitialFocus::Cancel,
                                 )
                             } else {
                                 ui.label(text("RecoveryUnavailable"));
-                                (text(title), None)
+                                (text(title), None, InitialFocus::Cancel)
                             }
                         }
                         Form::New {
@@ -675,13 +693,14 @@ impl Dialogs {
                         } => {
                             ui.label(text("RustNewBranchHelp"));
                             let name_label = ui.label(text("ActionBranchNameLabel"));
-                            ui.add(
-                                egui::TextEdit::singleline(name)
-                                    .char_limit(1024)
-                                    .desired_width(f32::INFINITY),
-                            )
-                            .labelled_by(name_label.id);
-                            ui.label(text("ActionStart"));
+                            let field = ui
+                                .add(
+                                    egui::TextEdit::singleline(name)
+                                        .char_limit(1024)
+                                        .desired_width(f32::INFINITY),
+                                )
+                                .labelled_by(name_label.id);
+                            let start_label = ui.label(text("ActionStart"));
                             egui::ComboBox::from_id_salt("branch-start")
                                 .selected_text(start.as_str())
                                 .width(ui.available_width().min(620.))
@@ -693,7 +712,9 @@ impl Dialogs {
                                             format!("{} · {}", reference.name, reference.hash),
                                         );
                                     }
-                                });
+                                })
+                                .response
+                                .labelled_by(start_label.id);
                             ui.checkbox(checkout, text("ActionCheckout"));
                             let reference = snapshot.references.iter().find(|r| &r.name == start);
                             let valid = !name.trim().is_empty() && reference.is_some();
@@ -717,7 +738,7 @@ impl Dialogs {
                                     })
                                 }
                             });
-                            (text("ActionTitleNewBranch"), request)
+                            (text("ActionTitleNewBranch"), request, InitialFocus::Control(field))
                         }
                         Form::Manage {
                             action,
@@ -726,8 +747,8 @@ impl Dialogs {
                         } => {
                             ui.label(text(action.explanation()));
                             ui.add_space(10.);
-                            ui.label(text("BranchManageLocalBranch"));
-                            egui::ComboBox::from_id_salt("branch")
+                            let branch_label = ui.label(text("BranchManageLocalBranch"));
+                            let picker = egui::ComboBox::from_id_salt("branch")
                                 .selected_text(branch.trim_start_matches("refs/heads/"))
                                 .width(ui.available_width().min(620.))
                                 .show_ui(ui, |ui| {
@@ -742,7 +763,9 @@ impl Dialogs {
                                             reference.name.trim_start_matches("refs/heads/"),
                                         );
                                     }
-                                });
+                                })
+                                .response
+                                .labelled_by(branch_label.id);
                             let selected = snapshot.references.iter().find(|r| &r.name == branch);
                             if let Some(selected) = selected {
                                 ui.label(strings::format(
@@ -758,7 +781,7 @@ impl Dialogs {
                                 ));
                             }
                             if *action == Management::SetUpstream {
-                                ui.label(text("BranchManageRemoteBranch"));
+                                let upstream_label = ui.label(text("BranchManageRemoteBranch"));
                                 egui::ComboBox::from_id_salt("upstream")
                                     .selected_text(upstream.trim_start_matches("refs/remotes/"))
                                     .width(ui.available_width().min(620.))
@@ -773,7 +796,9 @@ impl Dialogs {
                                                 reference.name.trim_start_matches("refs/remotes/"),
                                             );
                                         }
-                                    });
+                                    })
+                                    .response
+                                    .labelled_by(upstream_label.id);
                             }
                             let remote = snapshot.references.iter().find(|r| &r.name == upstream);
                             let problem = if selected.is_none() {
@@ -797,7 +822,7 @@ impl Dialogs {
                                     },
                                 })
                             });
-                            (text(action.submit()), request)
+                            (text(action.submit()), request, InitialFocus::Control(picker))
                         }
                         Form::ConfirmDelete { branch } => {
                             // Confirmation displays the actual immutable repository,
@@ -826,6 +851,7 @@ impl Dialogs {
                                         action: Manage::Delete,
                                     })
                                 }),
+                                InitialFocus::Cancel,
                             )
                         }
                         Form::Checkout(review) => {
@@ -839,27 +865,24 @@ impl Dialogs {
                             } else {
                                 ui.strong(review.target_text());
                             }
+                            let mut initial = InitialFocus::Primary;
                             if review
                                 .context
                                 .as_ref()
                                 .is_some_and(|c| !c.entries.is_empty())
                             {
                                 ui.label(text("CheckoutLocalChanges"));
-                                ui.radio_value(
-                                    &mut review.changes,
-                                    Changes::Keep,
-                                    text("CheckoutKeep"),
-                                );
-                                ui.radio_value(
-                                    &mut review.changes,
-                                    Changes::StashAndReapply,
-                                    text("CheckoutStash"),
-                                );
-                                ui.radio_value(
-                                    &mut review.changes,
-                                    Changes::DiscardTracked,
-                                    text("CheckoutDiscard"),
-                                );
+                                for (changes, label) in [
+                                    (Changes::Keep, "CheckoutKeep"),
+                                    (Changes::StashAndReapply, "CheckoutStash"),
+                                    (Changes::DiscardTracked, "CheckoutDiscard"),
+                                ] {
+                                    let radio =
+                                        ui.radio_value(&mut review.changes, changes, text(label));
+                                    if review.changes == changes {
+                                        initial = InitialFocus::Control(radio);
+                                    }
+                                }
                             }
                             let discard = review.changes == Changes::DiscardTracked
                                 && review
@@ -930,17 +953,29 @@ impl Dialogs {
                                     stash_message: text("CheckoutStashMessage"),
                                 })
                             });
-                            (text(confirmation), request)
+                            (text(confirmation), request, initial)
                         }
                     }
                 });
-                crate::workspace_style::dialog_actions(ui, |ui| {
-                    let canceled = ui.button(text("ActionCancel")).clicked();
-                    let confirmed = ui
-                        .add_enabled(request.is_some(), egui::Button::new(label))
-                        .clicked();
-                    (request.filter(|_| confirmed), canceled)
+                crate::workspace_style::dialog_footer(ui, |ui| {
+                    let confirm = ui.add_enabled(request.is_some(), egui::Button::new(label));
+                    let cancel = ui.button(text("ActionCancel"));
+                    let focus = crate::workspace_style::dialog_initial_focus;
+                    match initial {
+                        InitialFocus::Control(control) => {
+                            focus(ui, (form_kind, 0), &[&control, &cancel]);
+                        }
+                        // A checkout review focuses its action once the scan allows it.
+                        InitialFocus::Primary => focus(
+                            ui,
+                            (form_kind, 1 + usize::from(confirm.enabled())),
+                            &[&confirm, &cancel],
+                        ),
+                        InitialFocus::Cancel => focus(ui, (form_kind, 0), &[&cancel]),
+                    }
+                    (request.filter(|_| confirm.clicked()), cancel.clicked())
                 })
+
             },
         );
         if canceled || dismissed {
@@ -1483,5 +1518,58 @@ mod tests {
             fs::read_to_string(root.join("untracked.txt")).unwrap(),
             "kept\n"
         );
+    }
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn branch_and_history_reviews_start_on_a_safe_control_and_tab_in_reading_order() {
+        use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+        use egui::{Key, Modifiers};
+        let (temp, git, snapshot) = fixture();
+        let head = snapshot.head.clone().unwrap();
+        let commit = git
+            .history_commit(&snapshot, &head, &Cancellation::default())
+            .unwrap();
+        let target = snapshot
+            .references
+            .iter()
+            .find(|r| r.name == "refs/heads/target")
+            .unwrap();
+        let mut h = Harness::new(git.clone());
+        let (close, cancel) = (text("WindowClose"), text("ActionCancel"));
+        let submit = strings::format("HistoryResetSubmit", &["main"]);
+
+        // Reset starts on its selected mode, so Enter only selects it.
+        h.dialogs.reset(&snapshot, commit);
+        let modes = ["HistoryResetSoft", "HistoryResetMixed", "HistoryResetHard"].map(text);
+        let order = [&close, &modes[0], &modes[1], &modes[2], &submit, &text("CancelOperation")];
+        assert_keyboard_path(&mut |e| h.render(e), &modes[1], &order.map(String::as_str));
+        tap(&mut |e| h.render(e), Key::Enter, Modifiers::NONE);
+        assert!(h.dialogs.is_open());
+        tap(&mut |e| h.render(e), Key::Escape, Modifiers::NONE);
+        assert!(!h.dialogs.is_open());
+
+        // A new branch starts in its name field; its start point is named.
+        h.dialogs.create(&snapshot);
+        let order = [&close, &text("ActionBranchNameLabel"), &text("ActionStart"), &text("ActionCheckout"), &cancel];
+        assert_keyboard_path(&mut |e| h.render(e), order[1], &order.map(String::as_str));
+        tap(&mut |e| h.render(e), Key::Escape, Modifiers::NONE);
+        assert!(!h.dialogs.is_open());
+
+        // Deleting and undoing start on Cancel: Enter cancels and runs nothing.
+        h.dialogs.confirm_delete(&snapshot, target);
+        let order = [&close, &text("RustConfirmDeleteBranch"), &cancel];
+        assert_keyboard_path(&mut |e| h.render(e), &cancel, &order.map(String::as_str));
+        tap(&mut |e| h.render(e), Key::Enter, Modifiers::NONE);
+        assert!(!h.dialogs.is_open());
+        h.dialogs.set(
+            &snapshot,
+            Form::HistoryReview(crate::history_review::Review::UndoLast(Default::default())),
+        );
+        let cancel_operation = text("CancelOperation");
+        assert_keyboard_path(&mut |e| h.render(e), &cancel_operation, &[&close, &cancel_operation]);
+        tap(&mut |e| h.render(e), Key::Enter, Modifiers::NONE);
+        assert!(!h.dialogs.is_open());
+        assert!(h.scheduler.records().is_empty());
+        assert_eq!(command(&git, temp.path(), &["rev-parse", "target"]), target.hash);
     }
 }

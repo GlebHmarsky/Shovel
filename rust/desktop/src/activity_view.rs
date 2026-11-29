@@ -342,14 +342,21 @@ impl Controller {
                     && ui.input(|input| input.key_pressed(egui::Key::Enter));
             }
             });
-            crate::workspace_style::dialog_actions(ui, |ui| {
-                if ui.button(text("RustAuthDecline")).clicked() {
+            crate::workspace_style::dialog_footer(ui, |ui| {
+                let secret = question.prompt.kind == authentication::Kind::Secret;
+                let accept = ui.button(text(if secret { "AuthSubmit" } else { "AuthApprove" }));
+                let decline = ui.button(text("RustAuthDecline"));
+                if !secret {
+                    // A host or approval question is the user's call: Enter declines.
+                    crate::workspace_style::dialog_initial_focus(ui, (), &[&decline]);
+                }
+                if decline.clicked() {
                     reply = Some(None);
-                } else if question.prompt.kind == authentication::Kind::Secret {
-                    if ui.button(text("AuthSubmit")).clicked() || entered {
+                } else if secret {
+                    if accept.clicked() || entered {
                         reply = Some(Some(question.response.as_bytes().to_vec().into()));
                     }
-                } else if ui.button(text("AuthApprove")).clicked() {
+                } else if accept.clicked() {
                     let response = if question.prompt.kind == authentication::Kind::Confirmation {
                         b"yes".to_vec()
                     } else {

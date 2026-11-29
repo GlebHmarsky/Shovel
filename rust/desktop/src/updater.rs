@@ -445,33 +445,7 @@ impl Controller {
                     }
                     cancelling
                 });
-                crate::workspace_style::dialog_actions(ui, |ui| {
-                    dismiss = ui
-                        .button(text(if self.apply_when_ready {
-                            "RustUpdateHide"
-                        } else if self.offer.is_some() {
-                            "RustUpdateLater"
-                        } else {
-                            "UpdateClose"
-                        }))
-                        .clicked();
-                    if ui
-                        .add_enabled(
-                            !self.busy() && !self.apply_when_ready,
-                            egui::Button::new(text("UpdateRetry")),
-                        )
-                        .clicked()
-                    {
-                        self.begin_check(ctx, Instant::now(), discover);
-                    }
-                    if (self.apply_when_ready
-                        || matches!(self.phase, Phase::Checking | Phase::Downloading(_)))
-                        && ui
-                            .add_enabled(!cancelling, egui::Button::new(text("Cancel")))
-                            .clicked()
-                    {
-                        self.cancel_update();
-                    }
+                crate::workspace_style::dialog_footer(ui, |ui| {
                     if self.offer.is_some()
                         && ui
                             .add_enabled(
@@ -482,6 +456,33 @@ impl Controller {
                     {
                         self.start_update(ctx);
                     }
+                    if (self.apply_when_ready
+                        || matches!(self.phase, Phase::Checking | Phase::Downloading(_)))
+                        && ui
+                            .add_enabled(!cancelling, egui::Button::new(text("Cancel")))
+                            .clicked()
+                    {
+                        self.cancel_update();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.busy() && !self.apply_when_ready,
+                            egui::Button::new(text("UpdateRetry")),
+                        )
+                        .clicked()
+                    {
+                        self.begin_check(ctx, Instant::now(), discover);
+                    }
+                    let close = ui.button(text(if self.apply_when_ready {
+                        "RustUpdateHide"
+                    } else if self.offer.is_some() {
+                        "RustUpdateLater"
+                    } else {
+                        "UpdateClose"
+                    }));
+                    // Closing is the Enter default; restarting never is.
+                    crate::workspace_style::dialog_initial_focus(ui, (), &[&close]);
+                    dismiss = close.clicked();
                 });
             },
         );

@@ -820,6 +820,45 @@ fn password_prompt_masks_accessibility_and_closes_when_broker_finishes() {
 }
 
 #[test]
+fn approval_prompt_starts_on_decline_so_enter_never_approves() {
+    use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+    let mut controller = Controller::default();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let (answer, received) = mpsc::channel();
+    controller.prompts.push_back(Question {
+        run: 1,
+        prompt: authentication::Prompt {
+            kind: authentication::Kind::Confirmation,
+            message: "Fixture host key?".into(),
+            answer,
+            closed: Cancellation::default(),
+        },
+        response: Zeroizing::new(String::new()),
+        focus: true,
+    });
+    let mut frame = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900., 620.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |_ui| controller.show_prompt(&ctx),
+        )
+    };
+    let [close, approve, decline] = ["WindowClose", "AuthApprove", "RustAuthDecline"].map(text);
+    assert_keyboard_path(&mut frame, &decline, &[&close, &approve, &decline]);
+    tap(&mut frame, egui::Key::Enter, egui::Modifiers::NONE);
+    drop(frame);
+    assert!(received.try_recv().unwrap().is_none(), "Enter declined");
+    assert!(!controller.modal_open());
+}
+
+#[test]
 fn commit_refused_for_a_missing_identity_offers_the_identity_page() {
     use egui::accesskit::{Action, ActionRequest};
     assert!(missing_identity("Author identity unknown\n\n*** Please tell me who you are."));

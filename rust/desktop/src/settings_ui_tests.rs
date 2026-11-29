@@ -358,3 +358,42 @@ fn tool_path_edits_survive_validation_and_cancel_discards_the_draft() {
         Some(&json!("relative.exe"))
     );
 }
+
+#[test]
+fn keyboard_starts_on_the_selected_category_and_reaches_the_footer_after_the_page() {
+    use crate::dialog_keyboard_tests::{Control, focused, names, tab_cycle, tap};
+    use egui::{Key, Modifiers};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut dialog = Dialog::new(&Settings::default());
+    let size = egui::vec2(760., 520.);
+    let result = std::cell::Cell::new((false, false));
+    let mut render = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            },
+            |_| {
+                let (saved, closed) = dialog.show(&ctx, None);
+                let (was_saved, was_closed) = result.get();
+                result.set((was_saved || saved, was_closed || closed));
+            },
+        )
+    };
+    let start = focused(&mut render).expect("initial focus");
+    assert_eq!((start.role, start.name.as_str()), (egui::Role::Tab, text("SettingsPageAppearance").as_str()));
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    assert_eq!(result.get(), (false, false), "Enter on a category neither saves nor closes");
+    let cycle = tab_cycle(&mut render);
+    let [tab, page @ .., cancel, save, close]: &[Control] = &cycle[..] else {
+        panic!("{cycle:?}")
+    };
+    assert_eq!(tab, &start);
+    assert_eq!(names(&[cancel.clone(), save.clone(), close.clone()]), [text("Cancel"), text("SettingsSave"), text("WindowClose")]);
+    assert!(!page.is_empty() && page.iter().all(|c| c.rect.left() > tab.rect.right() && c.rect.bottom() <= cancel.rect.top()));
+    assert!(cancel.rect.right() <= save.rect.left(), "footer Tab order follows its visual order");
+    tap(&mut render, Key::Escape, Modifiers::NONE);
+    assert_eq!(result.get(), (false, true), "Escape cancels without saving");
+}

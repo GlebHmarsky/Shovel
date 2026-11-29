@@ -129,6 +129,8 @@ use std::{
 };
 
 #[cfg(test)]
+mod dialog_keyboard_tests;
+#[cfg(test)]
 mod workspace_tests;
 
 #[cfg(test)]

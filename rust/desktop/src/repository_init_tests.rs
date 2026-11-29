@@ -101,7 +101,18 @@ fn options_and_cancel_perform_no_git_or_destination_preparation() {
     missing.executable = h.temp.path().join("missing-git.exe");
     h.app.git = Some(Arc::new(missing));
     h.options("FileMenu", &target);
-    h.click(&text("ActionCancel"));
+    // Keyboard only: focus starts in the folder field; Shift+Tab past the
+    // close button reaches Cancel, and Enter there cancels.
+    use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+    use egui::{Key, Modifiers};
+    let order = ["WindowClose", "InitDirectory", "InitBrowse", "InitBranch", "InitCreate", "ActionCancel"]
+        .map(text);
+    let mut render = |e| h.render(e);
+    assert_keyboard_path(&mut render, &order[1], &order.each_ref().map(String::as_str));
+    tap(&mut render, Key::Tab, Modifiers::SHIFT);
+    tap(&mut render, Key::Tab, Modifiers::SHIFT);
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    drop(render);
     assert!(!h.app.initialization.is_open());
     assert!(!h.app.scheduler.has_accepted_work());
     assert!(h.app.scheduler.records().is_empty());

@@ -614,10 +614,12 @@ impl Actions {
                     ));
                     ui.monospace(review.source.commit.as_deref().unwrap_or("∅"));
                     ui.label(text("HistoricalRestoreEffect"));
-                    workspace_style::dialog_actions(ui, |ui| {
-                        let cancel = ui.button(text("ActionCancel")).clicked();
-                        let accept = ui.button(text("HistoricalRestoreButton")).clicked();
-                        (accept, cancel)
+                    workspace_style::dialog_footer(ui, |ui| {
+                        let accept = ui.button(text("HistoricalRestoreButton"));
+                        let cancel = ui.button(text("ActionCancel"));
+                        // Restoring overwrites the working file: start on Cancel.
+                        workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+                        (accept.clicked(), cancel.clicked())
                     })
                 },
             );
