@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.69.0 - 2026-12-01
+
+- The main window opens where you left it: same position, size, monitor and maximized state. If that monitor is gone or the spot is off-screen, it opens centered on the main monitor.
+- Activity closes when you click outside it or press Escape, like a menu, and has no × button. It keeps its size on every tab, even when a tab is empty. All / User / Background use the Appearance accent color.
+- Local Changes: the Unstaged and Staged headers span the whole pane, and the Staged header is the splitter. Drag it to share the height between the two lists; Shovel remembers the split.
+- Settings → Appearance → Scale accepts any whole percent, such as 125%. Ctrl+Plus and Ctrl+Minus still move in 10% steps and snap to the next multiple of 10.
+- File status badges stay crisp at every scale; the green + no longer looks like a tilted ×.
+- Automatic fetch runs every 5 minutes by default. Profiles that kept the old 1-minute default move to 5 minutes once; an interval you choose is kept.
+
 ## Rust 0.68.0 - 2026-11-30
 
 - Local Changes has a filter above the file lists: type part of a path to narrow both lists, with counts such as "Staged (3 of 20)". Esc or × clears it. Stage All and Ctrl+A act only on the files shown.

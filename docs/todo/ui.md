@@ -44,12 +44,6 @@ Owner decision 2026-11-29: staging, unstaging, history loading, locating a commi
 - [ ] **P1 Bug** **No automatic selection on open.** On load the sidebar highlights a Worktrees entry (often the only one). Nothing in the sidebar is selected until the user clicks it; only History highlights HEAD.
 - [ ] **P1** **Rows touch.** Remove the gap between sidebar rows (stashes especially, and all lists) so a multi-selection reads as one continuous block, like Fork. Keep a little inner padding so labels aren't cramped.
 
-## Local Changes
-
-- [ ] **P1 Bug** **Section headers full width.** The Unstaged and Staged header bars are inset at the sides; make each span its pane edge to edge.
-- [ ] **P1 Bug** **Stray divider.** A visible divider above Staged can't be dragged.
-- [ ] **P1** **Staged header is the splitter.** Remove that divider; the Staged header's top edge resizes Unstaged vs Staged, sitting flush against the Unstaged list with no extra line or gap. Vertical-resize cursor on hover, saved proportion, sensible minimum for both lists.
-
 ## Details pane
 
 - [ ] **P1** **Commit / Changed Files are real tabs,** like Fork: text-only labels in one row at the top of the details pane, active one in the accent color with an accent underline, inactive muted with no background, no button boxes. Prefer no extra full-width bar; show the owner both variants.
@@ -57,11 +51,8 @@ Owner decision 2026-11-29: staging, unstaging, history loading, locating a commi
 
 ## Activity
 
-- [ ] **P1 Bug** **All / User / Background** use a hard-coded blue instead of the Appearance accent. Restyle them with the shared tab component (see the style guide).
 - [ ] **P1** **Fork-style entries.** Each row: a short title of action and target (e.g. `Fetch 'origin'`), a one-line human result below ("Already up to date", "3 new commits", "Failed: authentication required") and the time on the right. Drop "completed" and the repository name. The All / User / Background tabs still separate background work.
 - [ ] **P1** **Detail pane** keeps the title, the status with full date and time ("succeeded 30 Nov 2026 23:34:31"), the exact command (`$ git fetch --prune origin`) and its output.
-- [ ] **P1 Bug** **Collapses after User tab.** After switching to User, the Activity window can't be resized downward and collapses into a thin strip under the header. Keep its size stable across tabs and content, with the saved size and a sensible minimum.
-- [ ] **P1** **Light dismiss.** A click anywhere outside the Activity window or Escape closes it, like a context menu; remove its × button. It stays movable.
 - [ ] **P1** **Live progress.** While an operation runs, the detail pane shows Git's current phase, counts and speed, updating the progress line in place instead of piling up repeated lines.
 - [ ] **P1** **Readable record.** When it ends, keep a final summary line plus the command and its meaningful output, e.g. "Pushed 15 of 15 objects, average 2.3 MB/s, succeeded", "Pushed 10 of 15 objects, average 1.1 MB/s, cancelled by you" or "…, failed: <reason>". Git Extensions' logs are the reference.
 
@@ -83,14 +74,7 @@ Owner decision 2026-11-29: staging, unstaging, history loading, locating a commi
 
 - [ ] **P2** In Light, the tab strip band turns almost black behind a modal's dimming (seen in screenshots). Check against the real app and match the rest of the dimmed window.
 
-## UI scale
-
-- [ ] **P1 Bug** **Added badge at 130%.** The green `+` badge renders like a rotated ×. Draw status badges as crisp vector shapes aligned to the pixel grid (see the style guide).
-- [ ] **P1** **Scale in 1% steps.** Settings → Appearance → Scale accepts any value in 1% steps within the supported range (e.g. 125%).
-- [ ] **P1** **Ctrl+Plus / Ctrl+Minus** keep 10% steps and snap to the nearest multiple of 10 (125% → 130% up, → 120% down). Both save the same setting.
-
 ## Window and settings
 
-- [ ] **P1 Bug Regression** **Window position not restored.** The main window reopens at a slightly different spot each launch, usually near the top-left, even when closed normal-size on the primary monitor. Restore saved position, size, monitor and maximized state (`window_geometry.rs`); fall back to the primary monitor's work area when the monitor is gone or the position is off-screen. Suspect a caption/DPI offset applied on every save, or the OS default position. Test repeated close/reopen cycles (identical position) and a second monitor.
-- [ ] **P1** **Automatic fetch every 5 minutes.** Default interval 300 s instead of 60 s for new profiles; existing profiles that never changed it move to 5 minutes once; an explicit choice is kept.
+- [ ] **P2** **No jump at startup.** The window restores its saved position after settings load, so it can flash at the default spot for a moment first. Keep it hidden until settings load, or read the placement before the first frame.
 - [ ] **P1** Owner review: the restored muted Orange is the old History lane orange (#DBA24A dark, #855812 light). Confirm it is the one remembered.
