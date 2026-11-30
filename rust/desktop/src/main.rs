@@ -23,6 +23,7 @@ mod history_menu;
 mod history_review;
 use history_menu::HistoryMenu;
 mod history_row;
+mod history_rows;
 mod history_view;
 mod image_diff;
 mod historical_files;
@@ -120,7 +121,8 @@ fn native_options(attempt: &renderer::Attempt) -> eframe::NativeOptions {
 
 use eframe::egui::{self, RichText};
 use shovel_core::{
-    git::{Cursor, Git, History, Page},
+    git::{Entry, Git, History},
+    history_index::HistoryIndex,
     process::Cancellation,
     settings::{Settings, SettingsStore},
 };

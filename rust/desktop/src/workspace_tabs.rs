@@ -211,7 +211,6 @@ impl Workspace {
             } else {
                 self.auto_fetch.forget(&owner.path);
             }
-            owner.locate_cancel.cancel();
             owner.locating = None;
             self.retained_tabs.push(owner);
         }

@@ -1,12 +1,12 @@
-//! Central History list with keyboard navigation, paging and commit menus.
+//! Central History list: one continuous list over the whole history, with
+//! keyboard navigation and commit menus.
 use super::*;
+use shovel_core::history_index::FULL_MESSAGES;
 
 impl Workspace {
     pub(super) fn show_history_panel(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags, inline_editor: Option<usize>) {
         let FrameFlags { popup_was_open, inline_prompt, authenticating, modal_open, shortcuts_blocked, shutdown_prompt, palette, .. } = flags;
-        let mut history_edge = None;
         let mut history_action = None;
-        let mut history_home = false;
         let mut history_tab = None;
         use history_view::Navigation;
         egui::CentralPanel::default()
@@ -88,7 +88,7 @@ impl Workspace {
                 {
                     tab.view.filter.clear();
                 }
-                let Some(page) = &tab.page else {
+                let Some(rows) = &mut tab.rows else {
                     if history_input
                         && list_focus.has_focus()
                         && let Some(Navigation::Repository(step)) =
@@ -98,34 +98,32 @@ impl Workspace {
                     }
                     return;
                 };
-                if page.entries.is_empty() && filtered {
+                if rows.is_empty() && !rows.streaming && filtered {
                     ui.horizontal(|ui| {
                         ui.label(strings::text("HistoryFilterNoMatch"));
                         if ui.button(strings::text("HistoryFilterClear")).clicked() {
                             tab.view.filter.clear();
                         }
                     });
-                } else if page.entries.is_empty() {
+                } else if rows.is_empty() && !rows.streaming {
                     ui.label(strings::text("HistoryEmptyAll"));
+                } else if let Some(error) = &rows.failed {
+                    ui.colored_label(
+                        palette.diff_removed_text,
+                        strings::format("HistoryStreamFailed", &[&rows.len().to_string(), error]),
+                    );
                 }
                 let mut row_focus = None;
-                let selected_author = page
-                    .entries
-                    .iter()
-                    .find(|e| Some(&e.commit.hash) == tab.selected.as_ref())
-                    .map(|e| (&e.commit.author, &e.commit.email));
+                let selected_row = tab.selected.as_deref().and_then(|hash| rows.position(hash));
+                let selected_author = selected_row.map(|row| {
+                    let (name, email) = rows.index.author(row);
+                    (name.to_owned(), email.to_owned())
+                });
                 let current_ref = tab
                     .history
                     .as_ref()
                     .and_then(|history| history.snapshot.branch.as_deref())
                     .map(|branch| format!("refs/heads/{branch}"));
-                let lanes = page
-                    .entries
-                    .iter()
-                    .map(|e| e.graph.width)
-                    .max()
-                    .unwrap_or(1)
-                    .max(2);
                 let inline_description = self
                     .settings
                     .get("CommitDescriptionInList")
@@ -138,135 +136,147 @@ impl Workspace {
                     .unwrap_or(false);
                 ui.spacing_mut().item_spacing.y = 0.;
                 let mut scroll = egui::ScrollArea::both().id_salt(tab.id);
-                let restoring = tab.view.restore_offset.is_some() || tab.scroll_selected;
                 if let Some(offset) = tab.view.restore_offset.take() {
                     scroll = scroll.scroll_offset(offset);
                 }
                 use history_row::HEIGHT;
                 if std::mem::take(&mut tab.scroll_selected)
-                    && let Some(index) = page
-                        .entries
-                        .iter()
-                        .position(|e| Some(&e.commit.hash) == tab.selected.as_ref())
+                    && let Some(index) = selected_row
                 {
                     scroll = scroll.vertical_scroll_offset(((index as f32 - 2.) * HEIGHT).max(0.));
                 }
-                let scroll_output =
-                    scroll.show_rows(ui, HEIGHT, page.entries.len(), |ui, range| {
-                        for index in range {
-                            let entry = &page.entries[index];
-                            let selected = tab.selected.as_ref() == Some(&entry.commit.hash);
-                            let peer = selected_author.is_some_and(|(name, email)| {
-                                !email.trim().is_empty()
-                                    && &entry.commit.author == name
-                                    && &entry.commit.email == email
-                            });
-                            let response = ui
-                                .push_id(&entry.commit.hash, |ui| {
-                                    history_row::show(
-                                        ui,
-                                        entry,
-                                        lanes,
-                                        history_row::Style {
-                                            list_focused: list_focus.has_focus(),
-                                            selected,
-                                            peer,
-                                            refs_right,
-                                            worktree: &tab.path,
-                                            incoming: tab
-                                                .divergence
-                                                .is_incoming(&entry.commit.hash),
-                                            current_ref: current_ref.as_deref(),
-                                            inline_description,
-                                            current_lane_color: tab.view.current_lane_color,
-                                        },
-                                        &palette,
-                                    )
-                                })
-                                .inner;
-                            if response.has_focus() {
-                                row_focus = Some(response.id);
+                let filtered_rows = filtered;
+                let total = rows.total();
+                let scroll_output = scroll.show_rows(ui, HEIGHT, total, |ui, range| {
+                    let lanes = rows.index.width(range.clone());
+                    let first = range.start;
+                    let read = range.start.min(rows.len())..range.end.min(rows.len());
+                    // Rows the stream has not reached yet hold their place until they arrive.
+                    let entries = rows.entries(read.clone()).to_vec();
+                    for (offset, entry) in entries.iter().enumerate() {
+                        let index = first + offset;
+                        let selected = selected_row == Some(index);
+                        let peer = selected_author.as_ref().is_some_and(|(name, email)| {
+                            !email.trim().is_empty()
+                                && &entry.commit.author == name
+                                && &entry.commit.email == email
+                        });
+                        let response = ui
+                            .push_id(&entry.commit.hash, |ui| {
+                                history_row::show(
+                                    ui,
+                                    entry,
+                                    lanes,
+                                    history_row::Style {
+                                        list_focused: list_focus.has_focus(),
+                                        selected,
+                                        peer,
+                                        refs_right,
+                                        worktree: &tab.path,
+                                        incoming: tab.divergence.is_incoming(&entry.commit.hash),
+                                        current_ref: current_ref.as_deref(),
+                                        inline_description,
+                                        current_lane_color: tab.view.current_lane_color,
+                                    },
+                                    &palette,
+                                )
+                            })
+                            .inner;
+                        if response.has_focus() {
+                            row_focus = Some(response.id);
+                        }
+                        if response.clicked() {
+                            if response.clicked_by(egui::PointerButton::Primary) {
+                                list_focus.request_focus();
                             }
-                            if response.clicked() {
-                                if response.clicked_by(egui::PointerButton::Primary) {
-                                    list_focus.request_focus();
-                                }
-                                tab.selected = Some(entry.commit.hash.clone());
-                            }
-                            if response.secondary_clicked()
-                                && let Some(history) = &tab.history
+                            tab.selected = Some(entry.commit.hash.clone());
+                        }
+                        if response.secondary_clicked()
+                            && let Some(history) = &tab.history
+                        {
+                            let mut commit = entry.commit.clone();
+                            if let Some((hash, Some(message))) = &tab.view.message
+                                && *hash == commit.hash
                             {
-                                self.history_menu = Some(HistoryMenu {
-                                    owner: tab.id,
-                                    snapshot: history.snapshot.clone(),
-                                    commit: entry.commit.clone(),
-                                    stash: entry
-                                        .references
-                                        .iter()
-                                        .find(|reference| reference.name.starts_with("stash@{"))
-                                        .cloned(),
-                                    interactive: rebase_editor::range(
-                                        &history.snapshot,
-                                        &page.entries,
-                                        &entry.commit.hash,
-                                        filtered,
-                                    ),
-                                });
+                                commit.message = message.clone();
                             }
-                            response.context_menu(|ui| {
-                                if let Some(menu) = &self.history_menu
-                                    && menu.owner == tab.id
-                                    && menu.commit.hash == entry.commit.hash
-                                {
-                                    let git =
-                                        self.git.as_ref().filter(|_| !tab.view.identity_blocked);
-                                    if let Some(reference) = &menu.stash {
-                                        stashes::quick_actions(
-                                            ui,
-                                            stashes::QuickTarget {
-                                                snapshot: &menu.snapshot,
-                                                reference,
-                                                message: menu.commit.subject(),
-                                            },
-                                            git,
-                                            &mut self.operations,
-                                            &mut self.branches,
-                                            &self.scheduler,
-                                        );
-                                    } else if let Some(command) = menu.show(ui, git.is_some()) {
-                                        history_action = Some((menu.clone(), command));
-                                    }
-                                }
+                            self.history_menu = Some(HistoryMenu {
+                                owner: tab.id,
+                                snapshot: history.snapshot.clone(),
+                                commit,
+                                stash: entry
+                                    .references
+                                    .iter()
+                                    .find(|reference| reference.name.starts_with("stash@{"))
+                                    .cloned(),
+                                interactive: if index < FULL_MESSAGES {
+                                    rebase_editor::range(
+                                        &history.snapshot,
+                                        &rows.index.entries(0..index + 1),
+                                        &entry.commit.hash,
+                                        filtered_rows,
+                                    )
+                                } else {
+                                    Err("RebaseUnavailableFar")
+                                },
                             });
                         }
-                    });
+                        response.context_menu(|ui| {
+                            if let Some(menu) = &self.history_menu
+                                && menu.owner == tab.id
+                                && menu.commit.hash == entry.commit.hash
+                            {
+                                let git =
+                                    self.git.as_ref().filter(|_| !tab.view.identity_blocked);
+                                if let Some(reference) = &menu.stash {
+                                    stashes::quick_actions(
+                                        ui,
+                                        stashes::QuickTarget {
+                                            snapshot: &menu.snapshot,
+                                            reference,
+                                            message: menu.commit.subject(),
+                                        },
+                                        git,
+                                        &mut self.operations,
+                                        &mut self.branches,
+                                        &self.scheduler,
+                                    );
+                                } else if let Some(command) = menu.show(ui, git.is_some()) {
+                                    history_action = Some((menu.clone(), command));
+                                }
+                            }
+                        });
+                    }
+                    for _ in read.end.max(range.start)..range.end {
+                        history_row::placeholder(ui, lanes, &palette);
+                    }
+                });
                 tab.view.offset = scroll_output.state.clamped_offset();
+                if rows.streaming && scroll_output.inner_rect.height() > 0. {
+                    // Placeholders stay on screen until their rows arrive.
+                    let last = ((tab.view.offset.y + scroll_output.inner_rect.height()) / HEIGHT).ceil() as usize;
+                    if last > rows.len() {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    }
+                }
                 if history_input
                     && let Some(navigation) = history_view::keyboard_step(
                         &ctx,
                         &list_focus,
                         row_focus,
-                        !page.entries.is_empty(),
+                        !rows.is_empty(),
                     )
                 {
                     match navigation {
-                        Navigation::First
-                            if !tab.view.identity_blocked
-                                && (page.cursor.offset == 0 || self.git.is_some()) =>
-                        {
-                            tab.view.home_requested = true;
+                        Navigation::First if !tab.view.identity_blocked => {
+                            tab.finish_history_home();
+                            ctx.request_repaint();
                         }
-                        Navigation::Commit(step) if !page.entries.is_empty() => {
-                            let next = page
-                                .entries
-                                .iter()
-                                .position(|entry| Some(&entry.commit.hash) == tab.selected.as_ref())
-                                .map_or(0, |index| {
-                                    index
-                                        .saturating_add_signed(step)
-                                        .min(page.entries.len() - 1)
-                                });
-                            tab.selected = Some(page.entries[next].commit.hash.clone());
+                        Navigation::Commit(step) if !rows.is_empty() => {
+                            let next = selected_row.map_or(0, |index| {
+                                index.saturating_add_signed(step).min(rows.len() - 1)
+                            });
+                            tab.selected = rows.hash(next);
                             let top = next as f32 * HEIGHT;
                             let bottom = top + HEIGHT;
                             let visible_height = scroll_output.inner_rect.height();
@@ -285,36 +295,10 @@ impl Workspace {
                         _ => {}
                     }
                 }
-                if tab.view.home_requested && !tab.loading && !tab.view.identity_blocked {
-                    if page.cursor.offset == 0 {
-                        tab.finish_history_home();
-                        ctx.request_repaint();
-                    } else {
-                        history_home = true;
-                    }
-                    return;
-                }
-                if !modal_open && !restoring && !tab.loading && !tab.view.identity_blocked
-                    && ctx.pointer_hover_pos().is_some_and(|point| {
-                        scroll_output.inner_rect.contains(point)
-                            && ctx.layer_id_at(point) == Some(ui.layer_id())
-                    })
-                {
-                    let wheel = ctx.input(history_view::vertical_wheel);
-                    let height = scroll_output.inner_rect.height();
-                    let bottom = (scroll_output.content_size.y - height).max(0.);
-                    if wheel > 0. && tab.view.offset.y <= 0.5 && page.cursor.offset > 0 {
-                        history_edge = Some((false, height));
-                    } else if wheel < 0.
-                        && tab.view.offset.y >= bottom - 0.5
-                        && page.next.is_some()
-                    {
-                        history_edge = Some((true, height));
-                    }
-                }
             });
         if inline_editor.is_none() {
             self.poll_history_filter(&ctx);
+            self.read_selected_message(&ctx);
         }
         if let Some(step) = history_tab {
             let index = self
@@ -326,14 +310,8 @@ impl Workspace {
                 ctx.request_repaint();
             }
         }
-        if history_home {
-            self.first_page(&ctx);
-        }
         if let Some((menu, command)) = history_action {
             self.invoke_history_menu(menu, command, &ctx);
-        }
-        if let Some((older, height)) = history_edge {
-            self.read_history_page(older, Some(height), &ctx);
         }
     }
 }

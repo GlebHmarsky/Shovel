@@ -15,7 +15,7 @@ pub(super) const DEBOUNCE: Duration = Duration::from_millis(300);
 /// Length of the bar's slide, eased out (fast start, gentle stop) both ways.
 pub(super) const SLIDE_SECONDS: f32 = 0.15;
 
-/// One tab's filter: the fields as typed, the filter its page shows, and the
+/// One tab's filter: the fields as typed, the filter its rows show, and the
 /// read in flight.
 #[derive(Default)]
 pub(super) struct State {
@@ -23,9 +23,9 @@ pub(super) struct State {
     pub author: String,
     pub message: String,
     pub path: String,
-    /// The filter of the presented page; `None` is All Commits.
+    /// The filter of the presented rows; `None` is All Commits.
     applied: Option<Filter>,
-    /// A first-page read for `requested` is running.
+    /// A read of the first rows for `requested` is running.
     reading: bool,
     requested: Option<Filter>,
     /// The last filter whose read failed; it is not retried until edited.
@@ -52,14 +52,14 @@ impl State {
     pub fn wanted(&self, worktree: &std::path::Path) -> Option<Filter> {
         Some(self.draft().normalized(worktree)).filter(|filter| !filter.is_empty())
     }
-    /// The filter later pages, refreshes and searches of this page must use.
+    /// The filter refreshes and searches of these rows must use.
     pub fn applied(&self) -> Option<&Filter> {
         self.applied.as_ref()
     }
     pub fn filtered(&self) -> bool {
         self.applied.is_some()
     }
-    /// The fields differ from the presented page and a read will follow.
+    /// The fields differ from the presented rows and a read will follow.
     pub fn pending(&self, worktree: &std::path::Path) -> bool {
         let wanted = self.wanted(worktree);
         self.reading || wanted != self.applied && self.failed.as_ref() != Some(&wanted)
@@ -68,7 +68,7 @@ impl State {
         self.edited = Some(Instant::now());
         self.failed = None;
     }
-    /// Empty every field; the unfiltered page is read without waiting.
+    /// Empty every field; the unfiltered rows are read without waiting.
     pub fn clear(&mut self) {
         self.reference = None;
         self.author.clear();
@@ -77,8 +77,8 @@ impl State {
         self.edited = None;
         self.failed = None;
     }
-    /// An unfiltered page replaced the filtered one (a sidebar search that
-    /// only All Commits contains). The bar closes with it.
+    /// Unfiltered rows replace the filtered ones (a sidebar search that only
+    /// All Commits contains). The bar closes with it.
     pub fn forget(&mut self) {
         self.cancel.cancel();
         self.close();
@@ -103,7 +103,7 @@ impl State {
         self.focus = false;
         self.clear();
     }
-    /// The read for `requested` published its page.
+    /// The read for `requested` published its rows.
     pub fn loaded(&mut self) {
         if std::mem::take(&mut self.reading) {
             self.applied = self.requested.take();
@@ -358,7 +358,7 @@ impl Workspace {
         if wanted == state.applied || state.failed.as_ref() == Some(&wanted) {
             return;
         }
-        if tab.loading || tab.locating.is_some() {
+        if tab.loading {
             ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
@@ -373,14 +373,15 @@ impl Workspace {
         state.reading = true;
         state.requested = wanted.clone();
         let cancel = state.cancel.clone();
-        tab.locate_cancel.cancel();
         tab.locating = None;
         tab.loading = true;
         tab.error = None;
         let generation = tab.view.begin();
+        tab.view.read_cancel = cancel.clone();
         let id = tab.id;
         let path = tab.path.clone();
         let sender = self.sender.clone();
+        let worker_ctx = ctx.clone();
         self.spawn_history_read(
             ctx,
             cancel.clone(),
@@ -388,14 +389,20 @@ impl Workspace {
                 #[cfg(test)]
                 history_cache::tests::wait_for_read(&history.snapshot.worktree);
                 let git = git.as_ref().clone().with_foreground_reads(true);
-                match history_view::read_filter(&git, &history, &path, wanted.as_ref(), &cancel) {
-                    Ok(history_view::Filtered::Page(page)) => Event::Filtered(id, generation, Box::new(page)),
-                    Ok(history_view::Filtered::Reloaded(read, remotes)) => {
+                let count = wanted.is_none().then(|| (git.clone(), history.clone()));
+                let (event, stream) = match history_view::read_filter(&git, &history, &path, wanted.as_ref(), &cancel) {
+                    Ok(history_view::Filtered::Rows(rows, stream)) => (Event::Filtered(id, generation, rows), stream),
+                    Ok(history_view::Filtered::Reloaded(mut read, remotes)) => {
                         let _ = sender.send(Event::Remotes(id, generation, remotes));
-                        Event::Loaded(id, generation, read, true, Vec::new())
+                        let stream = read.take_stream();
+                        (Event::Loaded(id, generation, read, true), stream)
                     }
-                    Err(failure) => Event::Failed(id, generation, failure),
-                }
+                    Err(failure) => (Event::Failed(id, generation, failure), None),
+                };
+                let Some(stream) = stream else { return event };
+                let _ = sender.send(event);
+                worker_ctx.request_repaint();
+                history_view::stream_rows(stream, count, id, generation, &sender, &worker_ctx, &cancel)
             },
             move || Event::Failed(id, generation, history_view::Failure::interrupted()),
         );
@@ -403,18 +410,20 @@ impl Workspace {
 }
 
 impl Tab {
-    /// Show the first page of a new filter. Views saved per page offset belong
-    /// to the previous list; the selected commit stays selected when listed.
-    pub(super) fn publish_filtered_page(&mut self, page: Page) {
+    /// Show the first rows of a new filter; the rest stream in. The selected
+    /// commit stays selected when the filter lists it.
+    pub(super) fn publish_filtered_rows(&mut self, rows: HistoryIndex) {
         self.view.filter.loaded();
         self.view.clear_views();
-        self.previous.clear();
-        let keep = page.entries.iter().any(|entry| Some(&entry.commit.hash) == self.selected.as_ref());
+        let rows = history_rows::Rows::new(rows, self.view.generation, self.view.read_cancel.clone());
+        let keep = self.selected.as_ref().is_some_and(|hash| rows.position(hash).is_some());
         if !keep {
-            self.selected = page.entries.first().map(|entry| entry.commit.hash.clone());
+            self.selected = rows.first_hash();
         }
         self.scroll_selected = keep;
-        self.page = Some(page);
+        self.rows = Some(rows);
+        self.view.current_lane_color = None;
+        self.rows_arrived();
         self.update_lane_color();
         self.error = None;
         self.estimate_cache();
@@ -435,9 +444,10 @@ impl Tab {
             .as_ref()
             .filter(|history| history.snapshot.branch.is_some() && !simplified)
             .and_then(|history| history.snapshot.head.as_deref())
-            .zip(self.page.as_ref())
-            .and_then(|(head, page)| page.entries.iter().find(|entry| entry.commit.hash == head))
-            .map(|entry| entry.graph.color);
+            .zip(self.rows.as_ref())
+            .and_then(|(head, rows)| rows.position(head).map(|row| (row, rows)))
+            .and_then(|(row, rows)| rows.index.graph(row..row + 1).pop())
+            .map(|graph| graph.color);
     }
 }
 

@@ -308,6 +308,27 @@ fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, s
     }
 }
 
+/// A row the History stream has not reached yet: the row's place, with faint
+/// bars where its subject, author and date will be.
+pub fn placeholder(ui: &mut Ui, lanes: usize, p: &Palette) {
+    let graph_width = lanes as f32 * 16.;
+    let width = ui.available_width().max(graph_width + 599.);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let bar = p.muted.gamma_multiply(0.18);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0., p.canvas);
+    let block = |left: f32, width: f32| {
+        Rect::from_min_size(egui::pos2(left, rect.center().y - 4.), egui::vec2(width.max(0.), 8.))
+    };
+    let author = rect.right() - 76. - 154. - 134.;
+    painter.rect_filled(block(rect.left() + graph_width + 6., (author - rect.left() - graph_width - 12.) * 0.45), 4., bar);
+    painter.rect_filled(block(author + 25., 80.), 4., bar);
+    painter.rect_filled(block(rect.right() - 76. - 154., 96.), 4., bar);
+}
+
 pub fn show(
     ui: &mut Ui,
     entry: &Entry,

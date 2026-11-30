@@ -44,9 +44,10 @@ impl Workspace {
             let owner = match &event {
                 Event::Loaded(id, ..)
                 | Event::Remotes(id, ..)
-                | Event::Page(id, ..)
                 | Event::Filtered(id, ..)
-                | Event::Located(id, ..)
+                | Event::Rows(id, ..)
+                | Event::RowsDone(id, ..)
+                | Event::RowCount(id, ..)
                 | Event::Preview(id, ..)
                 | Event::InitialHistory(id, ..) => Some(*id),
                 Event::Failed(id, _, failure) if !failure.identity => Some(*id),
@@ -134,14 +135,12 @@ impl Workspace {
                             divergence: Default::default(),
                             remotes: Default::default(),
                             sidebar: Default::default(),
-                            page: None,
+                            rows: None,
                             selected: None,
-                            previous: vec![],
                             view: history_view::State::restored(),
                             loading: false,
                             refresh_again: false,
                             locating: None,
-                            locate_cancel: Cancellation::default(),
                             scroll_selected: false,
                             error: None,
                             comparison: None,
@@ -167,7 +166,7 @@ impl Workspace {
                         && let Some(tab) = self.tabs.get_mut(self.selected)
                         && tab.id == id
                         && tab.view.generation == generation
-                        && tab.page.is_none()
+                        && tab.rows.is_none()
                         && tab.history.is_none()
                         && tab.owner_snapshot.is_none()
                         && tab.error.is_none()
@@ -176,18 +175,18 @@ impl Workspace {
                         tab.apply_preview(*preview);
                     }
                 }
-                Event::InitialHistory(id, generation, page) => {
+                Event::InitialHistory(id, generation, rows) => {
                     if !self.closing
                         && !self.pending_exit
                         && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
                         && tab.view.generation == generation
                         && tab.loading
-                        && tab.page.is_none()
+                        && tab.rows.is_none()
                         && tab.observed_snapshot().is_none()
                         && !tab.view.external_history_change
                         && !tab.view.identity_blocked
                     {
-                        tab.show_initial_history(*page);
+                        tab.show_initial_history(*rows);
                     }
                 }
                 Event::SubmoduleOpened(owner, parent, result) => {
@@ -232,7 +231,7 @@ impl Workspace {
                         tab.remotes.prefetch(remotes);
                     }
                 }
-                Event::Loaded(id, generation, read, first, previous) => {
+                Event::Loaded(id, generation, read, first) => {
                     let Some(owner_path) = self
                         .tabs
                         .iter()
@@ -294,17 +293,10 @@ impl Workspace {
                         let watch_mismatch = tab.view.watch.as_ref().is_some_and(|watch| {
                             !watch.covers(&snapshot.identity.fingerprint)
                         });
-                        let replaced_page = matches!(read, history_view::Read::Page(..));
                         tab.view.filter.loaded();
                         tab.publish_history(read, first);
                         if tab.view.filter.filtered() {
                             tab.update_lane_color();
-                        }
-                        if first && tab.view.home_requested {
-                            tab.finish_history_home();
-                        }
-                        if replaced_page {
-                            tab.previous = previous;
                         }
                         if tab.view.external_history_change {
                             tab.view.stale = true;
@@ -352,22 +344,9 @@ impl Workspace {
                     {
                         self.open_commit();
                     }
+                    self.finish_locating(id, ctx);
                 }
-                Event::Page(id, generation, page, older, viewport_height) => {
-                    if let Some(tab) = self
-                        .tabs
-                        .iter_mut()
-                        .chain(self.retained_tabs.iter_mut())
-                        .find(|t| t.id == id && t.view.generation == generation)
-                    {
-                        if tab.view.external_history_change {
-                            tab.loading = false;
-                        } else {
-                            tab.publish_page(*page, older, viewport_height);
-                        }
-                    }
-                }
-                Event::Filtered(id, generation, page) => {
+                Event::Filtered(id, generation, rows) => {
                     if let Some(tab) = self
                         .tabs
                         .iter_mut()
@@ -378,49 +357,60 @@ impl Workspace {
                             tab.view.filter.interrupted();
                             tab.loading = false;
                         } else {
-                            tab.publish_filtered_page(*page);
+                            tab.publish_filtered_rows(*rows);
                         }
                     }
                 }
-                Event::Located(id, generation, hash, stash, result) => {
-                    let active = self.tabs.get(self.selected).is_some_and(|tab| tab.id == id);
+                Event::Rows(id, stream, segment) => {
                     if let Some(tab) = self
                         .tabs
                         .iter_mut()
                         .chain(self.retained_tabs.iter_mut())
                         .find(|t| t.id == id)
-                        && tab.locating.as_ref() == Some(&hash)
-                        && tab.view.locate_generation == generation
+                        && let Some(rows) = &mut tab.rows
+                        && rows.stream == stream
+                        && rows.streaming
                     {
-                        tab.locating = None;
-                        if tab.view.external_history_change {
-                            continue;
-                        }
-                        match result {
-                            Ok(Some((page, previous, cleared))) => {
-                                if cleared {
-                                    tab.view.filter.forget();
-                                    tab.view.clear_views();
-                                } else {
-                                    tab.view.remember(tab.page.as_ref(), &tab.selected);
-                                }
-                                tab.error = None;
-                                tab.view.restore(&page, &mut tab.selected);
-                                tab.page = Some(page);
-                                tab.previous = previous;
-                                tab.selected = Some(hash);
-                                tab.scroll_selected = true;
-                                if cleared {
-                                    tab.update_lane_color();
-                                }
-                                tab.estimate_cache();
-                                if active && stash { self.show_history(ctx); }
-                            }
-                            Ok(None) if stash => {
-                                if active { self.open_stashes(Some(hash)); }
-                            }
-                            Ok(None) => tab.error = Some(strings::text("RustRefNotFound")),
-                            Err(error) => tab.error = Some(error),
+                        rows.append(*segment);
+                        tab.rows_arrived();
+                        tab.estimate_cache();
+                    }
+                }
+                Event::RowCount(id, stream, count) => {
+                    if let Some(rows) = self
+                        .tabs
+                        .iter_mut()
+                        .chain(self.retained_tabs.iter_mut())
+                        .find(|t| t.id == id)
+                        .and_then(|tab| tab.rows.as_mut())
+                        .filter(|rows| rows.stream == stream && rows.streaming)
+                    {
+                        rows.expected = Some(count);
+                    }
+                }
+                Event::RowsDone(id, stream, result) => {
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .chain(self.retained_tabs.iter_mut())
+                        .find(|t| t.id == id)
+                        && let Some(rows) = &mut tab.rows
+                        && rows.stream == stream
+                        && rows.streaming
+                    {
+                        rows.finish(result);
+                        tab.rows_arrived();
+                        tab.estimate_cache();
+                        self.finish_locating(id, ctx);
+                    }
+                }
+                Event::Message(id, hash, message) => {
+                    if let Some(tab) = self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()).find(|t| t.id == id)
+                        && tab.view.message.as_ref().is_some_and(|(read, _)| *read == hash)
+                    {
+                        // A failed read keeps the subject until another commit is selected.
+                        if let Some(message) = message {
+                            tab.view.message = Some((hash, Some(message)));
                         }
                     }
                 }
@@ -457,7 +447,6 @@ impl Workspace {
                     {
                         tab.loading = false;
                         tab.view.filter.read_failed();
-                        tab.view.home_requested = false;
                         tab.view.checking_identity = false;
                         tab.discard_initial_history();
                         if tab.view.reopen_commit_owner.take().is_some() {
@@ -476,9 +465,7 @@ impl Workspace {
                             }
                             self.tab_markers.forget(id);
                             tab.view.generation = tab.view.generation.wrapping_add(1);
-                            tab.locate_cancel.cancel();
                             tab.locating = None;
-                            tab.view.locate_generation = tab.view.locate_generation.wrapping_add(1);
                             tab.divergence = Default::default();
                             tab.remotes = Default::default();
                             tab.sidebar = Default::default();
@@ -486,9 +473,8 @@ impl Workspace {
                             tab.owner_snapshot = None;
                             tab.view.preview = None;
                             tab.view.bytes = 0;
-                            tab.page = None;
+                            tab.rows = None;
                             tab.selected = None;
-                            tab.previous.clear();
                             tab.comparison = None;
                             tab.view.clear_views();
                             tab.view.identity_blocked = true;
@@ -794,7 +780,6 @@ impl Workspace {
             .filter_map(|(index, tab)| {
                 (index == self.selected
                     && !tab.loading
-                    && tab.locating.is_none()
                     && std::mem::take(&mut tab.refresh_again))
                 .then_some(index)
             })
@@ -828,6 +813,19 @@ impl Workspace {
             } else {
                 self.close(ctx);
             }
+        }
+    }
+
+    /// A locate waiting on tab `id` ends once its rows are complete without
+    /// the commit (see `locate_not_listed`).
+    fn finish_locating(&mut self, id: u64, ctx: &egui::Context) {
+        if self.tabs.get(self.selected).is_some_and(|tab| {
+            tab.id == id
+                && tab.locating.is_some()
+                && !tab.loading
+                && tab.rows.as_ref().is_some_and(|rows| !rows.streaming)
+        }) {
+            self.locate_not_listed(ctx);
         }
     }
 }

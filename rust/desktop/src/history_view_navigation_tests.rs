@@ -1,39 +1,38 @@
-//! History keyboard, paging and scrolling: Home, arrows, page edges and bounded page views.
+//! History keyboard and scrolling over one continuous list: Home, arrows,
+//! rows reserved for the whole history, and placeholders until rows arrive.
 use super::*;
-use super::tests::{Fixture, click_label, page, paint, position, wait};
+use super::tests::{Fixture, click_label, paint, position, wait};
 use crate::workspace_interaction_tests::frame;
-use std::{fs, time::Duration};
+use std::time::Duration;
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn interrupted_page_and_locate_keep_the_visible_history_available() {
+fn interrupted_refresh_keeps_rows_and_locate_reaches_deep_commits() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
     let mut app = fixture.app(&ctx);
-    let visible = app.tabs[0].page.as_ref().unwrap().entries[0].commit.hash.clone();
+    let visible = app.tabs[0].rows.as_ref().unwrap().first_hash();
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().len(), 610, "the whole history is listed");
     let target = fixture.command(&["rev-parse", "HEAD~400"], &[]);
     let (started, fail) = crate::history_cache::tests::hold_failed_read(fixture.root.clone());
-    app.page(true, &ctx);
+    app.refresh(&ctx);
     started.recv_timeout(Duration::from_secs(5)).unwrap();
     fail.send(()).unwrap();
     wait(&mut app, &ctx);
     assert!(app.tabs[0].view.stale);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().entries[0].commit.hash, visible);
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().first_hash(), visible);
     assert_eq!(app.tabs[0].error.as_deref(), Some(strings::text("RustHistoryWorkerFailed").as_str()));
 
     app.refresh(&ctx);
     wait(&mut app, &ctx);
     assert!(!app.tabs[0].view.stale);
-    let (started, fail) = crate::history_cache::tests::hold_failed_read(fixture.root.clone());
+    // A commit 400 rows down is selected and scrolled to without another read.
     app.locate(target.clone(), &ctx);
-    started.recv_timeout(Duration::from_secs(5)).unwrap();
-    fail.send(()).unwrap();
-    wait(&mut app, &ctx);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().entries[0].commit.hash, visible);
-    assert_eq!(app.tabs[0].error.as_deref(), Some(strings::text("RustHistoryWorkerFailed").as_str()));
-    app.locate(target.clone(), &ctx);
-    wait(&mut app, &ctx);
+    assert!(!app.tabs[0].loading && app.tabs[0].locating.is_none());
     assert_eq!(app.tabs[0].selected.as_deref(), Some(target.as_str()));
+    assert!(app.tabs[0].scroll_selected);
+    paint(&mut app, &ctx, vec![]);
+    assert!(app.tabs[0].view.offset.y > 390. * history_row::HEIGHT, "{:?}", app.tabs[0].view.offset);
     assert!(app.tabs[0].error.is_none());
 }
 
@@ -75,18 +74,14 @@ fn home_returns_focused_history_to_the_newest_row() {
         repeat: false,
         modifiers: egui::Modifiers::NONE,
     };
-    for older in [false, true] {
-        if older {
-            page(&mut app, &ctx, true);
-            assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 200);
-        }
-        position(&mut app, &ctx, 42, egui::vec2(0., 920.));
+    // Home works the same from near the top and from far down the list.
+    for (row, top) in [(42, 920.), (452, 452. * history_row::HEIGHT)] {
+        position(&mut app, &ctx, row, egui::vec2(0., top));
         focus_visible_row(&mut app);
-        position(&mut app, &ctx, 42, egui::vec2(0., 1800.));
+        position(&mut app, &ctx, row, egui::vec2(0., top + 880.));
         paint(&mut app, &ctx, vec![home(true)]);
-        wait(&mut app, &ctx);
+        assert!(!app.tabs[0].loading, "Home reads nothing");
         paint(&mut app, &ctx, vec![home(false)]);
-        assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 0);
         assert_eq!(app.tabs[0].view.offset.y, 0.);
         assert_eq!(app.tabs[0].selected, latest);
     }
@@ -149,13 +144,7 @@ fn history_arrows_activate_commits_and_keep_focus_between_repositories() {
     };
     let selected = |app: &Workspace| {
         let tab = &app.tabs[app.selected];
-        tab.page
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .position(|entry| Some(&entry.commit.hash) == tab.selected.as_ref())
-            .unwrap()
+        tab.rows.as_ref().unwrap().position(tab.selected.as_ref().unwrap()).unwrap()
     };
     paint(&mut app, &ctx, vec![]);
     assert_eq!(selected(&app), 0);
@@ -239,151 +228,63 @@ fn history_arrows_activate_commits_and_keep_focus_between_repositories() {
     assert_eq!(selected(&app), 33);
 }
 
-#[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn scrolling_across_page_edges_returns_to_the_first_history_page() {
-    let fixture = Fixture::new();
-    let ctx = egui::Context::default();
-    let mut app = fixture.app(&ctx);
-    let wheel = |delta| egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Line,
-        delta: egui::vec2(0., delta),
-        modifiers: egui::Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-    };
-    position(&mut app, &ctx, 199, egui::vec2(0., 4600.));
-    paint(&mut app, &ctx, vec![egui::Event::PointerMoved(egui::pos2(600., 260.))]);
-    paint(&mut app, &ctx, vec![wheel(-1.)]);
-    assert!(app.tabs[0].loading, "scrolling past the last row requests an older page");
-    wait(&mut app, &ctx);
-    paint(&mut app, &ctx, vec![]);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 200);
-    assert!(app.tabs[0].view.offset.y < 40., "the next page opens near its first row");
-
-    paint(&mut app, &ctx, vec![wheel(4.)]);
-    assert!(app.tabs[0].loading, "scrolling above row 201 requests the first page");
-    wait(&mut app, &ctx);
-    paint(&mut app, &ctx, vec![]);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 0);
-    assert!(app.tabs[0].view.offset.y > 3000.);
-
-    page(&mut app, &ctx, true);
-    position(&mut app, &ctx, 0, egui::Vec2::ZERO);
-    app.tabs[0].view.stale = true;
-    paint(&mut app, &ctx, vec![wheel(1.)]);
-    wait(&mut app, &ctx);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 0);
+/// Rows that only the first screen has arrived for, with the rest of a
+/// 5,000-row history still streaming.
+fn streaming_tab(app: &mut Workspace) {
+    let base = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05+00:00").unwrap();
+    let hash = |n: usize| format!("{n:08x}{}", "c".repeat(32));
+    let commits = (0..201)
+        .map(|n| shovel_core::git::Commit {
+            hash: hash(n),
+            parents: vec![hash(n + 1)],
+            author: "Fixture".into(),
+            email: "fixture@example.invalid".into(),
+            authored: base,
+            committer: "Fixture".into(),
+            committer_email: "fixture@example.invalid".into(),
+            committed: base,
+            message: format!("Streamed {n}"),
+        })
+        .collect::<Vec<_>>();
+    let mut index = HistoryIndex::from_commits(&commits, &[]).unwrap();
+    index = index.first_screen(200);
+    assert!(!index.complete());
+    let id = app.next_id;
+    app.selected = app.ensure_tab(std::env::temp_dir().join("shovel-streaming-fixture"));
+    let tab = app.tabs.iter_mut().find(|tab| tab.id == id).unwrap();
+    let mut rows = crate::history_rows::Rows::new(index, 7, Cancellation::default());
+    rows.expected = Some(5000);
+    tab.rows = Some(rows);
+    tab.selected = Some(hash(0));
 }
 
 #[test]
-#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn refresh_and_keyboard_pages_preserve_real_selection_scroll_and_row_allocation() {
-    let fixture = Fixture::new();
+fn the_list_reserves_every_counted_row_and_draws_placeholders_until_they_stream_in() {
     let ctx = egui::Context::default();
-    ctx.enable_accesskit();
-    let mut app = fixture.app(&ctx);
-    let config = fs::read(fixture.root.join(".git/config")).unwrap();
-    let head = fixture.command(&["rev-parse", "HEAD"], &[]);
-    assert!(!fixture.root.join(".git/index").exists());
-    app.settings.set("SidebarWidth", serde_json::json!(420.));
-    app.settings
-        .set("RustSidebarRatio", serde_json::json!(0.46));
+    let mut app = crate::workspace_interaction_tests::workspace();
+    app.tabs.clear();
+    streaming_tab(&mut app);
     paint(&mut app, &ctx, vec![]);
-    let first = position(&mut app, &ctx, 34, egui::vec2(20., 700.));
-    page(&mut app, &ctx, true);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 200);
-    let second = position(&mut app, &ctx, 52, egui::vec2(30., 1100.));
-    assert!(second.1.y > 1000., "{second:?}");
-    assert!(
-        first.1.x > 0. && second.1.x > 0.,
-        "horizontal offsets: {first:?}, {second:?}"
-    );
-    let allocation = app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize;
-    paint(
-        &mut app,
-        &ctx,
-        vec![egui::Event::Key {
-            key: egui::Key::F5,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        }],
-    );
-    assert!(app.tabs[0].loading);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 200);
-    wait(&mut app, &ctx);
+    let notice = app.tabs[0].history_notice(&ctx);
+    assert!(notice.contains("200") && notice.contains("5,000"), "{notice}");
+    // Scrolled near the end: the list is tall enough for all 5,000 rows.
+    let bottom = 4990. * history_row::HEIGHT;
+    app.tabs[0].view.restore_offset = Some(egui::vec2(0., bottom));
     paint(&mut app, &ctx, vec![]);
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize,
-        allocation
-    );
-    assert_eq!(
-        (
-            app.tabs[0].selected.clone().unwrap(),
-            app.tabs[0].view.offset
-        ),
-        second
-    );
-    assert_eq!(app.tabs[0].previous.len(), 1);
-    page(&mut app, &ctx, true);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 400);
-    page(&mut app, &ctx, false);
-    assert_eq!(
-        (
-            app.tabs[0].selected.clone().unwrap(),
-            app.tabs[0].view.offset
-        ),
-        second
-    );
-    page(&mut app, &ctx, false);
-    assert_eq!(
-        (
-            app.tabs[0].selected.clone().unwrap(),
-            app.tabs[0].view.offset
-        ),
-        first
-    );
-    page(&mut app, &ctx, true);
-    click_label(&mut app, &ctx, "View");
-    // The menu item's accessible name includes its shortcut text.
-    let first_page = format!("{} {}", strings::text("FirstHistoryPage"), strings::text("HistoryFirstShortcut"));
-    click_label(&mut app, &ctx, &first_page);
-    wait(&mut app, &ctx);
-    paint(&mut app, &ctx, vec![]);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 0);
-    assert_eq!(
-        (
-            app.tabs[0].selected.clone().unwrap(),
-            app.tabs[0].view.offset
-        ),
-        first
-    );
-    assert_eq!(fs::read(fixture.root.join(".git/config")).unwrap(), config);
-    assert_eq!(fixture.command(&["rev-parse", "HEAD"], &[]), head);
-    assert!(!fixture.root.join(".git/index").exists());
-}
+    assert!(app.tabs[0].view.offset.y > bottom - 600., "{:?}", app.tabs[0].view.offset);
+    let output = frame(&ctx, &mut app, vec![]);
+    let repaint = output.viewport_output.values().any(|viewport| viewport.repaint_delay < Duration::from_secs(1));
+    output.drop_without_applying_deltas();
+    assert!(repaint, "placeholders on screen keep painting until their rows arrive");
 
-#[test]
-fn page_views_and_backward_cursors_are_bounded_without_total_history_ceiling() {
-    let mut state = State::default();
-    let mut cursors = Vec::new();
-    for index in 0..140 {
-        let cursor = Cursor {
-            offset: index * 200,
-            ..Default::default()
-        };
-        let page = Page {
-            entries: vec![],
-            cursor: cursor.clone(),
-            next: None,
-        };
-        state.remember(Some(&page), &None);
-        push_cursor(&mut cursors, cursor);
-    }
-    assert_eq!(cursors.len(), 128);
-    assert_eq!(state.views.len(), 128);
-    assert_eq!(cursors[0].offset, 12 * 200);
-    assert_eq!(cursors.last().unwrap().offset, 139 * 200);
+    // The stream's end makes the list exactly as long as its rows.
+    let generation = app.tabs[0].rows.as_ref().unwrap().stream;
+    let id = app.tabs[0].id;
+    app.sender.send(Event::RowsDone(id, generation, Ok(()))).unwrap();
+    app.receive(&ctx);
+    let rows = app.tabs[0].rows.as_ref().unwrap();
+    assert!(!rows.streaming && rows.total() == 200);
+    paint(&mut app, &ctx, vec![]);
+    assert!(app.tabs[0].view.offset.y < 200. * history_row::HEIGHT);
+    assert!(app.tabs[0].history_notice(&ctx).contains("200"));
 }

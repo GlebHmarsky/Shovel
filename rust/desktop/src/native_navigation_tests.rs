@@ -51,7 +51,7 @@ impl Scenario {
 
     fn history_ready(&self) -> bool {
         self.app.tabs.get(self.app.selected).is_some_and(|tab| {
-            tab.page.is_some() && !tab.loading && !tab.view.stale && !tab.view.checking_identity
+            tab.rows.is_some() && !tab.loading && !tab.view.stale && !tab.view.checking_identity
         })
     }
 
@@ -62,10 +62,10 @@ impl Scenario {
             _ => return,
         };
         let tab = &self.app.tabs[self.app.selected];
-        if !self.layout_recorded && let Some(page) = &tab.page {
+        if !self.layout_recorded && let Some(rows) = &tab.rows {
             if tab.view.initial_history {
                 assert!(tab.loading && tab.history.is_none() && tab.observed_snapshot().is_none());
-                assert!(page.next.is_none());
+                assert!(!rows.streaming);
             }
             self.record(event);
             self.layout_recorded = true;
@@ -106,9 +106,9 @@ impl Scenario {
             Step::OpenSmall if self.history_ready() => {
                 self.record("cold_small_first_layout");
                 let tab = &self.app.tabs[0];
-                let page = tab.page.as_ref().unwrap();
-                assert_eq!(page.entries.len(), 200);
-                self.selection = page.entries[50].commit.hash.clone();
+                let rows = tab.rows.as_ref().unwrap();
+                assert!(rows.len() >= 200);
+                self.selection = rows.hash(50).unwrap();
                 self.owner_id = tab.id;
                 self.next(Step::PositionHistory);
                 self.app.locate(self.selection.clone(), ctx);
@@ -120,7 +120,7 @@ impl Scenario {
             }
             Step::OpenMergeHeavy if self.history_ready() => {
                 self.record("cold_merge_first_layout");
-                assert_eq!(self.app.tabs[1].page.as_ref().unwrap().entries.len(), 200);
+                assert!(self.app.tabs[1].rows.as_ref().unwrap().len() >= 200);
                 self.next(Step::SwitchBack);
                 self.app.select_tab(0, ctx);
             }
@@ -155,7 +155,7 @@ impl Scenario {
             Step::SwitchWithDialog => {
                 self.verify_dialog();
                 assert_eq!(self.app.selected, 1);
-                assert!(self.app.tabs[1].page.is_some());
+                assert!(self.app.tabs[1].rows.is_some());
                 self.record("switch_with_dialog_first_layout");
                 self.next(Step::CloseOwner);
                 self.app.close_tab(self.owner_id, ctx);

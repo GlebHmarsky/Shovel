@@ -29,6 +29,10 @@ pub mod history_cache;
 #[cfg(windows)]
 pub mod history_filter;
 #[cfg(windows)]
+pub mod history_index;
+#[cfg(windows)]
+pub mod history_stream;
+#[cfg(windows)]
 pub mod historical;
 #[cfg(windows)]
 pub mod identity;

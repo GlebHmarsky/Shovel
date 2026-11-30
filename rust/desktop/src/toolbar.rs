@@ -128,83 +128,8 @@ impl Workspace {
                             self.refresh(&ctx);
                             ui.close();
                         }
-                        let ready = self
-                            .tabs
-                            .get(self.selected)
-                            .is_some_and(|t| !t.loading && !t.view.stale);
-                        let older = ready
-                            && self
-                                .tabs
-                                .get(self.selected)
-                                .is_some_and(|t| t.page.as_ref().is_some_and(|p| p.next.is_some()));
-                        let newer = self.tabs.get(self.selected).is_some_and(|tab| {
-                            !tab.loading && !tab.view.identity_blocked
-                                && tab.page.as_ref().is_some_and(|page| page.cursor.offset > 0)
-                        });
-                        let unavailable = self
-                            .tabs
-                            .get(self.selected)
-                            .map(|t| t.history_notice(&ctx))
-                            .unwrap_or_else(|| strings::text("HistoryNotLoaded"));
-                        if ui
-                            .add_enabled(
-                                older,
-                                egui::Button::new(strings::text("LoadOlderCommits")),
-                            )
-                            .on_disabled_hover_text(&unavailable)
-                            .clicked()
-                        {
-                            self.page(true, &ctx);
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(newer, egui::Button::new(strings::text("NewerCommits")))
-                            .on_disabled_hover_text(if ready {
-                                strings::text("RustHistoryNoNewer")
-                            } else {
-                                unavailable.clone()
-                            })
-                            .clicked()
-                        {
-                            self.page(false, &ctx);
-                            ui.close();
-                        }
-                        let first = self.tabs.get(self.selected).is_some_and(|t| {
-                            !t.loading && !t.view.identity_blocked && t.page.is_some()
-                        });
-                        if ui
-                            .add_enabled(
-                                first,
-                                egui::Button::new(strings::text("FirstHistoryPage"))
-                                    .shortcut_text(strings::text("HistoryFirstShortcut")),
-                            )
-                            .on_disabled_hover_text(
-                                self.tabs
-                                    .get(self.selected)
-                                    .and_then(|t| t.error.as_ref())
-                                    .unwrap_or(&unavailable),
-                            )
-                            .clicked()
-                        {
-                            self.first_page(&ctx);
-                            ui.close();
-                        }
                         if let Some(tab) = self.tabs.get(self.selected) {
                             ui.separator();
-                            if let Some(page) = &tab.page {
-                                let start = if page.entries.is_empty() {
-                                    0
-                                } else {
-                                    page.cursor.offset + 1
-                                };
-                                ui.label(strings::format(
-                                    "HistoryRange",
-                                    &[
-                                        &start.to_string(),
-                                        &(page.cursor.offset + page.entries.len()).to_string(),
-                                    ],
-                                ));
-                            }
                             ui.label(tab.history_notice(&ctx));
                         }
                     });

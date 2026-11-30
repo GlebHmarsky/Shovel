@@ -642,8 +642,7 @@ impl Workspace {
         }
         if let Some(hash) = stash_request {
             let tab = &mut self.tabs[self.selected];
-            if tab.locating.as_ref() == Some(&hash) {
-                tab.locate_cancel.cancel();
+            if tab.locating.as_ref().is_some_and(|(locating, _)| *locating == hash) {
                 tab.locating = None;
             }
             tab.view.pending_stash_reveal = None;

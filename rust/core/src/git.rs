@@ -2,6 +2,8 @@
 //! blocking calls on workers and discard obsolete generations.
 use crate::graph;
 use crate::history_filter::{Filter, Graph};
+use crate::history_index::{Builder, HistoryIndex, Layout};
+use crate::history_stream::Stream;
 use crate::process::{self, Cancellation, Lifetime, Request};
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
@@ -15,7 +17,6 @@ use std::{
 };
 
 const MAX_HISTORY: usize = 4 * 1024 * 1024;
-pub const PAGE_SIZE: usize = 200;
 const FORMAT: &str = "--format=tformat:%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B";
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -140,45 +141,39 @@ pub struct History {
     pub snapshot: Snapshot,
     pub stashes: Vec<Commit>,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Cursor {
-    pub offset: usize,
-    pub raw_offset: usize,
-    pub inserted_offset: usize,
-    pub ordinary_stash_tips: Box<[String]>,
-    pub expected: Option<String>,
-    pub graph: graph::Cursor,
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub commit: Commit,
     pub graph: graph::Row,
     pub references: Vec<Reference>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Page {
-    pub entries: Vec<Entry>,
-    pub cursor: Cursor,
-    pub next: Option<Cursor>,
-}
-
 pub enum HistoryRead {
     Unchanged(Box<Snapshot>),
-    Page(Box<History>, Box<Page>),
+    /// The first screen of rows, and the stream that lists the rest unless
+    /// those were all.
+    Rows(Box<History>, Box<HistoryIndex>, Option<Stream>),
 }
 
 impl HistoryRead {
     pub fn snapshot(&self) -> &Snapshot {
         match self {
             Self::Unchanged(snapshot) => snapshot,
-            Self::Page(history, _) => &history.snapshot,
+            Self::Rows(history, ..) => &history.snapshot,
+        }
+    }
+
+    /// The running listing of the remaining rows, for the caller to drive.
+    pub fn take_stream(&mut self) -> Option<Stream> {
+        match self {
+            Self::Unchanged(_) => None,
+            Self::Rows(_, _, stream) => stream.take(),
         }
     }
 
     fn apply_directories(&mut self, native: Snapshot) {
         let snapshot = match self {
             Self::Unchanged(snapshot) => snapshot.as_mut(),
-            Self::Page(history, _) => &mut history.snapshot,
+            Self::Rows(history, ..) => &mut history.snapshot,
         };
         snapshot.worktree = native.worktree;
         snapshot.git_directory = native.git_directory;
@@ -490,7 +485,7 @@ impl Git {
             .stdout)
     }
 
-    /// Confirm the worktree and expose an optional first page for reading while
+    /// Confirm the worktree and expose optional first rows for reading while
     /// the refs and remotes are still being checked. Only the returned history
     /// includes a validated snapshot for repository actions.
     pub fn read_history(
@@ -498,7 +493,7 @@ impl Git {
         root: &Path,
         identity: &crate::identity::Identity,
         previous_fingerprint: Option<&str>,
-        initial_page: Option<&dyn Fn(&Page)>,
+        initial_page: Option<&dyn Fn(&HistoryIndex)>,
         cancel: &Cancellation,
     ) -> Result<HistoryRead, Error> {
         self.read_history_and_remotes(root, identity, previous_fingerprint, initial_page, None, cancel)
@@ -509,14 +504,13 @@ impl Git {
     /// names and the configuration come from the config listing the history read
     /// runs anyway, so the sidebar's Remotes need no Git process of their own.
     /// A configuration the remotes cache cannot present is returned as its error;
-    /// it does not fail the history. A nonempty `filter` makes the first page a
-    /// filtered one.
+    /// it does not fail the history. A nonempty `filter` lists filtered rows.
     pub fn read_history_and_remotes(
         &self,
         root: &Path,
         identity: &crate::identity::Identity,
         previous_fingerprint: Option<&str>,
-        initial_page: Option<&dyn Fn(&Page)>,
+        initial_page: Option<&dyn Fn(&HistoryIndex)>,
         filter: Option<&Filter>,
         cancel: &Cancellation,
     ) -> Result<(HistoryRead, Result<crate::remotes::Configuration, crate::operation::Error>), Error> {
@@ -558,9 +552,9 @@ impl Git {
                     return Ok(HistoryRead::Unchanged(Box::new(snapshot)));
                 }
                 let history = self.history(snapshot, cancel)?;
-                let verify_worktree = |page: &Page| {
+                let verify_worktree = |page: &HistoryIndex| {
                     if let Some(publish) = initial_page
-                        && !page.entries.is_empty()
+                        && !page.is_empty()
                         && directory_ready.recv().is_ok()
                         && !cancel.is_cancelled()
                         && crate::identity::read(root).ok().as_ref() == Some(identity)
@@ -569,15 +563,14 @@ impl Git {
                     }
                     let _ = page_done.send(());
                 };
-                let page = self.page_from_observed_refs(
+                let (rows, stream) = self.rows_from_observed_refs(
                     &history,
-                    &Cursor::default(),
                     history.snapshot.clone(),
                     Some(&verify_worktree),
                     filter,
                     cancel,
                 )?;
-                Ok::<_, Error>(HistoryRead::Page(Box::new(history), Box::new(page)))
+                Ok::<_, Error>(HistoryRead::Rows(Box::new(history), Box::new(rows), stream))
             })();
             drop(page_done);
             let (native, configuration) = directories
@@ -879,64 +872,69 @@ impl Git {
         });
         Ok(History { snapshot, stashes })
     }
-    pub fn page(
-        &self,
-        history: &History,
-        cursor: &Cursor,
-        cancel: &Cancellation,
-    ) -> Result<Page, Error> {
-        let mut current = history.snapshot.clone();
-        self.refresh_refs(&mut current, cancel)?;
-        if current.fingerprint != history.snapshot.fingerprint {
-            return Err(Error::Changed);
+    /// Every row of `history` (narrowed by `filter`), read to the end. For
+    /// callers that need the whole listing at once; History streams instead.
+    pub fn rows(&self, history: &History, filter: Option<&Filter>, cancel: &Cancellation) -> Result<HistoryIndex, Error> {
+        let (mut rows, stream) = self.stream_rows(history, filter, cancel)?;
+        if let Some(mut stream) = stream {
+            while let Some(segment) = stream.next(cancel)? {
+                rows.append(segment);
+            }
         }
-        self.page_from_observed_refs(history, cursor, current, None, None, cancel)
+        rows.set_complete();
+        Ok(rows)
     }
 
-    /// [`Self::page`] narrowed by `filter`; an empty filter reads the ordinary page.
-    /// Pages chain through their cursors exactly like unfiltered ones.
-    pub fn filtered_page(
+    /// The first screen of `history` (narrowed by `filter`) and the stream of
+    /// the rest. The refs must still match the history's snapshot.
+    pub fn stream_rows(
         &self,
         history: &History,
-        filter: &Filter,
-        cursor: &Cursor,
-        cancel: &Cancellation,
-    ) -> Result<Page, Error> {
-        let mut current = history.snapshot.clone();
-        self.refresh_refs(&mut current, cancel)?;
-        if current.fingerprint != history.snapshot.fingerprint {
-            return Err(Error::Changed);
-        }
-        self.page_from_observed_refs(history, cursor, current, None, Some(filter), cancel)
-    }
-
-    /// Start the projection from a freshly inspected snapshot. The page read
-    /// checks the refs and directory identity again before it can publish.
-    pub fn history_and_first_page(
-        &self,
-        snapshot: Snapshot,
-        cancel: &Cancellation,
-    ) -> Result<(History, Page), Error> {
-        let history = self.history(snapshot, cancel)?;
-        let current = history.snapshot.clone();
-        let page = self.page_from_observed_refs(&history, &Cursor::default(), current, None, None, cancel)?;
-        Ok((history, page))
-    }
-
-    fn page_from_observed_refs(
-        &self,
-        history: &History,
-        cursor: &Cursor,
-        mut current: Snapshot,
-        initial_page: Option<&dyn Fn(&Page)>,
         filter: Option<&Filter>,
         cancel: &Cancellation,
-    ) -> Result<Page, Error> {
+    ) -> Result<(HistoryIndex, Option<Stream>), Error> {
+        let mut current = history.snapshot.clone();
+        self.refresh_refs(&mut current, cancel)?;
+        if current.fingerprint != history.snapshot.fingerprint {
+            return Err(Error::Changed);
+        }
+        self.rows_from_observed_refs(history, current, None, filter, cancel)
+    }
+
+    /// Commits in All Commits, plus the stashes listed beside them: the rows a
+    /// whole listing will have, to size the list before the stream ends. Git
+    /// counts without formatting commits, much faster than the listing itself.
+    pub fn count_history(&self, history: &History, cancel: &Cancellation) -> Result<usize, Error> {
+        let mut args = ["rev-list", "--count", "--branches", "--remotes", "--tags"].map(str::to_owned).to_vec();
+        args.extend(history.snapshot.head.iter().cloned());
+        args.push("--".into());
+        let output = self.read(&history.snapshot.worktree, args, cancel, 4096)?;
+        let count = text(&output.stdout).trim().parse::<usize>().map_err(|_| Error::Invalid)?;
+        Ok(count + history.stashes.iter().filter(|stash| (2..=3).contains(&stash.parents.len())).count())
+    }
+
+    /// Start the listing. The first screen is published (unverified) through
+    /// `initial`; then the refs are read again so that a listing of moved refs
+    /// is refused. Git resolved its refs before the first rows, so the check
+    /// covers the rows still streaming.
+    fn rows_from_observed_refs(
+        &self,
+        history: &History,
+        mut current: Snapshot,
+        initial: Option<&dyn Fn(&HistoryIndex)>,
+        filter: Option<&Filter>,
+        cancel: &Cancellation,
+    ) -> Result<(HistoryIndex, Option<Stream>), Error> {
         let filter = filter.filter(|filter| !filter.is_empty());
+        let layout = match filter.map(Filter::graph) {
+            None | Some(Graph::Full) => Layout::Lanes,
+            Some(Graph::Rewritten) => Layout::Rewritten,
+            Some(Graph::Simplified) => Layout::Dots,
+        };
+        let stashes = if filter.is_none() { history.stashes.as_slice() } else { &[] };
+        let mut builder = Builder::new(layout, &history.snapshot.references, stashes);
         let mut args = vec!["log".into(), "--topo-order".into()];
         args.extend(log_options());
-        args.push(format!("--skip={}", cursor.raw_offset));
-        args.push(format!("--max-count={}", PAGE_SIZE + 1));
         args.extend(filter.map(Filter::options).unwrap_or_default());
         if let Some(reference) = filter.and_then(|filter| filter.reference.clone()) {
             args.push(reference);
@@ -953,176 +951,24 @@ impl Git {
                     .iter()
                     .any(|prefix| reference.name.starts_with(prefix))
             });
-        let mut raw = if !have_roots {
-            Vec::new()
+        let (mut rows, stream) = if have_roots {
+            let mut stream = Stream::start(self, history.snapshot.worktree.clone(), args, builder, layout)?;
+            let rows = stream.first(cancel)?;
+            (rows, Some(stream).filter(|stream| !stream.is_done()))
         } else {
-            parse_commits(
-                &self
-                    .read(&history.snapshot.worktree, args, cancel, MAX_HISTORY)?
-                    .stdout,
-                PAGE_SIZE + 1,
-            )?
+            (builder.take(), None)
         };
-        let page = match filter.map(Filter::graph) {
-            None => Self::project_page(history, cursor, &raw, &history.stashes, None)?,
-            Some(Graph::Full) => Self::project_page(history, cursor, &raw, &[], None)?,
-            Some(Graph::Rewritten) => {
-                let lanes = self.restore_real_parents(&history.snapshot.worktree, &mut raw, cancel)?;
-                Self::project_page(history, cursor, &raw, &[], Some(&lanes))?
-            }
-            Some(Graph::Simplified) => Self::project_simplified_page(history, cursor, &raw)?,
-        };
-        if let Some(publish) = initial_page {
-            publish(&page);
+        if stream.is_none() {
+            rows.set_complete();
+        }
+        if let Some(publish) = initial {
+            publish(&rows);
         }
         self.refresh_refs(&mut current, cancel)?;
         if current.fingerprint != history.snapshot.fingerprint {
             return Err(Error::Changed);
         }
-        Ok(page)
-    }
-
-    /// `lanes` replaces each raw commit's parents for drawing the graph.
-    fn project_page(
-        history: &History,
-        cursor: &Cursor,
-        raw: &[Commit],
-        all_stashes: &[Commit],
-        lanes: Option<&[Vec<String>]>,
-    ) -> Result<Page, Error> {
-        let mut projected = Vec::new();
-        let stash_tips = all_stashes.iter().map(|stash| stash.hash.as_str()).collect::<HashSet<_>>();
-        let mut ordinary_stash_tips = cursor.ordinary_stash_tips.iter().cloned().collect::<HashSet<_>>();
-        for (raw_index, commit) in raw.iter().enumerate() {
-            let stashes = all_stashes
-                .iter()
-                .filter(|stash| (2..=3).contains(&stash.parents.len())
-                    && stash.parents.first() == Some(&commit.hash)
-                    && !ordinary_stash_tips.contains(&stash.hash))
-                .collect::<Vec<_>>();
-            let stash_count = stashes.len();
-            for (inserted_index, item) in stashes.into_iter().chain([commit]).enumerate() {
-                if raw_index == 0 && inserted_index < cursor.inserted_offset {
-                    continue;
-                }
-                projected.push((item, raw_index, inserted_index, stash_count));
-            }
-            if stash_tips.contains(commit.hash.as_str()) {
-                ordinary_stash_tips.insert(commit.hash.clone());
-            }
-        }
-        if cursor
-            .expected
-            .as_ref()
-            .is_some_and(|expected| projected.first().is_none_or(|(c, ..)| c.hash != *expected))
-        {
-            return Err(Error::Changed);
-        }
-        let graph_commits = projected
-            .iter()
-            .take(PAGE_SIZE)
-            .map(|&(commit, raw_index, index, count)| {
-                let vertical = cursor.offset == 0 && cursor.raw_offset == 0 && raw_index == 0 && count == 1;
-                if index == count {
-                    (
-                        commit.hash.as_str(),
-                        lanes.map_or(commit.parents.as_slice(), |lanes| lanes[raw_index].as_slice()),
-                        graph::Placement::Commit { stashes: count, vertical_stash: vertical },
-                    )
-                } else {
-                    (
-                        commit.hash.as_str(),
-                        &commit.parents[..1],
-                        graph::Placement::Stash {
-                            first: index == 0,
-                            shared: count > 1,
-                            vertical,
-                        },
-                    )
-                }
-            });
-        let (graph, next_graph) = graph::build(graph_commits, &cursor.graph)?;
-        let next = projected
-            .get(PAGE_SIZE)
-            .map(|(commit, raw, inserted, ..)| Cursor {
-                offset: cursor.offset + graph.len(),
-                raw_offset: cursor.raw_offset + raw,
-                inserted_offset: *inserted,
-                ordinary_stash_tips: cursor.ordinary_stash_tips.iter().cloned().chain(
-                    projected.iter().take(PAGE_SIZE).filter(|(item, _, index, count)|
-                        index == count && stash_tips.contains(item.hash.as_str()))
-                        .map(|(item, ..)| item.hash.clone())
-                ).collect(),
-                expected: Some(commit.hash.clone()),
-                graph: next_graph,
-            });
-        let entries = projected
-            .into_iter()
-            .zip(graph)
-            .map(|((commit, _, index, count), graph)| {
-                let references = history
-                    .snapshot
-                    .references
-                    .iter()
-                    .filter(|r| r.hash == commit.hash && r.name.starts_with("stash@{") == (index != count))
-                    .cloned()
-                    .collect();
-                Entry {
-                    commit: commit.clone(),
-                    graph,
-                    references,
-                }
-            })
-            .collect();
-        Ok(Page {
-            entries,
-            cursor: cursor.clone(),
-            next,
-        })
-    }
-
-    /// A page whose rows are unconnected dots in one column; see `history_filter`.
-    fn project_simplified_page(history: &History, cursor: &Cursor, raw: &[Commit]) -> Result<Page, Error> {
-        if cursor
-            .expected
-            .as_ref()
-            .is_some_and(|expected| raw.first().is_none_or(|commit| commit.hash != *expected))
-        {
-            return Err(Error::Changed);
-        }
-        let entries = raw
-            .iter()
-            .take(PAGE_SIZE)
-            .map(|commit| Entry {
-                commit: commit.clone(),
-                graph: graph::Row {
-                    node: 0,
-                    color: 0,
-                    width: 1,
-                    is_merge: commit.parents.len() > 1,
-                    stash_link: None,
-                    lines: Vec::new(),
-                },
-                references: history
-                    .snapshot
-                    .references
-                    .iter()
-                    .filter(|r| r.hash == commit.hash && !r.name.starts_with("stash@{"))
-                    .cloned()
-                    .collect(),
-            })
-            .collect::<Vec<_>>();
-        let next = raw.get(PAGE_SIZE).map(|commit| Cursor {
-            offset: cursor.offset + entries.len(),
-            raw_offset: cursor.raw_offset + PAGE_SIZE,
-            expected: Some(commit.hash.clone()),
-            ..Cursor::default()
-        });
-        Ok(Page {
-            entries,
-            cursor: cursor.clone(),
-            next,
-        })
+        Ok((rows, stream))
     }
 }
 
@@ -1242,6 +1088,28 @@ pub(crate) fn operation_markers(root: &Path) -> Vec<String> {
     .map(|(_, name)| name.to_owned())
     .collect()
 }
+/// One record of [`log_options`] output: its nine fields. Without
+/// `full_message` the message is cut to its subject line.
+pub(crate) fn parse_record(fields: [&[u8]; 9], full_message: bool) -> Result<Commit, Error> {
+    let field = |index: usize| String::from_utf8_lossy(fields[index]);
+    let hash = field(0).into_owned();
+    let parents = field(1).split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    if !oid(&hash) || parents.iter().any(|p| !oid(p)) {
+        return Err(Error::Invalid);
+    }
+    let message = field(8);
+    Ok(Commit {
+        hash,
+        parents,
+        author: field(2).into_owned(),
+        email: field(3).into_owned(),
+        authored: DateTime::parse_from_rfc3339(&field(4)).map_err(|_| Error::Invalid)?,
+        committer: field(5).into_owned(),
+        committer_email: field(6).into_owned(),
+        committed: DateTime::parse_from_rfc3339(&field(7)).map_err(|_| Error::Invalid)?,
+        message: if full_message { message.into_owned() } else { message.lines().next().unwrap_or("").to_owned() },
+    })
+}
 pub fn parse_commits(bytes: &[u8], maximum: usize) -> Result<Vec<Commit>, Error> {
     if bytes.len() > MAX_HISTORY {
         return Err(Error::Limit);
@@ -1249,34 +1117,16 @@ pub fn parse_commits(bytes: &[u8], maximum: usize) -> Result<Vec<Commit>, Error>
     if bytes.is_empty() {
         return Ok(vec![]);
     }
-    let data = text(bytes);
-    let fields = data.split('\0').collect::<Vec<_>>();
-    if fields.last() != Some(&"") || (fields.len() - 1) % 9 != 0 || (fields.len() - 1) / 9 > maximum
-    {
+    let fields = bytes.split(|byte| *byte == 0).collect::<Vec<_>>();
+    if fields.last() != Some(&&b""[..]) || (fields.len() - 1) % 9 != 0 || (fields.len() - 1) / 9 > maximum {
         return Err(Error::Invalid);
     }
-    let mut commits = Vec::new();
-    for fields in fields[..fields.len() - 1].as_chunks::<9>().0 {
-        let parents = fields[1]
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        if !oid(fields[0]) || parents.iter().any(|p| !oid(p)) {
-            return Err(Error::Invalid);
-        }
-        commits.push(Commit {
-            hash: fields[0].into(),
-            parents,
-            author: fields[2].into(),
-            email: fields[3].into(),
-            authored: DateTime::parse_from_rfc3339(fields[4]).map_err(|_| Error::Invalid)?,
-            committer: fields[5].into(),
-            committer_email: fields[6].into(),
-            committed: DateTime::parse_from_rfc3339(fields[7]).map_err(|_| Error::Invalid)?,
-            message: fields[8].into(),
-        });
-    }
-    Ok(commits)
+    fields[..fields.len() - 1]
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .map(|record| parse_record(*record, true))
+        .collect()
 }
 
 #[cfg(test)]

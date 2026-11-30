@@ -135,7 +135,7 @@ fn restoring_twenty_tabs_keeps_the_last_selected_repository_and_loads_only_its_h
     assert!(
         app.tabs[..19]
             .iter()
-            .all(|t| t.page.is_none() && t.history.is_none() && t.error.is_none())
+            .all(|t| t.rows.is_none() && t.history.is_none() && t.error.is_none())
     );
 }
 
@@ -222,7 +222,7 @@ fn closing_and_reopening_during_initialization_keeps_owner_and_result() {
     app.close_tab(id, &ctx);
     until(&mut app, &ctx, |app| !app.retained_tabs[0].loading);
     assert!(app.retained_tabs[0].error.is_none());
-    assert_eq!(app.retained_tabs[0].page.as_ref().unwrap().entries.len(), 1);
+    assert_eq!(app.retained_tabs[0].rows.as_ref().unwrap().len(), 1);
     app.open(fixture.root.clone(), &ctx);
     assert_eq!(app.tabs[0].id, id);
     assert!(!app.tabs[0].loading);

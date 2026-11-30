@@ -1,15 +1,15 @@
 //! History filters as `git log` arguments. Filtering runs in Git, on the
-//! caller's worker thread, one 200-row page at a time like unfiltered History.
+//! caller's worker thread, streamed like unfiltered History.
 //!
 //! Graph lanes depend on what Git can tell about the hidden commits:
 //! - A branch alone walks every ancestor of that ref, so lanes are exact.
 //! - A path (with or without a branch) uses Git's parent rewriting
 //!   (`--parents`): each listed commit links to the nearest listed ancestor,
 //!   as in `git log --graph -- <path>`. Commit details keep the real parents,
-//!   read with one extra `rev-list` per page.
+//!   read with one extra `rev-list` per streamed segment.
 //! - Author and message matching is commit limiting, which Git does not rewrite
-//!   parents for, so links between listed commits cannot be known. Those pages
-//!   draw a simplified graph: one column of dots without lines.
+//!   parents for, so links between listed commits cannot be known. Those
+//!   listings draw a simplified graph: one column of dots without lines.
 //!
 //! Stashes are not listed while a filter is active.
 use crate::git::{Commit, Error, Git};
@@ -223,8 +223,8 @@ mod tests {
 
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-    fn filtered_pages_narrow_in_git_page_on_and_keep_real_parents() {
-        use crate::git::{Cursor, Page};
+    fn filtered_listings_narrow_in_git_and_keep_real_parents() {
+        use crate::git::Entry;
         use crate::process::{self, Lifetime};
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("repo");
@@ -261,44 +261,40 @@ mod tests {
             .collect::<HashMap<_, _>>();
         let cancel = Cancellation::default();
         let history = git.history(git.inspect(&root, &cancel).unwrap(), &cancel).unwrap();
-        let read = |filter: Filter, cursor: &Cursor| {
-            git.filtered_page(&history, &filter.normalized(&root), cursor, &cancel).unwrap()
+        let read = |filter: Filter| {
+            let rows = git.rows(&history, Some(&filter.normalized(&root)), &cancel).unwrap();
+            assert!(rows.complete());
+            rows.entries(0..rows.len())
         };
-        let subjects = |page: &Page| page.entries.iter().map(|e| e.commit.subject().to_owned()).collect::<Vec<_>>();
-        let first = Cursor::default();
+        let subjects = |rows: &[Entry]| rows.iter().map(|e| e.commit.subject().to_owned()).collect::<Vec<_>>();
 
-        let side = read(Filter { reference: Some("refs/heads/side".into()), ..Filter::default() }, &first);
+        let side = read(Filter { reference: Some("refs/heads/side".into()), ..Filter::default() });
         assert_eq!(subjects(&side)[..4], ["Side spaced FIX", "Side work", "Touch spaced file", "Commit 250"]);
-        assert_eq!((side.entries.len(), side.entries[0].commit.parents.clone()), (200, vec![hashes["Side work"].clone()]));
-        let rest = read(Filter { reference: Some("refs/heads/side".into()), ..Filter::default() }, side.next.as_ref().unwrap());
-        assert_eq!((rest.entries.len(), rest.next.is_none()), (53, true));
+        assert_eq!((side.len(), side[0].commit.parents.clone()), (253, vec![hashes["Side work"].clone()]));
 
-        let author = read(Filter { author: "WRITER".into(), ..Filter::default() }, &first);
+        let author = read(Filter { author: "WRITER".into(), ..Filter::default() });
         assert_eq!(subjects(&author), ["Main other", "Touch spaced file"]);
-        assert!(author.entries.iter().all(|e| e.graph.node == 0 && e.graph.lines.is_empty()));
-        let message = read(Filter { message: "fix".into(), ..Filter::default() }, &first);
+        assert!(author.iter().all(|e| e.graph.node == 0 && e.graph.lines.is_empty()));
+        let message = read(Filter { message: "fix".into(), ..Filter::default() });
         assert_eq!(subjects(&message), ["Side spaced FIX"]);
-        let paged = read(Filter { message: "commit".into(), ..Filter::default() }, &first);
-        assert_eq!((paged.entries.len(), subjects(&paged)[199].as_str()), (200, "Commit 51"));
-        let last = read(Filter { message: "commit".into(), ..Filter::default() }, paged.next.as_ref().unwrap());
-        assert_eq!((last.cursor.offset, last.entries.len(), last.next.is_none()), (200, 50, true));
-        assert_eq!(subjects(&last)[49], "Commit 1");
+        let all = read(Filter { message: "commit".into(), ..Filter::default() });
+        assert_eq!((all.len(), subjects(&all)[199].as_str()), (250, "Commit 51"));
+        assert_eq!(subjects(&all)[249], "Commit 1");
 
         // Git's rewritten parents draw the lanes; details keep the real parents.
         for path in [r"dir ä\file b.txt", "DIR ä/"] {
-            let page = read(Filter { path: path.into(), ..Filter::default() }, &first);
-            assert_eq!(subjects(&page), ["Merge side", "Side spaced FIX", "Touch spaced file", "Commit 1"]);
-            let merge = &page.entries[0];
+            let rows = read(Filter { path: path.into(), ..Filter::default() });
+            assert_eq!(subjects(&rows), ["Merge side", "Side spaced FIX", "Touch spaced file", "Commit 1"]);
+            let merge = &rows[0];
             assert!(merge.graph.is_merge && merge.graph.lines.len() == 2, "{:?}", merge.graph);
             assert_eq!(merge.commit.parents, [hashes["Main other"].clone(), hashes["Side spaced FIX"].clone()]);
-            assert_eq!(page.entries[1].commit.parents, [hashes["Side work"].clone()]);
-            assert!(page.entries[3].commit.parents.is_empty());
+            assert_eq!(rows[1].commit.parents, [hashes["Side work"].clone()]);
+            assert!(rows[3].commit.parents.is_empty());
         }
         let both = Filter { author: "bob".into(), path: "other.txt".into(), ..Filter::default() };
-        assert_eq!(subjects(&read(both, &first)), ["Side work"]);
+        assert_eq!(subjects(&read(both)), ["Side work"]);
         let branch_message = Filter { reference: Some("refs/heads/side".into()), message: "SIDE".into(), ..Filter::default() };
-        assert_eq!(subjects(&read(branch_message, &first)), ["Side spaced FIX", "Side work"]);
-        let none = read(Filter { message: "no such text".into(), ..Filter::default() }, &first);
-        assert!(none.entries.is_empty() && none.next.is_none());
+        assert_eq!(subjects(&read(branch_message)), ["Side spaced FIX", "Side work"]);
+        assert!(read(Filter { message: "no such text".into(), ..Filter::default() }).is_empty());
     }
 }

@@ -1,6 +1,6 @@
 #![cfg(windows)]
 use shovel_core::{
-    git::{self, Cursor, Git},
+    git::{self, Git},
     process::{self, Cancellation, Lifetime},
 };
 use std::{fs, path::Path, sync::OnceLock};
@@ -57,9 +57,7 @@ fn top_stash_uses_its_base_lane_until_newer_history_is_above_it() {
         let history = git
             .history(git.inspect(root, &cancel).unwrap(), &cancel)
             .unwrap();
-        git.page(&history, &Cursor::default(), &cancel)
-            .unwrap()
-            .entries
+        git.rows(&history, None, &cancel).unwrap().entries(0..usize::MAX)
     };
     let rows = read();
     assert_eq!(rows.len(), 2);
@@ -150,9 +148,9 @@ fn initial_history_does_not_pass_validation_after_refs_change() {
     let root = temp.path();
     command(&git, root, &["commit", "--allow-empty", "-m", "first"], b"");
     let identity = shovel_core::identity::read(root).unwrap();
-    let publish = |page: &git::Page| {
-        assert_eq!(page.entries.len(), 1);
-        assert_eq!(page.entries[0].commit.subject(), "first");
+    let publish = |rows: &shovel_core::history_index::HistoryIndex| {
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.commit(0).subject(), "first");
         command(&git, root, &["commit", "--allow-empty", "-m", "second"], b"");
     };
     assert!(matches!(
@@ -190,32 +188,33 @@ fn unusual_stash_stays_available_without_adding_a_history_root() {
 
     let cancel = Cancellation::default();
     let identity = shovel_core::identity::read(root).unwrap();
-    let git::HistoryRead::Page(history, page) = git
+    let git::HistoryRead::Rows(history, page, None) = git
         .read_history(root, &identity, None, None, &cancel)
         .unwrap()
     else {
-        panic!("expected an empty history page");
+        panic!("expected an empty history");
     };
-    assert!(page.entries.is_empty());
+    assert!(page.is_empty() && page.complete());
     let list = git.stashes(&history.snapshot, &cancel).unwrap();
     assert_eq!(list.entries[0].hash, unusual);
 
     command(&git, root, &["tag", "recovered", unusual], b"");
-    let git::HistoryRead::Page(_, recovered) = git
+    let git::HistoryRead::Rows(_, recovered, None) = git
         .read_history(root, &identity, None, None, &cancel)
         .unwrap()
     else {
-        panic!("expected the recovered history page");
+        panic!("expected the recovered history");
     };
-    assert_eq!(recovered.entries.len(), 1);
-    assert_eq!(recovered.entries[0].commit.hash, unusual);
-    assert_eq!(recovered.entries[0].references.len(), 1);
-    assert_eq!(recovered.entries[0].references[0].name, "refs/tags/recovered");
+    let recovered = recovered.entries(0..usize::MAX);
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].commit.hash, unusual);
+    assert_eq!(recovered[0].references.len(), 1);
+    assert_eq!(recovered[0].references[0].name, "refs/tags/recovered");
 }
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn reachable_stashes_annotate_their_actual_base_across_history_pages() {
+fn reachable_stashes_annotate_their_actual_base_across_streamed_segments() {
     let (temp, git) = fixture();
     let root = temp.path();
     let mut stream = String::new();
@@ -264,22 +263,23 @@ fn reachable_stashes_annotate_their_actual_base_across_history_pages() {
     let cancel = Cancellation::default();
     let snapshot = git.inspect(root, &cancel).unwrap();
     assert_eq!(snapshot.branch.as_deref(), Some("main"));
-    let git::HistoryRead::Page(history, first) = git
+    let git::HistoryRead::Rows(history, mut rows, Some(mut stream)) = git
         .read_history(root, &snapshot.identity, None, None, &cancel)
         .unwrap()
     else {
-        panic!("a cold read should return the first page");
+        panic!("a cold read should return the first screen and a stream");
     };
     assert_eq!(history.snapshot.fingerprint, snapshot.fingerprint);
-    assert_eq!(first.entries.len(), 200);
-    let second = git
-        .page(&history, first.next.as_ref().unwrap(), &cancel)
-        .unwrap();
-    assert_eq!(second.entries.len(), 7);
-    assert_eq!(second.cursor.offset, 200);
-    assert!(second.next.is_none());
+    // The first screen; the stash beside its 200th commit comes with it.
+    assert_eq!(rows.len(), 201);
+    while let Some(segment) = stream.next(&cancel).unwrap() {
+        rows.append(segment);
+    }
+    assert!(stream.is_done());
+    assert_eq!(rows.len(), 207);
     assert_eq!(history.stashes.len(), 2);
-    let entries = first.entries.iter().chain(&second.entries).collect::<Vec<_>>();
+    let entries = rows.entries(0..rows.len());
+    let entries = entries.iter().collect::<Vec<_>>();
     assert_eq!(
         entries.iter().filter(|entry| !entry.graph.is_stash()).map(|entry| entry.commit.hash.clone()).collect::<Vec<_>>(),
         baseline
@@ -301,14 +301,7 @@ fn reachable_stashes_annotate_their_actual_base_across_history_pages() {
     }
     assert!(entries[0].commit.message.contains("complete body שלום"));
     command(&git, root, &["branch", "new-reference", "HEAD~3"], b"");
-    assert!(matches!(
-        git.page(&history, &Cursor::default(), &cancel),
-        Err(git::Error::Changed)
-    ));
-    assert!(matches!(
-        git.history_and_first_page(history.snapshot, &cancel),
-        Err(git::Error::Changed)
-    ));
+    assert!(matches!(git.rows(&history, None, &cancel), Err(git::Error::Changed)));
 }
 
 #[test]
@@ -349,8 +342,8 @@ fn detached_autostash_does_not_pull_its_detached_ancestry_into_history() {
     let cancel = Cancellation::default();
     let snapshot = git.inspect(root, &cancel).unwrap();
     let history = git.history(snapshot, &cancel).unwrap();
-    let page = git.page(&history, &Cursor::default(), &cancel).unwrap();
-    let [tip, common] = page.entries.as_slice() else {
+    let rows = git.rows(&history, None, &cancel).unwrap().entries(0..usize::MAX);
+    let [tip, common] = rows.as_slice() else {
         panic!("expected only the two commits reachable from main");
     };
     assert_eq!(tip.commit.subject(), "Current tip");
@@ -372,12 +365,7 @@ fn unborn_and_detached_metadata_are_distinct() {
     assert_eq!(unborn.branch.as_deref(), Some("main"));
     assert!(unborn.head.is_none());
     let history = git.history(unborn, &cancel).unwrap();
-    assert!(
-        git.page(&history, &Cursor::default(), &cancel)
-            .unwrap()
-            .entries
-            .is_empty()
-    );
+    assert!(git.rows(&history, None, &cancel).unwrap().is_empty());
     command(
         &git,
         temp.path(),
@@ -388,4 +376,66 @@ fn unborn_and_detached_metadata_are_distinct() {
     let detached = git.inspect(temp.path(), &cancel).unwrap();
     assert!(detached.branch.is_none());
     assert!(detached.head.is_some());
+}
+
+/// Memory and time of a whole streamed listing. Run with --ignored --nocapture;
+/// SHOVEL_LARGE_HISTORY_COMMITS sets the size (default 100,000). The history is a
+/// first-parent chain with a side commit merged back every 50 commits.
+#[test]
+#[ignore = "measurement: builds a large disposable repository"]
+fn measure_large_history_memory() {
+    use shovel_core::history_index::{FIRST_ROWS, HistoryIndex};
+    let commits = std::env::var("SHOVEL_LARGE_HISTORY_COMMITS")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(100_000);
+    let (temp, git) = fixture();
+    let root = temp.path();
+    let mut stream = String::with_capacity(commits * 200);
+    for n in 1..=commits {
+        let message = format!("Change number {n} in the large fixture");
+        let author = ["Ada <ada@example.invalid>", "Grace <grace@example.invalid>", "Linus <linus@example.invalid>"][n % 3];
+        let branch = if n % 50 == 25 { "side" } else { "main" };
+        let time = 1_500_000_000 + n;
+        stream.push_str(&format!(
+            "commit refs/heads/{branch}\nmark :{n}\nauthor {author} {time} +0000\ncommitter {author} {time} +0000\ndata {}\n{message}\n",
+            message.len()
+        ));
+        if n % 50 == 26 {
+            stream.push_str(&format!("from :{}\nmerge :{}\n", n - 2, n - 1));
+        } else if n > 1 {
+            stream.push_str(&format!("from :{}\n", n - 1));
+        }
+        stream.push('\n');
+    }
+    stream.push_str("done\n");
+    let started = std::time::Instant::now();
+    command(&git, root, &["fast-import", "--quiet"], stream.as_bytes());
+    println!("built {commits} commits in {:?}", started.elapsed());
+    let cancel = Cancellation::default();
+    let identity = shovel_core::identity::read(root).unwrap();
+    let started = std::time::Instant::now();
+    let git::HistoryRead::Rows(_, mut rows, stream) = git.read_history(root, &identity, None, None, &cancel).unwrap()
+    else {
+        panic!("a cold read lists rows");
+    };
+    let first = started.elapsed();
+    if let Some(mut stream) = stream {
+        while let Some(segment) = stream.next(&cancel).unwrap() {
+            rows.append(segment);
+        }
+    }
+    rows.set_complete();
+    let all = started.elapsed();
+    let bytes = rows.bytes();
+    let first_screen: HistoryIndex = rows.first_screen(FIRST_ROWS);
+    println!(
+        "rows {}: first screen after {first:?}, all after {all:?}; index {:.1} MiB ({:.0} bytes per row); first screen {} KiB",
+        rows.len(),
+        bytes as f64 / 1_048_576.,
+        bytes as f64 / rows.len() as f64,
+        first_screen.bytes() / 1024
+    );
+    assert!(rows.complete() && rows.len() == commits);
+    assert_eq!(rows.entries(commits - 10..commits).len(), 10);
 }

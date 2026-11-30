@@ -160,11 +160,7 @@ impl Workspace {
             let Some(head) = snapshot.head.as_ref().filter(|_| snapshot.branch.is_some()) else {
                 return Some("HistoryResetNeedsBranch");
             };
-            if tab.page.as_ref().is_some_and(|page| {
-                page.entries
-                    .iter()
-                    .any(|entry| &entry.commit.hash == head && entry.commit.parents.is_empty())
-            }) {
+            if tab.rows.as_ref().and_then(|rows| rows.commit(head)).is_some_and(|commit| commit.parents.is_empty()) {
                 return Some("HistoryUndoNoParent");
             }
         }
@@ -869,9 +865,7 @@ pub(super) fn show_help(ctx: &egui::Context) {
                                     ("HelpNextTab", "Ctrl+Tab"),
                                     ("HelpPreviousTab", "Ctrl+Shift+Tab"),
                                     ("CloseTab", "Ctrl+W"),
-                                    ("HelpOlderHistory", "Ctrl+Page Down"),
-                                    ("HelpNewerHistory", "Ctrl+Page Up"),
-                                    ("FirstHistoryPage", "Home"),
+                                    ("HelpHistoryNewest", "Home"),
                                     ("HelpHistorySelectCommit", "↑ / ↓"),
                                     ("HelpHistorySwitchRepository", "← / →"),
                                     ("Commit", "Ctrl+Enter"),

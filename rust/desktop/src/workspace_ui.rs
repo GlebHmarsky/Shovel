@@ -95,15 +95,6 @@ impl eframe::App for Workspace {
                 self.close(&ctx);
             }
         }
-        if !shortcuts_blocked
-            && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::PageDown))
-        {
-            self.page(true, &ctx);
-        }
-        if !shortcuts_blocked && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::PageUp))
-        {
-            self.page(false, &ctx);
-        }
         let focused = ctx.input(|i| {
             i.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(true)))
         });

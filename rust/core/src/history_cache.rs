@@ -1,7 +1,8 @@
 //! Disposable presentation cache; it cannot create a live History or action context.
 use crate::{
-    git::{Entry, PAGE_SIZE, Snapshot},
+    git::Snapshot,
     graph::{MAX_DISPLAY_LANES, MAX_LANES, StashLink},
+    history_index::{FIRST_ROWS, HistoryIndex},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,16 +13,16 @@ use std::{
 };
 
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
-// Older previews do not distinguish a stash at the tip from a side branch.
-pub const PREVIEW_SCHEMA: u32 = 9;
+// Older previews held a page of drawn rows instead of the first screen's index.
+pub const PREVIEW_SCHEMA: u32 = 10;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Preview {
     pub schema: u32,
     pub directory: PathBuf,
     pub identity: String,
     pub repository: Snapshot,
-    pub entries: Vec<Entry>,
-    pub offset: usize,
+    /// The first screen of History (see `HistoryIndex::first_screen`).
+    pub rows: HistoryIndex,
     pub selected: Option<String>,
     pub vertical: f32,
     pub horizontal: f32,
@@ -43,13 +44,12 @@ impl Preview {
                         live.matches_recorded_fingerprint(identity) && matches(&live.root)
                     })
             }
-            && self.entries.len() <= PAGE_SIZE
-            && self.offset <= i64::MAX as usize
-            && self.offset.checked_add(self.entries.len()).is_some()
+            && self.rows.len() <= FIRST_ROWS
+            && self.rows.check()
             && [self.vertical, self.horizontal]
                 .iter()
                 .all(|v| v.is_finite() && *v >= 0.)
-            && self.entries.iter().all(|entry| {
+            && self.rows.entries(0..self.rows.len()).iter().all(|entry| {
                 let g = &entry.graph;
                 (g.is_stash() || g.node < MAX_LANES)
                     && g.node < g.width
@@ -94,8 +94,12 @@ impl Store {
         if bytes.len() > MAX_BYTES {
             return None;
         }
-        let preview: Preview = serde_json::from_slice(&bytes).ok()?;
-        preview.valid(path, identity).then_some(preview)
+        let mut preview: Preview = serde_json::from_slice(&bytes).ok()?;
+        if !preview.valid(path, identity) {
+            return None;
+        }
+        preview.rows.reindex();
+        Some(preview)
     }
     /// Best effort and rebuildable. An invalid/absent/oversized cache removes only
     /// this profile's cache file. Temporary publication failures keep the prior file.

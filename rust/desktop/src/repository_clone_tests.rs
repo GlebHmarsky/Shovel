@@ -191,9 +191,7 @@ fn clone_finishes_after_tab_closure_and_opens_history_with_native_hook_result() 
     h.until(|a| !a.initialization.busy && a.tabs.first().is_some_and(|t| !t.loading));
     assert_eq!(h.app.tabs[h.app.selected].path, target);
     assert_eq!(
-        h.app.tabs[h.app.selected].page.as_ref().unwrap().entries[0]
-            .commit
-            .subject(),
+        h.app.tabs[h.app.selected].rows.as_ref().unwrap().index.subject(0),
         "base"
     );
     assert_eq!(fs::read(target.join("file.txt")).unwrap(), b"base\n");

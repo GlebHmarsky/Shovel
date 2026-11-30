@@ -1,19 +1,22 @@
-//! Port of the baseline's stable, paged graph. Stashes annotate their actual
-//! base without taking ownership of an ordinary branch lane.
+//! The stable History graph, one row at a time. Stashes annotate their actual
+//! base without taking ownership of an ordinary branch lane. Lanes name commits
+//! by a 64-bit key (the first bytes of the hash): a key collision between two of
+//! at most 64 live lanes could only misdraw a line, never change listed data.
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 pub const MAX_LANES: usize = 64;
 pub const MAX_DISPLAY_LANES: usize = MAX_LANES + 1;
+/// The open lanes before a row; enough to draw every following row.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-pub struct Cursor {
-    pub lanes: Vec<Lane>,
-    pub next_color: usize,
+pub struct Lanes {
+    lanes: Vec<Lane>,
+    next_color: usize,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Lane {
-    pub hash: String,
-    pub color: usize,
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+struct Lane {
+    /// The commit this lane waits for; `None` is a free lane.
+    key: Option<u64>,
+    color: usize,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Line {
@@ -64,141 +67,114 @@ pub enum GraphError {
     #[error("history is not a valid topological sequence")]
     InvalidTopology,
 }
-fn allocate(lanes: &mut Vec<Lane>, lane: Lane) -> Result<usize, GraphError> {
-    if let Some(index) = lanes.iter().position(|l| l.hash.is_empty()) {
-        lanes[index] = lane;
-        return Ok(index);
+impl Lanes {
+    pub fn is_empty(&self) -> bool {
+        self.lanes.is_empty()
     }
-    if lanes.len() >= MAX_LANES {
-        return Err(GraphError::TooWide);
+    /// Lanes and colors are bounded; a stored checkpoint outside them is refused.
+    pub(crate) fn valid(&self) -> bool {
+        self.lanes.len() <= MAX_LANES && self.lanes.iter().all(|lane| lane.color < usize::MAX / 2)
     }
-    lanes.push(lane);
-    Ok(lanes.len() - 1)
-}
+    pub(crate) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.lanes.capacity() * std::mem::size_of::<Lane>()
+    }
 
-pub(crate) fn build<'a>(
-    commits: impl IntoIterator<Item = (&'a str, &'a [String], Placement)>,
-    cursor: &Cursor,
-) -> Result<(Vec<Row>, Cursor), GraphError> {
-    let mut lanes = cursor.lanes.clone();
-    let mut next_color = cursor.next_color;
-    let mut seen = HashSet::new();
-    let mut rows = Vec::new();
-    if lanes.len() > MAX_LANES {
-        return Err(GraphError::TooWide);
-    }
-    for (hash, parents, placement) in commits {
-        if parents.len() > MAX_LANES {
+    fn allocate(&mut self, key: u64) -> Result<usize, GraphError> {
+        let lane = Lane { key: Some(key), color: self.next_color };
+        self.next_color += 1;
+        if let Some(index) = self.lanes.iter().position(|l| l.key.is_none()) {
+            self.lanes[index] = lane;
+            return Ok(index);
+        }
+        if self.lanes.len() >= MAX_LANES {
             return Err(GraphError::TooWide);
         }
-        if !seen.insert(hash) || parents.iter().any(|p| seen.contains(p.as_str())) {
-            return Err(GraphError::InvalidTopology);
+        self.lanes.push(lane);
+        Ok(self.lanes.len() - 1)
+    }
+
+    fn passing(lanes: &[Lane]) -> impl Iterator<Item = (usize, &Lane)> {
+        lanes.iter().enumerate().filter(|(_, l)| l.key.is_some())
+    }
+
+    /// Place one row and advance the lanes past it. Without `lines` the row
+    /// keeps only its node, color and width (enough to index a stream).
+    pub(crate) fn step(
+        &mut self,
+        key: u64,
+        parents: &[u64],
+        placement: Placement,
+        lines: bool,
+    ) -> Result<Row, GraphError> {
+        if parents.len() > MAX_LANES || self.lanes.len() > MAX_LANES {
+            return Err(GraphError::TooWide);
         }
-        if let Placement::Stash {
-            first,
-            shared,
-            vertical,
-        } = placement
-        {
+        if let Placement::Stash { first, shared, vertical } = placement {
             let [base] = parents else {
                 return Err(GraphError::InvalidTopology);
             };
-            let lines = lanes
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| !l.hash.is_empty())
-                .map(|(i, l)| Line {
-                    from: i,
-                    from_y: 0.,
-                    to: i,
-                    to_y: 1.,
-                    color: l.color,
-                })
-                .collect::<Vec<_>>();
+            let row_lines = if lines {
+                Self::passing(&self.lanes)
+                    .map(|(i, l)| Line { from: i, from_y: 0., to: i, to_y: 1., color: l.color })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             // Predict the base's lane without reserving it or advancing branch colors.
-            let base_lane = lanes
+            let base_lane = self
+                .lanes
                 .iter()
-                .position(|lane| lane.hash == *base)
-                .or_else(|| lanes.iter().position(|lane| lane.hash.is_empty()))
-                .unwrap_or(lanes.len());
+                .position(|lane| lane.key == Some(*base))
+                .or_else(|| self.lanes.iter().position(|lane| lane.key.is_none()))
+                .unwrap_or(self.lanes.len());
             if base_lane >= MAX_LANES {
                 return Err(GraphError::TooWide);
             }
-            let node = if vertical {
-                base_lane
-            } else {
-                lanes.len().max(base_lane + 1)
-            };
-            rows.push(Row {
+            let node = if vertical { base_lane } else { self.lanes.len().max(base_lane + 1) };
+            return Ok(Row {
                 node,
                 color: 0,
-                width: lanes.len().max(node + 1),
+                width: self.lanes.len().max(node + 1),
                 is_merge: false,
                 stash_link: Some(StashLink::Leaf { first, shared }),
-                lines,
+                lines: row_lines,
             });
-            continue;
         }
-        let existing = lanes.iter().position(|l| l.hash == hash);
+        let existing = self.lanes.iter().position(|l| l.key == Some(key));
         let node = match existing {
             Some(i) => i,
-            None => {
-                let i = allocate(
-                    &mut lanes,
-                    Lane {
-                        hash: hash.into(),
-                        color: next_color,
-                    },
-                )?;
-                next_color += 1;
-                i
-            }
+            None => self.allocate(key)?,
         };
-        let before = lanes.clone();
+        let before = if lines { self.lanes.clone() } else { Vec::new() };
+        let before_len = self.lanes.len();
         let stash_link = match placement {
-            Placement::Commit {
-                stashes,
-                vertical_stash,
-            } if stashes > 0 => Some(StashLink::Base {
-                lane: if vertical_stash { node } else { before.len() },
+            Placement::Commit { stashes, vertical_stash } if stashes > 0 => Some(StashLink::Base {
+                lane: if vertical_stash { node } else { before_len },
                 shared: stashes > 1,
             }),
             _ => None,
         };
-        let color = before[node].color;
-        for lane in &mut lanes {
-            if lane.hash == hash {
-                lane.hash.clear();
+        let color = self.lanes[node].color;
+        for lane in &mut self.lanes {
+            if lane.key == Some(key) {
+                lane.key = None;
             }
         }
-        let mut unique = Vec::new();
+        let mut unique: Vec<u64> = Vec::with_capacity(parents.len());
         for parent in parents {
             if !unique.contains(parent) {
-                unique.push(parent.clone());
+                unique.push(*parent);
             }
         }
-        let mut outgoing = Vec::new();
+        let mut outgoing = Vec::with_capacity(unique.len());
         for (p, parent) in unique.iter().enumerate() {
             if p == 0 {
-                lanes[node] = Lane {
-                    hash: parent.clone(),
-                    color,
-                };
+                self.lanes[node] = Lane { key: Some(*parent), color };
                 outgoing.push(node);
             } else {
-                let target = match lanes.iter().position(|l| l.hash == *parent) {
+                let target = match self.lanes.iter().position(|l| l.key == Some(*parent)) {
                     Some(i) => i,
-                    None => {
-                        let i = allocate(
-                            &mut lanes,
-                            Lane {
-                                hash: parent.clone(),
-                                color: next_color,
-                            },
-                        )?;
-                        next_color += 1;
-                        i
-                    }
+                    None => self.allocate(*parent)?,
                 };
                 outgoing.push(target);
             }
@@ -207,60 +183,75 @@ pub(crate) fn build<'a>(
             Some(StashLink::Base { lane, .. }) => lane + 1,
             _ => 0,
         };
-        let width = before.len().max(lanes.len()).max(stash_width);
-        let mut lines = Vec::new();
-        for (i, lane) in before
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| !l.hash.is_empty())
-        {
-            if lane.hash == hash {
-                if existing.is_some() || i != node {
-                    lines.push(Line {
-                        from: i,
-                        from_y: 0.,
-                        to: node,
-                        to_y: 0.5,
-                        color: lane.color,
-                    });
+        let width = before_len.max(self.lanes.len()).max(stash_width);
+        let mut row_lines = Vec::new();
+        if lines {
+            for (i, lane) in Self::passing(&before) {
+                if lane.key == Some(key) {
+                    if existing.is_some() || i != node {
+                        row_lines.push(Line { from: i, from_y: 0., to: node, to_y: 0.5, color: lane.color });
+                    }
+                } else {
+                    row_lines.push(Line { from: i, from_y: 0., to: i, to_y: 1., color: lane.color });
                 }
-            } else {
-                lines.push(Line {
-                    from: i,
-                    from_y: 0.,
-                    to: i,
+            }
+            for lane in outgoing {
+                row_lines.push(Line {
+                    from: node,
+                    from_y: 0.5,
+                    to: lane,
                     to_y: 1.,
-                    color: lane.color,
+                    color: self.lanes[lane].color,
                 });
             }
         }
-        for lane in outgoing {
-            lines.push(Line {
-                from: node,
-                from_y: 0.5,
-                to: lane,
-                to_y: 1.,
-                color: lanes[lane].color,
-            });
+        while self.lanes.last().is_some_and(|l| l.key.is_none()) {
+            self.lanes.pop();
         }
-        rows.push(Row {
+        Ok(Row {
             node,
             color,
             width,
             is_merge: unique.len() > 1,
             stash_link,
-            lines,
-        });
-        while lanes.last().is_some_and(|l| l.hash.is_empty()) {
-            lanes.pop();
-        }
+            lines: row_lines,
+        })
     }
-    Ok((rows, Cursor { lanes, next_color }))
+}
+
+/// The lane key of a hash: its first eight bytes.
+pub(crate) fn key(hash: &[u8]) -> u64 {
+    let mut bytes = [0; 8];
+    let n = hash.len().min(8);
+    bytes[..n].copy_from_slice(&hash[..n]);
+    u64::from_le_bytes(bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::hash::{Hash, Hasher};
+
+    fn name(text: &str) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut hasher);
+        hasher.finish()
+    }
+    /// Rows for named commits, as a stream would place them.
+    fn build<'a>(
+        commits: impl IntoIterator<Item = (&'a str, &'a [String], Placement)>,
+        cursor: &Lanes,
+    ) -> Result<(Vec<Row>, Lanes), GraphError> {
+        let mut lanes = cursor.clone();
+        let rows = commits
+            .into_iter()
+            .map(|(hash, parents, placement)| {
+                let parents = parents.iter().map(|p| name(p)).collect::<Vec<_>>();
+                lanes.step(name(hash), &parents, placement, true)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((rows, lanes))
+    }
     const COMMIT: Placement = Placement::Commit {
         stashes: 0,
         vertical_stash: false,
@@ -274,15 +265,15 @@ mod tests {
             ("right", vec!["base".into()]),
             ("base", vec![]),
         ];
-        fn project(commits: &[(&str, Vec<String>)], cursor: &Cursor) -> (Vec<Row>, Cursor) {
+        fn project(commits: &[(&str, Vec<String>)], cursor: &Lanes) -> (Vec<Row>, Lanes) {
             build(
                 commits.iter().map(|(h, p)| (*h, p.as_slice(), COMMIT)),
                 cursor,
             )
             .unwrap()
         }
-        let (all, end) = project(&commits, &Cursor::default());
-        let (mut first, cursor) = project(&commits[..2], &Cursor::default());
+        let (all, end) = project(&commits, &Lanes::default());
+        let (mut first, cursor) = project(&commits[..2], &Lanes::default());
         let (last, split_end) = project(&commits[2..], &cursor);
         first.extend(last);
         assert_eq!(all, first);
@@ -305,7 +296,7 @@ mod tests {
                     },
                 )
             }),
-            &Cursor::default(),
+            &Lanes::default(),
         )
         .unwrap();
         for (index, row) in rows.iter().enumerate() {
@@ -319,7 +310,7 @@ mod tests {
             assert_eq!((row.node, row.width), (1, 2));
             assert!(row.lines.is_empty());
         }
-        assert_eq!(cursor, Cursor::default());
+        assert_eq!(cursor, Lanes::default());
         let (base, end) = build(
             [(
                 "base",
@@ -374,8 +365,8 @@ mod tests {
             ),
             ordinary[2],
         ];
-        let (expected, expected_cursor) = build(ordinary, &Cursor::default()).unwrap();
-        let (mut rows, cursor) = build(with_stash, &Cursor::default()).unwrap();
+        let (expected, expected_cursor) = build(ordinary, &Lanes::default()).unwrap();
+        let (mut rows, cursor) = build(with_stash, &Lanes::default()).unwrap();
         let stash = rows.remove(1);
         assert_eq!(stash.node, rows[1].node + 1);
         assert_eq!(
@@ -402,10 +393,10 @@ mod tests {
 
     #[test]
     fn stash_lane_stays_outside_live_branches_at_the_width_limit() {
-        let cursor = Cursor {
+        let cursor = Lanes {
             lanes: (0..MAX_LANES)
                 .map(|color| Lane {
-                    hash: format!("parent{color}"),
+                    key: Some(name(&format!("parent{color}"))),
                     color,
                 })
                 .collect(),
