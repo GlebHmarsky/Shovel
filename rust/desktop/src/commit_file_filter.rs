@@ -6,7 +6,7 @@ use file_tree::{Pane, PaneModel, ViewMode};
 use std::collections::HashSet;
 
 /// Height of the bar; it never changes, filtered or not.
-const BAR_HEIGHT: f32 = 28.;
+pub(super) const BAR_HEIGHT: f32 = 28.;
 
 #[derive(Clone)]
 enum Source {

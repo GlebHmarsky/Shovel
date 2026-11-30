@@ -45,6 +45,18 @@ impl<'a> FileList<'a> {
     }
 }
 
+/// Height of a pane header: the title and its 22-point Stage or Unstage button.
+const HEADER_HEIGHT: f32 = 28.;
+/// Neither file list gets shorter than three rows by dragging the splitter.
+pub(super) const MIN_LIST_HEIGHT: f32 = 3. * ROW_HEIGHT;
+
+/// The Unstaged list's height for its saved share of `lists`, leaving both lists their
+/// minimum height when there is room for it.
+fn unstaged_height(lists: f32, share: f32) -> f32 {
+    let min = MIN_LIST_HEIGHT.min(lists / 2.);
+    (lists * share).clamp(min, lists - min)
+}
+
 /// What a click, key or menu on one row asks for, applied once the rows are drawn.
 #[derive(Default)]
 struct Picked {
@@ -74,28 +86,36 @@ impl Editor {
         .max_size((ui.available_width() - 200.).max(220.))
         .min_size(220.)
         .resizable(true)
+        // No inner margin: the filter bar and the pane headers span the pane edge to edge.
+        .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(0))
         .show(ui, |ui| ui.scope_builder(egui::UiBuilder::new().scope_id(rows_scope), |ui| {
-            let mid = ui.max_rect().center().y;
+            // Headers and lists are placed at exact rectangles below the filter bar, so each
+            // header sits flush against what is above it and nothing moves with the content.
+            let mut region = ui.available_rect_before_wrap();
+            region.min.y += file_filter::BAR_HEIGHT;
             self.show_file_toolbar(ui);
             self.prepare_file_rows();
             let Some(mut rows) = self.file_view.rows.take() else { return };
             let mut picked = Picked::default();
             let snapshot = self.context.is_some() || self.preview_rows.is_some();
             let count = rows.panes.len();
-            for (index, model) in rows.panes.iter().enumerate() {
-                self.pane_header(ui, model, rows.actionable, &ctx);
-                let last = index + 1 == count;
-                let height = if last {
-                    ui.available_height()
-                } else {
-                    mid - ui.next_widget_position().y
-                }
-                .max(32.);
-                self.pane_rows(ui, rows_scope, (&rows, model), (height, snapshot), &mut picked);
-                if !last {
-                    ui.separator();
-                }
+            let lists = (region.height() - count as f32 * HEADER_HEIGHT).max(0.);
+            let mut first = if count == 2 { unstaged_height(lists, self.unstaged_share) } else { lists };
+            if count == 2 {
+                first = self.split_drag(ui, region, lists, first, rows_scope.with("staged-split"));
             }
+            let mut top = region.top();
+            for (index, model) in rows.panes.iter().enumerate() {
+                let header = egui::Rect::from_min_size(egui::pos2(region.left(), top), egui::vec2(region.width(), HEADER_HEIGHT));
+                self.pane_header(ui, header, model, rows.actionable, &ctx);
+                let height = if index == 0 { first } else { lists - first };
+                let list = egui::Rect::from_min_size(header.left_bottom(), egui::vec2(region.width(), height));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                    self.pane_rows(ui, rows_scope, (&rows, model), (height, snapshot), &mut picked);
+                });
+                top = list.bottom();
+            }
+            ui.advance_cursor_after_rect(region);
             if let Some((pane, section, path)) = picked.toggle {
                 self.file_view.toggle(&mut rows, pane, section, path);
             }
@@ -111,7 +131,28 @@ impl Editor {
         self.files_width = files.response.rect.width();
     }
 
-    fn pane_header(&mut self, ui: &mut egui::Ui, model: &PaneModel, actionable: [usize; 2], ctx: &egui::Context) {
+    /// The Staged header is the splitter between the lists: dragging it moves the boundary,
+    /// keeping both lists at least [`MIN_LIST_HEIGHT`] tall. Returns the Unstaged list height.
+    fn split_drag(&mut self, ui: &egui::Ui, region: egui::Rect, lists: f32, first: f32, id: egui::Id) -> f32 {
+        let lists_top = region.top() + HEADER_HEIGHT;
+        let header = egui::Rect::from_min_size(egui::pos2(region.left(), lists_top + first), egui::vec2(region.width(), HEADER_HEIGHT));
+        // Registered before the header's buttons, which stay on top of it.
+        let response = ui.interact(header, id, egui::Sense::drag());
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        let Some(pointer) = response.interact_pointer_pos().filter(|_| response.dragged()) else { return first };
+        // Where the header was grabbed, so it follows the pointer without jumping.
+        if response.drag_started() {
+            ui.data_mut(|data| data.insert_temp(id, pointer.y - header.top()));
+        }
+        let grab = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(0.);
+        let height = unstaged_height(lists, (pointer.y - grab - lists_top) / lists.max(1.));
+        self.unstaged_share = if lists > 0. { height / lists } else { 0.5 };
+        height
+    }
+
+    fn pane_header(&mut self, ui: &mut egui::Ui, rect: egui::Rect, model: &PaneModel, actionable: [usize; 2], ctx: &egui::Context) {
         let palette = crate::workspace_style::Palette::current(ui);
         let filtered = !self.file_view.filter.is_empty();
         let (count, filtered_count) = match model.pane {
@@ -124,30 +165,22 @@ impl Editor {
         } else {
             strings::format(count, &[&model.total.to_string()])
         };
-        let header = egui::Frame::new()
-            .fill(palette.panel)
-            .inner_margin(egui::Margin::symmetric(6, 3))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.strong(title);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let sides: &[bool] = match model.pane {
-                            Pane::Unstaged => &[false],
-                            Pane::Staged => &[true],
-                            Pane::Combined => &[true, false],
-                        };
-                        for &staged in sides {
-                            self.stage_button(ui, staged, actionable[usize::from(staged)] > 0, model.pane == Pane::Combined, ctx);
-                        }
-                    });
-                });
+        ui.painter().rect_filled(rect, 0., palette.panel);
+        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1., palette.border));
+        let inner = rect.shrink2(egui::vec2(6., 0.));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let sides: &[bool] = match model.pane {
+                    Pane::Unstaged => &[false],
+                    Pane::Staged => &[true],
+                    Pane::Combined => &[true, false],
+                };
+                for &staged in sides {
+                    self.stage_button(ui, staged, actionable[usize::from(staged)] > 0, model.pane == Pane::Combined, ctx);
+                }
             });
-        ui.painter().hline(
-            header.response.rect.x_range(),
-            header.response.rect.bottom(),
-            egui::Stroke::new(1., palette.border),
-        );
+        });
     }
 
     /// Stage (or Unstage with `staged`) the selection; with Shift, every visible file.
@@ -203,15 +236,19 @@ impl Editor {
         }
         let output = area.show_rows(ui, ROW_HEIGHT, model.rows.len() + usize::from(empty), |ui, range| {
             if empty {
-                ui.weak(text(if model.total > 0 {
-                    "CommitNoMatches"
-                } else {
-                    match pane {
-                        Pane::Unstaged => "CommitNoUnstaged",
-                        Pane::Staged => "CommitNoStaged",
-                        Pane::Combined => "CommitNoChanges",
-                    }
-                }));
+                // Lined up with the header titles; the pane itself has no margin.
+                ui.horizontal(|ui| {
+                    ui.add_space(6.);
+                    ui.weak(text(if model.total > 0 {
+                        "CommitNoMatches"
+                    } else {
+                        match pane {
+                            Pane::Unstaged => "CommitNoUnstaged",
+                            Pane::Staged => "CommitNoStaged",
+                            Pane::Combined => "CommitNoChanges",
+                        }
+                    }));
+                });
                 return;
             }
             for index in range {

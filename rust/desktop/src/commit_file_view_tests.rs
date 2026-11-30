@@ -188,3 +188,41 @@ fn filter_counts_matches_drops_hidden_files_from_selection_and_clears_on_escape(
     let all = labels(&mut h);
     assert!(all.contains(&"Unstaged (2)".into()) && all.contains(&"Staged (1)".into()), "{all:?}");
 }
+
+#[test]
+fn staged_header_drags_the_split_within_limits_and_saves_it() {
+    let mut h = Harness::new();
+    // A point in the Staged header between its title and the Unstage button.
+    let header = |h: &mut Harness| {
+        let unstage = node(h, &text("CommitUnstage"));
+        egui::pos2(unstage.bounds().unwrap().x0 as f32 - 40., center(&unstage).y)
+    };
+    let drag = |h: &mut Harness, from: egui::Pos2, by: f32| {
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        h.render(vec![egui::Event::PointerMoved(from)]).drop_without_applying_deltas();
+        h.render(vec![button(from, true)]).drop_without_applying_deltas();
+        for step in 1..=2 {
+            h.render(vec![egui::Event::PointerMoved(from + egui::vec2(0., by * step as f32 / 2.))]).drop_without_applying_deltas();
+        }
+        h.render(vec![button(from + egui::vec2(0., by), false)]).drop_without_applying_deltas();
+    };
+    let start = header(&mut h);
+    assert_eq!(h.editor.unstaged_share, 0.5);
+    // The header follows the pointer, so the Unstaged list grows by the distance dragged.
+    drag(&mut h, start, 40.);
+    let moved = header(&mut h);
+    assert!((moved.y - start.y - 40.).abs() < 0.5, "{start:?} -> {moved:?}");
+    let lists = 40. / (h.editor.unstaged_share - 0.5);
+    // Far past either end, both lists keep their minimum height.
+    drag(&mut h, moved, 5000.);
+    assert!((h.editor.unstaged_share * lists - (lists - file_list::MIN_LIST_HEIGHT)).abs() < 0.5, "{}", h.editor.unstaged_share);
+    let bottom = header(&mut h);
+    drag(&mut h, bottom, -5000.);
+    let share = h.editor.unstaged_share;
+    assert!((share * lists - file_list::MIN_LIST_HEIGHT).abs() < 0.5, "{share}");
+    let mut settings = shovel_core::settings::Settings::default();
+    h.editor.save_layout(&mut settings);
+    let mut reopened = Editor::new(h.editor.path.clone(), h.editor.git.clone(), Scheduler::default(), h.editor.store.clone());
+    reopened.restore_layout(&settings);
+    assert_eq!(reopened.unstaged_share, share);
+}
