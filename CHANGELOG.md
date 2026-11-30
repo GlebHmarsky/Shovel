@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.70.0 - 2026-12-01
+
+- History is one continuous list instead of 200-commit pages. Shovel reads the whole history in the background and the scrollbar covers every commit from the start, so you can drag straight to the first commit; rows not read yet show as faint bars until they arrive. Home, arrows, sidebar "find in history" and filters work across the whole history. Older/Newer/First page and "Showing 1–200" are gone.
+- Large repositories use less memory: about 135 bytes per commit (a million commits in about 130 MB). Full messages are kept for the newest 1,000 commits; a deeper commit's message is read when you select it.
+- Background tabs use less memory. A tab you left recently keeps its whole history and frees diffs and pictures, so switching back is instant. A tab not viewed for 5 minutes keeps only its first screen, selection and scroll position, shows them at once when you return and reloads the rest. Background tabs share a memory budget; tabs with running work keep everything. Activity → Background → "Tab memory" lists each tab's level and size.
+- Restored tabs warm up at startup only to their first screen.
+- The sidebar no longer stays on "Updating repository lists…" when something asks for the same lists again while they are being read.
+
 ## Rust 0.69.1 - 2026-12-01
 
 - Publishes the changes listed under 0.69.0, whose Beta build stopped at a release check.

@@ -17,7 +17,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [features.md](features.md) | Bugs and missing pieces in existing features | P2: localization readiness |
 | [platform.md](platform.md) | High contrast, DPI, screen readers, Windows 10, keyboard | P2: high contrast, mixed DPI, screen readers |
 | [testing.md](testing.md) | Test speed and suite size | P2: fewer Git starts per action |
-| [performance.md](performance.md) | Startup and history speed, Continuous History, tab memory | P1: Continuous History (no 200-row pages) |
+| [performance.md](performance.md) | Startup and history speed, Continuous History, tab memory | P2: Continuous History jump-ahead reads |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |
 

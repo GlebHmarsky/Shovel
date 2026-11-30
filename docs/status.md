@@ -9,7 +9,7 @@
 | Area | Built | Checked live | What is left |
 | --- | --- | --- | --- |
 | Open, init, clone repositories | 🟢 | 🟠 | Unusual states (bare, shallow, sparse); hosted sign-in during clone |
-| History graph, paging, refresh | 🟢 | 🟠 | Opening speed: 0.8–1.4 s for first rows against a 0.4 s target |
+| History graph, streaming, refresh | 🟢 | 🟠 | Opening speed: 0.8–1.4 s for first rows against a 0.4 s target |
 | Commit details and changed files | 🟢 | 🟠 | — |
 | Local Changes: stage, unstage, commit, amend | 🟢 | 🟠 | — |
 | Hunk staging | 🟢 | 🟠 | Single-line staging (backlog) |

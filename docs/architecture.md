@@ -24,7 +24,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 
 | Area | Modules |
 | --- | --- |
-| Git reads and history | `git` (reads, snapshots), `graph` (lanes), `history_filter` (filtered `log` arguments), `history_cache` (startup preview), `sidebar`, `divergence` |
+| Git reads and history | `git` (reads, snapshots), `graph` (lanes, one row at a time), `history_index` (compact streamed rows), `history_stream` (`git log` streaming and the commit count), `history_filter` (filtered `log` arguments), `history_cache` (startup preview), `sidebar`, `divergence` |
 | Working copy | `working` (status, stage, commit), `diff` (bounded diffs, hunks), `image_bytes` (old and new image bytes for previews, LFS store), `line_staging` (patches for selected diff lines), `files` (selected-file actions), `file_rules` (ignore targets and attributes), `file_tools` (external diff), `lfs`, `patches`, `drafts` |
 | Branches and history actions | `branches`, `history_actions` (reset, revert, cherry-pick), `rebase_plan` (interactive rebase todo and messages), `repository_actions` (Repository menu), `recovery` (sequences), `reflog` (reflog pages, lost commits), `conflicts`, `conflict_text` |
 | Stashes and files | `stashes`, `selected_stash`, `historical` (historical file actions), `file_history` (history, Blame) |
@@ -34,7 +34,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 
 ## Desktop modules (`rust/desktop/src`)
 
-- **Shell:** `main.rs` (module list and startup only), `workspace` (`Workspace`, `Tab`, `Event`), `workspace_ui` (one frame: modal state, shortcuts, panel order), `workspace_events` (applies worker results), `workspace_history` (history reads, paging, locate), `workspace_open` (repositories, tabs, Local Changes), `workspace_lifecycle` (exit, preferences), `caption` (custom title bar), `workspace_tabs`, `tab_markers`, `workspace_split`, `window_geometry` (saved sizes; `window_geometry/placement` restores the main window's position, monitor and DPI), `native_windows` (extra viewports), `ui_scale`.
+- **Shell:** `main.rs` (module list and startup only), `workspace` (`Workspace`, `Tab`, `Event`), `workspace_ui` (one frame: modal state, shortcuts, panel order), `workspace_events` (applies worker results), `workspace_history` (history reads, streaming, locate), `history_rows` (a tab's streamed rows), `tab_memory` (Active, Recent and Idle tab tiers, background budget), `workspace_open` (repositories, tabs, Local Changes), `workspace_lifecycle` (exit, preferences), `caption` (custom title bar), `workspace_tabs`, `tab_markers`, `workspace_split`, `window_geometry` (saved sizes; `window_geometry/placement` restores the main window's position, monitor and DPI), `native_windows` (extra viewports), `ui_scale`.
 - **Workspace panels:** `toolbar` (with the Activity popup; `header_status` rolls its header between repository and running operation), `tab_strip`, `sidebar_panel`, `details_panel`, `history_panel`; each reads the frame's `FrameFlags`.
 - **Shared look:** `workspace_style` (palette, `show_dialog`, `dialog_checkbox`, close button), `avatars`, `avatar_provider`, `dates`, `numbers`, `path_text`.
 - **History:** `history_view`, `history_filter` (filter bar, debounced filtered reads), `history_row`, `history_menu`, `history_review`, `rebase_editor` (interactive rebase dialog), `history_cache`, `sidebar`, `divergence`.
@@ -47,7 +47,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 - Profile: `%LOCALAPPDATA%\ShovelRust\Foundation`, or an explicit `--data-directory PATH` for isolated tests.
   - `settings.json` is versioned and bounded. Saves are atomic with a backup, competing writers are detected, and a failed save keeps your edits.
   - `CommitDrafts/` holds revisioned drafts per worktree.
-  - `history-view.json` is a disposable cache of the last history page.
+  - `history-view.json` is a disposable cache of each tab's first screen of history.
 - No credentials, Git output or diffs are ever persisted.
 - The folder name `ShovelRust` is kept so existing installs keep their data. See [todo/cleanup.md](todo/cleanup.md).
 

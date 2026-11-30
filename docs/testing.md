@@ -52,7 +52,7 @@ While working, run a single test with `cargo test --locked -p <crate> <filter>`;
 This starts only when the owner says a Beta is ready for Stable. First run the slow tier above on the candidate commit. Tell the owner before the desktop part starts; the desktop is needed for a while. Use one isolated profile (`--data-directory`) and disposable repositories, including a local bare remote for network actions.
 
 1. **Install and update:** install the current Stable, then update in-app to the candidate. Settings, drafts and tabs must be kept. Also check repair and uninstall.
-2. **History:** open small and merge-heavy fixtures; use paging, Home, arrows, stash lane, incoming commits and sidebar navigation.
+2. **History:** open small and merge-heavy fixtures; scroll the whole list (drag the scrollbar to the oldest commit), Home, arrows, switch tabs after 5 minutes away, stash lane, incoming commits and sidebar navigation.
 3. **Local Changes:** stage and unstage files and hunks, discard, commit, amend, Commit+Push, draft survival across restart.
 4. **Network:** Fetch, Pull (rebase and merge with auto-stash), Push, Sync, a refused push then force push with lease, first-use dialogs, automatic fetch.
 5. **Branches and history actions:** create, checkout with dirty files, delete, upstream, reset (all modes), revert, cherry-pick, undo last commit.
