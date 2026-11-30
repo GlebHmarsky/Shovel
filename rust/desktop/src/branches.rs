@@ -1138,8 +1138,7 @@ mod tests {
             for _ in 0..2 {
                 self.render(vec![]).drop_without_applying_deltas();
             }
-            let output = self.visible();
-            let update = output.platform_output.accesskit_update.as_ref().unwrap();
+            let update = self.visible();
             let bounds = update
                 .nodes
                 .iter()
@@ -1157,7 +1156,6 @@ mod tests {
                 .iter()
                 .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
                 .collect::<Vec<_>>();
-            output.drop_without_applying_deltas();
             let bounds = bounds
                 .unwrap_or_else(|| panic!("missing control {label}; visible labels: {labels:?}"));
             let point = egui::pos2(
@@ -1176,18 +1174,18 @@ mod tests {
                 .drop_without_applying_deltas();
             }
         }
-        fn visible(&mut self) -> egui::FullOutput {
+        /// The first accessibility tree with labelled controls, taken out and the frame
+        /// released before the caller reads nodes or asserts on them.
+        fn visible(&mut self) -> egui::accesskit::TreeUpdate {
             for _ in 0..4 {
-                let output = self.render(vec![]);
-                if output
-                    .platform_output
-                    .accesskit_update
-                    .as_ref()
-                    .is_some_and(|u| u.nodes.iter().any(|(_, n)| n.label().is_some()))
-                {
-                    return output;
-                }
+                let mut output = self.render(vec![]);
+                let update = output.platform_output.accesskit_update.take();
                 output.drop_without_applying_deltas();
+                if let Some(update) =
+                    update.filter(|u| u.nodes.iter().any(|(_, n)| n.label().is_some()))
+                {
+                    return update;
+                }
             }
             panic!("dialog did not publish visible controls");
         }
@@ -1240,8 +1238,7 @@ mod tests {
             .unwrap();
         let mut h = Harness::new(git.clone());
         h.dialogs.reset(&snapshot, commit.clone());
-        let output = h.visible();
-        let update = output.platform_output.accesskit_update.as_ref().unwrap();
+        let update = h.visible();
         let labels = update
             .nodes
             .iter()
@@ -1253,7 +1250,6 @@ mod tests {
                 && node.label() == Some(text("HistoryResetMixed").as_str())
                 && node.toggled() == Some(egui::accesskit::Toggled::True)
         });
-        output.drop_without_applying_deltas();
         for required in [
             snapshot.worktree.to_string_lossy().as_ref(),
             "main",
@@ -1329,18 +1325,13 @@ mod tests {
         let mut h = Harness::new(git.clone());
         h.dialogs
             .confirm_recovery(&snapshot, recovery::Action::Abort);
-        let output = h.visible();
-        let labels = output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
+        let update = h.visible();
+        let labels = update
             .nodes
             .iter()
             .filter_map(|(_, n)| n.value().or(n.label()))
             .collect::<Vec<_>>()
             .join("\n");
-        output.drop_without_applying_deltas();
         for required in [
             snapshot.worktree.to_string_lossy().as_ref(),
             "side",
@@ -1381,8 +1372,7 @@ mod tests {
         assert!(
             matches!(&h.dialogs.active.as_ref().unwrap().form, Form::Checkout(review) if !review.started && review.receiver.is_none())
         );
-        let output = h.visible();
-        let nodes = &output.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        let nodes = h.visible().nodes;
         let reading = nodes
             .iter()
             .any(|(_, n)| n.value() == Some(text("CheckoutReading").as_str()));
@@ -1390,7 +1380,6 @@ mod tests {
             .iter()
             .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
             .collect::<Vec<_>>();
-        output.drop_without_applying_deltas();
         assert!(reading, "first frame labels: {labels:?}");
         h.ready();
         h.click(&text("CheckoutStash"));
@@ -1434,19 +1423,12 @@ mod tests {
             .unwrap();
         let mut h = Harness::new(git.clone());
         h.dialogs.confirm_delete(&snapshot, target);
-        let output = h.visible();
-        let nodes = &output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes;
+        let nodes = h.visible().nodes;
         let confirmation = nodes.iter().any(|(_, n)| n.value().is_some_and(|s| {
             s.contains(&snapshot.worktree.to_string_lossy().to_string())
                 && s.contains(&target.name)
                 && s.contains(&target.hash)
         }));
-        output.drop_without_applying_deltas();
         assert!(confirmation);
         assert!(!h.scheduler.has_accepted_work());
         h.click(&text("ActionCancel"));
@@ -1484,13 +1466,7 @@ mod tests {
         h.click(&text("CheckoutDiscard"));
         assert!(matches!(&h.dialogs.active.as_ref().unwrap().form,
             Form::Checkout(review) if review.changes == Changes::DiscardTracked));
-        let output = h.visible();
-        let nodes = &output
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
-            .nodes;
+        let nodes = h.visible().nodes;
         let tracked = nodes.iter().any(|(_, n)| n.value() == Some("tracked.txt"));
         let untracked = nodes
             .iter()
@@ -1499,7 +1475,6 @@ mod tests {
             n.value()
                 .is_some_and(|s| s.contains("Confirm discarding") && s.contains(&target.hash))
         });
-        output.drop_without_applying_deltas();
         assert!(tracked);
         assert!(!untracked);
         assert!(confirmation);
