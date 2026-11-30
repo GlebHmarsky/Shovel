@@ -56,6 +56,17 @@ impl Workspace {
                             ("Worktrees", ""),
                         ] {
                             let group_id = format!("{}|{}", tab.path.display(), key);
+                            // Submodule commands need Git, no paused sequence and no other
+                            // accepted work here; the menus read only cached state.
+                            let submodule_blocked = if self.git.is_none() {
+                                Some("GitErrorMissingGit")
+                            } else if !history.snapshot.operations.is_empty() {
+                                Some("ActionSequence")
+                            } else if self.operations.running_in(&history.snapshot.worktree) {
+                                Some("SubmoduleBusy")
+                            } else {
+                                None
+                            };
                             let mut collapsed: Vec<String> = self
                                 .settings
                                 .get("CollapsedSidebarGroups")
@@ -83,6 +94,7 @@ impl Workspace {
                                     .show(ui, |ui| {
                                         if key == "Submodules" {
                                             if let Some(value) = &tab.sidebar.value {
+                                                let blocked = submodule_blocked;
                                                 for module in &value.submodules {
                                                     let response = workspace_style::reference_row(ui, false, &module.path, key).on_hover_text(&module.path);
                                                     if response.clicked() || response.has_focus() && ui.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Enter)) {
@@ -92,13 +104,30 @@ impl Workspace {
                                                         if ui.button(strings::text("SidebarOpenSubmodule")).clicked() {
                                                             submodule_open=Some((tab.id,history.snapshot.clone(),module.clone())); ui.close();
                                                         }
-                                                        for (operation,label) in [(shovel_core::submodules::Operation::Update,"ActionTitleSubmoduleUpdate"),
-                                                            (shovel_core::submodules::Operation::Sync,"ActionTitleSubmoduleSync")] {
-                                                            if ui.add_enabled(history.snapshot.operations.is_empty() && self.git.is_some(),egui::Button::new(strings::text(label)))
-                                                                .on_disabled_hover_text(strings::text(if self.git.is_none() { "GitErrorMissingGit" } else { "ActionSequence" })).clicked()
+                                                        use shovel_core::submodules::Operation;
+                                                        for (operation,label) in [(Operation::Update,"ActionTitleSubmoduleUpdate"),
+                                                            (Operation::UpdateRecursive,"ActionTitleSubmoduleUpdateRecursive"),
+                                                            (Operation::Sync,"ActionTitleSubmoduleSync")] {
+                                                            if ui.add_enabled(blocked.is_none(),egui::Button::new(strings::text(label)))
+                                                                .on_disabled_hover_text(strings::text(blocked.unwrap_or_default())).clicked()
                                                                 && let Some(git)=&self.git {
                                                                 self.operations.submit_submodule(shovel_core::submodules::Action{target:module.clone(),operation},
                                                                     &history.snapshot,git.clone(),&self.scheduler,&ctx);
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                        ui.separator();
+                                                        // Both open a review that reads the actual targets first.
+                                                        for (remove, label) in [(false, "SubmoduleDeinitMenu"), (true, "SubmoduleRemoveMenu")] {
+                                                            if ui.add_enabled(blocked.is_none(), egui::Button::new(strings::text(label)))
+                                                                .on_disabled_hover_text(strings::text(blocked.unwrap_or_default()))
+                                                                .clicked()
+                                                            {
+                                                                management = Some(management::Request::ReviewSubmodule {
+                                                                    snapshot: history.snapshot.clone(),
+                                                                    module: module.clone(),
+                                                                    remove,
+                                                                });
                                                                 ui.close();
                                                             }
                                                         }
@@ -524,6 +553,37 @@ impl Workspace {
                                             snapshot: history.snapshot.clone(),
                                             targets: prunable,
                                         });
+                                        ui.close();
+                                    }
+                                });
+                            }
+                            if key == "Submodules" {
+                                let snapshot = &history.snapshot;
+                                group.header_response.context_menu(|ui| {
+                                    if ui.add_enabled(submodule_blocked.is_none(), egui::Button::new(strings::text("SubmoduleAddMenu")))
+                                        .on_disabled_hover_text(strings::text(submodule_blocked.unwrap_or_default()))
+                                        .clicked()
+                                    {
+                                        management = Some(management::Request::AddSubmodule(snapshot.clone()));
+                                        ui.close();
+                                    }
+                                    let update = submodule_blocked.or(match &tab.sidebar.value {
+                                        None => Some("SidebarLoading"),
+                                        Some(value) if value.submodules.is_empty() => Some("SubmoduleNone"),
+                                        Some(_) => None,
+                                    });
+                                    if ui.add_enabled(update.is_none(), egui::Button::new(strings::text("ActionTitleSubmoduleUpdateAll")))
+                                        .on_disabled_hover_text(strings::text(update.unwrap_or_default()))
+                                        .clicked()
+                                        && let Some(git) = &self.git
+                                    {
+                                        self.operations.submit_submodule_change(
+                                            shovel_core::submodules::Change::UpdateAll,
+                                            snapshot,
+                                            git.clone(),
+                                            &self.scheduler,
+                                            &ctx,
+                                        );
                                         ui.close();
                                     }
                                 });

@@ -9,6 +9,7 @@ enum LocalAction {
     Stash(shovel_core::stashes::Action),
     Remote(shovel_core::remotes::Action),
     Submodule(shovel_core::submodules::Action),
+    SubmoduleChange(shovel_core::submodules::Change),
     Repository(shovel_core::repository_actions::Action),
 }
 impl LocalAction {
@@ -34,6 +35,8 @@ impl LocalAction {
             Self::Repository(shovel_core::repository_actions::Action::RemoveWorktree { path, .. }) => {
                 Some(path.to_string_lossy().into_owned())
             }
+            Self::Submodule(action) => Some(action.target.path.clone()),
+            Self::SubmoduleChange(shovel_core::submodules::Change::Add { path, .. }) => Some(path.clone()),
             _ => None,
         }
     }
@@ -51,6 +54,7 @@ impl LocalAction {
             Self::Recovery(action) => format!("recovery:{action:?}"),
             Self::Stash(action) => format!("stash:{action:?}"),
             Self::Submodule(action) => format!("submodule:{action:?}"),
+            Self::SubmoduleChange(change) => format!("submodule-change:{:x}", Sha256::digest(format!("{change:?}"))),
             Self::Repository(action) => format!("repository:{:x}", Sha256::digest(format!("{action:?}"))),
             Self::Remote(action) => format!(
                 "remote:{:x}",
@@ -392,9 +396,13 @@ impl Controller {
         scheduler: &Scheduler,
         ctx: &egui::Context,
     ) {
+        use shovel_core::submodules::Operation;
         let label = match action.operation {
-            shovel_core::submodules::Operation::Update => "ActionTitleSubmoduleUpdate",
-            shovel_core::submodules::Operation::Sync => "ActionTitleSubmoduleSync",
+            Operation::Update => "ActionTitleSubmoduleUpdate",
+            Operation::UpdateRecursive => "ActionTitleSubmoduleUpdateRecursive",
+            Operation::Sync => "ActionTitleSubmoduleSync",
+            Operation::Deinit => "ActionTitleSubmoduleDeinit",
+            Operation::Remove => "ActionTitleSubmoduleRemove",
         };
         self.submit_local(
             label,
@@ -404,6 +412,25 @@ impl Controller {
             scheduler,
             ctx,
         );
+    }
+    /// Adds a submodule or updates all of them recursively, as an accepted command.
+    pub fn submit_submodule_change(
+        &mut self,
+        change: shovel_core::submodules::Change,
+        snapshot: &Snapshot,
+        git: Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        let label = match change {
+            shovel_core::submodules::Change::Add { .. } => "ActionTitleSubmoduleAdd",
+            shovel_core::submodules::Change::UpdateAll => "ActionTitleSubmoduleUpdateAll",
+        };
+        self.submit_local(label, LocalAction::SubmoduleChange(change), snapshot, git, scheduler, ctx);
+    }
+    /// Whether accepted or waiting Activity work runs in this repository.
+    pub(crate) fn running_in(&self, path: &std::path::Path) -> bool {
+        self.runs.iter().any(|run| !run.done && !run.background && crate::Workspace::same_path(&run.path, path))
     }
     pub(crate) fn submit_repository_action(
         &mut self, label: &'static str, action: shovel_core::repository_actions::Action,
@@ -493,9 +520,15 @@ impl Controller {
                         let prepared = git
                             .prepare_local(&captured, true, &Cancellation::default())
                             .map_err(|e| error_log(&e))?;
-                        let auth = (action.operation == shovel_core::submodules::Operation::Update)
+                        let auth = action.operation.needs_authentication()
                             .then(start_authentication).transpose()?;
                         git.execute_submodule(&prepared, action, auth.as_ref(), Some(progress))
+                    } else if let LocalAction::SubmoduleChange(change) = &action {
+                        let prepared = git
+                            .prepare_local(&captured, true, &Cancellation::default())
+                            .map_err(|e| error_log(&e))?;
+                        let auth = start_authentication()?;
+                        git.execute_submodule_change(&prepared, change, Some(&auth), Some(progress))
                     } else if let LocalAction::Repository(action) = &action {
                         let auth = action.needs_authentication().then(start_authentication).transpose()?;
                         git.execute_repository_action(&captured, action, auth.as_ref(), Some(progress))
@@ -518,6 +551,7 @@ impl Controller {
                             | LocalAction::Stash(_)
                             | LocalAction::Remote(_)
                             | LocalAction::Submodule(_)
+                            | LocalAction::SubmoduleChange(_)
                             | LocalAction::Repository(_) => unreachable!(),
                         }
                     };

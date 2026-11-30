@@ -353,3 +353,105 @@ fn sidebar_submodule_accepted_update_survives_all_tabs_closing_and_retains_failu
     assert!(title);
     assert!(failure, "Activity did not expose the native dirty-file failure");
 }
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn sidebar_submodule_add_form_deinit_refusal_and_remove_review_stage_actual_targets() {
+    use crate::workspace_interaction_tests::{released, sidebar_point};
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.set_embed_viewports(true);
+    let (f, mut app, child, _) = submodule_fixture(&ctx);
+    let head = f.command(&["rev-parse", "HEAD"], &[]);
+    let source = f._temp.path().join("child-source");
+    let primary = egui::PointerButton::Primary;
+    // The text one frame painted, read after the frame is released.
+    let painted = |app: &mut Workspace| -> Vec<String> {
+        released(frame(&ctx, app, vec![]))
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Frames until a review's worker read paints a line `matches` accepts.
+    let shown = |app: &mut Workspace, matches: &dyn Fn(&str) -> bool| -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            app.receive(&ctx);
+            let lines = painted(app);
+            if lines.iter().any(|line| matches(line)) {
+                // The window fits its new body over the next frames.
+                for _ in 0..3 {
+                    frame(&ctx, app, vec![]).drop_without_applying_deltas();
+                }
+                return painted(app);
+            }
+            assert!(Instant::now() < end, "review did not load: {lines:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    // Add, from the section header: the form starts on its URL field.
+    let header = format!("{}  1", strings::text("Submodules"));
+    sidebar_click(&ctx, &mut app, &header, egui::PointerButton::Secondary);
+    sidebar_click(&ctx, &mut app, &strings::text("SubmoduleAddMenu"), primary);
+    assert!(!app.scheduler.has_accepted_work(), "opening the form runs no Git");
+    let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+    for events in [
+        vec![egui::Event::Text(source.to_string_lossy().into_owned())],
+        vec![key(egui::Key::Tab)],
+        vec![egui::Event::Text("libs/other".into())],
+    ] {
+        frame(&ctx, &mut app, events).drop_without_applying_deltas();
+    }
+    sidebar_click(&ctx, &mut app, &strings::text("SubmoduleAddConfirm"), primary);
+    settle_submodule(&mut app, &ctx);
+    assert_eq!(
+        f.command(&["diff", "--cached", "--name-status"], &[]),
+        "M\t.gitmodules\nA\tlibs/other"
+    );
+    assert!(f.root.join("libs/other/file").is_file());
+    assert_eq!(f.command(&["rev-parse", "HEAD"], &[]), head, "nothing is committed");
+
+    // Deinit reviews the child first and refuses its local change.
+    fs::write(child.join("file"), "local child\n").unwrap();
+    sidebar_click(&ctx, &mut app, "modules/child", egui::PointerButton::Secondary);
+    sidebar_click(&ctx, &mut app, &strings::text("SubmoduleDeinitMenu"), primary);
+    let refusal = strings::text("SubmoduleDeinitDirtyReview");
+    shown(&mut app, &|label| label == refusal);
+    let confirm = sidebar_point(&ctx, &mut app, &strings::text("SubmoduleDeinitConfirm")).unwrap();
+    assert!(confirm.1, "a dirty child cannot be deinitialized");
+    sidebar_click(&ctx, &mut app, &strings::text("ActionCancel"), primary);
+    assert!(app.repository_dialog.is_none() && !app.scheduler.has_accepted_work());
+    assert_eq!(fs::read_to_string(child.join("file")).unwrap(), "local child\n");
+
+    // Remove names the folder, the .gitmodules entry and .git/modules/<name>.
+    sidebar_click(&ctx, &mut app, "modules/child", egui::PointerButton::Secondary);
+    sidebar_click(&ctx, &mut app, &strings::text("SubmoduleRemoveMenu"), primary);
+    let repository = strings::text("SubmoduleRemoveModules");
+    let repository = repository.split("{0}").next().unwrap().to_owned();
+    let lines = shown(&mut app, &|label| {
+        label.starts_with(&repository) && label.replace('\\', "/").contains("/.git/modules/modules/child,")
+    });
+    for line in [
+        strings::format("SubmoduleRemoveEntry", &["modules/child"]),
+        strings::format("SubmoduleRemoveChanges", &["1"]),
+        strings::text("SubmoduleRemoveStaged"),
+    ] {
+        assert!(lines.contains(&line), "{line} in {lines:?}");
+    }
+    sidebar_click(&ctx, &mut app, &strings::text("SubmoduleRemoveConfirm"), primary);
+    settle_submodule(&mut app, &ctx);
+    assert_eq!(
+        f.command(&["diff", "--cached", "--name-status"], &[]),
+        "M\t.gitmodules\nA\tlibs/other\nD\tmodules/child"
+    );
+    assert!(!child.exists() && !f.root.join(".git/modules/modules/child").exists());
+    assert_eq!(f.command(&["rev-parse", "HEAD"], &[]), head);
+}

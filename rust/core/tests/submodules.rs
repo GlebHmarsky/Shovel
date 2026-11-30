@@ -5,7 +5,7 @@ use shovel_core::{
     operation::Error,
     process::{self, Cancellation, Lifetime},
     sidebar::Submodule,
-    submodules::{Action, Operation},
+    submodules::{Action, Change, Operation},
     working::MutationGate,
 };
 use std::{
@@ -395,6 +395,104 @@ fn update_preserves_nested_uninitialized_submodule_and_native_hooks() {
         "selected update must not recurse"
     );
     assert_eq!(command(&f.git, &child, &["rev-parse", "HEAD"]), target);
+    // Update recursively initializes the nested submodule of the selected one.
+    assert!(f.execute(Operation::UpdateRecursive).unwrap().succeeded());
+    assert!(child.join("nested/.git").exists());
+    // Updating all recursively starts from nothing initialized.
+    command(&f.git, &f.root, &["submodule", "deinit", "--all", "--force"]);
+    assert!(!child.join(".git").exists());
+    let (context, _) = f.context_and_target();
+    let all = f
+        .git
+        .execute_submodule_change(&context, &Change::UpdateAll, None, None)
+        .unwrap();
+    assert!(all.succeeded(), "{}", all.output);
+    assert_eq!(all.related.as_slice(), std::slice::from_ref(&child));
+    assert_eq!(command(&f.git, &child, &["rev-parse", "HEAD"]), target);
+    assert!(child.join("nested/.git").exists());
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn add_deinit_and_remove_stage_their_results_and_name_actual_targets() {
+    let f = Fixture::new();
+    let child = f.root.join("modules/child");
+    let bare = f.temp.path().join("other.git");
+    command(&f.git, f.temp.path(), &["clone", "--quiet", "--bare", f.source.to_str().unwrap(), bare.to_str().unwrap()]);
+    let head = command(&f.git, &f.root, &["rev-parse", "HEAD"]);
+    // Add: the gitlink and .gitmodules are staged, nothing is committed.
+    let (context, _) = f.context_and_target();
+    let add = Change::Add {
+        url: bare.to_string_lossy().into_owned(),
+        path: r"libs\other".into(),
+        branch: "main".into(),
+    };
+    let added = f.git.execute_submodule_change(&context, &add, None, None).unwrap();
+    assert!(added.succeeded(), "{}", added.output);
+    let other = f.root.join("libs/other");
+    assert_eq!(added.related.as_slice(), std::slice::from_ref(&other));
+    assert_eq!(command(&f.git, &other, &["rev-parse", "HEAD"]), f.second);
+    assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        command(&f.git, &f.root, &["diff", "--cached", "--name-status"]),
+        "M\t.gitmodules\nA\tlibs/other"
+    );
+    assert_eq!(
+        command(&f.git, &f.root, &["config", "--file", ".gitmodules", "submodule.libs/other.branch"]),
+        "main"
+    );
+    command(&f.git, &f.root, &["commit", "-m", "add other"]);
+
+    // Deinit refuses a child with local changes, then keeps .gitmodules and .git/modules.
+    let selected = |path: &str| {
+        let snapshot = f.git.inspect(&f.root, &Cancellation::default()).unwrap();
+        let context = f.git.prepare_local(&snapshot, true, &Cancellation::default()).unwrap();
+        let target = f.git.sidebar(&snapshot, &Cancellation::default()).unwrap().submodules
+            .into_iter().find(|m| m.path == path).unwrap();
+        (context, target)
+    };
+    let run = |path: &str, operation| {
+        let (context, target) = selected(path);
+        f.git.execute_submodule(&context, &Action { target, operation }, None, None)
+    };
+    let (context, target) = selected("modules/child");
+    let details = f.git.submodule_details(&context.repository, &target, &Cancellation::default()).unwrap();
+    assert_eq!(details.name, "modules/child");
+    assert!(details.initialized && details.modules_present && details.changes.is_empty());
+    assert_eq!((details.files.as_slice(), details.file_count), (["file".to_owned()].as_slice(), 1));
+    fs::write(child.join("untracked"), "keep\n").unwrap();
+    let details = f.git.submodule_details(&context.repository, &target, &Cancellation::default()).unwrap();
+    assert_eq!(details.changes, ["?? untracked"]);
+    assert_eq!(run("modules/child", Operation::Deinit).err().unwrap().code(), "SubmoduleDeinitDirty");
+    assert!(child.join("untracked").exists());
+    fs::remove_file(child.join("untracked")).unwrap();
+    let modules = f.root.join(".git/modules/modules/child");
+    assert!(run("modules/child", Operation::Deinit).unwrap().succeeded());
+    assert!(!child.join("file").exists() && modules.is_dir());
+    assert!(fs::read_to_string(f.root.join(".gitmodules")).unwrap().contains("modules/child"));
+    assert!(command(&f.git, &f.root, &["status", "--porcelain"]).is_empty());
+
+    // Remove deletes the working files, the entry and .git/modules/<name>, staged only.
+    let (context, target) = selected("libs/other");
+    let snapshot = &context.repository;
+    let details = f.git.submodule_details(snapshot, &target, &Cancellation::default()).unwrap();
+    let other_modules = f.root.join(".git/modules/libs/other");
+    let committed = command(&f.git, &f.root, &["rev-parse", "HEAD"]);
+    assert_eq!(
+        details.modules.to_string_lossy().replace('\\', "/").to_lowercase(),
+        other_modules.to_string_lossy().replace('\\', "/").to_lowercase()
+    );
+    let removed = f
+        .git
+        .execute_submodule(&context, &Action { target, operation: Operation::Remove }, None, None)
+        .unwrap();
+    assert!(removed.succeeded(), "{}", removed.output);
+    assert!(!other.exists() && !other_modules.exists());
+    assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), committed);
+    assert_eq!(
+        command(&f.git, &f.root, &["diff", "--cached", "--name-status"]),
+        "M\t.gitmodules\nD\tlibs/other"
+    );
+    assert!(!fs::read_to_string(f.root.join(".gitmodules")).unwrap().contains("libs/other"));
 }
 #[test]
 fn submodule_paths_reject_escape_aliases_and_link_components() {
