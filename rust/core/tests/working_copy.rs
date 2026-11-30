@@ -135,7 +135,7 @@ fn measure_stage_unstage_rows_and_selected_diff() {
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn targeted_index_actions_fall_back_when_a_native_hook_stages_an_unreviewed_file() {
+fn targeted_index_actions_fall_back_when_a_native_hook_stages_a_file_or_moves_head() {
     let (temp, git) = fixture();
     let root = temp.path();
     let cancel = Cancellation::default();
@@ -166,6 +166,43 @@ fn targeted_index_actions_fall_back_when_a_native_hook_stages_an_unreviewed_file
         updated.entries,
         git.working_copy(root, &cancel).unwrap().entries
     );
+
+    // A hook that moves HEAD leaves the index alone; the reconciling status's
+    // branch header still refuses the path-limited result.
+    let other = updated.change(Group::Staged, "other").unwrap().clone();
+    fs::write(
+        root.join(".git/hooks/post-index-change"),
+        "#!/bin/sh\nif test ! -f .git/moved-head; then touch .git/moved-head; git update-ref HEAD \"$(git commit-tree 'HEAD^{tree}' -p HEAD -m hook)\"; fi\n",
+    )
+    .unwrap();
+    let result = git
+        .execute_working_for_editor(&updated, &Action::Unstage(vec![other]), None)
+        .unwrap();
+    assert!(root.join(".git/moved-head").exists());
+    assert!(result.succeeded() && !result.needs_full_scan);
+    let moved = result.updated.unwrap();
+    assert_eq!(moved.repository.head.as_deref(), Some(command(&git, root, &["rev-parse", "HEAD"]).trim()));
+    assert!(moved.change(Group::Unstaged, "other").is_some());
+
+    // A path-limited result lends its directories to the full read that follows,
+    // which still reads refs, configuration and status. A changed configuration
+    // (here core.worktree) sends that read back through rev-parse.
+    let chosen = moved.change(Group::Staged, "chosen").unwrap().clone();
+    let result = git
+        .execute_working_for_editor(&moved, &Action::Unstage(vec![chosen]), None)
+        .unwrap();
+    assert!(result.succeeded() && result.needs_full_scan);
+    let partial = result.updated.unwrap();
+    let follow_up = git.working_copy_after(root, Some(&partial), &cancel).unwrap();
+    let fresh = git.working_copy(root, &cancel).unwrap();
+    assert_eq!(follow_up.entries, fresh.entries);
+    assert_eq!(follow_up.repository.head, fresh.repository.head);
+    assert_eq!(follow_up.index_stamp, fresh.index_stamp);
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    command(&git, root, &["config", "core.worktree", elsewhere.to_str().unwrap()]);
+    assert!(git.working_copy(root, &cancel).is_err());
+    assert!(git.working_copy_after(root, Some(&partial), &cancel).is_err());
 }
 
 #[test]
