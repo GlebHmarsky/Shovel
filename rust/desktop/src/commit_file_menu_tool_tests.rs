@@ -72,7 +72,7 @@ fn lfs_and_ignore_submenus_write_only_the_selected_root_rules() {
     let mut h = Harness::new();
     // The LFS submenu applies an attribute reset, and Ignore is disabled for a tracked file.
     h.menu();
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     assert!(
         out.platform_output
             .accesskit_update
@@ -82,7 +82,6 @@ fn lfs_and_ignore_submenus_write_only_the_selected_root_rules() {
             .iter()
             .any(|(_, n)| n.label() == Some(text("FileIgnoreMenu").as_str()) && n.is_disabled())
     );
-    out.drop_without_applying_deltas();
     h.click(&text("FileLfsMenu"));
     assert!(!h.editor.scheduler.has_accepted_work());
     h.click(&text("FileLfsUntrack"));

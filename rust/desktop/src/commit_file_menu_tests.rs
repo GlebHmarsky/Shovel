@@ -2,6 +2,7 @@
 //! modules below, one per feature.
 use super::*;
 use shovel_core::process::{self, Lifetime};
+use crate::workspace_interaction_tests::released;
 use std::fs;
 
 struct Harness {
@@ -113,7 +114,7 @@ impl Harness {
         }
     }
     fn point(&mut self, label: &str) -> egui::Pos2 {
-        let out = self.render(vec![]);
+        let out = released(self.render(vec![]));
         let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
         let n = nodes
             .iter()
@@ -131,9 +132,7 @@ impl Harness {
                 )
             });
         let r = n.1.bounds().unwrap();
-        let point = egui::pos2((r.x0 + r.x1) as f32 / 2., (r.y0 + r.y1) as f32 / 2.);
-        out.drop_without_applying_deltas();
-        point
+        egui::pos2((r.x0 + r.x1) as f32 / 2., (r.y0 + r.y1) as f32 / 2.)
     }
     fn click_at(&mut self, point: egui::Pos2, button: egui::PointerButton) {
         self.render(vec![egui::Event::PointerMoved(point)])

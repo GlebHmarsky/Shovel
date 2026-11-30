@@ -126,7 +126,7 @@ fn amend_confirmation_keeps_the_reviewed_head_and_destination_through_refresh() 
     h.until(|e| {
         !e.loading && e.context.as_ref().unwrap().repository.head.as_ref() == Some(&external)
     });
-    let frame = h.render(vec![]);
+    let frame = released(h.render(vec![]));
     let nodes = &frame
         .platform_output
         .accesskit_update
@@ -140,7 +140,6 @@ fn amend_confirmation_keeps_the_reviewed_head_and_destination_through_refresh() 
     );
     assert!(nodes.iter().any(|(_, n)| n.value()
         == Some(strings::format("CommitPushTarget", &["team", "review/main"]).as_str())));
-    frame.drop_without_applying_deltas();
     h.click(&text("CommitAmendReview"));
     h.until(|e| !e.busy);
     assert_eq!(h.git(&["rev-parse", "HEAD"]), external);

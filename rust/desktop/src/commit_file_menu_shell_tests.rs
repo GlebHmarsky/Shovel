@@ -158,7 +158,7 @@ fn shell_open_hands_off_current_working_bytes_and_explorer_fallback_keeps_the_re
     });
     let point = h.point("Unstaged · Deleted · file.txt");
     h.click_at(point, egui::PointerButton::Secondary);
-    let output = h.render(vec![]);
+    let output = released(h.render(vec![]));
     assert!(
         output
             .platform_output
@@ -169,7 +169,6 @@ fn shell_open_hands_off_current_working_bytes_and_explorer_fallback_keeps_the_re
             .iter()
             .any(|(_, n)| n.label() == Some(format!("{} {}", text("FileMenuOpen"), text("FileMenuOpenKeys")).as_str()) && n.is_disabled())
     );
-    output.drop_without_applying_deltas();
     let captured = Arc::new(std::sync::Mutex::new(None));
     let target = captured.clone();
     h.editor.shell_launcher = Arc::new(move |prepared| {

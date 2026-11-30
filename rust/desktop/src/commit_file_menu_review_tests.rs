@@ -18,7 +18,7 @@ fn file_menu_reads_nothing_and_confirmation_freezes_actual_targets_before_discar
     h.menu();
     h.click(&text("FileDiscardMenu"));
     assert!(h.editor.file_confirmation.is_some());
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
     assert!(
         nodes.iter().any(|(_, n)| n.value()
@@ -43,7 +43,6 @@ fn file_menu_reads_nothing_and_confirmation_freezes_actual_targets_before_discar
             )
         })
     }));
-    out.drop_without_applying_deltas();
     assert_eq!(
         fs::read(h.editor.path.join("file.txt")).unwrap(),
         b"worktree\n"
@@ -102,12 +101,11 @@ fn stale_confirmation_disables_discard_and_delete_does_not_allow_commit_shortcut
         .working_copy(&h.editor.path, &Cancellation::default())
         .unwrap();
     h.editor.apply(updated, &h.ctx);
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
     assert!(nodes.iter().any(|(_, n)| n.role() == egui::Role::Button
         && n.label() == Some(text("FileDiscardButton").as_str())
         && n.is_disabled()));
-    out.drop_without_applying_deltas();
     h.click(&text("ActionCancel"));
     assert_eq!(
         fs::read(h.editor.path.join("file.txt")).unwrap(),
@@ -166,7 +164,7 @@ fn selected_stash_confirms_frozen_paths_and_message_then_finishes_after_view_clo
             .as_ref()
             .is_some_and(|c| c.action == file_menu::FileAction::Stash)
     );
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
     assert!(nodes.iter().any(
         |(_, n)| n.value() == Some(strings::format("FileStashTarget", &["file.txt"]).as_str())
@@ -187,7 +185,6 @@ fn selected_stash_confirms_frozen_paths_and_message_then_finishes_after_view_clo
         (bounds.x0 + bounds.x1) as f32 / 2.,
         (bounds.y0 + bounds.y1) as f32 / 2.,
     );
-    out.drop_without_applying_deltas();
     h.click_at(point, egui::PointerButton::Primary);
     h.render(vec![egui::Event::Text("selected שלום".into())])
         .drop_without_applying_deltas();

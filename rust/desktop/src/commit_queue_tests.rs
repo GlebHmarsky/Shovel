@@ -2,6 +2,7 @@
 //! modules below, one per feature.
 use super::*;
 use shovel_core::process::{self, Lifetime};
+use crate::workspace_interaction_tests::released;
 use std::{fs, path::Path};
 
 fn command(git: &Git, root: &Path, args: &[&str]) -> String {
@@ -135,7 +136,7 @@ impl Harness {
         }
     }
     fn point(&mut self, label: &str) -> egui::Pos2 {
-        let out = self.render(vec![]);
+        let out = released(self.render(vec![]));
         let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
         let node = &nodes
             .iter()
@@ -157,9 +158,7 @@ impl Harness {
             "{label} must stay available while another request runs"
         );
         let r = node.bounds().unwrap();
-        let p = egui::pos2((r.x0 + r.x1) as f32 / 2., (r.y0 + r.y1) as f32 / 2.);
-        out.drop_without_applying_deltas();
-        p
+        egui::pos2((r.x0 + r.x1) as f32 / 2., (r.y0 + r.y1) as f32 / 2.)
     }
     fn click(&mut self, label: &str) {
         let p = self.point(label);

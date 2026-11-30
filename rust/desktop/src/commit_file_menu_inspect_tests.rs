@@ -90,20 +90,19 @@ fn file_inspection_menu_opens_real_history_and_blame_and_copy_keeps_the_logical_
                 .is_some_and(|c| c.change(Group::Untracked, file).is_some())
     });
     let name = "Untracked · \u{2066}שלום.txt\u{2069}";
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     assert!(
         out.shapes.iter().any(
             |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("םולש.txt"))
         )
     );
-    out.drop_without_applying_deltas();
     h.click(name);
     h.render(vec![egui::Event::Copy])
         .drop_without_applying_deltas();
     assert_eq!(h.copied, [file]);
     h.key(egui::Key::Delete, egui::Modifiers::NONE);
     assert!(h.editor.file_confirmation.is_some());
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("םולש.txt") && t.galley.text().contains("permanently remove"))));
     assert!(
         out.platform_output
@@ -116,7 +115,6 @@ fn file_inspection_menu_opens_real_history_and_blame_and_copy_keeps_the_logical_
                 |v| v.contains("\u{2066}שלום.txt\u{2069}") && v.contains("permanently remove")
             ))
     );
-    out.drop_without_applying_deltas();
     assert_eq!(fs::read(target).unwrap(), b"keep this file");
 }
 
@@ -135,7 +133,7 @@ fn failed_status_read_keeps_rows_and_copy_but_requires_refresh_before_writing() 
     h.until(|editor| !editor.loading && editor.snapshot_error.is_some());
     assert!(Arc::ptr_eq(&reviewed, h.editor.context.as_ref().unwrap()));
     assert!(h.editor.current_context().is_none() && !h.editor.working_ready());
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
     for key in ["CommitStage", "Commit"] {
         assert!(
@@ -145,7 +143,6 @@ fn failed_status_read_keeps_rows_and_copy_but_requires_refresh_before_writing() 
         );
     }
     assert!(nodes.iter().any(|(_, n)| n.label().or(n.value()) == Some(text("CommitPreviousStatus").as_str())));
-    out.drop_without_applying_deltas();
     h.render(vec![egui::Event::Copy]).drop_without_applying_deltas();
     assert_eq!(h.copied, ["file.txt"]);
     h.key(egui::Key::Delete, egui::Modifiers::NONE);
@@ -219,7 +216,7 @@ fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
     for light in [false, true] {
         crate::workspace_style::apply(&h.ctx, light);
         h.render(vec![]).drop_without_applying_deltas();
-        let out = h.render(vec![]);
+        let out = released(h.render(vec![]));
         let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
         let labels = nodes
             .iter()
@@ -248,12 +245,11 @@ fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
                 nodes.iter().any(|(label_id, label)| label_id == id && label.value() == Some(expected.as_str()))
             )), "Missing input label {expected}");
         }
-        out.drop_without_applying_deltas();
     }
     Arc::make_mut(h.editor.context.as_mut().unwrap())
         .entries
         .clear();
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
     for key in ["CommitNoStaged", "CommitNoUnstaged"] {
         assert!(
@@ -262,5 +258,4 @@ fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
                 .any(|(_, n)| n.value() == Some(text(key).as_str()))
         );
     }
-    out.drop_without_applying_deltas();
 }
