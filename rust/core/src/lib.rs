@@ -39,6 +39,8 @@ pub mod cloning;
 #[cfg(windows)]
 pub mod divergence;
 #[cfg(windows)]
+pub mod force_push;
+#[cfg(windows)]
 mod lfs;
 #[cfg(windows)]
 mod line_staging;

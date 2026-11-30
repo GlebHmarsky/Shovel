@@ -513,6 +513,13 @@ impl Controller {
         git: Option<&Arc<Git>>,
         scheduler: &Scheduler,
     ) -> bool {
+        if self.force_review.is_none() && self.options.is_none() && self.sync_options.is_none() {
+            self.force_review = self.force_ready.take();
+        }
+        if self.force_review.is_some() {
+            self.force_push_dialog(ctx, git, scheduler);
+            return false;
+        }
         if self.sync_options.is_some()
             || self.options.is_none()
                 && self.ready_options.front().is_some_and(|ready| ready.sync.is_some())

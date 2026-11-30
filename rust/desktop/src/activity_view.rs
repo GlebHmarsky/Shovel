@@ -420,6 +420,11 @@ impl Controller {
         }
         let mut open = true;
         let mut dismiss = false;
+        let mut force = false;
+        let offered = self
+            .force_offers
+            .iter()
+            .any(|offer| offer.sequence == run.sequence);
         let title = text("OperationAttentionTitle");
         let window = egui::Window::new(&title)
             .id(egui::Id::unique("operation-failure"))
@@ -452,8 +457,16 @@ impl Controller {
                             );
                         });
                 }
+                if offered {
+                    // Pulling first stays the way forward; forcing is the deliberate alternative.
+                    ui.label(text("ForcePushRejectedHint"));
+                }
                 ui.horizontal(|ui| {
                     dismiss = ui.button(text("OperationAttentionDismiss")).clicked();
+                    if offered && ui.button(text("ForcePushOffer")).clicked() {
+                        force = true;
+                        dismiss = true;
+                    }
                     if missing_identity(&run.output) || missing_identity(&run.status) {
                         // Git needs user.name and user.email; offer the page that sets them.
                         if ui.button(text("CommitSetIdentity")).clicked() {
@@ -464,7 +477,11 @@ impl Controller {
                 });
         });
         run.show_failure = open && !dismiss;
-        if !run.show_failure {
+        let sequence = run.sequence;
+        if force {
+            self.request_force_review(sequence);
+        }
+        if !self.runs[index].show_failure {
             self.active_failure = None;
             ctx.request_repaint();
         }

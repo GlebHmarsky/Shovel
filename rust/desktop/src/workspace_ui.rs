@@ -278,6 +278,9 @@ impl eframe::App for Workspace {
         if !modal_open && failure_editor.is_none() {
             self.operations.show_failure(&ctx);
         }
+        if let Some(git) = &self.git {
+            self.operations.start_requested_force_review(git, &self.scheduler, &ctx);
+        }
         self.show_tool_error(&ctx);
         if self.operations.take_identity_request() {
             let dialog = self.settings_dialog.get_or_insert_with(|| settings_ui::Dialog::new(&self.settings));

@@ -33,6 +33,8 @@ mod operation_admission;
 mod operation_submission;
 #[path = "sync_button.rs"]
 mod sync_button;
+#[path = "force_push.rs"]
+mod force_push;
 use network_forms::Options;
 use sync_button::SyncForms;
 use operation_admission::{PendingNetwork, RequestKind};
@@ -73,6 +75,10 @@ enum Event {
     SyncRejected(PathBuf, bool),
     /// Git removed this linked worktree; the workspace closes its tab.
     WorktreeRemoved(PathBuf),
+    /// A push the remote refused for having new commits: its failure offers the force review.
+    ForceOffer(Box<force_push::Offer>),
+    /// The force push review read after a fresh fetch, ready to confirm.
+    ForcePreview(Box<force_push::Review>),
     OptionsReady(u64, Box<ReadyOptions>),
     OptionsClosed(u64),
 }
@@ -154,6 +160,14 @@ pub struct Controller {
     push_rejected: Vec<PathBuf>,
     /// Worktrees removed since the workspace last asked.
     removed_worktrees: Vec<PathBuf>,
+    /// Refused pushes whose failure window offers Force push (with lease)….
+    force_offers: Vec<force_push::Offer>,
+    /// The offer chosen in a failure window; the workspace starts its review.
+    force_request: Option<force_push::Offer>,
+    /// A force push review that arrived, waiting until no other dialog is open.
+    force_ready: Option<force_push::Review>,
+    /// The open force push confirmation.
+    force_review: Option<force_push::Review>,
     options_opened: bool,
     ready_options: VecDeque<ReadyOptions>,
     options_hold: Option<DialogLease>,
@@ -182,6 +196,10 @@ impl Default for Controller {
             sync_options: None,
             push_rejected: vec![],
             removed_worktrees: vec![],
+            force_offers: vec![],
+            force_request: None,
+            force_ready: None,
+            force_review: None,
             options_opened: false,
             ready_options: VecDeque::new(),
             options_hold: None,
@@ -239,13 +257,16 @@ impl Controller {
         self.helper = Some(helper);
     }
     pub fn active_modal_open(&self) -> bool {
-        self.authentication_open() || self.options.is_some() || self.sync_options.is_some()
+        self.authentication_open()
+            || self.options.is_some()
+            || self.sync_options.is_some()
+            || self.force_review.is_some()
     }
     pub fn authentication_open(&self) -> bool {
         !self.prompts.is_empty()
     }
     pub fn modal_open(&self) -> bool {
-        self.active_modal_open() || !self.ready_options.is_empty()
+        self.active_modal_open() || !self.ready_options.is_empty() || self.force_ready.is_some()
     }
     pub fn open_ready_branch(&mut self, branches: &mut crate::branches::Dialogs) {
         if !self.active_modal_open()
@@ -409,6 +430,8 @@ impl Controller {
                 }
                 Event::SyncRejected(path, rejected) => self.record_push_rejected(path, rejected),
                 Event::WorktreeRemoved(path) => self.removed_worktrees.push(path),
+                Event::ForceOffer(offer) => self.record_force_offer(*offer),
+                Event::ForcePreview(review) => self.force_ready = Some(*review),
                 Event::Target(id, target) => {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
                         run.target = Some(target);

@@ -59,6 +59,12 @@ pub enum Action {
         all_tags: bool,
         set_upstream: bool,
     },
+    /// Replaces the remote branch with `target.commit` only while the remote still
+    /// holds `expected`, the commit the user reviewed (`force_push::Preview`).
+    ForcePush {
+        target: PushTarget,
+        expected: String,
+    },
     /// Pushes one local tag to the same name on `remote`. It never forces, so Git
     /// refuses when the remote already has a different tag of that name.
     PushTag {
@@ -249,7 +255,7 @@ fn overlap(existing: &[String], incoming: &[String]) -> bool {
 }
 
 impl Git {
-    fn network_read(
+    pub(crate) fn network_read(
         &self,
         root: &Path,
         args: &[&str],
@@ -285,7 +291,7 @@ impl Git {
         }
         Ok(Some(trim(&decode(&result.stdout)?).to_owned()))
     }
-    fn network_branch(&self, root: &Path, name: &str, cancel: &Cancellation) -> Result<(), Error> {
+    pub(crate) fn network_branch(&self, root: &Path, name: &str, cancel: &Cancellation) -> Result<(), Error> {
         if name.trim().is_empty()
             || name.starts_with('-')
             || name == "HEAD"
@@ -824,6 +830,46 @@ impl Git {
                     stage(Stage::Pushing);
                     write(args)?;
                 }
+                Action::ForcePush { target, expected } => {
+                    self.require_remote(context, &target.destination.remote, "ActionNoRemote")?;
+                    self.network_branch(root, &target.source, cancel)?;
+                    self.network_branch(root, &target.destination.branch, cancel)?;
+                    let local_ref = format!("refs/heads/{}", target.source);
+                    // The local commit the user reviewed: a branch that moved since is refused.
+                    let commit = target
+                        .commit
+                        .as_ref()
+                        .filter(|commit| {
+                            oid(commit)
+                                && context
+                                    .repository
+                                    .references
+                                    .iter()
+                                    .any(|r| r.name == local_ref && r.hash == **commit)
+                        })
+                        .ok_or(Error::Code("ActionChanged"))?;
+                    if !oid(expected) {
+                        return Err(Error::Code("ActionChanged"));
+                    }
+                    let destination = format!("refs/heads/{}", target.destination.branch);
+                    let args = vec![
+                        "-c".into(),
+                        format!("remote.{}.mirror=false", target.destination.remote),
+                        "push".into(),
+                        "--porcelain".into(),
+                        "--progress".into(),
+                        // Never a bare --force: only while the remote holds `expected`.
+                        format!("--force-with-lease={destination}:{expected}"),
+                        "--no-follow-tags".into(),
+                        "--recurse-submodules=no".into(),
+                        "--".into(),
+                        target.destination.remote.clone(),
+                        format!("{commit}:{destination}"),
+                    ];
+                    self.validate_network(context, true, cancel)?;
+                    stage(Stage::Pushing);
+                    write(args)?;
+                }
                 Action::PushTag { remote, tag } | Action::DeleteTag { remote, tag, .. } => {
                     self.require_remote(context, remote, "ActionNoRemote")?;
                     self.network_tag(root, tag, cancel)?;
@@ -1016,6 +1062,14 @@ impl Git {
             Err(error) => Some(error.code()),
             Ok(()) => None,
         };
+        let message = message.or_else(|| match action {
+            Action::ForcePush { target, .. }
+                if crate::force_push::lease_failed(&output, &target.destination.branch) =>
+            {
+                Some("ForcePushLeaseFailed".into())
+            }
+            _ => None,
+        });
         stage(Stage::Reconciling);
         let updated = self.inspect(root, cancel).map_err(Error::from);
         let unmerged = self.network_read(root, &["ls-files", "--unmerged", "-z"], cancel);
