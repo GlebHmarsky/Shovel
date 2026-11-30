@@ -276,7 +276,9 @@ impl Shot {
     pub(crate) fn keep(&mut self, value: impl std::any::Any) {
         self.keep.push(Box::new(value));
     }
-    /// One frame with `events`; its textures are kept for the capture.
+    /// One frame with `events`; its textures are kept for the capture. Results are
+    /// received first, as eframe runs `App::logic` before `App::ui`: frames that only
+    /// painted never delivered a read's result, so their reads looked stuck.
     pub(crate) fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
@@ -284,6 +286,7 @@ impl Shot {
             ..Default::default()
         };
         let app = &mut self.app;
+        app.receive(&self.ctx);
         let mut output = self.ctx.run_ui(input, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
         self.textures.apply(&output.textures_delta);
         output.textures_delta.clear();
@@ -300,24 +303,19 @@ impl Shot {
             ("read workers", !app.read_workers.idle()),
             ("history read", app.tabs.iter().any(|t| t.loading || t.locating.is_some() || t.view.checking_identity)),
             ("sidebar read", app.tabs.iter().any(|t| t.sidebar.pending())),
+            ("filter read", app.tabs.iter().any(|t| t.view.filter.pending(&t.path))),
             ("pending operation", app.tabs.iter().any(|t| app.operations.has_pending(&t.path))),
         ]
         .into_iter()
         .filter_map(|(name, busy)| busy.then_some(name))
         .collect()
     }
-    /// Waits for running work on events alone, then paints until nothing asks for an
-    /// immediate repaint (20 s at most). Frames painted back to back while reads ran
-    /// kept restarting some of them, so reads settle between frames, as in the app.
+    /// Paints a frame about every 10 ms, as a busy window does, until nothing runs and
+    /// nothing asks for an immediate repaint (20 s at most).
     pub(crate) fn settle(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        let ctx = self.ctx.clone();
         let (mut quiet, mut frames) = (0, 0);
         while quiet < 3 || frames < 8 {
-            while !self.busy().is_empty() && Instant::now() < deadline {
-                self.app.receive(&ctx);
-                thread::sleep(Duration::from_millis(5));
-            }
             let output = self.frame(vec![]);
             let repaint = output
                 .viewport_output
@@ -335,7 +333,7 @@ impl Shot {
                 return;
             }
             if !busy.is_empty() {
-                thread::sleep(Duration::from_millis(16));
+                thread::sleep(Duration::from_millis(10));
             }
         }
     }
@@ -426,16 +424,9 @@ impl Shot {
         self.app.git = Some(git.clone());
         let ctx = self.ctx.clone();
         self.app.open(root.to_path_buf(), &ctx);
-        // The first reads settle on events alone, as the history tests wait for them:
-        // frames painted while they run kept restarting the sidebar read here.
-        crate::history_view::tests::wait(&mut self.app, &ctx);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while self.app.tabs.iter().any(|t| t.sidebar.pending()) && Instant::now() < deadline {
-            self.app.receive(&ctx);
-            thread::sleep(Duration::from_millis(5));
-        }
-        assert!(self.app.tabs[self.app.selected].error.is_none(), "{:?}", self.app.tabs[self.app.selected].error);
+        self.until("its history", |app| app.tabs.iter().all(|t| !t.loading && !t.sidebar.pending()));
         self.settle();
+        assert!(self.app.tabs[self.app.selected].error.is_none(), "{:?}", self.app.tabs[self.app.selected].error);
     }
     /// Settles, then draws the next frame into an image of `size × scale` pixels.
     pub(crate) fn capture(&mut self, gpu: &mut Gpu) -> Result<image::RgbaImage, String> {
