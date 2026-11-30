@@ -701,6 +701,9 @@ mod queue;
 mod queue_tests;
 #[path = "commit_shell.rs"]
 mod shell;
+#[cfg(test)]
+#[path = "commit_screenshot_hooks.rs"]
+pub(crate) mod screenshot_hooks;
 #[path = "commit_window.rs"]
 mod window;
 fn error_text(error: working::Error) -> String {

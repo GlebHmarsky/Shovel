@@ -553,7 +553,7 @@ impl Editor {
         }
     }
     /// Opens the Ignore dialog; a worker finds the rule files it offers.
-    fn begin_ignore(&mut self, selection: Selection, rules: RuleAction, ctx: &egui::Context) {
+    pub(super) fn begin_ignore(&mut self, selection: Selection, rules: RuleAction, ctx: &egui::Context) {
         let (sender, receiver) = mpsc::channel();
         let lease = self.read_workers.start_required();
         let (git, context, paths, repaint) = (

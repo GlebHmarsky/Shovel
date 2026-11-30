@@ -35,6 +35,12 @@ While working, run a single test with `cargo test --locked -p <crate> <filter>`;
 - Tests use disposable repositories and isolated Git configuration. Never touch the owner's real repositories or global Git config.
 - Desktop tests are headless egui input tests and do not open visible windows. Some clone and hook fixtures need a normal shell, not a sandbox. If one is blocked, say so instead of skipping it silently.
 
+### Screenshots
+
+`./scripts/Test-Screenshots.ps1 [-Filter <name>] [-Out <dir>]` renders Shovel screens offscreen to PNG files, without a window: each scene in Light and Dark at 100 % and Dark at 150 %, into the ignored `artifacts/screenshots/<timestamp>/` by default. It prints the folder and the files.
+- Scenes are code in `rust/desktop/src/screenshot_scenes.rs`: a disposable repository with fixed names and dates, reached through menus and buttons. Adding one is a function and a line in `SCENES`.
+- The renderer is egui-wgpu on WARP (or a GPU) and fails clearly without an adapter. Smoke renders one scene; it says SKIPPED, not failed, when no adapter exists.
+
 ## 2. Beta (automated only)
 
 - Pushing a new version to master publishes a Beta to the tester group. CI runs release policy, Clippy and smoke before packaging.

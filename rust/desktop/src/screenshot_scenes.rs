@@ -1,0 +1,344 @@
+//! The screenshot scenes. Each builds a disposable repository with fixed names and
+//! dates, opens it in the headless workspace and reaches its screen through the same
+//! entry points a person uses: menus and buttons by their accessible labels.
+//!
+//! To add a scene, write a `fn(&mut Shot)` and list it in [`SCENES`].
+use super::*;
+use crate::screenshots::{Scene, Shot, WINDOW};
+use shovel_core::process::{self, Lifetime};
+use std::{cell::Cell, fs, path::Path};
+
+pub(crate) const SCENES: &[Scene] = &[
+    Scene { name: "history", size: WINDOW, build: history },
+    Scene { name: "history-filter", size: WINDOW, build: history_filter },
+    Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
+    Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
+    Scene { name: "sync-no-upstream", size: WINDOW, build: sync_no_upstream },
+    Scene { name: "rebase-editor", size: WINDOW, build: rebase_editor },
+    Scene { name: "force-push-review", size: WINDOW, build: force_push_review },
+    Scene { name: "image-diff", size: WINDOW, build: image_diff },
+    Scene { name: "ignore-target", size: WINDOW, build: ignore_target },
+    Scene { name: "submodule-add", size: WINDOW, build: submodule_add },
+    Scene { name: "submodule-remove", size: WINDOW, build: submodule_remove },
+    Scene { name: "reflog", size: WINDOW, build: reflog },
+    Scene { name: "settings", size: WINDOW, build: settings },
+    Scene { name: "local-changes", size: WINDOW, build: local_changes },
+];
+
+/// Authors, so the names and generated avatars in the pictures stay the same.
+const ADA: &str = "Ada Lovelace <ada@example.invalid>";
+const GRACE: &str = "Grace Hopper <grace@example.invalid>";
+const LINUS: &str = "Linus Park <linus@example.invalid>";
+
+/// A disposable repository whose commits get fixed authors and dates.
+pub(crate) struct Repo {
+    pub(crate) temp: tempfile::TempDir,
+    pub(crate) root: PathBuf,
+    pub(crate) git: Arc<Git>,
+    clock: Cell<i64>,
+}
+impl Repo {
+    /// An empty `main` in `<temp>/<name>`, with its own Git configuration.
+    pub(crate) fn new(name: &str) -> Self {
+        let temp = tempfile::Builder::new().prefix("shovel-scene-").tempdir().unwrap();
+        let config = temp.path().join("gitconfig");
+        // The global excludes file is named here, so no picture shows the real home folder.
+        let excludes = temp.path().join("global-ignore").display().to_string().replace('\\', "/");
+        fs::write(
+            &config,
+            format!(
+                "[user]\nname=Ada Lovelace\nemail=ada@example.invalid\n[commit]\ngpgsign=false\n\
+                 [core]\nautocrlf=false\nexcludesFile={excludes}\n[init]\ndefaultBranch=main\n\
+                 [protocol \"file\"]\nallow=always\n"
+            ),
+        )
+        .unwrap();
+        let mut git = crate::history_view::tests::discovered_git();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let root = temp.path().join(name);
+        fs::create_dir(&root).unwrap();
+        let repo = Self { temp, root, git: Arc::new(git), clock: Cell::new(1_767_261_600) };
+        repo.git(&["init", "--initial-branch=main"]);
+        repo
+    }
+    /// Runs Git in `directory` at the next fixed time and returns its trimmed output.
+    pub(crate) fn run(&self, directory: &Path, args: &[&str]) -> String {
+        self.clock.set(self.clock.get() + 3_600 * 7);
+        let when = format!("{} +0100", self.clock.get());
+        let mut git = (*self.git).clone();
+        for key in ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"] {
+            git.environment.insert(key.into(), Some(when.clone().into()));
+        }
+        let request = git.request(directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 22);
+        let output = process::run(&request, &Cancellation::default(), None).unwrap();
+        assert!(output.success(), "git {args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim_end().to_owned()
+    }
+    pub(crate) fn git(&self, args: &[&str]) -> String {
+        self.run(&self.root, args)
+    }
+    pub(crate) fn write(&self, path: &str, contents: impl AsRef<[u8]>) {
+        let path = self.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    /// Writes `files`, stages them and commits them as `author`.
+    pub(crate) fn commit(&self, author: &str, message: &str, files: &[(&str, &[u8])]) {
+        for (path, contents) in files {
+            self.write(path, contents);
+        }
+        let mut args = vec!["add", "--"];
+        args.extend(files.iter().map(|(path, _)| *path));
+        self.git(&args);
+        self.git(&["commit", "--allow-empty", "--author", author, "-m", message]);
+    }
+    /// Rewrites the index once its files are older than a second, so their stamps are
+    /// not "racily clean" and Shovel's status reads do not refresh it, which its watch
+    /// would report as a change to read again.
+    pub(crate) fn settle_index(&self) {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        self.git(&["update-index", "-q", "--refresh"]);
+    }
+    /// A small project: two merged branches, a tag and a feature still open.
+    pub(crate) fn project() -> Self {
+        let repo = Self::new("lighthouse");
+        repo.commit(ADA, "Initial commit", &[("README.md", b"# Lighthouse\n"), ("src/main.rs", b"fn main() {}\n")]);
+        repo.commit(ADA, "Add configuration loader", &[("src/config.rs", b"pub struct Config;\n")]);
+        repo.git(&["switch", "--quiet", "-c", "feature/beacon"]);
+        repo.commit(GRACE, "Draft the beacon protocol", &[("src/beacon.rs", b"pub fn pulse() {}\n")]);
+        repo.commit(GRACE, "Beacon: retry with backoff", &[("src/beacon.rs", b"pub fn pulse() { retry() }\nfn retry() {}\n")]);
+        repo.git(&["switch", "--quiet", "main"]);
+        repo.commit(LINUS, "Fix typo in README", &[("README.md", b"# Lighthouse\n\nA tiny signal tower.\n")]);
+        repo.git(&["merge", "--no-ff", "feature/beacon", "-m", "Merge branch 'feature/beacon'"]);
+        repo.git(&["tag", "-a", "v1.0", "-m", "Lighthouse 1.0"]);
+        repo.git(&["switch", "--quiet", "-c", "fix/timeout"]);
+        repo.commit(LINUS, "Raise the network timeout", &[("src/config.rs", b"pub struct Config;\npub const TIMEOUT: u32 = 30;\n")]);
+        repo.git(&["switch", "--quiet", "main"]);
+        repo.commit(ADA, "Document the release steps", &[("RELEASING.md", b"1. Tag\n2. Publish\n")]);
+        repo.git(&["merge", "--no-ff", "fix/timeout", "-m", "Merge branch 'fix/timeout'"]);
+        repo.git(&["switch", "--quiet", "-c", "feature/dashboard"]);
+        repo.commit(GRACE, "Sketch the status dashboard", &[("src/dashboard.rs", b"pub fn draw() {}\n")]);
+        repo.git(&["switch", "--quiet", "main"]);
+        repo.commit(ADA, "Bump version to 1.1", &[("VERSION", b"1.1.0\n")]);
+        repo
+    }
+    /// [`Self::project`] pushed to a bare `origin` beside it, `main` tracking it.
+    pub(crate) fn tracked() -> Self {
+        let repo = Self::project();
+        let remote = repo.temp.path().join("origin.git");
+        repo.git(&["init", "--quiet", "--bare", remote.to_str().unwrap()]);
+        repo.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        repo.git(&["push", "--quiet", "--set-upstream", "origin", "main", "feature/dashboard"]);
+        repo
+    }
+    /// [`Self::tracked`] after `origin` gained someone else's commit and `main` one of
+    /// its own: ahead 1 and behind 1 once fetched.
+    pub(crate) fn diverged() -> Self {
+        let repo = Self::tracked();
+        let other = repo.temp.path().join("other");
+        let remote = repo.temp.path().join("origin.git");
+        repo.git(&["clone", "--quiet", "--branch", "main", remote.to_str().unwrap(), other.to_str().unwrap()]);
+        fs::write(other.join("CHANGELOG.md"), "## 1.1\n- Faster beacon\n").unwrap();
+        repo.run(&other, &["add", "CHANGELOG.md"]);
+        repo.run(&other, &["commit", "--author", GRACE, "-m", "Start the changelog"]);
+        repo.run(&other, &["push", "--quiet", "origin", "main"]);
+        repo.commit(ADA, "Tune the beacon interval", &[("src/beacon.rs", b"pub fn pulse() { retry() }\nfn retry() {}\nconst INTERVAL: u32 = 5;\n")]);
+        repo.git(&["fetch", "--quiet", "origin"]);
+        repo
+    }
+    /// [`Self::project`] with `vendor/beacon-kit` as a submodule, its source beside it.
+    pub(crate) fn with_submodule() -> Self {
+        let repo = Self::project();
+        let child = repo.temp.path().join("beacon-kit");
+        fs::create_dir(&child).unwrap();
+        repo.run(&child, &["init", "--quiet", "--initial-branch=main"]);
+        fs::write(child.join("kit.rs"), "pub fn kit() {}\n").unwrap();
+        repo.run(&child, &["add", "kit.rs"]);
+        repo.run(&child, &["commit", "--quiet", "-m", "Beacon kit"]);
+        repo.git(&["submodule", "add", "--quiet", "--", child.to_str().unwrap(), "vendor/beacon-kit"]);
+        repo.git(&["commit", "--quiet", "-m", "Add the beacon kit"]);
+        repo
+    }
+}
+
+/// A `width × height` PNG of `color` with a lighter square in the middle.
+fn png(width: u32, height: u32, color: [u8; 3]) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        let inner = x > width / 4 && x < width * 3 / 4 && y > height / 4 && y < height * 3 / 4;
+        let [r, g, b] = color;
+        image::Rgb(if inner { [r / 2 + 127, g / 2 + 127, b / 2 + 127] } else { color })
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+/// Opens `repo` in the shot and keeps it alive.
+fn open(shot: &mut Shot, repo: Repo) {
+    repo.settle_index();
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.keep(repo);
+}
+/// The selected tab's loaded history, newest first.
+fn entries(shot: &Shot) -> Vec<shovel_core::git::Entry> {
+    shot.app.tabs[shot.app.selected].page.as_ref().unwrap().entries.clone()
+}
+fn commit_named(shot: &Shot, subject: &str) -> shovel_core::git::Commit {
+    entries(shot)
+        .into_iter()
+        .find(|e| e.commit.subject() == subject)
+        .unwrap_or_else(|| panic!("no commit {subject:?}"))
+        .commit
+}
+/// Selects the commit with `subject` in History, as clicking its row does.
+fn select(shot: &mut Shot, subject: &str) {
+    let hash = commit_named(shot, subject).hash;
+    let tab = &mut shot.app.tabs[shot.app.selected];
+    tab.selected = Some(hash);
+    tab.comparison = None;
+    tab.scroll_selected = true;
+    shot.settle();
+}
+/// Opens `menu` and chooses `item`, both by their text.
+fn menu(shot: &mut Shot, menu: &str, item: &str) {
+    shot.click(&strings::text(menu));
+    shot.click(&strings::text(item));
+}
+
+fn history(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    select(shot, "Merge branch 'feature/beacon'");
+}
+
+/// Repository → Filter, with a message typed.
+fn history_filter(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    menu(shot, "RepositoryMenu", "RepositoryFilter");
+    shot.type_text("beacon");
+}
+
+fn sync_in_sync(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+}
+
+fn sync_ahead_behind(shot: &mut Shot) {
+    open(shot, Repo::diverged());
+}
+
+fn sync_no_upstream(shot: &mut Shot) {
+    open(shot, Repo::project());
+}
+
+/// The interactive rebase of the four commits on `feature/dashboard`, as History's
+/// "Rebase interactively from here" opens it.
+fn rebase_editor(shot: &mut Shot) {
+    let repo = Repo::project();
+    repo.git(&["switch", "--quiet", "feature/dashboard"]);
+    repo.commit(GRACE, "Dashboard: show beacon health", &[("src/dashboard.rs", b"pub fn draw() { health() }\nfn health() {}\n")]);
+    repo.commit(LINUS, "fixup! Sketch the status dashboard", &[("src/dashboard.rs", b"pub fn draw() { health(); }\nfn health() {}\n")]);
+    repo.commit(GRACE, "Dashboard: colour the warnings", &[("src/dashboard.rs", b"pub fn draw() { health(); warn(); }\nfn health() {}\nfn warn() {}\n")]);
+    open(shot, repo);
+    let snapshot = shot.app.tabs[shot.app.selected].history.as_ref().unwrap().snapshot.clone();
+    let first = commit_named(shot, "Sketch the status dashboard").hash;
+    let commits = rebase_editor::range(&snapshot, &entries(shot), &first, false).unwrap();
+    shot.app.open_rebase_editor(snapshot, commits);
+}
+
+/// Sync menu → Force push… on a diverged branch: the review after its fetch.
+fn force_push_review(shot: &mut Shot) {
+    open(shot, Repo::diverged());
+    shot.app.operations.set_authentication_helper(askpass());
+    shot.click(&strings::text("SyncMenu"));
+    shot.click(&strings::text("ForcePushOffer"));
+    shot.until("the force push review", |app| app.operations.modal_open());
+}
+/// ShovelAskPass.exe beside the test binary's `deps` folder, where cargo builds it.
+fn askpass() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.parent().unwrap().parent().unwrap().join("ShovelAskPass.exe")
+}
+
+/// History on a commit that changed a PNG, with that file open in the details.
+fn image_diff(shot: &mut Shot) {
+    let repo = Repo::project();
+    repo.commit(ADA, "Add the logo", &[("assets/logo.png", &png(96, 64, [40, 90, 200]))]);
+    repo.commit(GRACE, "Recolour the logo", &[("assets/logo.png", &png(128, 64, [220, 120, 30]))]);
+    // A taller details pane, as dragging its divider up gives, so both images show.
+    shot.app.settings.set("RustDetailsRatio", serde_json::json!(0.6));
+    open(shot, repo);
+    select(shot, "Recolour the logo");
+    let commit = commit_named(shot, "Recolour the logo");
+    let ctx = shot.ctx.clone();
+    let tab = shot.app.selected;
+    let pane = shot.app.tabs[tab].comparison.as_mut().expect("the details pane");
+    pane.select_file(&commit, "assets/logo.png", &ctx);
+}
+
+/// A working tree with staged, unstaged, deleted and untracked files, opened in Local
+/// Changes inside the workspace.
+fn changes(shot: &mut Shot) -> Repo {
+    let repo = Repo::project();
+    repo.write("README.md", "# Lighthouse\n\nA tiny signal tower for small harbours.\n");
+    repo.git(&["add", "README.md"]);
+    repo.git(&["rm", "--quiet", "RELEASING.md"]);
+    repo.write("src/config.rs", "pub struct Config;\npub const TIMEOUT: u32 = 45;\n");
+    repo.write("src/beacon.rs", "pub fn pulse() { retry() }\nfn retry() { /* backoff */ }\n");
+    repo.write("notes/todo.txt", "- lamp test\n");
+    repo.write("build.log", "compiled in 3.2 s\n");
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    repo.settle_index();
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.app.open_commit();
+    shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
+    shot.settle();
+    repo
+}
+
+fn local_changes(shot: &mut Shot) {
+    let repo = changes(shot);
+    shot.keep(repo);
+}
+
+/// The file menu's Ignore… on an untracked file: the dialog and its rule files.
+fn ignore_target(shot: &mut Shot) {
+    let repo = changes(shot);
+    let ctx = shot.ctx.clone();
+    let editor = &mut shot.app.editors[0];
+    assert!(commit::screenshot_hooks::begin_ignore(editor, "build.log", &ctx), "build.log is untracked");
+    shot.until("the ignore targets", |app| commit::screenshot_hooks::ignore_ready(&app.editors[0]));
+    shot.keep(repo);
+}
+
+/// Submodules header → Add submodule…, filled in.
+fn submodule_add(shot: &mut Shot) {
+    let repo = Repo::with_submodule();
+    let source = repo.temp.path().join("beacon-kit").display().to_string();
+    open(shot, repo);
+    shot.right_click(&format!("{}  1", strings::text("Submodules")));
+    shot.click(&strings::text("SubmoduleAddMenu"));
+    shot.type_text(&source);
+    shot.key(egui::Key::Tab, egui::Modifiers::NONE);
+    shot.type_text("vendor/lamp-kit");
+}
+
+/// The submodule's menu → Remove…: the review of what it removes.
+fn submodule_remove(shot: &mut Shot) {
+    open(shot, Repo::with_submodule());
+    shot.right_click("vendor/beacon-kit");
+    shot.click(&strings::text("SubmoduleRemoveMenu"));
+}
+
+/// Repository → Reflog… after a reset that lost a commit.
+fn reflog(shot: &mut Shot) {
+    let repo = Repo::project();
+    repo.commit(ADA, "Experiment with a brighter lamp", &[("src/lamp.rs", b"pub const LUMENS: u32 = 900;\n")]);
+    repo.git(&["reset", "--quiet", "--hard", "HEAD~1"]);
+    open(shot, repo);
+    menu(shot, "RepositoryMenu", "RepositoryReflog");
+    shot.until("the reflog page", |app| app.reflog_views.first().is_some_and(|view| view.settled()));
+}
+
+fn settings(shot: &mut Shot) {
+    menu(shot, "FileMenu", "SettingsMenu");
+}
