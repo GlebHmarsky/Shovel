@@ -129,6 +129,18 @@ impl Editor {
         if !enabled || protected {
             ui.disable();
         }
+        if self.has_prompt() {
+            // egui clicks a focused button on any Enter press. In a review only a
+            // fresh, plain Enter answers: a held or Ctrl+Enter commit shortcut must
+            // not cancel it, let alone confirm a discard or an amend.
+            ctx.input_mut(|input| {
+                input.events.retain(|event| {
+                    !matches!(event, egui::Event::Key {
+                        key: egui::Key::Enter, pressed: true, repeat, modifiers, ..
+                    } if *repeat || !modifiers.is_none())
+                });
+            });
+        }
         if !self.inline
             && enabled
             && !protected
