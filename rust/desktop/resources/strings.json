@@ -1326,7 +1326,7 @@
   "SettingsFetchTitle": "Automatic fetch",
   "SettingsFetchEnabled": "Fetch open repositories automatically",
   "SettingsFetchInterval": "Fetch interval (seconds)",
-  "SettingsFetchHelp": "Applies to all open repositories. Default: 60 seconds; range: 10–3600 seconds. Fetch updates remote information without pulling changes into your working files. Background failures stay in Activity without interrupting you. Turning this off stops background fetches; manual Fetch remains available.",
+  "SettingsFetchHelp": "Applies to all open repositories. Default: 300 seconds (5 minutes); range: 10–3600 seconds. Fetch updates remote information without pulling changes into your working files. Background failures stay in Activity without interrupting you. Turning this off stops background fetches; manual Fetch remains available.",
   "SettingsFetchIntervalInvalid": "Enter a whole number from 10 to 3600 seconds.",
   "SettingsReadOnly": "This profile cannot be saved. Resolve the settings warning in the main window before changing these preferences.",
   "SettingsSaveFailed": "Settings could not be saved. Your edits are retained; try again.",

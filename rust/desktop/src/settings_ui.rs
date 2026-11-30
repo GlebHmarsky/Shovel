@@ -563,7 +563,7 @@ fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
     let mut seconds = values
         .get("AutoFetchIntervalSeconds")
         .and_then(|v| v.as_u64())
-        .unwrap_or(60);
+        .unwrap_or(shovel_core::settings::AUTO_FETCH_DEFAULT_SECONDS);
     ui.add_enabled_ui(enabled, |ui| {
         form_row(ui, "SettingsFetchInterval", |ui, label| {
             ui.add(egui::DragValue::new(&mut seconds).range(10..=3600))
@@ -571,7 +571,10 @@ fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
         });
     });
     values.set("AutoFetchIntervalSeconds", json!(seconds));
-    values.set("AutoFetchCadenceRevision", json!(1));
+    values.set(
+        "AutoFetchCadenceRevision",
+        json!(shovel_core::settings::AUTO_FETCH_CADENCE_REVISION),
+    );
     note(ui, "SettingsFetchHelp");
     ui.add_space(8.);
     let mut sync = values.sync_button();
