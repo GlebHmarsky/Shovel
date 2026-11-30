@@ -206,6 +206,174 @@ fn measure_local_changes() {
     println!("{}", serde_json::to_string(&measurements).unwrap());
 }
 
+// Run like measure_repository_navigation (`Measure-Performance.ps1 -Load`). First rows while
+// other Git work competes for the process-wide read slots: a second repository opened in the
+// same frame, an automatic fetch, a Local Changes status read; and how long staging and
+// committing take while a History loads. Clones of Repository-C fetch and take the commits.
+#[test]
+#[ignore = "requires disposable Windows navigation benchmark repositories"]
+fn measure_opening_under_load() {
+    use shovel_core::working::{Action, Group};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let fixtures = PathBuf::from(std::env::var_os("SHOVEL_NAVIGATION_FIXTURES").unwrap());
+    let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+    git.environment.insert(
+        "GIT_CONFIG_GLOBAL".into(),
+        Some(fixtures.join("gitconfig").into_os_string()),
+    );
+    git.environment
+        .insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+    let work = tempfile::tempdir().unwrap();
+    let source = fixtures.join("Repository-C");
+    for clone in ["Fetcher", "Stage"] {
+        run_git(&git, work.path(), &["clone", "--quiet", source.to_str().unwrap(), clone], &[]);
+    }
+    let (fetcher, stage) = (work.path().join("Fetcher"), work.path().join("Stage"));
+    let git = Arc::new(git);
+    let ctx = egui::Context::default();
+    let samples = std::env::var("SHOVEL_NAVIGATION_SAMPLES").ok().and_then(|n| n.parse().ok()).unwrap_or(7);
+    let mut measurements = Vec::new();
+    let mut record = |scenario: &str, repository: &str, sample: usize, event: &str, elapsed: Duration| {
+        measurements.push(serde_json::json!({
+            "scenario": scenario,
+            "repository": repository,
+            "sample": sample,
+            "event": event,
+            "milliseconds": elapsed.as_secs_f64() * 1000.,
+        }));
+    };
+    let fresh = || {
+        let mut app = workspace();
+        app.tabs.clear();
+        app.git = Some(git.clone());
+        app.settings.set("AutoFetchEnabled", serde_json::json!(false));
+        app.initialized = false;
+        app
+    };
+    // Receives results until every path shows rows and then until all are loaded; the times
+    // since `start` that each path first painted rows, and when every tab settled.
+    let open = |app: &mut Workspace, paths: &[PathBuf], start: Instant| {
+        let mut first = vec![None; paths.len()];
+        while first.iter().any(Option::is_none) {
+            app.receive(&ctx);
+            for (time, path) in first.iter_mut().zip(paths) {
+                if time.is_none() && app.tabs.iter().any(|t| t.matches_path(path) && t.page.is_some()) {
+                    paint(app, &ctx, vec![]);
+                    *time = Some(start.elapsed());
+                }
+            }
+            assert!(start.elapsed() < Duration::from_secs(25), "no first rows");
+            thread::sleep(Duration::from_millis(1));
+        }
+        wait(app, &ctx);
+        assert!(app.tabs.iter().all(|t| t.error.is_none() && t.page.is_some()));
+        (first.into_iter().map(Option::unwrap).collect::<Vec<_>>(), start.elapsed())
+    };
+    // One untracked file staged, then committed, in Stage; (stage, commit) durations.
+    let stage_and_commit = |sample: usize, ready: Option<&std::sync::Barrier>| {
+        fs::write(stage.join("staged.txt"), format!("sample {sample} {:?}\n", Instant::now())).unwrap();
+        let context = git.working_copy(&stage, &Cancellation::default()).unwrap();
+        let entries = context.entries.iter().filter(|e| e.group == Group::Untracked || e.group == Group::Unstaged).cloned().collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1);
+        if let Some(ready) = ready {
+            ready.wait();
+        }
+        let started = Instant::now();
+        let staged = git.execute_working_for_editor(&context, &Action::Stage(entries), None).unwrap();
+        assert!(staged.succeeded());
+        let staging = started.elapsed();
+        let started = Instant::now();
+        let message = Action::Commit { message: format!("Sample {sample}"), amend: false };
+        let committed = git.execute_working_for_editor(&staged.updated.unwrap(), &message, None).unwrap();
+        assert!(committed.succeeded());
+        (staging, started.elapsed())
+    };
+    for sample in 0..samples {
+        let (staging, committing) = stage_and_commit(sample, None);
+        record("idle", "Stage", sample, "stage", staging);
+        record("idle", "Stage", sample, "commit", committing);
+        for name in ["Small", "Merge-20k"] {
+            let root = fixtures.join(name);
+            let mut app = fresh();
+            let start = Instant::now();
+            app.open(root.clone(), &ctx);
+            let (first, loaded) = open(&mut app, std::slice::from_ref(&root), start);
+            record("alone", name, sample, "first_rows_frame", first[0]);
+            record("alone", name, sample, "loaded", loaded);
+
+            // Automatic fetch of another tab, already running when the open starts.
+            let stop = Arc::new(AtomicBool::new(false));
+            let fetches = Arc::new(AtomicUsize::new(0));
+            let fetching = {
+                let (git, fetcher, stop, fetches) = (git.clone(), fetcher.clone(), stop.clone(), fetches.clone());
+                thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let context = git.prepare_network(&fetcher, &Cancellation::default()).unwrap();
+                        assert!(git.automatic_fetch(&context, &Cancellation::default()).unwrap().succeeded());
+                        fetches.fetch_add(1, Ordering::Relaxed);
+                    }
+                })
+            };
+            thread::sleep(Duration::from_millis(100));
+            let mut app = fresh();
+            let start = Instant::now();
+            app.open(root.clone(), &ctx);
+            let (first, loaded) = open(&mut app, std::slice::from_ref(&root), start);
+            stop.store(true, Ordering::Relaxed);
+            fetching.join().unwrap();
+            assert!(fetches.load(Ordering::Relaxed) > 0);
+            record("fetch", name, sample, "first_rows_frame", first[0]);
+            record("fetch", name, sample, "loaded", loaded);
+
+            // A Local Changes status read of the same repository, started with the open.
+            let mut app = fresh();
+            let start = Instant::now();
+            let status = {
+                let (git, root) = (git.clone(), root.clone());
+                thread::spawn(move || {
+                    let git = git.as_ref().clone().with_foreground_reads(true);
+                    git.working_copy(&root, &Cancellation::default()).unwrap();
+                    start.elapsed()
+                })
+            };
+            app.open(root.clone(), &ctx);
+            let (first, loaded) = open(&mut app, std::slice::from_ref(&root), start);
+            record("status", name, sample, "first_rows_frame", first[0]);
+            record("status", name, sample, "loaded", loaded);
+            record("status", name, sample, "status_ready", status.join().unwrap());
+
+            // Staging and committing in another repository while this History loads.
+            let ready = std::sync::Barrier::new(2);
+            let mut app = fresh();
+            let (first, loaded, staging, committing) = thread::scope(|scope| {
+                let worker = scope.spawn(|| stage_and_commit(sample, Some(&ready)));
+                ready.wait();
+                let start = Instant::now();
+                app.open(root.clone(), &ctx);
+                let (first, loaded) = open(&mut app, std::slice::from_ref(&root), start);
+                let (staging, committing) = worker.join().unwrap();
+                (first[0], loaded, staging, committing)
+            });
+            record("staging", name, sample, "first_rows_frame", first);
+            record("staging", name, sample, "loaded", loaded);
+            record("staging", name, sample, "stage", staging);
+            record("staging", name, sample, "commit", committing);
+        }
+        // Two repositories opened in the same frame; the second one is selected.
+        let paths = ["Merge-20k", "Small"].map(|name| fixtures.join(name));
+        let mut app = fresh();
+        let start = Instant::now();
+        for path in &paths {
+            app.open(path.clone(), &ctx);
+        }
+        let (first, loaded) = open(&mut app, &paths, start);
+        record("two", "Merge-20k", sample, "first_rows_frame", first[0]);
+        record("two", "Small", sample, "first_rows_frame", first[1]);
+        record("two", "both", sample, "loaded", loaded);
+    }
+    println!("{}", serde_json::to_string(&measurements).unwrap());
+}
+
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn changed_boundary_failed_refresh_and_retry_keep_useful_rows_until_validated() {

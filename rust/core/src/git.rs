@@ -392,6 +392,8 @@ impl Git {
     /// With `superproject`, the same `rev-parse` also reports the superproject's
     /// worktree (Git asks the parent directory with one `ls-files` of its own), so
     /// the sidebar needs no separate Git start. Only the history read asks for it.
+    /// First rows wait for this answer; asking separately after the rows was measured
+    /// (2026-11-30) and rejected: one more Git start made contended loads slower.
     fn inspect_directories_with(
         &self,
         root: &Path,
