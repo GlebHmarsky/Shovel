@@ -7,6 +7,10 @@ pub struct View {
     pub side_by_side: bool,
     pub font_size: f32,
     navigation: Navigation,
+    /// Changed lines picked for line staging; only Local Changes diffs use it.
+    pub selection: LineSelection,
+    /// The widget holding the line cursor, for returning focus after a review.
+    pub lines_focus: Option<egui::Id>,
 }
 impl Default for View {
     fn default() -> Self {
@@ -14,7 +18,101 @@ impl Default for View {
             side_by_side: false,
             font_size: 12.,
             navigation: Navigation::default(),
+            selection: LineSelection::default(),
+            lines_focus: None,
         }
+    }
+}
+/// Selected `+`/`-` lines, as indices into `FileDiff::lines`.
+#[derive(Default)]
+pub struct LineSelection {
+    lines: std::collections::BTreeSet<usize>,
+    anchor: Option<usize>,
+    cursor: Option<usize>,
+    /// The line a primary-button drag started on.
+    drag: Option<usize>,
+}
+impl LineSelection {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub fn lines(&self) -> Vec<usize> {
+        self.lines.iter().copied().collect()
+    }
+    pub fn contains(&self, line: usize) -> bool {
+        self.lines.contains(&line)
+    }
+    /// The changed lines from `from` to `to` in patch order.
+    fn range(changed: &[usize], from: usize, to: usize) -> impl Iterator<Item = usize> + '_ {
+        let (low, high) = (from.min(to), from.max(to));
+        changed.iter().copied().filter(move |line| (low..=high).contains(line))
+    }
+    /// A pointer press on changed line `line` with the given modifiers.
+    fn click(&mut self, changed: &[usize], line: usize, modifiers: egui::Modifiers) {
+        if modifiers.shift {
+            let anchor = self.anchor.unwrap_or(line);
+            if !modifiers.command {
+                self.lines.clear();
+            }
+            self.lines.extend(Self::range(changed, anchor, line));
+            self.anchor = Some(anchor);
+        } else {
+            if modifiers.command {
+                if !self.lines.remove(&line) {
+                    self.lines.insert(line);
+                }
+            } else {
+                self.lines = [line].into();
+            }
+            self.anchor = Some(line);
+        }
+        self.cursor = Some(line);
+    }
+    /// Up/Down move the cursor over changed lines; with `extend` the selection
+    /// runs from the anchor to the new cursor.
+    fn step(&mut self, changed: &[usize], down: bool, extend: bool) {
+        let next = match self.cursor {
+            Some(cursor) if down => changed.iter().copied().find(|line| *line > cursor).or(Some(cursor)),
+            Some(cursor) => changed.iter().copied().rev().find(|line| *line < cursor).or(Some(cursor)),
+            None => changed.first().copied(),
+        };
+        let Some(next) = next else { return };
+        if extend {
+            let anchor = self.anchor.or(self.cursor).unwrap_or(next);
+            self.lines = Self::range(changed, anchor, next).collect();
+            self.anchor = Some(anchor);
+        }
+        self.cursor = Some(next);
+    }
+    fn toggle_cursor(&mut self) {
+        if let Some(cursor) = self.cursor {
+            if !self.lines.remove(&cursor) {
+                self.lines.insert(cursor);
+            }
+            self.anchor = Some(cursor);
+        }
+    }
+}
+/// What a Local Changes diff offers for its selected lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineActions {
+    /// The diff compares HEAD with the index, so lines are unstaged instead of staged.
+    pub staged: bool,
+    /// Whether the worktree side may be discarded (unstaged and untracked rows).
+    pub discard: bool,
+    /// False while a fresh diff or the repository is not ready.
+    pub enabled: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineCommand {
+    Stage,
+    Unstage,
+    Discard,
+}
+impl LineActions {
+    fn commands(self) -> impl Iterator<Item = (LineCommand, &'static str)> {
+        let primary = if self.staged { (LineCommand::Unstage, "LineUnstage") } else { (LineCommand::Stage, "LineStage") };
+        std::iter::once(primary).chain(self.discard.then_some((LineCommand::Discard, "LineDiscard")))
     }
 }
 /// Previous/Next Change state, in display rows (paired rows differ from line indices).
@@ -87,25 +185,39 @@ impl View {
     /// A diff under a bar with its summary and change navigation (callers that show the file name themselves).
     pub fn show(&mut self, ui: &mut egui::Ui, diff: &FileDiff) {
         if diff.kind == Kind::Text {
-            self.bar(ui, Some(diff), None, None);
+            self.bar(ui, Some(diff), None, None, None);
         }
-        self.body(ui, diff);
+        self.body(ui, diff, None);
     }
     /// A diff under a fixed-height bar naming the file. The bar stays while the diff loads or fails,
-    /// so a status message never moves the content below it.
+    /// so a status message never moves the content below it. With `actions`, changed lines can be
+    /// selected and the bar and context menu offer the line commands; a chosen command is returned.
     pub fn show_titled(
         &mut self,
         ui: &mut egui::Ui,
         diff: Option<&FileDiff>,
         title: &str,
         status: Option<egui::WidgetText>,
-    ) {
-        self.bar(ui, diff, Some(title), status);
+        actions: Option<LineActions>,
+    ) -> Option<LineCommand> {
+        let actions = actions.filter(|_| {
+            diff.is_some_and(|diff| diff.kind == Kind::Text && diff.lines.iter().any(|line| changed_kind(line.kind)))
+        });
+        let mut command = self.bar(ui, diff, Some(title), status, actions);
         if let Some(diff) = diff {
-            self.body(ui, diff);
+            command = command.or(self.body(ui, diff, actions));
         }
+        command
     }
-    fn bar(&mut self, ui: &mut egui::Ui, diff: Option<&FileDiff>, title: Option<&str>, status: Option<egui::WidgetText>) {
+    fn bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        diff: Option<&FileDiff>,
+        title: Option<&str>,
+        status: Option<egui::WidgetText>,
+        actions: Option<LineActions>,
+    ) -> Option<LineCommand> {
+        let mut command = None;
         let palette = crate::workspace_style::Palette::current(ui);
         let text_diff = diff.filter(|diff| diff.kind == Kind::Text);
         let hunks = text_diff.map(|diff| {
@@ -126,6 +238,21 @@ impl View {
                     if hunks.len() > 1 {
                         self.navigation_buttons(ui, &hunks);
                     }
+                    if let Some(actions) = actions {
+                        // Always shown for a selectable diff, so selecting never moves the bar.
+                        let count = self.selection.lines.len();
+                        let help = strings::format("LineActionHelp", &[&count.to_string()]);
+                        let buttons = actions.commands().collect::<Vec<_>>();
+                        for (choice, key) in buttons.into_iter().rev() {
+                            let button = ui
+                                .add_enabled(actions.enabled && count > 0, egui::Button::new(text(key)).small())
+                                .on_hover_text(&help)
+                                .on_disabled_hover_text(&help);
+                            if button.clicked() {
+                                command = Some(choice);
+                            }
+                        }
+                    }
                     if let Some(diff) = text_diff {
                         ui.label(RichText::new(strings::format(
                             "DiffSummaryText",
@@ -139,12 +266,13 @@ impl View {
             });
         });
         ui.painter().hline(frame.response.rect.x_range(), frame.response.rect.bottom(), egui::Stroke::new(1., palette.border));
+        command
     }
-    fn body(&mut self, ui: &mut egui::Ui, diff: &FileDiff) {
+    fn body(&mut self, ui: &mut egui::Ui, diff: &FileDiff, actions: Option<LineActions>) -> Option<LineCommand> {
         if diff.kind == Kind::Binary {
             if diff.old.absent && !diff.new.absent {
                 card(ui, false, &diff.new, diff.new_extension.as_deref());
-                return;
+                return None;
             }
             ui.columns(2, |columns| {
                 card(
@@ -160,7 +288,7 @@ impl View {
                     diff.new_extension.as_deref(),
                 );
             });
-            return;
+            return None;
         }
         let reason = match diff.kind {
             Kind::Directory => Some("DiffSummaryDirectory"),
@@ -182,7 +310,7 @@ impl View {
             if diff.kind == Kind::Text {
                 ui.label(text("DiffNoTextChanges"));
             }
-            return;
+            return None;
         }
         let font = self.font_size.clamp(9., 24.);
         let spacing = ui.spacing().item_spacing;
@@ -197,11 +325,27 @@ impl View {
             0.
         };
         let rows = pairs.as_ref().map_or(lines.len(), Vec::len);
+        // Line staging addresses `diff.lines`; the body starts at the first hunk.
+        let offset = diff.lines.len() - lines.len();
+        let changed = if actions.is_some() {
+            (0..lines.len()).filter(|i| changed_kind(lines[*i].kind)).map(|i| i + offset).collect()
+        } else {
+            vec![]
+        };
+        let focus = ui.scope_id().with("diff-lines");
+        let focused = actions.is_some() && self.line_keys(ui, focus, &changed, |line| {
+            let line = line - offset;
+            match &pairs {
+                Some(pairs) => pairs.iter().position(|pair| pair.old == Some(line) || pair.new == Some(line)),
+                None => Some(line),
+            }
+        });
         let mut scroll = egui::ScrollArea::both().id_salt("diff_rows");
         if let Some(row) = self.navigation.scroll_to.take() {
             // show_rows lays rows out at their height plus the vertical item spacing.
             scroll = scroll.vertical_scroll_offset(row as f32 * (height + spacing.y));
         }
+        let mut command = None;
         scroll.show_rows(ui, height, rows, |ui, range| {
             self.navigation.visible = range.clone();
             for index in range {
@@ -209,16 +353,29 @@ impl View {
                 // centre each row in it and open large gaps between rows.
                 let size = egui::vec2(ui.available_width(), height);
                 ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let mut line_row = |ui: &mut egui::Ui, i: usize, side: Option<bool>, width: f32| {
+                        let line = &lines[i];
+                        let actions = actions.filter(|_| changed_kind(line.kind));
+                        let mark = actions.map(|_| Mark {
+                            selected: self.selection.contains(i + offset),
+                            cursor: focused && self.selection.cursor == Some(i + offset),
+                        });
+                        let response = row(ui, line, side, font, width, digits, mark);
+                        if let Some(actions) = actions {
+                            let chosen = self.line_input(ui, &response, i + offset, &changed, actions, focus, side.is_some());
+                            command = command.or(chosen);
+                        }
+                    };
                     let Some(pair) = pairs.as_ref().map(|pairs| &pairs[index]) else {
-                        row(ui, &lines[index], None, font, width, digits);
+                        line_row(ui, index, None, width);
                         return;
                     };
                     if pair.shared {
-                        row(ui, &lines[pair.old.unwrap()], None, font, width, digits);
+                        line_row(ui, pair.old.unwrap(), None, width);
                     } else {
                         for (side, line) in [(false, pair.old), (true, pair.new)] {
                             if let Some(i) = line {
-                                row(ui, &lines[i], Some(side), font, half, digits);
+                                line_row(ui, i, Some(side), half);
                             } else {
                                 ui.allocate_space(egui::vec2(half, height));
                             }
@@ -227,7 +384,111 @@ impl View {
                 });
             }
         });
+        command
     }
+    /// The focusable holder of the line cursor. While it has focus, Up/Down move the cursor over
+    /// changed lines, Shift extends the selection and Space toggles. Returns whether it has focus.
+    fn line_keys(&mut self, ui: &mut egui::Ui, focus: egui::Id, changed: &[usize], row_of: impl Fn(usize) -> Option<usize>) -> bool {
+        self.lines_focus = Some(focus);
+        let response = ui.interact(ui.available_rect_before_wrap(), focus, egui::Sense::focusable_noninteractive());
+        let count = self.selection.lines.len();
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::List, true, strings::format("DiffLinesAccessible", &[&count.to_string()]))
+        });
+        if !response.has_focus() {
+            return false;
+        }
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(focus, egui::EventFilter { vertical_arrows: true, ..Default::default() })
+        });
+        let (extend_down, down, extend_up, up, space) = ui.input_mut(|input| {
+            use egui::{Key, Modifiers};
+            // Plain keys also match with Shift held, so the Shift forms go first.
+            (
+                input.consume_key(Modifiers::SHIFT, Key::ArrowDown),
+                input.consume_key(Modifiers::NONE, Key::ArrowDown),
+                input.consume_key(Modifiers::SHIFT, Key::ArrowUp),
+                input.consume_key(Modifiers::NONE, Key::ArrowUp),
+                input.consume_key(Modifiers::NONE, Key::Space),
+            )
+        });
+        if down || extend_down || up || extend_up {
+            self.selection.step(changed, down || extend_down, extend_down || extend_up);
+            // Keep the cursor row in view, entering from the nearer edge.
+            let visible = self.navigation.visible.clone();
+            if let Some(row) = self.selection.cursor.and_then(&row_of)
+                && !visible.is_empty()
+                && !(visible.start + 1..visible.end.saturating_sub(1)).contains(&row)
+            {
+                self.navigation.scroll_to = Some(if row <= visible.start { row.saturating_sub(1) } else { (row + 2).saturating_sub(visible.len()) });
+            }
+            ui.ctx().request_repaint();
+        }
+        if space {
+            if self.selection.cursor.is_none() {
+                self.selection.step(changed, true, false);
+            }
+            self.selection.toggle_cursor();
+        }
+        true
+    }
+    /// Pointer input on one changed line: click, Shift/Ctrl+click, drag and the context menu.
+    #[allow(clippy::too_many_arguments)]
+    fn line_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        line: usize,
+        changed: &[usize],
+        actions: LineActions,
+        focus: egui::Id,
+        paired: bool,
+    ) -> Option<LineCommand> {
+        let modifiers = ui.input(|input| input.modifiers);
+        if response.drag_started_by(egui::PointerButton::Primary) || response.clicked() {
+            self.selection.click(changed, line, modifiers);
+            if response.drag_started_by(egui::PointerButton::Primary) && !modifiers.shift && !modifiers.command {
+                self.selection.drag = Some(line);
+            }
+            ui.memory_mut(|memory| memory.request_focus(focus));
+        }
+        if let Some(start) = self.selection.drag {
+            if !ui.input(|input| input.pointer.primary_down()) {
+                self.selection.drag = None;
+            } else if ui.ctx().pointer_latest_pos().is_some_and(|pointer| {
+                if paired { response.rect.contains(pointer) } else { response.rect.y_range().contains(pointer.y) }
+            }) {
+                self.selection.lines = LineSelection::range(changed, start, line).collect();
+                self.selection.anchor = Some(start);
+                self.selection.cursor = Some(line);
+            }
+        }
+        if response.secondary_clicked() {
+            if !self.selection.contains(line) {
+                self.selection.click(changed, line, egui::Modifiers::NONE);
+            }
+            ui.memory_mut(|memory| memory.request_focus(focus));
+        }
+        let mut command = None;
+        response.context_menu(|ui| {
+            for (choice, key) in actions.commands() {
+                if ui.add_enabled(actions.enabled, egui::Button::new(text(key))).clicked() {
+                    command = Some(choice);
+                    ui.close();
+                }
+            }
+        });
+        command
+    }
+}
+fn changed_kind(kind: LineKind) -> bool {
+    matches!(kind, LineKind::Added | LineKind::Removed)
+}
+/// The line-staging state painted on a changed row.
+#[derive(Clone, Copy)]
+struct Mark {
+    selected: bool,
+    cursor: bool,
 }
 impl View {
     fn navigation_buttons(&mut self, ui: &mut egui::Ui, hunks: &[usize]) {
@@ -399,16 +660,40 @@ fn file_icon(ui: &mut egui::Ui, palette: &crate::workspace_style::Palette) {
     ui.painter().add(egui::Shape::line(vec![p(6.5, 0.5), p(6.5, 3.5), p(9.5, 3.5)], stroke));
 }
 
-fn row(ui: &mut egui::Ui, line: &Line, side: Option<bool>, font: f32, width: f32, digits: usize) {
-    let (label, color, fill) = line_style(ui, line, side, digits);
+fn row(ui: &mut egui::Ui, line: &Line, side: Option<bool>, font: f32, width: f32, digits: usize, mark: Option<Mark>) -> egui::Response {
+    let (label, mut color, mut fill) = line_style(ui, line, side, digits);
+    let palette = crate::workspace_style::Palette::current(ui);
+    if mark.is_some_and(|mark| mark.selected) {
+        // The +/- marker stays, so the change kind never depends on color alone.
+        (color, fill) = (palette.selection_text, palette.active_selection);
+    }
     let galley = ui.painter().layout_no_wrap(label, egui::FontId::monospace(font), color);
     let width = if side.is_none() { width.max(galley.size().x + 8.) } else { width };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, font + 6.), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, galley.text()));
+    // Rows take clicks and drags but not Tab focus; the diff's line cursor holds keyboard focus.
+    let sense = if mark.is_some() { egui::Sense::CLICK | egui::Sense::DRAG } else { egui::Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, font + 6.), sense);
+    match mark {
+        Some(mark) => {
+            response.widget_info(|| {
+                let (key, number) = if line.kind == LineKind::Added { ("DiffLineAdded", line.new) } else { ("DiffLineRemoved", line.old) };
+                let number = number.map(|n| n.to_string()).unwrap_or_default();
+                let key = if mark.selected { format!("{key}Selected") } else { key.to_owned() };
+                egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), strings::format(&key, &[&number, &line.text]))
+            });
+            // A list item's selection, not a toggle state.
+            ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(mark.selected));
+        }
+        None => response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, galley.text())),
+    }
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     painter.rect_filled(rect, 0., fill);
     let origin = egui::pos2(rect.left() + 4., rect.center().y - galley.size().y / 2.);
     painter.galley(origin, galley, color);
+    if let Some(mark) = mark.filter(|mark| mark.cursor) {
+        let stroke = if mark.selected { palette.selection_text } else { palette.focus };
+        painter.rect_stroke(rect.shrink(0.5), 0., egui::Stroke::new(1., stroke), egui::StrokeKind::Inside);
+    }
+    response
 }
 
 fn line_style(
@@ -589,3 +874,7 @@ mod long_diff_tests {
         assert!((10..80).contains(&drawn), "{drawn} of 2000 rows drawn");
     }
 }
+
+#[cfg(test)]
+#[path = "diff_view_line_tests.rs"]
+mod line_tests;

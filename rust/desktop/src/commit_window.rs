@@ -169,6 +169,7 @@ impl Editor {
             && self.leave.is_none()
             && self.file_menu.is_none()
             && self.file_confirmation.is_none()
+            && self.line_discard.is_none()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.request_leave(Leave::Close, &ctx);
@@ -210,6 +211,7 @@ impl Editor {
             self.show_amend_review(&ctx);
             self.show_file_menu(&ctx);
             self.show_file_confirmation(&ctx);
+            self.show_line_discard(&ctx);
             if !self.inline || !self.exit_prompt_open() {
                 self.show_leave_prompt(&ctx);
             }

@@ -21,6 +21,7 @@ impl Editor {
     pub fn confirm_exit(&mut self, ctx: &egui::Context) {
         self.file_menu = None;
         self.file_confirmation = None;
+        self.line_discard = None;
         self.open |= !self.inline;
         self.request_leave(Leave::Exit, ctx);
     }

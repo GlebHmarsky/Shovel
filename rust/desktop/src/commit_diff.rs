@@ -17,6 +17,7 @@ impl Editor {
         self.set_diff_target(entry.clone());
         if self.file_menu.is_some()
             || self.file_confirmation.is_some()
+            || self.line_discard.is_some()
             || self.patch_picking
             || self.has_working_queue()
         {
@@ -80,14 +81,114 @@ impl Editor {
             };
             let title = self.displayed_file.as_ref().map(|(_, path)| path.clone())
                 .or_else(|| self.focused.as_ref().map(|entry| entry.path.clone()));
+            let actions = self.line_actions();
             if let Some(title) = title {
+                let mut command = None;
                 ui.push_id(("local-diff", self.displayed_file.as_ref().map(|(_, path)| path.as_str())), |ui| {
-                    let response = ui.scope(|ui| self.diff_view.show_titled(ui, self.diff.as_ref(), &title, status)).response;
+                    let response = ui.scope(|ui| {
+                        command = self.diff_view.show_titled(ui, self.diff.as_ref(), &title, status, actions);
+                    }).response;
                     if let Some(error) = &self.diff_error {
                         response.on_hover_text(error);
                     }
                 });
+                if let Some(command) = command {
+                    self.line_command(command, ui.ctx());
+                }
             }
         });
     }
+    /// Line staging for the displayed diff: offered for a line-capable row, enabled
+    /// only while the diff is fresh for that row and no other change is queued.
+    fn line_actions(&self) -> Option<crate::diff_view::LineActions> {
+        let entry = self.focused.as_ref().filter(|entry| working::line_candidate(entry))?;
+        let staged = entry.group == Group::Staged;
+        let current = self.diff_current
+            && self.displayed_file.as_ref().is_some_and(|(group, path)| *group == entry.group && *path == entry.path);
+        Some(crate::diff_view::LineActions {
+            staged,
+            discard: !staged,
+            enabled: current && self.working_ready() && !self.has_working_queue(),
+        })
+    }
+    fn line_command(&mut self, command: crate::diff_view::LineCommand, ctx: &egui::Context) {
+        use crate::diff_view::LineCommand;
+        let target = match command {
+            LineCommand::Stage => working::LineTarget::Stage,
+            LineCommand::Unstage => working::LineTarget::Unstage,
+            LineCommand::Discard => working::LineTarget::Discard,
+        };
+        let lines = self.diff_view.selection.lines();
+        let (Some(context), Some(entry), Some(diff)) = (self.context.clone(), self.focused.clone(), self.diff.clone()) else {
+            return;
+        };
+        if lines.is_empty() || !target.accepts(&entry) || !self.line_actions().is_some_and(|actions| actions.enabled) {
+            return;
+        }
+        let action = Action::Lines { change: Box::new(entry), diff: Arc::new(diff), lines, target };
+        if target == working::LineTarget::Discard {
+            self.line_discard = Some(LineDiscard { context, action });
+        } else {
+            self.submit_captured(action, context, None, None, ctx);
+        }
+    }
+    /// The one confirmation for Discard lines, naming the file and the number of lines.
+    pub(super) fn show_line_discard(&mut self, ctx: &egui::Context) {
+        let Some(review) = self.line_discard.take() else {
+            return;
+        };
+        let Action::Lines { change, lines, .. } = &review.action else {
+            return;
+        };
+        let current = self.snapshot_error.is_none()
+            && self.context.as_ref().is_some_and(|context| {
+                context.index_stamp == review.context.index_stamp
+                    && context.change(change.group, &change.path) == Some(&**change)
+            });
+        let enabled = current && !self.action_busy();
+        let (mut accept, mut cancel) = (false, false);
+        let (_, dismissed) = crate::workspace_style::show_dialog(
+            ctx,
+            egui::Id::unique("discard-lines"),
+            &text("LineDiscardTitle"),
+            460.,
+            true,
+            true,
+            |ui| {
+                crate::workspace_style::dialog_body(ui, |ui| {
+                    ui.label(text("LineDiscardExplanation"));
+                    let path = crate::path_text::PathText::new(ctx, &change.path);
+                    crate::path_text::label(ui, path.visual().to_owned(), path.reordered().then(|| path.spoken().to_owned()));
+                    ui.label(strings::format("LineDiscardCount", &[&lines.len().to_string()]));
+                    if !current {
+                        ui.label(text("FileMenuStale"));
+                    }
+                });
+                crate::workspace_style::dialog_footer(ui, |ui| {
+                    let primary = ui.add_enabled(enabled, egui::Button::new(text("LineDiscardButton")));
+                    let dismiss = ui.button(text("ActionCancel"));
+                    // Enter never discards unprompted: the review starts on Cancel.
+                    crate::workspace_style::dialog_initial_focus(ui, ("discard-lines", enabled), &[&dismiss]);
+                    accept = primary.clicked();
+                    cancel = dismiss.clicked();
+                });
+            },
+        );
+        if !(accept || cancel || dismissed) {
+            self.line_discard = Some(review);
+            return;
+        }
+        if let Some(focus) = self.diff_view.lines_focus {
+            ctx.memory_mut(|memory| memory.request_focus(focus));
+        }
+        if accept {
+            let LineDiscard { context, action } = review;
+            self.submit_captured(action, context, None, None, ctx);
+        }
+    }
+}
+/// A reviewed Discard lines request: the captured Local Changes and its action.
+pub(super) struct LineDiscard {
+    context: Arc<Context>,
+    action: Action,
 }

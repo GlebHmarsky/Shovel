@@ -149,7 +149,7 @@ fn adopt_owned(
     let entries = match action {
         Action::Stage(entries) | Action::Unstage(entries) => entries.as_slice(),
         Action::Commit { .. } => &[],
-        Action::Hunks { .. } => return captured.clone(),
+        Action::Hunks { .. } | Action::Lines { .. } => return captured.clone(),
     };
     if owned.index_stamp != captured.index_stamp
         && owned.repository.identity == captured.repository.identity
@@ -191,6 +191,15 @@ fn action_key(action: &Action) -> String {
             digest.update((Arc::as_ptr(preview) as usize).to_le_bytes());
             for id in ids {
                 digest.update(id.to_le_bytes());
+            }
+        }
+        Action::Lines { diff, lines, target, .. } => {
+            digest.update(b"lines");
+            digest.update(format!("{target:?}").as_bytes());
+            // The retained displayed diff identifies the file and its reviewed patch.
+            digest.update((Arc::as_ptr(diff) as usize).to_le_bytes());
+            for line in lines {
+                digest.update(line.to_le_bytes());
             }
         }
     }
@@ -273,6 +282,11 @@ impl Editor {
             Action::Commit { .. } => "Commit",
             Action::Hunks { preview, .. } if preview.staged() => "CommitPhaseUnstage",
             Action::Hunks { .. } => "CommitPhaseStage",
+            Action::Lines { target, .. } => match target {
+                working::LineTarget::Stage => "CommitPhaseStageLines",
+                working::LineTarget::Unstage => "CommitPhaseUnstageLines",
+                working::LineTarget::Discard => "CommitPhaseDiscardLines",
+            },
         };
         let committing = matches!(action, Action::Commit { .. });
         self.queue.entries.insert(
@@ -482,7 +496,7 @@ impl Editor {
                 }
             }
             Err(error) => {
-                if matches!(error, working::Error::Stale | working::Error::SelectionGone) {
+                if matches!(error, working::Error::Stale | working::Error::SelectionGone | working::Error::LineStale) {
                     self.refresh_pending = true;
                 }
                 self.status = Some(error_text(error));

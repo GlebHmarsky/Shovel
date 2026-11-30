@@ -117,6 +117,7 @@ pub struct Editor {
     exit_cancelled: bool,
     file_menu: Option<file_menu::Menu>,
     file_confirmation: Option<file_menu::Confirmation>,
+    line_discard: Option<diff_pane::LineDiscard>,
     diff_deferred: bool,
     files_focus: Option<egui::Id>,
     patch_picking: bool,
@@ -212,6 +213,7 @@ impl Editor {
             exit_cancelled: false,
             file_menu: None,
             file_confirmation: None,
+            line_discard: None,
             diff_deferred: false,
             files_focus: None,
             patch_picking: false,
@@ -280,6 +282,7 @@ impl Editor {
         self.diff_deferred = false;
         self.confirm_amend = None;
         self.file_confirmation = None;
+        self.line_discard = None;
         self.file_menu = None;
     }
     pub(super) fn detach_replaced(&mut self) {
@@ -295,6 +298,7 @@ impl Editor {
     pub(super) fn suspend(&mut self, ctx: &egui::Context) {
         self.files_focus = None;
         self.file_menu = None;
+        self.line_discard = None;
         if let Some(pane) = &mut self.conflict {
             pane.pause();
         }
@@ -302,7 +306,10 @@ impl Editor {
         self.flush(ctx);
     }
     pub fn has_prompt(&self) -> bool {
-        self.confirm_amend.is_some() || self.leave.is_some() || self.file_confirmation.is_some()
+        self.confirm_amend.is_some()
+            || self.leave.is_some()
+            || self.file_confirmation.is_some()
+            || self.line_discard.is_some()
     }
     pub fn external_changed(&mut self) {
         self.refresh_pending = true;
@@ -443,6 +450,12 @@ impl Editor {
                                 .focused
                                 .as_ref()
                                 .map(|entry| (entry.group, entry.path.clone()));
+                            // Selected lines survive a refresh only while they still mean the same.
+                            if self.displayed_file != file
+                                || self.diff.as_ref().is_none_or(|old| old.lines != diff.lines)
+                            {
+                                self.diff_view.selection.clear();
+                            }
                             self.diff = Some(diff);
                             self.displayed_file = file;
                             self.diff_current = true;
@@ -505,6 +518,7 @@ impl Editor {
             && self.open
             && self.file_menu.is_none()
             && self.file_confirmation.is_none()
+            && self.line_discard.is_none()
             && self.leave.is_none()
             && !self.action_busy()
             && self.current_context().is_some()
