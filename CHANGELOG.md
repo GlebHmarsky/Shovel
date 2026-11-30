@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.68.0 - 2026-11-30
+
+- Local Changes has a filter above the file lists: type part of a path to narrow both lists, with counts such as "Staged (3 of 20)". Esc or × clears it. Stage All and Ctrl+A act only on the files shown.
+- The menu at the right of that bar switches the file lists between Plain list, Tree and Combined list. Tree shows collapsible folders, merges single-folder chains into one row and stages a whole folder at once. Combined shows staged and unstaged files in one list with a check box per file; a dash marks a partly staged file. Shovel remembers the choice, which is also in Settings → Appearance.
+- Up and Down move the file selection in Local Changes, and Shift extends it. In Tree, Left and Right close and open folders.
+- The commit description box grows with its text, wrapped lines included, up to half of Local Changes, and then scrolls. A restored long draft opens at full size.
+- Settings keeps the History "commit description" choice after Save.
+
 ## Rust 0.67.0 - 2026-11-30
 
 - History → right-click → Rebase interactively from here… lists the commits oldest first. Reorder them by dragging or Alt+Up/Down, and set each to pick, reword, edit, squash, fixup or drop; reword and squash get message fields in the list. With local changes, Stash and Rebase stashes them first. A stop to edit a commit shows Continue, Skip and Abort in the banner.
