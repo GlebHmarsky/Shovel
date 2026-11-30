@@ -35,6 +35,7 @@ mod renderer;
 mod repository_init;
 mod repository_menu;
 mod recovery_ui;
+mod reflog;
 mod repository_tools;
 mod repository_watch;
 mod settings_ui;

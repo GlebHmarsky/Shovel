@@ -80,6 +80,7 @@ pub(super) fn workspace() -> Workspace {
         remotes: Default::default(),
         initialization: Default::default(),
         stash_views: vec![],
+        reflog_views: vec![],
         history_menu: None,
         reference_menu: None,
         deferred_history: Default::default(),

@@ -193,6 +193,11 @@ impl super::Workspace {
                         view.changed();
                     }
                 }
+                for view in &mut self.reflog_views {
+                    if tab.matches_path(&view.path) {
+                        view.changed();
+                    }
+                }
             }
             if changes.worktree() || fallback {
                 self.tab_markers.invalidate(tab.id);

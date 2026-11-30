@@ -286,6 +286,7 @@ impl Workspace {
             ui.close();
         }
         self.repository_row_stashes(ui);
+        self.repository_row_reflog(ui);
     }
 
     fn repository_row_stashes(&mut self, ui: &mut egui::Ui) {

@@ -75,6 +75,7 @@ impl Workspace {
                 .all(|t| !t.loading)
             && self.editors.iter().all(|e| e.can_retire())
             && self.stash_views.iter().all(|v| v.can_retire())
+            && self.reflog_views.iter().all(|v| v.can_retire())
     }
     pub(super) fn choose_git(&mut self, ctx: &egui::Context) {
         if !self.can_choose_git() {
@@ -108,6 +109,7 @@ impl Workspace {
                 // commands. Persisted drafts remain owned by the draft store.
                 self.editors.clear();
                 self.stash_views.clear();
+                self.reflog_views.clear();
                 for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
                     tab.view.stale = true;
                     tab.view.validated = None;

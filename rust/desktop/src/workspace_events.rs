@@ -278,6 +278,11 @@ impl Workspace {
                                 view.observe(snapshot);
                             }
                         }
+                        for view in &mut self.reflog_views {
+                            if view.path == snapshot.worktree {
+                                view.observe(snapshot);
+                            }
+                        }
                         if let Some(expected) = tab.view.reopen_commit_owner.take() {
                             reopen_failed =
                                 snapshot.identity.matches_recorded_fingerprint(&expected);
@@ -734,6 +739,12 @@ impl Workspace {
             }
         }
         for view in &mut self.stash_views {
+            if changed.iter().any(|path| Self::same_path(path, &view.path)) {
+                view.changed();
+            }
+            view.poll(ctx, &self.scheduler);
+        }
+        for view in &mut self.reflog_views {
             if changed.iter().any(|path| Self::same_path(path, &view.path)) {
                 view.changed();
             }

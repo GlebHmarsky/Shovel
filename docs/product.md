@@ -18,7 +18,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - The compact header shows the repository, branch and current operation with its target ("Pulling origin/master…"). Click it to toggle the movable Activity window, which lists runs with their full output. It filters All, User or Background runs, for this or all repositories, and removes a selected waiting request, including a waiting automatic fetch; started commands always finish. Its first background entry names the graphics adapter; if the default renderer fails to start, Shovel starts once more with DX12 or OpenGL, preferring the Windows software renderer, and records why.
 - Toolbar: Fetch and Sync (or Pull and Push with ahead/behind badges, Settings → Git → Network buttons), Commit, Open In, and Console (Git Bash). Each Open In or Console start is an Activity entry; a Git Bash console stays open there until it closes, and a closing tool refreshes its repository.
 - Menus: File (recent repositories, Settings), Repository, View, Window, Help (shortcuts, release notes, updates).
-- The Repository menu covers stash, branch, tag, worktree (new, prune), Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5) and Undo Last Commit.
+- The Repository menu covers stash, branch, tag, worktree (new, prune), Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5), Undo Last Commit, Stashes and Reflog.
 
 ## History
 
@@ -51,6 +51,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 
 - A banner above History shows a paused merge, rebase, cherry-pick or revert, with Resolve, Continue (once conflicts are verified clear) and Abort (confirmed).
 - The conflict view shows two source cards with verified commit and author details. Pick one side, or both to open the configured external merge tool. An optional text editor is available.
+- Repository → Reflog… opens a modeless window listing what Git recorded for HEAD, or a chosen local branch, 200 entries per page: local time, the action (commit, checkout, reset, rebase…), short SHA and subject. Commits no branch, remote branch or tag reaches are marked Lost. Selecting a row shows the commit and its files. Create branch here… names a new branch at the commit and never replaces an existing one; Check out (detached)… uses the checkout review with its local-changes choices and starts on Cancel; Copy SHA copies the full SHA. The window refreshes when the repository changes.
 
 ## Files and inspection
 
