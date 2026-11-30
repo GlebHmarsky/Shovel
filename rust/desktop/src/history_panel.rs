@@ -205,6 +205,12 @@ impl Workspace {
                                         .iter()
                                         .find(|reference| reference.name.starts_with("stash@{"))
                                         .cloned(),
+                                    interactive: rebase_editor::range(
+                                        &history.snapshot,
+                                        &page.entries,
+                                        &entry.commit.hash,
+                                        filtered,
+                                    ),
                                 });
                             }
                             response.context_menu(|ui| {

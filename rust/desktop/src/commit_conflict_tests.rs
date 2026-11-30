@@ -665,6 +665,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
         operations: Default::default(),
         branches: Default::default(),
         repository_dialog: None,
+        rebase_editor: None,
         remotes: Default::default(),
         initialization: Default::default(),
         stash_views: vec![],

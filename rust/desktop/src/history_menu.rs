@@ -11,6 +11,9 @@ pub(super) struct HistoryMenu {
     pub snapshot: Snapshot,
     pub commit: Commit,
     pub stash: Option<Reference>,
+    /// The commits an interactive rebase from here edits, from the loaded page,
+    /// or the string key of why it is unavailable.
+    pub interactive: Result<Vec<Commit>, &'static str>,
 }
 
 pub(super) enum Command {
@@ -18,6 +21,7 @@ pub(super) enum Command {
     Checkout,
     Reset,
     Integrate(Action, &'static str),
+    Interactive(Vec<Commit>),
     CherryPick(usize),
     Apply(Action, &'static str),
     Rename(Reference),
@@ -150,6 +154,17 @@ impl HistoryMenu {
                 "HistoryRebase",
             ));
         }
+        let interactive = ui.add_enabled(
+            ready && self.interactive.is_ok(),
+            egui::Button::new(text("HistoryRebaseInteractive")),
+        );
+        if let Err(reason) = &self.interactive {
+            interactive.on_disabled_hover_text(text(reason));
+        } else if interactive.clicked()
+            && let Ok(commits) = &self.interactive
+        {
+            choice = Some(Command::Interactive(commits.clone()));
+        }
         if button(ui, "HistoryResetMenu", writable && attached) {
             choice = Some(Command::Reset);
         }
@@ -237,6 +252,7 @@ impl Workspace {
             Command::Integrate(action, title) => {
                 self.branches.confirm_integration(&snapshot, action, commit, title)
             }
+            Command::Interactive(commits) => self.open_rebase_editor(snapshot, commits),
             Command::CherryPick(mainline) => self
                 .branches
                 .confirm_cherry_pick(&snapshot, commit, mainline),

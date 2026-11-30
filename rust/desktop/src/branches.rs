@@ -661,7 +661,9 @@ impl Dialogs {
                         }
                         Form::Recovery(action) => {
                             if let Some(state) = &snapshot.recovery {
-                                let key = if *action == recovery::Action::Skip {
+                                let key = if *action == recovery::Action::Skip && state.editing {
+                                    "RecoveryConfirmSkipEdit"
+                                } else if *action == recovery::Action::Skip {
                                     "RecoveryConfirmSkip"
                                 } else {
                                     "RecoveryConfirmAbort"

@@ -155,7 +155,7 @@ impl eframe::App for Workspace {
         let forms_open = self.closing || self.pending_exit || shutdown_prompt || choosing
             || self.settings_dialog.is_some() || self.initialization.is_open()
             || self.operations.active_modal_open() || self.branches.is_open() || self.remotes.is_open()
-            || self.repository_dialog.is_some() || self.updater.open;
+            || self.repository_dialog.is_some() || self.rebase_editor.is_some() || self.updater.open;
         let stash_input = !forms_open && !native_editor && !inline_prompt;
         let root_owner = crate::native_windows::handle(&ctx, egui::ViewportId::ROOT);
         let mut more_windows = vec![];
@@ -236,6 +236,7 @@ impl eframe::App for Workspace {
                 .any(|e| e.blocks_exit() || e.unsaved_conflict() || e.native_picker_open());
         if !authenticating && !shutdown_prompt {
             self.show_repository_dialog(&ctx);
+            self.show_rebase_editor(&ctx);
         }
         if !modal_open {
             repository_menu::show_help(&ctx);
@@ -244,7 +245,8 @@ impl eframe::App for Workspace {
             && !native_editor && !stash_confirmation && !inline_prompt
             && self.settings_dialog.is_none() && !self.initialization.is_open()
             && !self.branches.is_open() && !self.remotes.is_open()
-            && self.repository_dialog.is_none() && !self.operations.modal_open();
+            && self.repository_dialog.is_none() && self.rebase_editor.is_none()
+            && !self.operations.modal_open();
         if can_show_update || !self.updater.open {
             self.updater.show(&ctx, update_blocked, self.tools_opened());
         }
@@ -255,7 +257,7 @@ impl eframe::App for Workspace {
         let can_show_options = !self.closing && !self.pending_exit && !shutdown_prompt && !authenticating
             && !choosing && !native_editor && !inline_prompt && !stash_confirmation
             && self.settings_dialog.is_none() && !self.initialization.is_open()
-            && self.repository_dialog.is_none();
+            && self.repository_dialog.is_none() && self.rebase_editor.is_none();
         if can_show_options && !self.remotes.is_open() {
             self.operations.open_ready_branch(&mut self.branches);
             if !self.branches.is_open() {

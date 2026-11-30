@@ -147,6 +147,16 @@ impl Transcript {
         args: impl IntoIterator<Item = impl Into<OsString>>,
         editor: &str,
     ) -> Result<bool, Error> {
+        let request = Self::editor_request(git, root, args, editor);
+        self.run(&request)
+    }
+    /// The accepted request `write_with_editor` runs, for callers that add to its environment.
+    pub(crate) fn editor_request(
+        git: &Git,
+        root: &Path,
+        args: impl IntoIterator<Item = impl Into<OsString>>,
+        editor: &str,
+    ) -> process::Request {
         let mut request = git.request(
             root,
             ["-c", "core.fsmonitor=false"],
@@ -165,7 +175,7 @@ impl Transcript {
         request
             .environment
             .insert("GIT_MERGE_AUTOEDIT".into(), Some("no".into()));
-        self.run(&request)
+        request
     }
     pub(crate) fn run(&mut self, request: &process::Request) -> Result<bool, Error> {
         self.run_capture(request)?;
