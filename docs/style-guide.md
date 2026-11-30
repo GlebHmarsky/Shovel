@@ -29,9 +29,21 @@ Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reus
 - Messages never shift or resize the layout: no layout jumps, and no animation. Show something new that needs attention in a modal (`show_dialog` with the close button, Escape and OK), never as inline text that pushes other controls.
 - Two animations are allowed. The header's idle/busy roll stays inside its fixed, clipped block, so nothing else moves. The History filter bar, opened only on request (Ctrl+F, Repository → Filter), slides down and pushes the list. Both honor Windows "reduce animations".
 
+## Tabs, type, radius, spacing, tooltips and icons
+
+Owner rules from 2026-11-30. Define each scale once in [workspace_style.rs](../rust/desktop/src/workspace_style.rs) and use it everywhere; no one-off values.
+
+- **One tab style for horizontal tab rows** (details pane Commit / Changed Files, Activity All / User / Background, and any future row): one shared component. Text labels sit on the plain background with no button boxes; the active tab's text is in the Appearance accent with an accent underline, inactive tabs are muted. Never a hard-coded color. The sidebar's stacked History / Local Changes switches are modes, not tabs, and keep their full-row highlight. Repository tabs are their own strip: only the selected tab is rounded (top corners) and flows into the workspace.
+- **One type scale:** body, small/secondary and section header. Apply it to the sidebar, toolbar buttons, menus, History rows, the details pane and dialogs. Only the central header block keeps its own two fonts.
+- **One corner-radius scale:** small for chips, badges and buttons; medium for selections and panels. The window, the central header block, buttons, selected rows and the selected repository tab use it.
+- **Compact spacing:** list rows touch with no gap between them, so a multi-selection reads as one block; a little inner padding keeps labels readable. Button inner padding is one compact value. Avoid extra space between sections.
+- **Short, human tooltips:** at most about 10 words (fewer is better), saying what the control does or what the item is, for a normal user. No hashes, UTC offsets, ref paths or Git jargon, and never a repeat of the visible label or of counts the control already shows. Full technical detail belongs in the details pane or Activity.
+- **Icons:** Phosphor icons used as-is, one style across the UI; no hand-drawn substitutes. An icon is one shape (or flattened) so a translucent or gray color renders evenly with no darker overlaps. Check normal, disabled/gray and accent at 100% and 150%.
+
 ## File status badges
 
 - Every file list uses the one shared badge: a small rounded square with a centered glyph, the same size and baseline everywhere, centered at 100% and 150%, with an accessible name ("Modified").
+- Badges are vector shapes (or Phosphor icons) aligned to the pixel grid, never text glyphs, so they stay crisp at every scale, including fractional ones like 125% and 130%.
 - Modified `M` yellow, Added `+` green, Deleted `−` red, Renamed `R` and Copied `C` blue, Type change `T` gray. Conflict is a different shape, an orange warning triangle with `!`. Badge colors are fixed status colors, independent of the Appearance accent.
 
 ## Commit targets and destructive actions

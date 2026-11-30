@@ -12,12 +12,12 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | --- | --- | --- |
 | [cleanup.md](cleanup.md) | Internal "Rust" naming, old builds on disk | P1 (owner): remove old Codex worktrees |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | — |
-| [ui.md](ui.md) | Owner-reported layout, header, Local Changes, labels, badges, icons and settings | P1: owner review of tag and Orange colors |
+| [ui.md](ui.md) | Owner-reported layout, header, tabs, sidebar, Local Changes, Activity, menus, tooltips, icons, density and scale | P1: UI inbox 2 bugs (window position, header progress bar, Sync icon) |
 | [sync.md](sync.md) | Single Sync button replacing Pull and Push | P2: per-repository mode override |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P2: localization readiness |
 | [platform.md](platform.md) | High contrast, DPI, screen readers, Windows 10, keyboard | P2: high contrast, mixed DPI, screen readers |
 | [testing.md](testing.md) | Test speed and suite size | P2: fewer Git starts per action |
-| [performance.md](performance.md) | Startup and history speed | P2: first rows under 0.4 s |
+| [performance.md](performance.md) | Startup and history speed, Continuous History, tab memory | P1: Continuous History (no 200-row pages) |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |
 
