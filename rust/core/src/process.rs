@@ -1097,19 +1097,21 @@ mod tests {
         let held = Held::new(Lifetime::Read, 2);
         let temp = tempfile::tempdir().unwrap();
         let mut request = request(temp.path(), "finish");
-        request.deadline = Duration::from_millis(800);
+        // The queue wait outlasts the deadline, so a deadline counted from the request would
+        // fail. 2 s leaves a loaded machine room to start and finish the fixture after admission.
+        request.deadline = Duration::from_millis(2000);
         let (ready, began) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || {
             ready.send(()).unwrap();
             run(&request, &Cancellation::default(), None)
         });
         began.recv().unwrap();
-        thread::sleep(Duration::from_millis(1100));
+        thread::sleep(Duration::from_millis(2300));
         assert!(!temp.path().join("started").exists());
         held.finish();
         let result = worker.join().unwrap().unwrap();
         assert!(result.success(), "{result:?}");
-        assert!(result.elapsed >= Duration::from_millis(1100));
+        assert!(result.elapsed >= Duration::from_millis(2300));
         assert!(temp.path().join("finished").exists());
     }
     #[test]
