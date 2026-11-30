@@ -1,0 +1,419 @@
+//! Network options and toolbar confirmations while a repository initializes.
+use super::*;
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn network_options_display_the_configured_destination_with_a_custom_tracking_ref() {
+    let (_temp, git, first) = fixture();
+    command(
+        &git,
+        &first.worktree,
+        &[
+            "remote",
+            "add",
+            "mirror",
+            first.worktree.join("remote.git").to_str().unwrap(),
+        ],
+    );
+    command(
+        &git,
+        &first.worktree,
+        &[
+            "config",
+            "remote.mirror.fetch",
+            "+refs/heads/*:refs/tracking/mirror/*",
+        ],
+    );
+    command(
+        &git,
+        &first.worktree,
+        &["config", "branch.main.remote", "mirror"],
+    );
+    command(
+        &git,
+        &first.worktree,
+        &["config", "branch.main.merge", "refs/heads/integration"],
+    );
+    let snapshot = git
+        .inspect(&first.worktree, &Cancellation::default())
+        .unwrap();
+    for kind in [Kind::Pull, Kind::Push] {
+        let options = Options::load(&Settings::default(), &snapshot, kind);
+        assert_eq!(
+            (&*options.remote, &*options.branch),
+            ("mirror", "integration")
+        );
+        assert!(!options.explicit);
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn toolbar_network_actions_confirm_once_per_worktree_and_use_saved_edits() {
+    // `origin` and a second bare remote, `spare`, both have `review`; the
+    // tracking refs the pushes recorded are cleared below.
+    let (temp, git, snapshot) = super::tests::fixture_from("operations-spare", |git, path| {
+        let spare = path.join("spare.git");
+        command(git, path, &["init", "--bare", spare.to_str().unwrap()]);
+        command(
+            git,
+            path,
+            &["remote", "add", "spare", spare.to_str().unwrap()],
+        );
+        for remote in ["origin", "spare"] {
+            command(git, path, &["push", remote, "HEAD:refs/heads/review"]);
+            command(git, path, &["update-ref", "-d", &format!("refs/remotes/{remote}/review")]);
+        }
+    });
+    let (_other, _, other) = fixture();
+    let path = &snapshot.worktree;
+    let clear_tracking_refs = |git: &Git| {
+        for reference in ["refs/remotes/origin/review", "refs/remotes/spare/review"] {
+            command(git, path, &["update-ref", "-d", reference]);
+        }
+    };
+    let tracking_refs = |git: &Git| {
+        command(
+            git,
+            path,
+            &["for-each-ref", "--format=%(refname)", "refs/remotes"],
+        )
+    };
+    let mut app = workspace();
+    app.tabs.clear();
+    app.git = Some(git.clone());
+    app.operations = controller();
+    app.settings
+        .set("AutoFetchEnabled", serde_json::json!(false));
+    app.settings.set(
+        "NetworkActions",
+        serde_json::json!([
+            { "Path": path, "Action": Kind::Fetch.number(), "AllRemotes": true }
+        ]),
+    );
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.open(path.clone(), &ctx);
+    crate::history_view::tests::wait(&mut app, &ctx);
+
+    click_label(&ctx, &mut app, &text("Fetch"));
+    assert!(app.operations.options.as_ref().unwrap().0.all_remotes);
+    click_label(&ctx, &mut app, &text("ActionAllRemotes"));
+    click_label(&ctx, &mut app, &text("CancelOperation"));
+    assert!(!Options::confirmed(&app.settings, path, Kind::Fetch));
+    assert!(app.operations.runs.is_empty());
+
+    click_label(&ctx, &mut app, &text("Fetch"));
+    assert!(!app.operations.options.as_ref().unwrap().0.all_remotes);
+    click_label(&ctx, &mut app, &text("ActionAllRemotes"));
+    click_label(&ctx, &mut app, &text("Fetch"));
+    assert!(Options::confirmed(&app.settings, path, Kind::Fetch));
+    wait(|| {
+        app.receive(&ctx);
+        app.operations.runs[0].done
+    });
+    assert_eq!(
+        tracking_refs(&git),
+        "refs/remotes/origin/review\nrefs/remotes/spare/review",
+        "{}",
+        app.operations.runs[0].output
+    );
+    clear_tracking_refs(&git);
+
+    let profile = temp.path().join("profile");
+    let mut store = shovel_core::settings::SettingsStore::new(profile.clone());
+    store.load().unwrap();
+    store.save(&app.settings).unwrap();
+    app.settings = shovel_core::settings::SettingsStore::new(profile)
+        .load()
+        .unwrap();
+    click_label(&ctx, &mut app, &text("RustFetchOptions"));
+    assert!(app.operations.options.as_ref().unwrap().0.all_remotes);
+    click_label(&ctx, &mut app, &text("ActionAllRemotes"));
+    click_label(&ctx, &mut app, &text("CancelOperation"));
+    click_label(&ctx, &mut app, &text("Fetch"));
+    assert!(!app.operations.modal_open());
+    wait(|| {
+        app.receive(&ctx);
+        app.operations.runs[1].done
+    });
+    assert_eq!(
+        tracking_refs(&git),
+        "refs/remotes/origin/review",
+        "{}",
+        app.operations.runs[1].output
+    );
+
+    for kind in [Kind::Pull, Kind::Push] {
+        click_label(&ctx, &mut app, &text(kind.key()));
+        assert_eq!(app.operations.options.as_ref().unwrap().0.kind, kind);
+        click_label(&ctx, &mut app, &text("CancelOperation"));
+    }
+    app.open(other.worktree.clone(), &ctx);
+    crate::history_view::tests::wait(&mut app, &ctx);
+    click_label(&ctx, &mut app, &text("Fetch"));
+    assert_eq!(
+        app.operations.options.as_ref().unwrap().1.worktree,
+        other.worktree
+    );
+    click_label(&ctx, &mut app, &text("CancelOperation"));
+    assert_eq!(app.operations.runs.len(), 2);
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn initializing_main_fetch_opens_options_and_keeps_the_original_worktree() {
+    let (_temp, git, snapshot) = fixture();
+    let mut app = workspace();
+    app.tabs.clear();
+    app.git = Some(git);
+    app.operations = controller();
+    app.settings
+        .set("AutoFetchEnabled", serde_json::json!(false));
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.open(snapshot.worktree.clone(), &ctx);
+    let owner = app.tabs[0].id;
+    for _ in 0..2 {
+        click_label(&ctx, &mut app, &text("Fetch"));
+    }
+    assert_eq!(app.operations.pending.len(), 1);
+    app.close_tab(owner, &ctx);
+    wait(|| {
+        app.receive(&ctx);
+        !app.operations.ready_options.is_empty()
+    });
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    let (_, captured) = app.operations.options.as_ref().unwrap();
+    assert_eq!(captured.worktree, snapshot.worktree);
+    click_label(&ctx, &mut app, &text("CancelOperation"));
+    wait(|| {
+        app.receive(&ctx);
+        !app.scheduler.has_accepted_work()
+    });
+    assert!(!snapshot.git_directory.join("FETCH_HEAD").exists());
+    assert!(!Options::confirmed(
+        &app.settings,
+        &snapshot.worktree,
+        Kind::Fetch
+    ));
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn initializing_fetch_options_survive_closure_save_without_fetch_and_hold_queue_order() {
+    let (_temp, git, snapshot) = fixture();
+    // FETCH_HEAD does not exist until a real fetch runs.
+    let before_config = fs::read(snapshot.git_directory.join("config")).unwrap();
+    let mut app = workspace();
+    app.tabs.clear();
+    app.selected = 0;
+    app.git = Some(git.clone());
+    app.operations = controller();
+    app.settings
+        .set("AutoFetchEnabled", serde_json::json!(false));
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.open(snapshot.worktree.clone(), &ctx);
+    let owner = app.tabs[0].id;
+    for _ in 0..2 {
+        click_label(&ctx, &mut app, &text("RustFetchOptions"));
+    }
+    assert_eq!(app.operations.pending.len(), 1);
+    assert_eq!(app.operations.runs.len(), 1);
+    assert_eq!(
+        app.operations.pending[0].action,
+        RequestKind::Options(Kind::Fetch)
+    );
+    assert!(app.operations.options.is_none());
+    app.close_tab(owner, &ctx);
+    wait(|| {
+        app.receive(&ctx);
+        !app.operations.ready_options.is_empty()
+    });
+    assert!(app.tabs.is_empty());
+    assert_eq!(app.retained_tabs[0].id, owner);
+    assert!(app.scheduler.has_accepted_work());
+    click_label(&ctx, &mut app, &text("ActionAllRemotes"));
+    assert!(app.operations.options.as_ref().unwrap().0.all_remotes);
+    assert_eq!(
+        app.operations.options.as_ref().unwrap().1.worktree,
+        snapshot.worktree
+    );
+    assert!(!snapshot.git_directory.join("FETCH_HEAD").exists());
+    assert_eq!(
+        fs::read(snapshot.git_directory.join("config")).unwrap(),
+        before_config
+    );
+
+    // An accepted later fetch cannot overtake this options editor.
+    app.operations.submit(
+        Options::load(&app.settings, &snapshot, Kind::Fetch),
+        &snapshot,
+        git.clone(),
+        &app.scheduler,
+        &ctx,
+    );
+    let fetch = app.operations.runs.last().unwrap().request;
+    assert!(
+        app.scheduler
+            .records()
+            .iter()
+            .any(|r| r.id == fetch && !r.running && r.outcome.is_none())
+    );
+    click_label(&ctx, &mut app, &text("CancelOperation"));
+    wait(|| {
+        app.receive(&ctx);
+        !app.scheduler.has_accepted_work()
+    });
+    app.receive(&ctx);
+    assert!(Options::load(&app.settings, &snapshot, Kind::Fetch).all_remotes);
+    assert_eq!(app.operations.runs[0].status, text("RustOptionsClosed"));
+    assert_eq!(
+        app.operations.runs[1].status,
+        text("ActionCompletedShort"),
+        "{}",
+        app.operations.runs[1].output
+    );
+    assert!(snapshot.git_directory.join("FETCH_HEAD").exists());
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn initializing_pull_and_push_options_keep_their_order_and_original_repository() {
+    let (_temp, git, snapshot) = fixture();
+    let remote = snapshot.worktree.join("remote.git");
+    command(&git, &snapshot.worktree, &["tag", "from-options"]);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    app.tabs.clear();
+    app.selected = 0;
+    app.git = Some(git.clone());
+    app.operations = controller();
+    app.settings
+        .set("AutoFetchEnabled", serde_json::json!(false));
+    app.open(snapshot.worktree.clone(), &ctx);
+    let owner = app.tabs[0].id;
+    for kind in [Kind::Pull, Kind::Push, Kind::Pull, Kind::Push] {
+        click_label(
+            &ctx,
+            &mut app,
+            &strings::format("RustNetworkOptions", &[&text(kind.key())]),
+        );
+    }
+    assert_eq!(app.operations.pending.len(), 2);
+    app.close_tab(owner, &ctx);
+    wait(|| {
+        app.receive(&ctx);
+        !app.operations.ready_options.is_empty()
+    });
+    click_label(&ctx, &mut app, &text("ActionAutoStash"));
+    assert_eq!(
+        app.operations.options.as_ref().unwrap().1.worktree,
+        snapshot.worktree
+    );
+    click_label(&ctx, &mut app, &text("CancelOperation"));
+    assert!(!Options::load(&app.settings, &snapshot, Kind::Pull).auto_stash);
+    assert!(!snapshot.git_directory.join("FETCH_HEAD").exists());
+    wait(|| {
+        app.receive(&ctx);
+        !app.operations.ready_options.is_empty()
+    });
+    assert!(command(&git, &remote, &["for-each-ref"]).is_empty());
+    click_label(&ctx, &mut app, &text("ActionAllTags"));
+    click_label(&ctx, &mut app, &text("Push"));
+    wait(|| {
+        app.receive(&ctx);
+        !app.scheduler.has_accepted_work()
+    });
+    assert!(Options::load(&app.settings, &snapshot, Kind::Push).all_tags);
+    assert!(Options::confirmed(&app.settings, &snapshot.worktree, Kind::Push));
+    assert_eq!(
+        command(&git, &remote, &["rev-parse", "main"]),
+        snapshot.head.clone().unwrap()
+    );
+    assert_eq!(
+        command(&git, &remote, &["rev-parse", "refs/tags/from-options"]),
+        snapshot.head.unwrap()
+    );
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn initializing_fetch_options_removal_failure_and_multiple_owners_are_scoped() {
+    let (_a, git_a, a) = fixture();
+    let (_b, git_b, b) = fixture();
+    let scheduler = Scheduler::default();
+    let ctx = egui::Context::default();
+    let settings = Settings::default();
+    let mut ops = controller();
+    ops.defer(
+        RequestKind::Options(Kind::Fetch),
+        &a.worktree,
+        &settings,
+        &scheduler,
+        &ctx,
+    );
+    let removed = ops.pending[0].request;
+    assert!(scheduler.remove_waiting(removed));
+    // Resolve before consuming the removal event: activation must still fail.
+    ops.resolve_initialization(&a.worktree, Ok(&a), &git_a, &scheduler, &ctx);
+    ops.poll(&ctx);
+    assert!(ops.ready_options.is_empty());
+    ops.defer(
+        RequestKind::Options(Kind::Fetch),
+        &a.worktree,
+        &settings,
+        &scheduler,
+        &ctx,
+    );
+    ops.defer(
+        RequestKind::Options(Kind::Fetch),
+        &b.worktree,
+        &settings,
+        &scheduler,
+        &ctx,
+    );
+    ops.resolve_initialization(&a.worktree, Err("fixture failed"), &git_a, &scheduler, &ctx);
+    ops.resolve_initialization(&b.worktree, Ok(&b), &git_b, &scheduler, &ctx);
+    wait(|| {
+        ops.poll(&ctx);
+        ops.ready_options.len() == 1
+    });
+    assert_eq!(ops.runs[0].status, text("QueuedRequestCancelled"));
+    assert_eq!(ops.runs[1].status, text("ActionFailedShort"));
+    assert_eq!(ops.runs[1].output, "fixture failed");
+    assert_eq!(ops.ready_options[0].snapshot.worktree, b.worktree);
+    // A configured remote can legally be named "options"; its action must
+    // remain distinct from the options editor's scheduler key.
+    let before = ops.runs.len();
+    ops.fetch_remote("options", &b, git_b.clone(), &scheduler, &ctx);
+    assert_eq!(ops.runs.len(), before + 1);
+    assert!(scheduler.remove_waiting(ops.runs.last().unwrap().request));
+    ops.poll(&ctx);
+
+    // Independent completions queue their dialogs rather than overwriting one another.
+    ops.defer(
+        RequestKind::Options(Kind::Fetch),
+        &a.worktree,
+        &settings,
+        &scheduler,
+        &ctx,
+    );
+    ops.resolve_initialization(&a.worktree, Ok(&a), &git_a, &scheduler, &ctx);
+    wait(|| {
+        ops.poll(&ctx);
+        ops.ready_options.len() == 2
+    });
+    assert_eq!(ops.ready_options[0].snapshot.worktree, b.worktree);
+    assert_eq!(ops.ready_options[1].snapshot.worktree, a.worktree);
+    ops.ready_options.clear(); // Equivalent to both dialogs dismissing their ownership.
+    wait(|| {
+        ops.poll(&ctx);
+        !scheduler.has_accepted_work()
+    });
+    assert!(!a.git_directory.join("FETCH_HEAD").exists());
+    assert!(!b.git_directory.join("FETCH_HEAD").exists());
+    assert!(ops.runs.iter().all(|r| r.done));
+}
