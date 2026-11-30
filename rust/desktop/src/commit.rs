@@ -120,6 +120,8 @@ pub struct Editor {
     line_discard: Option<diff_pane::LineDiscard>,
     diff_deferred: bool,
     files_focus: Option<egui::Id>,
+    /// The file panes' view mode, filter, collapsed folders and cached rows.
+    file_view: file_filter::State,
     patch_picking: bool,
     shell_launcher: crate::file_shell::Launcher,
     pub(super) inspector: Option<crate::file_history::Inspector>,
@@ -143,6 +145,7 @@ impl Editor {
         if let Some(pane) = &mut self.conflict {
             pane.update_saved_tool(self.external_merge_tool.clone());
         }
+        self.apply_file_view(settings);
     }
 
     pub fn new(path: PathBuf, git: Arc<Git>, scheduler: Scheduler, store: drafts::Store) -> Self {
@@ -216,6 +219,7 @@ impl Editor {
             line_discard: None,
             diff_deferred: false,
             files_focus: None,
+            file_view: Default::default(),
             patch_picking: false,
             shell_launcher: Arc::new(crate::file_shell::launch),
             inspector: None,
@@ -642,6 +646,7 @@ impl Editor {
         let entries = if all {
             file_list::FileList::new(Some(context), unstage)
                 .stageable(unstage)
+                .filter(|entry| self.file_view.shows(&entry.path))
                 .cloned()
                 .collect()
         } else {
@@ -672,6 +677,8 @@ mod conflict_tests;
 mod diff_pane;
 #[path = "commit_draft.rs"]
 mod draft;
+#[path = "commit_file_filter.rs"]
+mod file_filter;
 #[path = "commit_file_list.rs"]
 mod file_list;
 #[path = "commit_file_menu.rs"]
@@ -679,6 +686,10 @@ mod file_menu;
 #[cfg(test)]
 #[path = "commit_file_menu_tests.rs"]
 mod file_menu_tests;
+#[path = "commit_file_rows.rs"]
+mod file_rows;
+#[path = "commit_file_tree.rs"]
+mod file_tree;
 #[path = "commit_message.rs"]
 mod message;
 #[path = "commit_patch.rs"]

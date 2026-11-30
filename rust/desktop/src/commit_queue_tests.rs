@@ -319,3 +319,5 @@ mod index_tests;
 mod retire_tests;
 #[path = "commit_line_staging_tests.rs"]
 mod line_staging_tests;
+#[path = "commit_file_view_tests.rs"]
+mod file_view_tests;

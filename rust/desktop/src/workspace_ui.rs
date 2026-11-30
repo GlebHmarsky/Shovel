@@ -167,6 +167,7 @@ impl eframe::App for Workspace {
         self.file_windows.retain(|window| window.open);
         self.file_windows.append(&mut more_windows);
         let mut native_owner_blocks = false;
+        let mut file_view = None;
         self.sync_inspector_layouts(false);
         for view in &mut self.stash_views {
             let enabled = stash_input && (!stash_confirmation || view.confirming());
@@ -207,6 +208,15 @@ impl eframe::App for Workspace {
             if open && !editor.open {
                 editor.save_layout(&mut self.settings);
                 self.preferences_dirty = true;
+            }
+            file_view = editor.take_file_view_change().or(file_view);
+        }
+        // The file view mode is app-wide: save it and show it in every Local Changes.
+        if let Some(mode) = file_view {
+            self.settings.set(shovel_core::settings::COMMIT_FILE_VIEW, serde_json::json!(mode));
+            self.preferences_dirty = true;
+            for editor in &mut self.editors {
+                editor.apply_file_view(&self.settings);
             }
         }
         native_windows::block_root(native_owner_blocks);

@@ -15,9 +15,11 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
         |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-10")
     ));
     let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+    let filter = text("CommitFilterName");
     let bounds = |role| {
         tree.nodes
             .iter()
+            .filter(|(_, node)| node.label() != Some(filter.as_str()))
             .find_map(|(_, node)| (node.role() == role).then(|| node.bounds()).flatten())
             .unwrap()
     };
