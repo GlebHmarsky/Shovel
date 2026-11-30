@@ -48,10 +48,10 @@ This starts only when the owner says a Beta is ready for Stable. First run the s
 1. **Install and update:** install the current Stable, then update in-app to the candidate. Settings, drafts and tabs must be kept. Also check repair and uninstall.
 2. **History:** open small and merge-heavy fixtures; use paging, Home, arrows, stash lane, incoming commits and sidebar navigation.
 3. **Local Changes:** stage and unstage files and hunks, discard, commit, amend, Commit+Push, draft survival across restart.
-4. **Network:** Fetch, Pull (rebase and merge with auto-stash), Push, first-use dialogs, automatic fetch.
+4. **Network:** Fetch, Pull (rebase and merge with auto-stash), Push, Sync, a refused push then force push with lease, first-use dialogs, automatic fetch.
 5. **Branches and history actions:** create, checkout with dirty files, delete, upstream, reset (all modes), revert, cherry-pick, undo last commit.
-6. **Recovery:** a conflicting merge and rebase; resolve by side, by merge tool and by editor; Continue; Abort.
-7. **Stashes and files:** stash inspector actions, File History windows, Blame, historical file actions.
+6. **Recovery:** an interactive rebase from History (reorder, reword, squash, an edit stop; look at the editor in Light, Dark and 150%), a conflicting merge and rebase; resolve by side, by merge tool and by editor; Continue; Abort.
+7. **Stashes and files:** submodule add, deinit, remove and recursive update, Ignore to each target, stash inspector actions, File History windows, Blame, historical file actions.
 8. **Look and input:** Light and Dark, accent colors, scale 100% and 150%, keyboard-only use of the main dialogs, Escape and the close button, a second monitor if present. Start once with `WGPU_BACKEND=metal`: Shovel must open, and Activity must show the Graphics fallback entry.
 9. **Diff viewer:** text, binary and LFS cards, image previews (Light and Dark, 150%), and long files.
 

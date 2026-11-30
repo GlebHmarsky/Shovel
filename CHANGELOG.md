@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.67.0 - 2026-11-30
+
+- History → right-click → Rebase interactively from here… lists the commits oldest first. Reorder them by dragging or Alt+Up/Down, and set each to pick, reword, edit, squash, fixup or drop; reword and squash get message fields in the list. With local changes, Stash and Rebase stashes them first. A stop to edit a commit shows Continue, Skip and Abort in the banner.
+- When a push is refused because the remote has new commits, its failure window offers Force push (with lease)…. Shovel fetches, lists the remote commits that would be overwritten and the local ones replacing them, and pushes only while the remote is still at the commit you reviewed. The Sync menu has the same entry when the branch has diverged. Sync itself never force pushes.
+- Image changes (PNG, JPEG, GIF, BMP, ICO) show the old and new images side by side with their size, in Local Changes, Commit, History and the other diff views. Image / Details switches back to the binary card.
+- Submodules can be added, deinitialized and removed from the sidebar, and updated recursively. Deinitialize and Remove first list the files and folders they delete; the result is staged, not committed.
+- Ignore asks where the rule goes: the root .gitignore, a .gitignore in the file's folder, this clone's .git/info/exclude, or your global excludes file. Rules already in force are skipped.
+- Release pages list only the installer, the update package and release-metadata.zip, which holds the signed feed, release notes and checksums.
+
 ## Rust 0.66.0 - 2026-11-30
 
 - Stage, unstage or discard single lines: select changed lines in a Local Changes diff (click, Shift, Ctrl, drag, or Up/Down and Space) and use Stage lines, Unstage lines or Discard lines in the diff header or the right-click menu. Discarding asks once, naming the file and the line count.
