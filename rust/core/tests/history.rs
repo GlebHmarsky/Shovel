@@ -391,7 +391,14 @@ fn measure_large_history_memory() {
         .unwrap_or(100_000);
     let (temp, git) = fixture();
     let root = temp.path();
-    let mut stream = String::with_capacity(commits * 200);
+    let started = std::time::Instant::now();
+    // In parts, each well under a process's 64 MiB input; marks carry over.
+    let marks = temp.path().join("marks").to_str().unwrap().to_owned();
+    let import = |stream: &str| {
+        let args = ["fast-import", "--quiet", &format!("--import-marks-if-exists={marks}"), &format!("--export-marks={marks}")];
+        command(&git, root, &args, stream.as_bytes());
+    };
+    let mut stream = String::with_capacity(200_000 * 200);
     for n in 1..=commits {
         let message = format!("Change number {n} in the large fixture");
         let author = ["Ada <ada@example.invalid>", "Grace <grace@example.invalid>", "Linus <linus@example.invalid>"][n % 3];
@@ -407,10 +414,11 @@ fn measure_large_history_memory() {
             stream.push_str(&format!("from :{}\n", n - 1));
         }
         stream.push('\n');
+        if n % 200_000 == 0 || n == commits {
+            import(&stream);
+            stream.clear();
+        }
     }
-    stream.push_str("done\n");
-    let started = std::time::Instant::now();
-    command(&git, root, &["fast-import", "--quiet"], stream.as_bytes());
     println!("built {commits} commits in {:?}", started.elapsed());
     let cancel = Cancellation::default();
     let identity = shovel_core::identity::read(root).unwrap();

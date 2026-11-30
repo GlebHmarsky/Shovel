@@ -51,6 +51,10 @@ impl Rows {
         rows
     }
 
+    /// Every row is here or still streaming in: nothing failed or was cut off.
+    pub fn whole(&self) -> bool {
+        self.failed.is_none() && (self.streaming || self.index.complete())
+    }
     pub fn len(&self) -> usize {
         self.index.len()
     }

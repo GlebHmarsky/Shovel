@@ -101,6 +101,8 @@ pub(super) struct State {
     /// The whole message of the selected commit when its row keeps only the
     /// subject: the hash, and the message once read.
     pub message: Option<(String, Option<String>)>,
+    /// Stops the message read of a commit that is no longer selected.
+    pub message_cancel: Cancellation,
     pub current_lane_color: Option<usize>,
     pub filter: history_filter::State,
 }
@@ -376,7 +378,8 @@ impl Workspace {
     }
 
     /// Read the whole message of the selected commit when its row keeps only
-    /// the subject (rows past `FULL_MESSAGES`). One small read per selection.
+    /// the subject (rows past `FULL_MESSAGES`). One small read per selection;
+    /// selecting another commit cancels a read still waiting for Git.
     pub(super) fn read_selected_message(&mut self, ctx: &egui::Context) {
         let Some(git) = self.git.clone() else { return };
         let Some(tab) = self.tabs.get_mut(self.selected) else { return };
@@ -387,9 +390,11 @@ impl Workspace {
             return;
         }
         tab.view.message = Some((hash.clone(), None));
+        tab.view.message_cancel.cancel();
+        tab.view.message_cancel = Cancellation::default();
+        let cancel = tab.view.message_cancel.clone();
         let (id, hash, snapshot) = (tab.id, hash.clone(), history.snapshot.clone());
         let (sender, ctx) = (self.sender.clone(), ctx.clone());
-        let cancel = Cancellation::default();
         let lease = self.read_workers.start(cancel.clone());
         thread::spawn(move || {
             let _lease = lease;

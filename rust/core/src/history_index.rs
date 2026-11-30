@@ -58,8 +58,17 @@ impl Hasher for KeyHasher {
     fn write_u64(&mut self, value: u64) {
         self.0 = value;
     }
+    fn write_u32(&mut self, value: u32) {
+        // Spread the bits: the map takes its slot tags from the top of the hash.
+        self.0 = u64::from(value).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
 }
-type KeyMap = HashMap<u64, u32, BuildHasherDefault<KeyHasher>>;
+/// Rows by the low half of their lane key: 8 bytes an entry. A row whose half
+/// key another row holds (about n² / 2³³ of n rows) is searched linearly.
+type KeyMap = HashMap<u32, u32, BuildHasherDefault<KeyHasher>>;
+fn half(key: u64) -> u32 {
+    key as u32
+}
 
 const STASH: u8 = 1;
 const FIRST: u8 = 2;
@@ -302,7 +311,7 @@ impl HistoryIndex {
         }
         let matches = |row: u32| self.hash_bytes(row as usize) == bytes.as_slice();
         self.lookup
-            .get(&graph::key(&bytes))
+            .get(&half(graph::key(&bytes)))
             .copied()
             .filter(|row| matches(*row))
             .or_else(|| self.collisions.iter().copied().find(|row| matches(*row)))
@@ -390,8 +399,8 @@ impl HistoryIndex {
             + self.checkpoints.iter().map(Lanes::bytes).sum::<usize>()
             + self.people.iter().map(|(n, e)| 2 * (n.capacity() + e.capacity()) + 96).sum::<usize>()
             + self.references.iter().map(|r| 96 + r.name.capacity() + r.hash.capacity()).sum::<usize>()
-            // A hash map entry is its key and value plus about a third for spare slots.
-            + self.lookup.capacity() * 16
+            // A map entry is 8 bytes and a control byte; capacity counts the spare slots.
+            + self.lookup.capacity() * 9
             + self.collisions.capacity() * 4
     }
 
@@ -429,7 +438,7 @@ impl HistoryIndex {
     fn remember(&mut self, row: usize) {
         use std::collections::hash_map::Entry as Slot;
         // The first row keeps the key; a later row with the same key is searched linearly.
-        match self.lookup.entry(graph::key(self.hash_bytes(row))) {
+        match self.lookup.entry(half(graph::key(self.hash_bytes(row)))) {
             Slot::Vacant(slot) => {
                 slot.insert(row as u32);
             }

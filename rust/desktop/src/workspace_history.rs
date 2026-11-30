@@ -99,11 +99,13 @@ impl Workspace {
         tab.sidebar.invalidate();
         tab.view.external_history_change = false;
         let generation = tab.view.begin();
-        // Rows a stream stopped early are read again even when the refs are unchanged.
+        // Only whole rows, or rows a running stream still fills, can stay when the
+        // refs are unchanged; a stream that stopped early or rows cut to their first
+        // screen are read again.
         let previous = tab
             .history
             .as_ref()
-            .filter(|_| tab.rows.as_ref().is_some_and(|rows| rows.failed.is_none()))
+            .filter(|_| tab.rows.as_ref().is_some_and(|rows| rows.whole()))
             .map(|history| {
                 (
                     history.snapshot.identity.clone(),

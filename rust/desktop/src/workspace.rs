@@ -213,6 +213,9 @@ pub(crate) fn error_text(error: shovel_core::git::Error) -> String {
         shovel_core::git::Error::Invalid => strings::text("GitErrorInvalidOutput"),
         shovel_core::git::Error::Changed => strings::text("GitErrorChangedDuringRead"),
         shovel_core::git::Error::Io(_) => strings::text("IdentityUnavailable"),
+        shovel_core::git::Error::Graph(shovel_core::graph::GraphError::TooWide) => {
+            strings::text("GitErrorHistoryTooWide")
+        }
         _ => strings::text("HistoryFailed"),
     }
 }
