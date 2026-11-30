@@ -17,6 +17,9 @@ pub const SYNC_BUTTON: &str = "Sync";
 pub const SEPARATE_BUTTONS: &str = "Separate";
 /// Set once the one-time switch to the Sync button has happened.
 pub const SYNC_MIGRATION: &str = "SyncButtonMigration";
+/// How Local Changes lays out its file panes: one of [`COMMIT_FILE_VIEWS`], the first by default.
+pub const COMMIT_FILE_VIEW: &str = "CommitFileView";
+pub const COMMIT_FILE_VIEWS: [&str; 3] = ["List", "Tree", "Combined"];
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -57,6 +60,9 @@ impl Settings {
     /// Settings → Git → Network buttons: one Sync button (the default) or separate Pull and Push.
     pub fn sync_button(&self) -> bool {
         self.get(NETWORK_BUTTONS).and_then(Value::as_str) != Some(SEPARATE_BUTTONS)
+    }
+    pub fn commit_file_view(&self) -> &str {
+        self.get(COMMIT_FILE_VIEW).and_then(Value::as_str).unwrap_or(COMMIT_FILE_VIEWS[0])
     }
     pub fn repositories(&self) -> Vec<PathBuf> {
         self.get("RepositoryPaths")
@@ -134,6 +140,9 @@ impl Settings {
             Some(SYNC_BUTTON | SEPARATE_BUTTONS)
         ) {
             self.set(NETWORK_BUTTONS, json!(SYNC_BUTTON));
+        }
+        if !COMMIT_FILE_VIEWS.contains(&self.commit_file_view()) {
+            self.set(COMMIT_FILE_VIEW, json!(COMMIT_FILE_VIEWS[0]));
         }
         let appearance = self
             .get("Appearance")
@@ -464,5 +473,19 @@ mod tests {
         settings.set(NETWORK_BUTTONS, json!("Unknown"));
         settings.normalize();
         assert!(settings.sync_button());
+    }
+    #[test]
+    fn commit_file_view_defaults_to_the_list_and_survives_a_reload() {
+        assert_eq!(Settings::default().commit_file_view(), "List");
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::new(temp.path().into());
+        let mut settings = store.load().unwrap();
+        settings.set(COMMIT_FILE_VIEW, json!("Tree"));
+        store.save(&settings).unwrap();
+        let mut reloaded = SettingsStore::new(temp.path().into()).load().unwrap();
+        assert_eq!(reloaded.commit_file_view(), "Tree");
+        reloaded.set(COMMIT_FILE_VIEW, json!("Sideways"));
+        reloaded.normalize();
+        assert_eq!(reloaded.commit_file_view(), "List");
     }
 }

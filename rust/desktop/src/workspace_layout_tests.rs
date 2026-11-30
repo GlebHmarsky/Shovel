@@ -111,7 +111,8 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
     until(&mut app, &ctx, |app| {
         !app.editors[0].blocks_exit() && app.editors[0].context.is_some()
     });
-    let subject = find(&mut app, &|node| node.role() == egui::Role::TextInput)
+    let filter = strings::text("CommitFilterName");
+    let subject = find(&mut app, &|node| node.role() == egui::Role::TextInput && node.label() != Some(filter.as_str()))
         .expect("inline commit subject input");
     click_at(&mut app, subject);
     frame(

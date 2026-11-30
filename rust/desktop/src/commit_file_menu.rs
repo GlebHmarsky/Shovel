@@ -272,8 +272,7 @@ impl Editor {
                     self.working_ready()
                         && super::file_list::FileList::new(Some(&menu.selected.context), staged)
                             .stageable(staged)
-                            .next()
-                            .is_some(),
+                            .any(|entry| self.file_view.shows(&entry.path)),
                     egui::Button::new(text(if staged {
                         "CommitUnstageAll"
                     } else {
@@ -480,6 +479,7 @@ impl Editor {
                     } else {
                         super::file_list::FileList::new(Some(&menu.selected.context), staged)
                             .stageable(staged)
+                            .filter(|entry| self.file_view.shows(&entry.path))
                             .cloned()
                             .collect()
                     };
@@ -983,18 +983,8 @@ impl Editor {
                     && input.consume_key(egui::Modifiers::CTRL, egui::Key::A)
             })
         {
-            let entries = self
-                .context
-                .as_ref()
-                .map(|context| context.entries.as_slice());
-            let rows = file_list::FileList::from_entries(
-                entries.or(self.preview_rows.as_deref()).unwrap_or_default(),
-                focus.group == Group::Staged,
-            );
-            self.selection = rows
-                .entries()
-                .map(|entry| (entry.group, entry.path.clone()))
-                .collect();
+            // Select All takes what the focused pane shows: the filter's matches.
+            self.selection = self.visible_files(focus.group == Group::Staged);
             return;
         }
         enum Shortcut {

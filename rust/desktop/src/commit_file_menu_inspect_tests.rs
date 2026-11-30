@@ -200,18 +200,16 @@ fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
         entry.path = format!("nested/new-{index:05}.txt");
         context.entries.push(entry);
     }
-    let list = file_list::FileList::new(Some(&context), false);
+    let panes = file_tree::build(&context.entries, file_tree::ViewMode::List, &|_| true);
+    let list = &panes[0];
     // Untracked files share the Unstaged list in path order: only Conflicted keeps a heading.
-    assert_eq!((list.count(), list.row_count()), (19_999, 20_000));
-    let Some(file_list::Row::File(first)) = list.row(2) else {
-        panic!("first untracked path")
+    assert_eq!((list.total, list.rows.len()), (19_999, 20_000));
+    let file = |row| match list.rows[row] {
+        file_tree::Row::File { entry, .. } => entry,
+        other => panic!("{other:?} is not a file"),
     };
-    assert_eq!(first.path, "nested/new-00000.txt");
-    let Some(file_list::Row::File(last)) = list.row(19_999) else {
-        panic!("last path")
-    };
-    assert!(std::ptr::eq(last, &context.entries[2]), "src/ sorts after nested/");
-    assert!(list.row(20_000).is_none());
+    assert_eq!(context.entries[file(2)].path, "nested/new-00000.txt");
+    assert_eq!(file(19_999), 2, "src/ sorts after nested/");
     h.editor.context = Some(Arc::new(context));
     for light in [false, true] {
         crate::workspace_style::apply(&h.ctx, light);

@@ -1,0 +1,230 @@
+//! Painting the Local Changes file rows: files in every view mode, folder rows with a
+//! drawn chevron and folder, and the Conflicted heading.
+use super::*;
+use crate::workspace_style::Palette;
+use file_tree::{Folder, Pane};
+
+pub(super) const ROW_HEIGHT: f32 = 22.;
+/// Indentation per tree level.
+const INDENT: f32 = 16.;
+
+/// Where a file row sits: the plain list, a tree level, or the combined list with the
+/// path's staged state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    List,
+    Tree(u16),
+    Combined(Staging),
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Staging {
+    Unstaged,
+    Partial,
+    Staged,
+}
+
+/// The x range at a row's left that opens or closes a folder, or stages or unstages a
+/// combined row, instead of selecting it.
+pub(super) fn control(rect: egui::Rect, look: Option<Look>, depth: u16) -> Option<egui::Rangef> {
+    match look {
+        Some(Look::Combined(_)) => Some(egui::Rangef::new(rect.left(), rect.left() + 19.)),
+        None => {
+            let left = rect.left() + f32::from(depth) * INDENT;
+            Some(egui::Rangef::new(left, left + 16.))
+        }
+        Some(_) => None,
+    }
+}
+
+pub(super) fn group_name(group: Group) -> String {
+    text(match group {
+        Group::Conflicted => "ChangesConflicted",
+        Group::Staged => "ChangesStaged",
+        Group::Unstaged => "ChangesUnstaged",
+        Group::Untracked => "ChangesUntracked",
+        Group::Ignored => "ChangesIgnored",
+    })
+}
+
+pub(super) fn heading(ui: &mut egui::Ui, group: Group, count: usize) {
+    let name = group_name(group);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::hover());
+    let palette = Palette::current(ui);
+    ui.painter().rect_filled(rect, 0., palette.raised);
+    ui.painter().hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1., palette.border));
+    ui.put(
+        rect.shrink2(egui::vec2(6., 0.)),
+        egui::Label::new(
+            egui::RichText::new(strings::format("CommitFileGroup", &[&name, &count.to_string()]))
+                .small()
+                .strong(),
+        )
+        .halign(egui::Align::Min),
+    );
+}
+
+/// Allocates a row with a stable `id`, so keyboard moves can focus rows not drawn yet,
+/// and paints its selection, hover and focus. Returns the text color.
+fn row(ui: &mut egui::Ui, id: egui::Id, selected: bool) -> (egui::Rect, egui::Response, egui::Color32) {
+    let p = Palette::current(ui);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::hover());
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let window_focused = ui.input(|input| input.focused);
+    let highlighted = selected || response.hovered();
+    if highlighted {
+        let fill = if selected && window_focused {
+            p.active_selection
+        } else if selected && !p.high_contrast && !ui.visuals().dark_mode {
+            egui::Color32::from_gray(96)
+        } else if selected {
+            p.selected
+        } else {
+            p.hover
+        };
+        ui.painter().rect_filled(rect, 2., fill);
+    }
+    if window_focused && response.has_focus() {
+        ui.painter().rect_stroke(rect, 2., egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+    }
+    (rect, response, if highlighted { p.selection_text } else { p.text })
+}
+
+fn paint_text(ui: &egui::Ui, rect: egui::Rect, left: f32, text: &str, color: egui::Color32) {
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), egui::FontId::proportional(13.), color);
+    job.wrap.max_width = (rect.right() - left - 6.).max(1.);
+    job.wrap.max_rows = 1;
+    let galley = painter.layout_job(job);
+    painter.galley(egui::pos2(left, rect.center().y - galley.size().y / 2.), galley, color);
+}
+
+pub(super) fn file_row(ui: &mut egui::Ui, id: egui::Id, entry: &Change, selected: bool, look: Look) -> egui::Response {
+    let (rect, response, fg) = row(ui, id, selected);
+    let highlighted = selected || response.hovered();
+    let code = match entry.group {
+        Group::Conflicted => 'M',
+        Group::Untracked => 'A',
+        _ => entry.code,
+    };
+    let badge = match look {
+        Look::List => rect.left() + 13.,
+        Look::Tree(depth) => rect.left() + f32::from(depth) * INDENT + 13.,
+        Look::Combined(_) => rect.left() + 31.,
+    };
+    if let Look::Combined(staging) = look {
+        checkbox(ui, egui::pos2(rect.left() + 11., rect.center().y), staging, response.hovered());
+    }
+    crate::workspace_style::status_badge(
+        ui,
+        egui::pos2(badge, rect.center().y),
+        code,
+        entry.group == Group::Conflicted,
+        ui.visuals().dark_mode || highlighted,
+    );
+    let path = crate::path_text::PathText::new(ui.ctx(), &entry.path);
+    let original = entry.original.as_ref().map(|p| crate::path_text::PathText::new(ui.ctx(), p));
+    let shown = match look {
+        Look::Tree(_) => crate::path_text::PathText::new(ui.ctx(), file_tree::file_name(&entry.path)).visual().to_owned(),
+        _ => path.visual().to_owned(),
+    };
+    paint_text(ui, rect, badge + 12., &shown, fg);
+    let kind = text(&format!("ChangeCode{}", entry.code));
+    let group = match look {
+        Look::Combined(Staging::Partial) => text("ChangesPartial"),
+        Look::Combined(Staging::Staged) => group_name(Group::Staged),
+        _ => group_name(entry.group),
+    };
+    let label = |path: &str, original: Option<&str>| {
+        let status = if entry.group == Group::Untracked {
+            strings::format("CommitUntrackedRow", &[&group, path])
+        } else {
+            strings::format("CommitChangeRow", &[&group, &kind, path])
+        };
+        match original {
+            Some(old) => strings::format("CommitOriginalPath", &[&status, old]),
+            None => status,
+        }
+    };
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            ui.is_enabled(),
+            selected,
+            label(path.spoken(), original.as_ref().map(|p| p.spoken())),
+        )
+    });
+    if let Look::Combined(staging) = look {
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_toggled(match staging {
+                Staging::Unstaged => egui::accesskit::Toggled::False,
+                Staging::Partial => egui::accesskit::Toggled::Mixed,
+                Staging::Staged => egui::accesskit::Toggled::True,
+            });
+        });
+    }
+    response.on_hover_ui(|ui| {
+        ui.label(label(path.visual(), original.as_ref().map(|p| p.visual())));
+    })
+}
+
+/// A drawn check box: empty when unstaged, a dash when partly staged, a tick when staged.
+fn checkbox(ui: &egui::Ui, center: egui::Pos2, staging: Staging, hovered: bool) {
+    let p = Palette::current(ui);
+    let square = egui::Rect::from_center_size(center, egui::Vec2::splat(13.));
+    let (fill, tick) = if ui.is_enabled() { p.accent_control(ui.visuals().dark_mode) } else { (p.raised, p.disabled) };
+    let marked = staging != Staging::Unstaged;
+    let painter = ui.painter();
+    let border = if ui.is_enabled() && (marked || hovered) { p.accent } else { p.border };
+    painter.rect(square, 2., if marked { fill } else { p.input }, egui::Stroke::new(1., border), egui::StrokeKind::Inside);
+    let stroke = egui::Stroke::new(1.6, tick);
+    match staging {
+        Staging::Unstaged => {}
+        Staging::Partial => {
+            painter.line_segment([center - egui::vec2(3.5, 0.), center + egui::vec2(3.5, 0.)], stroke);
+        }
+        Staging::Staged => {
+            painter.add(egui::Shape::line(
+                [(-3.5, 0.), (-1., 2.5), (3.5, -2.5)].map(|(x, y)| center + egui::vec2(x, y)).to_vec(),
+                stroke,
+            ));
+        }
+    }
+}
+
+pub(super) fn folder_row(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    folder: &Folder,
+    (depth, expanded): (u16, bool),
+    selected: bool,
+    (pane, files): (Pane, usize),
+) -> egui::Response {
+    let (rect, response, fg) = row(ui, id, selected);
+    let p = Palette::current(ui);
+    let left = rect.left() + f32::from(depth) * INDENT;
+    let y = rect.center().y;
+    // A chevron: pointing right when closed, down when open.
+    let chevron = egui::pos2(left + 8., y);
+    let ink = egui::Stroke::new(1.4, if selected || response.hovered() { fg } else { p.muted });
+    let points = if expanded {
+        [(-3.5, -1.5), (0., 2.), (3.5, -1.5)]
+    } else {
+        [(-1.5, -3.5), (2., 0.), (-1.5, 3.5)]
+    };
+    ui.painter().add(egui::Shape::line(points.map(|(x, y)| chevron + egui::vec2(x, y)).to_vec(), ink));
+    // A folder: a tab above a body.
+    let body = egui::Rect::from_min_size(egui::pos2(left + 17., y - 4.), egui::vec2(14., 10.));
+    let tab = egui::Rect::from_min_size(egui::pos2(left + 17., y - 6.), egui::vec2(6., 3.));
+    let fill = if selected { fg.gamma_multiply(0.85) } else { p.muted };
+    ui.painter().rect_filled(tab, egui::CornerRadius { nw: 1, ne: 1, sw: 0, se: 0 }, fill);
+    ui.painter().rect_filled(body, 1.5, fill);
+    paint_text(ui, rect, left + 37., &folder.label, fg);
+    let pane = text(match pane {
+        Pane::Staged => "ChangesStaged",
+        Pane::Unstaged | Pane::Combined => "ChangesUnstaged",
+    });
+    let label = strings::format("CommitFolderRow", &[&pane, &folder.path, &files.to_string()]);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, ui.is_enabled(), selected, &label));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(expanded));
+    response.on_hover_text(&folder.path)
+}

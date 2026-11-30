@@ -170,6 +170,7 @@ impl Editor {
             && self.file_menu.is_none()
             && self.file_confirmation.is_none()
             && self.line_discard.is_none()
+            && !self.filter_takes_escape(&ctx)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.request_leave(Leave::Close, &ctx);

@@ -14,6 +14,7 @@ pub const KEYS: &[&str] = &[
     ACCENT_SETTING,
     "UiScale",
     "CommitInWorkspace",
+    shovel_core::settings::COMMIT_FILE_VIEW,
     "HistoryRefsOnRight",
     "Avatars",
     "DiffSideBySide",
@@ -483,6 +484,16 @@ fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
         ui.radio_value(&mut inline, false, text("SettingsCommitWindow"));
         ui.radio_value(&mut inline, true, text("SettingsCommitSidebar"));
         values.set("CommitInWorkspace", json!(inline));
+    });
+    form_row(ui, "SettingsFileView", |ui, _| {
+        use shovel_core::settings::{COMMIT_FILE_VIEW, COMMIT_FILE_VIEWS};
+        let mut view = values.commit_file_view().to_owned();
+        ui.horizontal_wrapped(|ui| {
+            for (id, key) in COMMIT_FILE_VIEWS.into_iter().zip(["CommitViewList", "CommitViewTree", "CommitViewCombined"]) {
+                ui.radio_value(&mut view, id.to_owned(), text(key));
+            }
+        });
+        values.set(COMMIT_FILE_VIEW, json!(view));
     });
     note(ui, "SettingsLayoutHelp");
 }
