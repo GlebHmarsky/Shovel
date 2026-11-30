@@ -1,4 +1,4 @@
-//! Repository sidebar: branches, remotes, tags, stashes and submodules.
+//! Repository sidebar: branches, remotes, tags, stashes, submodules and worktrees.
 use super::*;
 use workspace_split::Divider;
 
@@ -9,6 +9,7 @@ impl Workspace {
         let mut stash_request = None;
         let mut stash_reveal = None;
         let mut submodule_open = None;
+        let mut management = None;
         let sidebar = egui::Panel::left("sidebar")
             .frame(workspace_style::pane(palette.sidebar, 8, 4))
             .exact_size(Divider::Sidebar.size(ui, &self.settings, width))
@@ -52,6 +53,7 @@ impl Workspace {
                             ("Tags", "refs/tags/"),
                             ("Stashes", "stash@{"),
                             ("Submodules", ""),
+                            ("Worktrees", ""),
                         ] {
                             let group_id = format!("{}|{}", tab.path.display(), key);
                             let mut collapsed: Vec<String> = self
@@ -64,6 +66,7 @@ impl Workspace {
                                     "{}  {}",
                                     strings::text(key),
                                     if key == "Submodules" { tab.sidebar.value.as_ref().map_or(0,|v|v.submodules.len()) }
+                                    else if key == "Worktrees" { tab.sidebar.value.as_ref().map_or(0,|v|v.worktrees.len()) }
                                     else { history.snapshot.references.iter().filter(|r|r.name.starts_with(prefix)).count() }
                                 ))
                                 .strong()
@@ -98,6 +101,69 @@ impl Workspace {
                                                                     &history.snapshot,git.clone(),&self.scheduler,&ctx);
                                                                 ui.close();
                                                             }
+                                                        }
+                                                    });
+                                                }
+                                            } else if tab.sidebar.pending() { ui.label(strings::text("SidebarLoading")); }
+                                            if let Some(error) = &tab.sidebar.error { ui.label(error); }
+                                        }
+                                        if key == "Worktrees" {
+                                            if let Some(value) = &tab.sidebar.value {
+                                                let snapshot = &history.snapshot;
+                                                // Git work needs a usable Git and no paused merge or rebase here.
+                                                let blocked = if self.git.is_none() {
+                                                    Some("GitErrorMissingGit")
+                                                } else if !snapshot.operations.is_empty() {
+                                                    Some("ActionSequence")
+                                                } else {
+                                                    None
+                                                };
+                                                let prunable: Vec<_> = value.worktrees.iter().filter(|w| w.prunable.is_some()).cloned().collect();
+                                                for worktree in &value.worktrees {
+                                                    let current = worktree.same_path(&snapshot.worktree);
+                                                    let openable = !current && !worktree.bare && worktree.prunable.is_none();
+                                                    let response = workspace_style::reference_row(ui, current, &management::row_label(worktree), key)
+                                                        .on_hover_text(management::row_hover(worktree));
+                                                    if openable && (response.double_clicked() || response.has_focus()
+                                                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)))
+                                                    {
+                                                        management = Some(management::Request::OpenWorktree(worktree.path.clone()));
+                                                    }
+                                                    response.context_menu(|ui| {
+                                                        if ui.add_enabled(openable, egui::Button::new(strings::text("WorktreeOpen")))
+                                                            .on_disabled_hover_text(strings::text(if current { "WorktreeIsCurrent" } else { "WorktreeUnavailable" }))
+                                                            .clicked()
+                                                        {
+                                                            management = Some(management::Request::OpenWorktree(worktree.path.clone()));
+                                                            ui.close();
+                                                        }
+                                                        let refusal = if worktree.main || current {
+                                                            Some("WorktreeRemoveCurrent")
+                                                        } else if worktree.prunable.is_some() {
+                                                            Some("WorktreeRemovePrunable")
+                                                        } else {
+                                                            blocked
+                                                        };
+                                                        if ui.add_enabled(refusal.is_none(), egui::Button::new(strings::text("WorktreeRemoveMenu")))
+                                                            .on_disabled_hover_text(strings::text(refusal.unwrap_or_default()))
+                                                            .clicked()
+                                                        {
+                                                            management = Some(management::Request::RemoveWorktree {
+                                                                snapshot: snapshot.clone(),
+                                                                worktree: worktree.clone(),
+                                                            });
+                                                            ui.close();
+                                                        }
+                                                        let prune = blocked.or(prunable.is_empty().then_some("WorktreePruneNothing"));
+                                                        if ui.add_enabled(prune.is_none(), egui::Button::new(strings::text("RepositoryPruneWorktrees")))
+                                                            .on_disabled_hover_text(strings::text(prune.unwrap_or_default()))
+                                                            .clicked()
+                                                        {
+                                                            management = Some(management::Request::PruneWorktrees {
+                                                                snapshot: snapshot.clone(),
+                                                                targets: prunable.clone(),
+                                                            });
+                                                            ui.close();
                                                         }
                                                     });
                                                 }
@@ -241,7 +307,7 @@ impl Workspace {
                                             }
                                         }
                                         let section = history.snapshot.references.iter().filter(|r| {
-                                            key != "Remotes" && key != "Submodules" && r.name.starts_with(prefix)
+                                            !matches!(key, "Remotes" | "Submodules" | "Worktrees") && r.name.starts_with(prefix)
                                         });
                                         // Stashes already arrive newest first (stash@{0}); branches lead with the default one.
                                         let section: Vec<_> = match key {
@@ -327,6 +393,45 @@ impl Workspace {
                                                     locate_request = Some(reference.hash.clone());
                                                 }
                                             }
+                                            if let Some(name) = reference.name.strip_prefix("refs/tags/") {
+                                                let snapshot = &history.snapshot;
+                                                response.context_menu(|ui| {
+                                                    let blocked = if self.git.is_none() {
+                                                        Some("GitErrorMissingGit")
+                                                    } else if !snapshot.operations.is_empty() {
+                                                        Some("ActionSequence")
+                                                    } else {
+                                                        None
+                                                    };
+                                                    let push = blocked.or(snapshot.remotes.is_empty().then_some("RepositoryNeedRemote"));
+                                                    ui.add_enabled_ui(push.is_none(), |ui| {
+                                                        ui.menu_button(strings::text("TagPushTo"), |ui| {
+                                                            for remote in &snapshot.remotes {
+                                                                if ui.button(remote).clicked() {
+                                                                    management = Some(management::Request::PushTag {
+                                                                        snapshot: snapshot.clone(),
+                                                                        tag: name.to_owned(),
+                                                                        remote: remote.clone(),
+                                                                    });
+                                                                    ui.close();
+                                                                }
+                                                            }
+                                                        });
+                                                    })
+                                                    .response
+                                                    .on_disabled_hover_text(strings::text(push.unwrap_or_default()));
+                                                    if ui.add_enabled(blocked.is_none(), egui::Button::new(strings::text("TagDeleteMenu")))
+                                                        .on_disabled_hover_text(strings::text(blocked.unwrap_or_default()))
+                                                        .clicked()
+                                                    {
+                                                        management = Some(management::Request::DeleteTag {
+                                                            snapshot: snapshot.clone(),
+                                                            tag: reference.clone(),
+                                                        });
+                                                        ui.close();
+                                                    }
+                                                });
+                                            }
                                             if reference.name.starts_with("refs/heads/")
                                                 || reference.name.starts_with("stash@{")
                                             {
@@ -393,6 +498,36 @@ impl Workspace {
                                         }
                                     });
                             });
+                            if key == "Worktrees" {
+                                group.header_response.context_menu(|ui| {
+                                    if ui.button(strings::text("RepositoryNewWorktree")).clicked() {
+                                        management = Some(management::Request::NewWorktree);
+                                        ui.close();
+                                    }
+                                    let prunable: Vec<_> = tab.sidebar.value.iter()
+                                        .flat_map(|value| value.worktrees.iter().filter(|w| w.prunable.is_some()).cloned())
+                                        .collect();
+                                    let prune = if self.git.is_none() {
+                                        Some("GitErrorMissingGit")
+                                    } else if !history.snapshot.operations.is_empty() {
+                                        Some("ActionSequence")
+                                    } else if prunable.is_empty() {
+                                        Some("WorktreePruneNothing")
+                                    } else {
+                                        None
+                                    };
+                                    if ui.add_enabled(prune.is_none(), egui::Button::new(strings::text("RepositoryPruneWorktrees")))
+                                        .on_disabled_hover_text(strings::text(prune.unwrap_or_default()))
+                                        .clicked()
+                                    {
+                                        management = Some(management::Request::PruneWorktrees {
+                                            snapshot: history.snapshot.clone(),
+                                            targets: prunable,
+                                        });
+                                        ui.close();
+                                    }
+                                });
+                            }
                             if key == "Remotes" {
                                 group.header_response.context_menu(|ui| {
                                     self.remotes.menu(
@@ -435,6 +570,9 @@ impl Workspace {
                 let _ = sender.send(Event::SubmoduleOpened(owner, snapshot.worktree, result));
                 ctx.request_repaint();
             });
+        }
+        if let Some(request) = management {
+            self.management_request(request, &ctx);
         }
         if let Some(hash) = locate_request {
             self.locate(hash, &ctx);

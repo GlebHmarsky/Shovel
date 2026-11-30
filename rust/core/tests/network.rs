@@ -594,3 +594,35 @@ fn automatic_fetch_updates_refs_without_touching_worktree_and_honors_cancellatio
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "local edit\n");
     assert!(!root.join("auto.txt").exists());
 }
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn tag_push_never_forces_and_a_failed_remote_deletion_keeps_the_local_tag() {
+    let f = Fixture::new();
+    command(&f.git, &f.root, &["tag", "v1"]);
+    let pushed = f.run(Action::PushTag { remote: "origin".into(), tag: "v1".into() });
+    assert!(pushed.succeeded(), "{} {:?}", pushed.output, pushed.message);
+    assert_eq!(command(&f.git, &f.remote, &["tag", "--list"]), "v1");
+    // A different local v1 is refused, never forced over the remote one.
+    fs::write(f.root.join("moved"), "moved\n").unwrap();
+    command(&f.git, &f.root, &["add", "moved"]);
+    command(&f.git, &f.root, &["commit", "-m", "moved"]);
+    command(&f.git, &f.root, &["tag", "-f", "v1"]);
+    let refused = f.run(Action::PushTag { remote: "origin".into(), tag: "v1".into() });
+    assert!(!refused.succeeded());
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "v1"]), f.base);
+    // The remote refuses the deletion, so the local tag stays.
+    let hook = f.remote.join("hooks/pre-receive");
+    fs::write(&hook, "#!/bin/sh\necho refused-by-remote\nexit 1\n").unwrap();
+    let target = command(&f.git, &f.root, &["rev-parse", "v1^{commit}"]);
+    let delete = || Action::DeleteTag { remote: "origin".into(), tag: "v1".into(), target: target.clone() };
+    let refused = f.run(delete());
+    assert!(!refused.succeeded());
+    assert!(refused.output.contains("refused-by-remote"), "{}", refused.output);
+    assert_eq!(command(&f.git, &f.root, &["tag", "--list"]), "v1");
+    fs::remove_file(&hook).unwrap();
+    let deleted = f.run(delete());
+    assert!(deleted.succeeded(), "{} {:?}", deleted.output, deleted.message);
+    assert!(command(&f.git, &f.remote, &["tag", "--list"]).is_empty());
+    assert!(command(&f.git, &f.root, &["tag", "--list"]).is_empty());
+}

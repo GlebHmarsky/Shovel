@@ -59,6 +59,19 @@ pub enum Action {
         all_tags: bool,
         set_upstream: bool,
     },
+    /// Pushes one local tag to the same name on `remote`. It never forces, so Git
+    /// refuses when the remote already has a different tag of that name.
+    PushTag {
+        remote: String,
+        tag: String,
+    },
+    /// Deletes `refs/tags/<tag>` on `remote`, then the local tag while it still
+    /// points at `target`. A failed remote deletion keeps the local tag.
+    DeleteTag {
+        remote: String,
+        tag: String,
+        target: String,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -359,6 +372,14 @@ impl Git {
             return Err(Error::Code("ActionSequence"));
         }
         Ok(fresh)
+    }
+    fn network_tag(&self, root: &Path, name: &str, cancel: &Cancellation) -> Result<(), Error> {
+        if name.trim().is_empty() || name.starts_with('-') || name.chars().any(char::is_control) {
+            return Err(Error::Code("RepositoryRefInvalid"));
+        }
+        self.network_read(root, &["check-ref-format", &format!("refs/tags/{name}")], cancel)
+            .map_err(|_| Error::Code("RepositoryRefInvalid"))?;
+        Ok(())
     }
     fn require_remote(
         &self,
@@ -802,6 +823,46 @@ impl Git {
                     self.validate_network(context, true, cancel)?;
                     stage(Stage::Pushing);
                     write(args)?;
+                }
+                Action::PushTag { remote, tag } | Action::DeleteTag { remote, tag, .. } => {
+                    self.require_remote(context, remote, "ActionNoRemote")?;
+                    self.network_tag(root, tag, cancel)?;
+                    let reference = format!("refs/tags/{tag}");
+                    let local = match action {
+                        Action::DeleteTag { target, .. } => {
+                            Some(self.tag_object(root, tag, target, cancel)?)
+                        }
+                        _ => {
+                            self.network_read(root, &["rev-parse", "--verify", "--end-of-options", &reference], cancel)
+                                .map_err(|_| Error::Code("TagChanged"))?;
+                            None
+                        }
+                    };
+                    let refspec = if local.is_some() {
+                        format!(":{reference}")
+                    } else {
+                        format!("{reference}:{reference}")
+                    };
+                    let args = vec![
+                        "-c".into(),
+                        format!("remote.{remote}.mirror=false"),
+                        "push".into(),
+                        "--porcelain".into(),
+                        "--progress".into(),
+                        "--no-force".into(),
+                        "--no-follow-tags".into(),
+                        "--recurse-submodules=no".into(),
+                        "--".into(),
+                        remote.clone(),
+                        refspec,
+                    ];
+                    self.validate_network(context, true, cancel)?;
+                    stage(Stage::Pushing);
+                    if write(args)?
+                        && let Some(object) = local
+                    {
+                        write(vec!["update-ref".into(), "-d".into(), reference, object])?;
+                    }
                 }
                 Action::Pull {
                     target,

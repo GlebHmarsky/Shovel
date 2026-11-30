@@ -12,6 +12,8 @@ pub(super) enum RequestKind {
     SyncToolbar,
     Sync,
     SyncOptions,
+    /// A tag push or remote tag deletion, labelled by its Activity text key.
+    Tag(&'static str),
 }
 impl RequestKind {
     fn for_worktree(self, settings: &Settings, worktree: &Path) -> Self {
@@ -34,6 +36,7 @@ impl RequestKind {
             Self::NewBranch => "ActionTitleNewBranch",
             Self::SyncToolbar | Self::Sync => "Sync",
             Self::SyncOptions => "SyncOptions",
+            Self::Tag(label) => label,
         }
     }
     fn lane(self) -> Lane {

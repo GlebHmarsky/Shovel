@@ -200,3 +200,32 @@ fn installs_lfs_and_tracks_and_untracks_patterns() {
             .contains("*.asset filter=lfs")
     );
 }
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn tag_and_worktree_actions_refuse_targets_that_changed_since_review() {
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
+    let rev = |value: &str| String::from_utf8_lossy(&f.git_command(&["rev-parse", value])).trim().to_owned();
+    f.git_command(&["tag", "-a", "-m", "reviewed", "reviewed", "HEAD~1"]);
+    let attempt = |action: Action| {
+        let snapshot = f.git.inspect(&f.root, &cancel).unwrap();
+        f.git.execute_repository_action(&snapshot, &action, None, None)
+    };
+    // The review showed another commit: the tag stays.
+    let moved = attempt(Action::DeleteTag { name: "reviewed".into(), target: rev("HEAD") });
+    assert!(matches!(moved, Err(shovel_core::operation::Error::Code("TagChanged"))));
+    let tagged = f.invoke(Action::DeleteTag { name: "reviewed".into(), target: rev("HEAD~1") });
+    assert!(!tagged.references.iter().any(|r| r.name == "refs/tags/reviewed"));
+
+    let linked = f.directory.path().join("linked");
+    f.git_command(&["worktree", "add", "-b", "linked", linked.to_str().unwrap()]);
+    let listed = f.git.worktrees(&f.root, &cancel).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert!(listed[0].main && listed[1].branch.as_deref() == Some("refs/heads/linked"));
+    let prune = attempt(Action::PruneWorktrees { expected: vec![linked.clone()] });
+    assert!(matches!(prune, Err(shovel_core::operation::Error::Code("WorktreePruneChanged"))));
+    let main = attempt(Action::RemoveWorktree { path: f.root.clone(), force: true });
+    assert!(matches!(main, Err(shovel_core::operation::Error::Code("WorktreeRemoveCurrent"))));
+    assert!(linked.join("file.txt").exists());
+}

@@ -27,6 +27,21 @@ pub enum Action {
         branch: String,
         target: String,
     },
+    /// Deletes `refs/tags/<name>` only while it still points at `target`, the commit
+    /// the confirmation showed.
+    DeleteTag {
+        name: String,
+        target: String,
+    },
+    /// Removes a linked worktree. Without `force` Git refuses one with changes.
+    RemoveWorktree {
+        path: PathBuf,
+        force: bool,
+    },
+    /// Prunes stale worktree entries while Git would prune exactly `expected`.
+    PruneWorktrees {
+        expected: Vec<PathBuf>,
+    },
     Patch(PathBuf),
     ExportPatch {
         commit: String,
@@ -186,6 +201,49 @@ impl Git {
                 args.extend([path.as_os_str().to_owned(), revision(target)?.into()]);
                 args
             }
+            Action::DeleteTag { name: tag, target } => {
+                name(tag, "tags")?;
+                let object = self.tag_object(root, tag, target, &cancel)?;
+                ["update-ref", "-d", &format!("refs/tags/{tag}"), &object]
+                    .map(OsString::from)
+                    .to_vec()
+            }
+            Action::RemoveWorktree { path, force } => {
+                if !path.is_absolute() {
+                    return Err(Error::Code("RepositoryAbsolutePath"));
+                }
+                let listed = self.worktrees(root, &cancel)?;
+                let entry = listed
+                    .iter()
+                    .find(|worktree| worktree.same_path(path))
+                    .ok_or(Error::Code("WorktreeChanged"))?;
+                if entry.main || entry.same_path(root) {
+                    return Err(Error::Code("WorktreeRemoveCurrent"));
+                }
+                let mut args = vec![OsString::from("worktree"), "remove".into()];
+                if *force {
+                    // One --force discards changes; a locked worktree still needs its lock removed.
+                    args.push("--force".into());
+                }
+                args.extend(["--".into(), path.as_os_str().to_owned()]);
+                args
+            }
+            Action::PruneWorktrees { expected } => {
+                let prunable: Vec<_> = self
+                    .worktrees(root, &cancel)?
+                    .into_iter()
+                    .filter(|worktree| worktree.prunable.is_some())
+                    .collect();
+                if prunable.is_empty()
+                    || prunable.len() != expected.len()
+                    || !expected
+                        .iter()
+                        .all(|path| prunable.iter().any(|worktree| worktree.same_path(path)))
+                {
+                    return Err(Error::Code("WorktreePruneChanged"));
+                }
+                ["worktree", "prune", "--verbose"].map(OsString::from).to_vec()
+            }
             Action::ExportPatch { .. } | Action::HistoricalRestore(_) => unreachable!("file actions handled before Git mutations"),
             Action::Patch(path) => {
                 if !path.is_absolute() || !path.is_file() {
@@ -331,5 +389,27 @@ impl Git {
             completed.related.push(path.clone());
         }
         Ok(completed)
+    }
+
+    /// The object `refs/tags/<tag>` names while it still peels to `commit`. Deleting
+    /// with this as the old value keeps a tag moved since the review.
+    pub(crate) fn tag_object(
+        &self,
+        root: &std::path::Path,
+        tag: &str,
+        commit: &str,
+        cancel: &Cancellation,
+    ) -> Result<String, Error> {
+        let reference = format!("refs/tags/{tag}");
+        let read = |value: &str| {
+            self.local_read(root, &["rev-parse", "--verify", "--end-of-options", value], cancel)
+                .map(|hash| hash.trim().to_owned())
+                .map_err(|_| Error::Code("TagChanged"))
+        };
+        let object = read(&reference)?;
+        if read(&format!("{reference}^{{commit}}"))? != commit {
+            return Err(Error::Code("TagChanged"));
+        }
+        Ok(object)
     }
 }

@@ -13,6 +13,10 @@ pub(super) enum Item {
     Branch,
     Tag,
     Worktree,
+    PruneWorktrees,
+    /// Reviews opened from the sidebar, not menu rows.
+    DeleteTag,
+    RemoveWorktree,
     Patch,
     ExportPatch,
     Bisect,
@@ -38,6 +42,9 @@ impl Item {
             Self::Branch => "RepositoryNewBranch",
             Self::Tag => "RepositoryNewTag",
             Self::Worktree => "RepositoryNewWorktree",
+            Self::PruneWorktrees => "RepositoryPruneWorktrees",
+            Self::DeleteTag => "TagDeleteMenu",
+            Self::RemoveWorktree => "WorktreeRemoveMenu",
             Self::Patch => "RepositoryApplyPatch",
             Self::ExportPatch => "HistoryExportPatch",
             Self::Bisect => "RepositoryBisect",
@@ -155,6 +162,14 @@ impl Workspace {
                 return Some("HistoryUndoNoParent");
             }
         }
+        if matches!(item, Item::PruneWorktrees) {
+            // The menu reads the sidebar's cached worktree list; it never asks Git.
+            match self.prunable_worktrees() {
+                None => return Some("HistoryLoading"),
+                Some(targets) if targets.is_empty() => return Some("WorktreePruneNothing"),
+                Some(_) => {}
+            }
+        }
         if matches!(item, Item::Network(_) | Item::LfsFetch | Item::LfsPull)
             && snapshot.remotes.is_empty()
         {
@@ -217,7 +232,7 @@ impl Workspace {
                 Item::Network(Kind::Push),
             ],
             &[Item::Stash],
-            &[Item::Branch, Item::Tag, Item::Worktree],
+            &[Item::Branch, Item::Tag, Item::Worktree, Item::PruneWorktrees],
         ] {
             for &item in group {
                 self.repository_row(ui, item);
@@ -289,7 +304,7 @@ impl Workspace {
         }
     }
 
-    fn invoke_repository_item(&mut self, item: Item, ctx: &egui::Context) {
+    pub(super) fn invoke_repository_item(&mut self, item: Item, ctx: &egui::Context) {
         if self.repository_menu_unavailable(item).is_some() {
             return;
         }
@@ -316,6 +331,16 @@ impl Workspace {
             Item::Tool(kind) => {
                 let path = tab.path.clone();
                 self.open_tool(kind, path, ctx);
+            }
+            Item::PruneWorktrees => {
+                if let (Some(history), Some(targets)) = (&tab.history, self.prunable_worktrees())
+                    && self.repository_dialog.is_none()
+                {
+                    self.repository_dialog = Some(Dialog::review(
+                        history.snapshot.clone(),
+                        crate::management::Review::PruneWorktrees(targets),
+                    ));
+                }
             }
             _ => {
                 let Some(history) = &tab.history else {
@@ -356,16 +381,31 @@ impl Workspace {
             &self.read_workers,
             !self.closing && !self.operations.authentication_open(),
         ) {
+            let label = dialog
+                .review
+                .as_ref()
+                .map_or(dialog.item.label(), |review| review.activity_label());
             if let Some(git) = self.git.clone() {
                 match submission {
                     Submission::Repository(action) => self.operations.submit_repository_action(
-                        dialog.item.label(),
+                        label,
                         action,
                         &dialog.snapshot,
                         git,
                         &self.scheduler,
                         ctx,
                     ),
+                    Submission::Network { action, target } => {
+                        self.operations.submit_tag(
+                            label,
+                            action,
+                            target,
+                            &dialog.snapshot,
+                            git,
+                            &self.scheduler,
+                            ctx,
+                        );
+                    }
                     Submission::Stash(action) => {
                         self.operations.submit_stash(
                             dialog.item.label(),
@@ -387,6 +427,11 @@ impl Workspace {
 enum Submission {
     Repository(Action),
     Stash(shovel_core::stashes::Action),
+    /// A tag deletion that also deletes the remote tag.
+    Network {
+        action: shovel_core::network::Action,
+        target: String,
+    },
 }
 
 pub(super) struct Dialog {
@@ -401,6 +446,8 @@ pub(super) struct Dialog {
     patch_parent: Option<String>,
     include_untracked: bool,
     picker: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// A tag or worktree review in place of the form.
+    review: Option<crate::management::Review>,
 }
 
 impl Dialog {
@@ -415,6 +462,11 @@ impl Dialog {
             Some(&commit.hash),
         );
         dialog.fixed_commit = Some(commit);
+        dialog
+    }
+    pub(super) fn review(snapshot: Snapshot, review: crate::management::Review) -> Self {
+        let mut dialog = Self::new(review.item(), snapshot, None);
+        dialog.review = Some(review);
         dialog
     }
     pub(super) fn export_patch(
@@ -463,6 +515,7 @@ impl Dialog {
             destination: String::new(),
             include_untracked: false,
             picker: None,
+            review: None,
         }
     }
 
@@ -527,6 +580,25 @@ impl Dialog {
                 Err(mpsc::TryRecvError::Disconnected) => self.picker = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
+        }
+        if let Some(review) = &mut self.review {
+            let snapshot = &self.snapshot;
+            let ((request, cancelled), closed) = workspace_style::show_dialog(
+                ctx,
+                egui::Id::unique(("repository-review", review.title())),
+                &strings::text(review.title()),
+                470.,
+                enabled,
+                true,
+                |ui| review.show(ui, snapshot),
+            );
+            self.open = !closed && !cancelled && request.is_none();
+            return request.map(|request| match request {
+                crate::management::Submission::Local(action) => Submission::Repository(action),
+                crate::management::Submission::Network { action, target } => {
+                    Submission::Network { action, target }
+                }
+            });
         }
         let mut dismissed = false;
         let mut submission = None;
