@@ -172,6 +172,12 @@ impl Workspace {
         self.settings.set("WindowWidth", serde_json::json!(size.x));
         self.settings.set("WindowHeight", serde_json::json!(size.y));
         window_geometry::save_layout(&mut self.settings, "MainWindow", size, maximized);
+        // Unobserved since the restore: the saved position still stands.
+        if let Some(outer) = self.main_geometry.outer {
+            use window_geometry::placement;
+            let monitor = placement::monitor_of(outer.bounds, &placement::monitors()).map(|m| m.area);
+            window_geometry::update_layout(&mut self.settings, "MainWindow", placement::fields(outer, monitor));
+        }
         self.closing = true;
         self.pending_exit = false;
         self.preferences_dirty = true;
