@@ -246,14 +246,12 @@ fn native_clone_uses_rust_authentication_ui_and_decline_does_not_cancel_the_proc
         } else {
             for reply in ["fixture-user", "fixture-password"] {
                 h.until(|a| a.operations.modal_open());
-                let typed = h.render(vec![egui::Event::Text(reply.into())]);
-                let tree = typed.platform_output.accesskit_update.as_ref().unwrap();
+                let tree = h.tree(vec![egui::Event::Text(reply.into())]);
                 let (id, field) = tree.nodes.iter()
                     .find(|(_, node)| node.role() == egui::Role::PasswordInput)
                     .expect("active response field");
                 assert_eq!(tree.focus, *id, "typing must reach the active Git question");
                 assert_eq!(field.value().unwrap_or_default().chars().count(), reply.len(), "the masked input must contain the whole synthetic reply");
-                typed.drop_without_applying_deltas();
                 h.click(&text("AuthSubmit"));
             }
         }

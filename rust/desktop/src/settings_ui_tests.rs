@@ -19,19 +19,33 @@ fn frame(
     )
 }
 
-fn settled(ctx: &egui::Context, dialog: &mut Dialog, size: Vec2) -> egui::FullOutput {
+/// What one frame published, taken out and the frame released before the caller reads
+/// nodes or asserts on shapes.
+struct Painted {
+    tree: egui::accesskit::TreeUpdate,
+    shapes: Vec<egui::epaint::ClippedShape>,
+}
+
+fn released(mut out: egui::FullOutput) -> Painted {
+    let tree = out.platform_output.accesskit_update.take();
+    let shapes = std::mem::take(&mut out.shapes);
+    out.drop_without_applying_deltas();
+    Painted {
+        tree: tree.expect("accessibility is enabled on the context"),
+        shapes,
+    }
+}
+
+fn settled(ctx: &egui::Context, dialog: &mut Dialog, size: Vec2) -> Painted {
     for _ in 0..3 {
         frame(ctx, dialog, size, vec![]).drop_without_applying_deltas();
     }
-    frame(ctx, dialog, size, vec![])
+    released(frame(ctx, dialog, size, vec![]))
 }
 
-fn bounds(out: &egui::FullOutput, label: &str) -> Rect {
+fn bounds(out: &Painted, label: &str) -> Rect {
     let node = out
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
+        .tree
         .nodes
         .iter()
         .find(|(_, n)| n.label() == Some(label) && n.bounds().is_some())
@@ -61,7 +75,7 @@ fn click(ctx: &egui::Context, dialog: &mut Dialog, size: Vec2, pos: Pos2) {
     }
 }
 
-fn painted(out: &egui::FullOutput, predicate: impl Fn(&str) -> bool) -> &egui::epaint::TextShape {
+fn painted(out: &Painted, predicate: impl Fn(&str) -> bool) -> &egui::epaint::TextShape {
     out.shapes
         .iter()
         .find_map(|s| match &s.shape {
@@ -84,7 +98,6 @@ fn accent_preset_is_a_settings_draft_with_a_safe_fallback() {
     let open = settled(&ctx, &mut dialog, size);
     let teal = bounds(&open, &text("SettingsAccentTeal")).center();
     assert!(bounds(&open, &text("SettingsAccentBrightOrange")).width() > 0.);
-    open.drop_without_applying_deltas();
     click(&ctx, &mut dialog, size, teal);
     assert_eq!(
         AccentPreset::from_settings(&dialog.values),
@@ -156,7 +169,7 @@ fn vertical_categories_publish_linked_tabs_and_keep_arrow_navigation_inside_the_
     let mut dialog = Dialog::new(&Settings::default());
     let size = egui::vec2(760., 520.);
     let opening = settled(&ctx, &mut dialog, size);
-    let initial_tree = opening.platform_output.accesskit_update.as_ref().unwrap();
+    let initial_tree = &opening.tree;
     let initial = current(initial_tree, Page::Appearance.key());
     frame(
         &ctx,
@@ -193,13 +206,13 @@ fn vertical_categories_publish_linked_tabs_and_keep_arrow_navigation_inside_the_
     ] {
         frame(&ctx, &mut dialog, size, key(input)).drop_without_applying_deltas();
         let output = settled(&ctx, &mut dialog, size);
-        let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+        let tree = &output.tree;
         assert_eq!(dialog.page, page);
         assert_eq!(tree.focus, current(tree, page.key()));
     }
     frame(&ctx, &mut dialog, size, key(egui::Key::Tab)).drop_without_applying_deltas();
     let output = settled(&ctx, &mut dialog, size);
-    let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+    let tree = &output.tree;
     assert_eq!(dialog.page, Page::Appearance);
     let (_, control) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
     assert_eq!(control.role(), egui::Role::RadioButton);
@@ -236,10 +249,7 @@ fn preview_uses_pending_layout_and_font_and_both_modes_keep_the_original_setting
     );
     let controls = settled(&ctx, &mut dialog, size);
     let slider = controls
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
+        .tree
         .nodes
         .iter()
         .find(|(_, n)| n.role() == egui::Role::Slider)
@@ -320,7 +330,7 @@ fn tool_path_edits_survive_validation_and_cancel_discards_the_draft() {
         sidebar_click(&ctx, app, &text(key), egui::PointerButton::Primary);
     };
     click_control(&mut app, "SettingsPageTools");
-    let out = workspace_frame(&ctx, &mut app, vec![]);
+    let out = released(workspace_frame(&ctx, &mut app, vec![]));
     let input = painted(&out, |s| s == text("SettingsAutoDetect")).pos + egui::vec2(4., 4.);
     for event in [
         Event::PointerMoved(input),
@@ -349,7 +359,7 @@ fn tool_path_edits_survive_validation_and_cancel_discards_the_draft() {
     );
     click_control(&mut app, "SettingsPageGit");
     click_control(&mut app, "SettingsPageTools");
-    let returned = workspace_frame(&ctx, &mut app, vec![]);
+    let returned = released(workspace_frame(&ctx, &mut app, vec![]));
     painted(&returned, |s| s == "relative.exe");
     click_control(&mut app, "Cancel");
     assert!(app.settings_dialog.is_none());

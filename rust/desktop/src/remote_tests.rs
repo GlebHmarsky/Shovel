@@ -1,5 +1,8 @@
 use super::*;
-use crate::{history_view::tests::Fixture, workspace_interaction_tests::frame};
+use crate::{
+    history_view::tests::Fixture,
+    workspace_interaction_tests::{accessibility, frame},
+};
 use shovel_core::scheduler::{Lane, Outcome};
 use std::{
     fs,
@@ -55,11 +58,18 @@ impl Harness {
             },
         )
     }
+    /// The accessibility tree of one frame, taken out and the frame released before the
+    /// caller reads nodes or asserts on them.
+    fn tree(&mut self) -> egui::accesskit::TreeUpdate {
+        let mut output = self.render(vec![]);
+        let tree = output.platform_output.accesskit_update.take();
+        output.drop_without_applying_deltas();
+        tree.expect("accessibility is enabled on the context")
+    }
     fn node(&mut self, label: Option<&str>, input: usize) -> (egui::Pos2, bool) {
         // Settle the centered dialog layout offscreen.
         self.render(vec![]).drop_without_applying_deltas();
-        let out = self.render(vec![]);
-        let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        let nodes = self.tree().nodes;
         let mut choices: Vec<_> = nodes
             .iter()
             .filter(|(_, n)| match label {
@@ -80,7 +90,6 @@ impl Harness {
             .iter()
             .filter_map(|(_, n)| n.label().map(str::to_owned))
             .collect::<Vec<_>>();
-        out.drop_without_applying_deltas();
         *choices
             .get(input)
             .unwrap_or_else(|| panic!("Missing {label:?}/{input}: {labels:?}"))
@@ -207,21 +216,12 @@ fn actual_form_input_add_edit_fallback_noop_and_confirmed_remove() {
     );
     h.activity = true;
     h.click(&text("ActionOutput"));
-    let output = h.render(vec![]);
     let expected = text("RemoteManageChanged");
-    let found = output
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .any(|(_, n)| {
-            n.label()
-                .or(n.value())
-                .is_some_and(|s| s.contains(&expected))
-        });
-    output.drop_without_applying_deltas();
+    let found = h.tree().nodes.iter().any(|(_, n)| {
+        n.label()
+            .or(n.value())
+            .is_some_and(|s| s.contains(&expected))
+    });
     assert!(found, "Activity must retain the native stale-config error");
     h.activity = false;
     let config = f
@@ -234,19 +234,13 @@ fn actual_form_input_add_edit_fallback_noop_and_confirmed_remove() {
         h.dialogs.active.as_ref().unwrap().form,
         Form::Manage { confirm: true, .. }
     ));
-    let output = h.render(vec![]);
     let expected = strings::format("RemoteRemoveReview", &["origin"]);
-    let found = output
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes
+    let nodes = h.tree().nodes;
+    let found = nodes
         .iter()
         .any(|(_, n)| n.label().or(n.value()) == Some(expected.as_str()))
-        && output.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+        && nodes.iter()
             .any(|(_, n)| n.label().or(n.value()) == Some(snapshot.worktree.to_string_lossy().as_ref()));
-    output.drop_without_applying_deltas();
     assert!(found, "exact repository and remote confirmation missing");
     h.click(&text("Cancel"));
     assert_eq!(f.command(&["remote"], &[]), "origin");
@@ -328,19 +322,14 @@ fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
     // Exercise the actual Repository menu and native modal opening from its cached state.
     let click = |app: &mut crate::Workspace, label: &str| {
         frame(&ctx, app, vec![]).drop_without_applying_deltas();
-        let out = frame(&ctx, app, vec![]);
-        let node = out
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .unwrap()
+        let tree = accessibility(&ctx, app, vec![]);
+        let node = tree
             .nodes
             .iter()
             .find(|(_, n)| n.label() == Some(label) && n.bounds().is_some())
             .unwrap();
         let r = node.1.bounds().unwrap();
         let p = egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32);
-        out.drop_without_applying_deltas();
         frame(&ctx, app, vec![egui::Event::PointerMoved(p)]).drop_without_applying_deltas();
         for pressed in [true, false] {
             frame(
@@ -408,12 +397,7 @@ fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
             .iter()
             .any(|t| t.id == owner && t.refresh_again)
     );
-    let out = frame(&ctx, &mut app, vec![]);
-    let point = out
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
+    let point = accessibility(&ctx, &mut app, vec![])
         .nodes
         .iter()
         .find(|(_, n)| n.label() == Some("origin") && n.bounds().is_some())
@@ -421,7 +405,6 @@ fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
             let r = n.bounds().unwrap();
             egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32)
         });
-    out.drop_without_applying_deltas();
     let point = point.expect("configured remote missing from sidebar");
     frame(&ctx, &mut app, vec![egui::Event::PointerMoved(point)]).drop_without_applying_deltas();
     for pressed in [true, false] {

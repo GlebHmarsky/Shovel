@@ -400,7 +400,7 @@ mod tests {
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn settings_loads_the_identity_on_open_and_save_writes_it_before_the_preferences() {
-        use crate::workspace_interaction_tests::{frame, workspace};
+        use crate::workspace_interaction_tests::{accessibility, frame, workspace};
         use egui::accesskit::{Action, ActionRequest};
 
         let (_temp, path, git) = fixture();
@@ -421,8 +421,7 @@ mod tests {
             for _ in 0..3 {
                 frame(&ctx, app, vec![]).drop_without_applying_deltas();
             }
-            let output = frame(&ctx, app, vec![]);
-            let tree = output.platform_output.accesskit_update.as_ref().unwrap();
+            let tree = accessibility(&ctx, app, vec![]);
             let label = text(key);
             let (target, _) = tree
                 .nodes
@@ -444,7 +443,6 @@ mod tests {
                 })],
             )
             .drop_without_applying_deltas();
-            output.drop_without_applying_deltas();
         };
         let wait = |app: &mut crate::Workspace| {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60); // hang guard: parallel tests share the Git process limits

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace_interaction_tests::{frame, workspace};
+use crate::workspace_interaction_tests::{accessibility, frame, workspace};
 use shovel_core::process::Cancellation;
 use std::{
     fs,
@@ -38,11 +38,16 @@ impl Harness {
         self.app.receive(&self.ctx);
         frame(&self.ctx, &mut self.app, events)
     }
+    /// The accessibility tree after `events`, taken out and the frame released before the
+    /// caller reads nodes or asserts on them.
+    fn tree(&mut self, events: Vec<egui::Event>) -> egui::accesskit::TreeUpdate {
+        self.app.receive(&self.ctx);
+        accessibility(&self.ctx, &mut self.app, events)
+    }
     fn point(&mut self, label: &str) -> egui::Pos2 {
         let mut found = None;
         for _ in 0..3 {
-            let out = self.render(vec![]);
-            for (_, node) in &out.platform_output.accesskit_update.as_ref().unwrap().nodes {
+            for (_, node) in &self.tree(vec![]).nodes {
                 if node.label() == Some(label) && node.bounds().is_some() {
                     assert!(!node.is_disabled(), "{label}");
                     let r = node.bounds().unwrap();
@@ -52,7 +57,6 @@ impl Harness {
                     ));
                 }
             }
-            out.drop_without_applying_deltas();
         }
         found.unwrap_or_else(|| panic!("missing {label}"))
     }
