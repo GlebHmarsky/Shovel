@@ -18,4 +18,4 @@ Some desktop files are too large to work on safely or quickly. An edit to them c
 
 ## Tasks
 
-- [ ] **P2** Split `commit_file_menu_tests.rs` (45 KB) by feature. Workspace, history view, commit queue and operation queue tests are split.
+None open. Add a row when a file passes the sizes above.
