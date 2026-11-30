@@ -23,3 +23,14 @@ pub(crate) fn ignore_ready(editor: &Editor) -> bool {
         .and_then(|confirmation| confirmation.ignore.as_ref())
         .is_some_and(|form| form.chosen().is_some())
 }
+
+/// Puts text in the subject and description fields, as a restored draft does.
+pub(crate) fn set_message(editor: &mut Editor, subject: &str, description: &str) {
+    editor.draft.subject = subject.to_owned();
+    editor.draft.description = description.to_owned();
+}
+
+/// Types `text` into the file filter box.
+pub(crate) fn set_filter(editor: &mut Editor, text: &str) {
+    editor.file_view.filter = text.to_owned();
+}

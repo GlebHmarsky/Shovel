@@ -23,6 +23,10 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "reflog", size: WINDOW, build: reflog },
     Scene { name: "settings", size: WINDOW, build: settings },
     Scene { name: "local-changes", size: WINDOW, build: local_changes },
+    Scene { name: "local-changes-tree", size: WINDOW, build: local_changes_tree },
+    Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
+    Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
+    Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
 ];
 
 /// Authors, so the names and generated avatars in the pictures stay the same.
@@ -297,6 +301,68 @@ fn changes(shot: &mut Shot) -> Repo {
 
 fn local_changes(shot: &mut Shot) {
     let repo = changes(shot);
+    shot.keep(repo);
+}
+
+/// Local Changes with the given file view and a deeper folder layout.
+fn changes_in(shot: &mut Shot, view: &str, extra: impl FnOnce(&Repo)) -> Repo {
+    shot.app.settings.set(shovel_core::settings::COMMIT_FILE_VIEW, serde_json::json!(view));
+    let repo = Repo::project();
+    repo.write("Content/MLW/Characters/Apparel/Female/coat.json", "{}
+");
+    repo.write("Content/MLW/Characters/Apparel/Female/boots.json", "{}
+");
+    repo.write("Content/MLW/Characters/Apparel/Male/hat.json", "{}
+");
+    repo.write("src/beacon.rs", "pub fn pulse() { retry() }
+fn retry() { /* backoff */ }
+");
+    repo.write("src/net/socket.rs", "pub struct Socket;
+");
+    repo.write("README.md", "# Lighthouse
+
+A tiny signal tower for small harbours.
+");
+    repo.git(&["add", "README.md", "src/net/socket.rs"]);
+    extra(&repo);
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    repo.settle_index();
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.app.open_commit();
+    shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
+    shot.settle();
+    repo
+}
+
+fn local_changes_tree(shot: &mut Shot) {
+    let repo = changes_in(shot, "Tree", |_| ());
+    shot.keep(repo);
+}
+
+/// Combined list with one partially staged file.
+fn local_changes_combined(shot: &mut Shot) {
+    let repo = changes_in(shot, "Combined", |repo| {
+        repo.write("src/net/socket.rs", "pub struct Socket;
+pub fn open() {}
+");
+    });
+    shot.keep(repo);
+}
+
+fn local_changes_filter(shot: &mut Shot) {
+    let repo = changes_in(shot, "Tree", |_| ());
+    commit::screenshot_hooks::set_filter(&mut shot.app.editors[0], "female");
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// A description long enough to reach the cap and scroll.
+fn local_changes_long_description(shot: &mut Shot) {
+    let repo = changes(shot);
+    let body = (1..=40).map(|n| format!("Line {n}: the beacon pulses twice, waits, then retries with backoff.")).collect::<Vec<_>>().join("
+");
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", &body);
+    shot.settle();
     shot.keep(repo);
 }
 
