@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.69.1 - 2026-12-01
+
+- Publishes the changes listed under 0.69.0, whose Beta build stopped at a release check.
+
 ## Rust 0.69.0 - 2026-12-01
 
 - The main window opens where you left it: same position, size, monitor and maximized state. If that monitor is gone or the spot is off-screen, it opens centered on the main monitor.

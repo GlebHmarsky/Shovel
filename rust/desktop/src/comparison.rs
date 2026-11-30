@@ -981,7 +981,14 @@ mod tests {
             };
             let path_column = text_left("file.txt");
             assert_eq!(text_left(other_file), path_column);
-            assert!(text_left("+") < path_column);
+            let badge_left = output
+                .shapes
+                .iter()
+                .filter_map(|shape| crate::workspace_style::added_badge_rect(&shape.shape))
+                .map(|rect| rect.left())
+                .reduce(f32::min)
+                .unwrap();
+            assert!(badge_left < path_column);
             output.drop_without_applying_deltas();
         }
         let size = [1200., 500.];

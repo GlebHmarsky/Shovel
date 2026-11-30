@@ -292,11 +292,7 @@ fn local_changes_shows_added_markers_and_centers_binary_cards() {
     let added_markers = out
         .shapes
         .iter()
-        .filter(|shape| {
-            matches!(&shape.shape,
-                egui::Shape::Text(label) if label.galley.text() == "+"
-            )
-        })
+        .filter(|shape| crate::workspace_style::added_badge_rect(&shape.shape).is_some())
         .count();
     assert_eq!(added_markers, 2);
 

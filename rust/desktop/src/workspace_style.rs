@@ -1386,6 +1386,14 @@ mod native_caption_tests {
     }
 }
 
+/// The square of an Added status badge among painted shapes. The `+` is drawn as bars, not text.
+#[cfg(test)]
+pub fn added_badge_rect(shape: &egui::Shape) -> Option<egui::Rect> {
+    match shape {
+        egui::Shape::Rect(r) if [true, false].iter().any(|dark| r.fill == Palette::change_status('A', *dark)) => Some(r.rect),
+        _ => None,
+    }
+}
 
 #[cfg(test)]
 mod badge_tests {
