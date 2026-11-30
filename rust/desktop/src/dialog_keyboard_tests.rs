@@ -194,3 +194,22 @@ fn workspace_notices_start_on_their_safe_answer() {
     drop(render);
     assert!(!app.confirm_exit_without_save && !app.closing && !app.exit_ready);
 }
+
+#[test]
+fn workspace_dialogs_return_focus_to_their_owner() {
+    use crate::workspace_interaction_tests::{frame, workspace};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    let mut render = |events| frame(&ctx, &mut app, events);
+    tap(&mut render, Key::Tab, Modifiers::NONE);
+    let owner = focused(&mut render).expect("Tab focuses a workspace control");
+    drop(render);
+    app.tool_error = Some("Fixture tool failed".into());
+    let mut render = |events| frame(&ctx, &mut app, events);
+    assert_eq!(focused(&mut render).map(|control| control.name), Some(crate::strings::text("OK")));
+    tap(&mut render, Key::Escape, Modifiers::NONE);
+    assert_eq!(focused(&mut render), Some(owner), "Escape returns focus to the owner");
+    drop(render);
+    assert!(app.tool_error.is_none());
+}

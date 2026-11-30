@@ -778,6 +778,12 @@ fn file_menu_reads_nothing_and_confirmation_freezes_actual_targets_before_discar
     );
     h.click(&text("ActionCancel"));
     assert!(!h.editor.busy);
+    // Cancel returns focus to the row the menu was opened on.
+    for _ in 0..2 {
+        h.render(vec![]).drop_without_applying_deltas();
+    }
+    assert!(h.editor.files_focus.is_some());
+    assert_eq!(h.ctx.memory(|memory| memory.focused()), h.editor.files_focus);
     h.menu();
     h.click(&text("FileDiscardMenu"));
     h.click(&text("FileDiscardButton"));
@@ -1149,10 +1155,11 @@ fn commit_window_reviews_start_safe_and_tab_in_footer_order() {
     drop(render);
     assert!(h.editor.file_confirmation.is_none() && !h.editor.busy);
 
-    // A discard starts on Cancel: Enter and Escape both keep the file.
+    // A discard starts on Cancel: Enter and Escape both keep the file and
+    // return focus to the list, so Delete reviews again without a click.
     let discard = text("FileDiscardButton");
+    h.click("Unstaged · Modified · file.txt");
     for key in [Key::Enter, Key::Escape] {
-        h.click("Unstaged · Modified · file.txt");
         h.key(Key::Delete, Modifiers::NONE);
         assert!(h.editor.file_confirmation.is_some());
         let mut render = |e| h.render(e);
@@ -1165,7 +1172,6 @@ fn commit_window_reviews_start_safe_and_tab_in_footer_order() {
     assert_eq!(h.editor.context.as_ref().unwrap().repository.head, head);
 
     // Moving to Discard first is the deliberate confirmation.
-    h.click("Unstaged · Modified · file.txt");
     h.key(Key::Delete, Modifiers::NONE);
     h.key(Key::Tab, Modifiers::SHIFT);
     h.key(Key::Enter, Modifiers::NONE);
