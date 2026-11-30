@@ -333,6 +333,7 @@ impl Pane {
 
     pub(super) fn show_selected_diff(&mut self, ui: &mut egui::Ui) {
         self.poll(ui.ctx());
+        self.view.images.bind(&self.git, &self.read_workers);
         if let Some(error) = &self.error { ui.colored_label(ui.visuals().error_fg_color, error); }
         if self.loading { ui.label(text("CommitFilesLoading")); }
         if let Some(diff) = &self.diff {
@@ -353,6 +354,7 @@ impl Pane {
         if self.actions.modal() { ui.disable(); }
         if let Some(status) = &self.actions.status { ui.label(status); }
         self.poll(&ctx);
+        self.view.images.bind(&self.git, &self.read_workers);
         ui.horizontal(|ui| {
             for (index, key) in [(0, "Commit"), (1, "ChangedFiles")] {
                 if crate::workspace_style::lower_tab(ui, self.details_index == index, text(key))

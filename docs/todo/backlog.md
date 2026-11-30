@@ -4,7 +4,6 @@ Build these when the owner or testers ask. Order does not imply priority.
 
 - [ ] Interactive rebase editor (reorder, squash, edit, drop).
 - [ ] Push with `--force-with-lease`, behind an explicit confirmation.
-- [ ] Image previews in diffs.
 - [ ] Submodules: add, remove, deinit, recursive update.
 - [ ] LFS: lock/unlock with owner display (server support unknown), migration.
 - [ ] Ignore editing beyond the root `.gitignore` (nested, global, `info/exclude`).

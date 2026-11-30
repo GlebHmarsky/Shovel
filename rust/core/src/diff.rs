@@ -2,6 +2,7 @@
 //! only from native Git output; UI selection never supplies edited patch text.
 use crate::{
     git::{self, Git},
+    image_bytes::{Side, Sources, previewable},
     process::{self, Cancellation, Lifetime},
     working::{Change, Context, Error, Group, path},
 };
@@ -75,6 +76,8 @@ pub struct FileDiff {
     pub removed: u32,
     pub availability: HunkAvailability,
     pub hunks: Option<Arc<HunkPreview>>,
+    /// For a binary PNG, JPEG, GIF, BMP or ICO change: where its old and new bytes come from.
+    pub image: Option<Sources>,
     pub(crate) patch: String,
 }
 #[derive(Clone, Debug)]
@@ -96,6 +99,7 @@ impl FileDiff {
             removed: 0,
             availability: HunkAvailability::ContentType,
             hunks: None,
+            image: None,
             patch: String::new(),
         }
     }
@@ -121,6 +125,18 @@ impl FileDiff {
             };
             self.old_extension = extension(entry.original.as_deref().unwrap_or(&entry.path));
             self.new_extension = extension(&entry.path);
+        }
+        self
+    }
+
+    /// Records the image sides of a binary image change; an absent side stays absent.
+    fn with_image(mut self, root: &Path, entry: &Change, old: Side, new: Side) -> Self {
+        if self.kind == Kind::Binary && previewable(entry) {
+            let old = if self.old.absent { Side::Absent } else { old };
+            let new = if self.new.absent { Side::Absent } else { new };
+            if old != Side::Absent || new != Side::Absent {
+                self.image = Some(Sources { root: root.to_path_buf(), old, new });
+            }
         }
         self
     }
@@ -179,7 +195,7 @@ pub(crate) fn candidate(entry: &Change) -> bool {
 fn hash(bytes: &[u8]) -> String {
     format!("{:X}", Sha256::digest(bytes))
 }
-fn object_id(id: &str) -> bool {
+pub(crate) fn object_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 pub(crate) fn has_reparse(root: &Path, file: &Path) -> std::io::Result<bool> {
@@ -230,7 +246,7 @@ pub(crate) fn content_stamp(
     }
     Ok(format!("{:X}", digest.finalize()))
 }
-fn file_stamp(file: &Path) -> std::io::Result<Option<(u64, u64)>> {
+pub(crate) fn file_stamp(file: &Path) -> std::io::Result<Option<(u64, u64)>> {
     match fs::metadata(file) {
         Ok(m) => Ok(Some((m.len(), m.last_write_time()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -414,7 +430,9 @@ impl Git {
         if crate::identity::read(root)? != snapshot.identity || file_stamp(&file)? != before {
             return Err(Error::Stale);
         }
-        Ok(diff.with_file_extensions(entry))
+        let old = Side::Blob(entry.head_object.clone());
+        let new = Side::Worktree { path: entry.path.clone(), stamp: before };
+        Ok(diff.with_file_extensions(entry).with_image(root, entry, old, new))
     }
     pub fn commit_file_diff(
         &self,
@@ -450,7 +468,7 @@ impl Git {
         // The blob summaries and the patch are independent reads; running them side by side
         // saves a Git start (about 150 ms on Windows) from every expanded file.
         let (summaries, diff) = std::thread::scope(|scope| {
-            let summaries = scope.spawn(|| self.blob_summaries(root, objects, cancel));
+            let summaries = scope.spawn(|| self.blob_summaries(root, objects.clone(), cancel));
             let diff = self.read_comparison(
                 root,
                 args,
@@ -474,7 +492,8 @@ impl Git {
         }
         diff.old = old;
         diff.new = new;
-        Ok(diff.with_file_extensions(entry))
+        let [old, new] = objects.map(Side::Blob);
+        Ok(diff.with_file_extensions(entry).with_image(root, entry, old, new))
     }
     fn blob_summary(
         &self,
@@ -830,7 +849,13 @@ impl Git {
                 }));
             }
         }
-        Ok(result.with_file_extensions(entry))
+        let (old, new) = if staged {
+            (Side::Blob(entry.head_object.clone()), Side::Blob(entry.index_object.clone()))
+        } else {
+            let old = if new { Side::Absent } else { Side::Blob(entry.index_object.clone()) };
+            (old, Side::Worktree { path: entry.path.clone(), stamp: before })
+        };
+        Ok(result.with_file_extensions(entry).with_image(root, entry, old, new))
     }
     #[allow(clippy::too_many_arguments)]
     fn read_comparison(

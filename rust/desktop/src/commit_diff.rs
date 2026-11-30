@@ -82,6 +82,7 @@ impl Editor {
             let title = self.displayed_file.as_ref().map(|(_, path)| path.clone())
                 .or_else(|| self.focused.as_ref().map(|entry| entry.path.clone()));
             let actions = self.line_actions();
+            self.diff_view.images.bind(&self.git, &self.read_workers);
             if let Some(title) = title {
                 let mut command = None;
                 ui.push_id(("local-diff", self.displayed_file.as_ref().map(|(_, path)| path.as_str())), |ui| {
