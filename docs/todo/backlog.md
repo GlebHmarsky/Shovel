@@ -7,9 +7,7 @@ Build these when the owner or testers ask. Order does not imply priority.
 - [ ] Push with `--force-with-lease`, behind an explicit confirmation.
 - [ ] Single-line staging inside a hunk.
 - [ ] Image previews in diffs.
-- [ ] Tag management (delete, push tags individually).
 - [ ] Submodules: add, remove, deinit, recursive update.
-- [ ] Worktree management beyond creation (list, remove, prune).
 - [ ] LFS: lock/unlock with owner display (server support unknown), migration.
 - [ ] Ignore editing beyond the root `.gitignore` (nested, global, `info/exclude`).
 - [ ] Clone options: shallow, bare, recursive, single branch.

@@ -71,6 +71,8 @@ enum Event {
     Target(u64, String),
     /// A sync finished; whether its push was rejected, for the button color.
     SyncRejected(PathBuf, bool),
+    /// Git removed this linked worktree; the workspace closes its tab.
+    WorktreeRemoved(PathBuf),
     OptionsReady(u64, Box<ReadyOptions>),
     OptionsClosed(u64),
 }
@@ -150,6 +152,8 @@ pub struct Controller {
     sync_options: Option<(SyncForms, Snapshot)>,
     /// Repositories whose last sync's push was rejected.
     push_rejected: Vec<PathBuf>,
+    /// Worktrees removed since the workspace last asked.
+    removed_worktrees: Vec<PathBuf>,
     options_opened: bool,
     ready_options: VecDeque<ReadyOptions>,
     options_hold: Option<DialogLease>,
@@ -177,6 +181,7 @@ impl Default for Controller {
             options: None,
             sync_options: None,
             push_rejected: vec![],
+            removed_worktrees: vec![],
             options_opened: false,
             ready_options: VecDeque::new(),
             options_hold: None,
@@ -403,6 +408,7 @@ impl Controller {
                     }
                 }
                 Event::SyncRejected(path, rejected) => self.record_push_rejected(path, rejected),
+                Event::WorktreeRemoved(path) => self.removed_worktrees.push(path),
                 Event::Target(id, target) => {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
                         run.target = Some(target);
@@ -436,6 +442,11 @@ impl Controller {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         std::mem::take(&mut self.refresh_paths)
+    }
+
+    /// Linked worktrees Git removed since the last call, for their tabs to close.
+    pub fn take_removed_worktrees(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.removed_worktrees)
     }
 
     fn trim_finished(&mut self) {
@@ -612,6 +623,12 @@ impl Controller {
             show_failure: false,
         });
         self.trim_finished();
+    }
+
+    /// Activity titles, oldest first ("Push tag v1 to origin").
+    #[cfg(test)]
+    pub(crate) fn titles(&self) -> Vec<String> {
+        self.runs.iter().map(Run::title).collect()
     }
 
     /// Titles of the entries waiting to open the failure window.

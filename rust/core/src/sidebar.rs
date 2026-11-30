@@ -19,6 +19,7 @@ pub struct Submodule {
 pub struct Sidebar {
     pub branches: Vec<Branch>,
     pub submodules: Vec<Submodule>,
+    pub worktrees: Vec<crate::worktrees::Worktree>,
 }
 fn decode(bytes: &[u8]) -> Result<&str, Error> {
     std::str::from_utf8(bytes).map_err(|_| Error::Code("GitErrorInvalidOutput"))
@@ -85,12 +86,14 @@ impl Git {
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let submodules = self.indexed_submodules(path, cancel)?;
+        let worktrees = self.worktrees(path, cancel)?;
         if identity::read(path)? != expected.identity {
             return Err(Error::Code("ActionIdentityChanged"));
         }
         Ok(Sidebar {
             branches,
             submodules,
+            worktrees,
         })
     }
     pub(crate) fn indexed_submodules(

@@ -121,6 +121,10 @@ impl Cache {
                     .iter()
                     .map(|m| 128 + 2 * (m.path.len() + m.hash.len()))
                     .sum::<usize>()
+                + v.worktrees
+                    .iter()
+                    .map(|w| 256 + 2 * w.path.as_os_str().len())
+                    .sum::<usize>()
         })
     }
     pub fn tracking(&self, reference: &shovel_core::git::Reference) -> String {
@@ -239,7 +243,8 @@ mod tests {
                 .send(Read {
                     sidebar: Ok(Sidebar {
                         branches: vec![],
-                        submodules: vec![]
+                        submodules: vec![],
+                        worktrees: vec![]
                     }),
                     superproject: None,
                 })

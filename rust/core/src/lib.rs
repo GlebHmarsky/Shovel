@@ -70,4 +70,6 @@ pub mod updates;
 #[cfg(windows)]
 pub mod working;
 #[cfg(windows)]
+pub mod worktrees;
+#[cfg(windows)]
 pub mod case;

@@ -609,6 +609,10 @@ impl Workspace {
             self.operations.record_owned(path, activity);
         }
         let mut changed = self.operations.poll(ctx);
+        // Before the refreshes below, which would reread a removed worktree's folder.
+        for path in self.operations.take_removed_worktrees() {
+            self.forget_worktree(&path, ctx);
+        }
         for result in self.auto_fetch.tick(
             ctx,
             self.initialized

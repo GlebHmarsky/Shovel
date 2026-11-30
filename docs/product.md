@@ -18,14 +18,16 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - The compact header shows the repository, branch and current operation with its target ("Pulling origin/master…"). Click it to toggle the movable Activity window, which lists runs with their full output. It filters All, User or Background runs, for this or all repositories, and removes a selected waiting request, including a waiting automatic fetch; started commands always finish. Its first background entry names the graphics adapter; if the default renderer fails to start, Shovel starts once more with DX12 or OpenGL, preferring the Windows software renderer, and records why.
 - Toolbar: Fetch and Sync (or Pull and Push with ahead/behind badges, Settings → Git → Network buttons), Commit, Open In, and Console (Git Bash). Each Open In or Console start is an Activity entry; a Git Bash console stays open there until it closes, and a closing tool refreshes its repository.
 - Menus: File (recent repositories, Settings), Repository, View, Window, Help (shortcuts, release notes, updates).
-- The Repository menu covers stash, branch, tag, worktree, Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5) and Undo Last Commit.
+- The Repository menu covers stash, branch, tag, worktree (new, prune), Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5) and Undo Last Commit.
 
 ## History
 
 - All Commits graph in 200-row pages. Stashes sit on a gray side lane attached to their base commit. Incoming commits that only exist upstream are muted gray, and the current branch uses the accent color.
 - Up/Down select a commit and update its details. Home returns to the newest commit.
 - The filter bar above the list narrows it by branch (instead of All Commits), author, message (both ignore case) and file or folder path. Git does the filtering, still 200 rows per page; typing waits briefly and a newer filter cancels the older read. Ctrl+F focuses it; Esc or Clear removes it, and "No commits match" offers Clear. The bar reads "Filtered" while a filter is active. Filters are per tab and not kept after restart. Stashes are hidden while filtering; author and message filters draw the graph as plain dots because Git cannot link the matching commits. Finding a sidebar entry the filter hides clears the filter.
-- The sidebar has Branches, Remotes, Tags, Stashes and Submodules. Clicking an entry finds it in history across pages.
+- The sidebar has Branches, Remotes, Tags, Stashes, Submodules and Worktrees. Clicking an entry finds it in history across pages.
+- A tag's menu pushes that one tag to a chosen remote (never forced; an Activity entry like Push) or deletes it after one review naming the tag and its commit, optionally also on a remote (remote first; the local tag stays if that fails).
+- Worktrees lists each worktree with its branch or detached commit and main, locked or prunable state. Double-click or the menu opens one in a tab. Remove asks once with the exact path; Git refuses one with changes unless the review's force option, which says what is lost, is chosen. A removed worktree's tab closes. Prune lists the stale entries it forgets.
 - The context menu offers copy SHA, checkout, new branch or tag, cherry-pick (reviewed), revert, and Reset Branch to Here (one review with Soft, Mixed or Hard; Mixed is the default).
 - The lower pane has Commit (metadata, message, collapsed file rows with inline diffs) and Changes (file list plus diff).
 - Every text diff with more than one hunk has Previous change and Next change buttons (Shift+F7 and F7). A header near the top of the view counts as the current hunk.

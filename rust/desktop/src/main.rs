@@ -25,6 +25,7 @@ use history_menu::HistoryMenu;
 mod history_row;
 mod history_view;
 mod historical_files;
+mod management;
 mod numbers;
 mod operations;
 mod path_text;

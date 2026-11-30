@@ -27,6 +27,12 @@ impl LocalAction {
             Self::Branch(Action::Checkout { target: Checkout::Detached(commit), .. }) => {
                 Some(commit.chars().take(8).collect())
             }
+            Self::Repository(shovel_core::repository_actions::Action::DeleteTag { name, .. }) => {
+                Some(name.clone())
+            }
+            Self::Repository(shovel_core::repository_actions::Action::RemoveWorktree { path, .. }) => {
+                Some(path.to_string_lossy().into_owned())
+            }
             _ => None,
         }
     }
@@ -99,6 +105,34 @@ impl Controller {
         options.explicit = true;
         options.all_remotes = false;
         self.submit(options, snapshot, git, scheduler, ctx);
+    }
+
+    /// Pushes or deletes one tag on a remote through the Push pipeline: an accepted
+    /// Activity entry naming the tag and remote, sign-in prompts, and exit rules.
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_tag(
+        &mut self,
+        label: &'static str,
+        action: Action,
+        target: String,
+        snapshot: &Snapshot,
+        git: Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) -> Option<u64> {
+        let common = shovel_core::case::path_key(&snapshot.common_directory);
+        let key = format!("tag:{:x}", Sha256::digest(format!("{action:?}")));
+        let ticket = self.reserve_run(
+            RequestKind::Tag(label),
+            &snapshot.worktree,
+            (&snapshot.identity.fingerprint, &common),
+            key,
+            scheduler,
+            ctx,
+        )?;
+        let work = Work::Network { action, resolve_push: false };
+        self.activate_work(ticket, Some(target), work, snapshot, git, scheduler, ctx);
+        Some(ticket.0)
     }
 
     pub(super) fn activate_network(
@@ -488,6 +522,13 @@ impl Controller {
                     };
                     result
                         .map(|mut result| {
+                            if let LocalAction::Repository(
+                                shovel_core::repository_actions::Action::RemoveWorktree { path, .. },
+                            ) = &action
+                                && result.succeeded()
+                            {
+                                let _ = sender.send(Event::WorktreeRemoved(path.clone()));
+                            }
                             if let LocalAction::History(action) = &action {
                                 result.output = format!(
                                     "{}\n{}",
