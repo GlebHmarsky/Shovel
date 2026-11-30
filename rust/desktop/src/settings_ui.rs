@@ -472,7 +472,8 @@ fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
     form_row(ui, "SettingsScale", |ui, label| {
         ui.add(
             egui::Slider::new(&mut scale, 70. ..=200.)
-                .step_by(10.)
+                .step_by(1.)
+                .integer()
                 .trailing_fill(true)
                 .suffix("%"),
         )

@@ -97,7 +97,8 @@ impl Settings {
                 .unwrap_or(fallback)
                 .clamp(min, max);
             if name == "UiScale" {
-                value = (value * 10.).round() / 10.;
+                // Scale is chosen in 1% steps.
+                value = (value * 100.).round() / 100.;
             }
             self.set(name, json!(value));
         }
@@ -381,12 +382,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let mut store = SettingsStore::new(temp.path().into());
         let mut settings = store.load().unwrap();
-        settings.set("UiScale", json!(1.3));
+        settings.set("UiScale", json!(1.25));
         settings.set("ExternalMergeTool", json!({"Mode": 2, "CustomCommand": "tool $MERGED"}));
         settings.set("UnknownFuturePreference", json!("retained"));
         store.save(&settings).unwrap();
         let actual = SettingsStore::new(temp.path().into()).load().unwrap();
-        assert_eq!(actual.ui_scale(), 1.3);
+        assert_eq!(actual.ui_scale(), 1.25);
         assert_eq!(actual.get("ExternalMergeTool"), settings.get("ExternalMergeTool"));
         assert_eq!(actual.get("UnknownFuturePreference"), Some(&json!("retained")));
     }
