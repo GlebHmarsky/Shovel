@@ -10,6 +10,10 @@ Owner-reported UI work from the 2026-11-29 inbox. Rules that apply everywhere (s
 
 Owner decision 2026-11-29: staging, unstaging, history loading, locating a commit and "Reading changes" never roll the header.
 
+## Look
+
+- [ ] **P2** In Light, the tab strip band turns almost black behind a modal's dimming (seen in screenshots). Check against the real app and match the rest of the dimmed window.
+
 ## Settings
 
 - [ ] **P1** Owner review: the restored muted Orange is the old History lane orange (#DBA24A dark, #855812 light). Confirm it is the one remembered.
