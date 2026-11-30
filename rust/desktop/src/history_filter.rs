@@ -2,11 +2,18 @@
 //! saved. Typing waits [`DEBOUNCE`] before Git runs; a newer filter cancels
 //! the read of an older one. Reads run on workers like every History read;
 //! `shovel_core::history_filter` says how the graph is drawn for each filter.
+//!
+//! The bar is hidden until Ctrl+F or Repository → Filter. It slides down from the
+//! top of History over [`SLIDE_SECONDS`], pushing the list down, and slides back up
+//! when closed; with Windows animations off it moves at once. Closing clears the
+//! filter, so a hidden bar never hides commits.
 use super::*;
 use shovel_core::history_filter::Filter;
 use std::time::{Duration, Instant};
 
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(300);
+/// Length of the bar's slide, eased out (fast start, gentle stop) both ways.
+pub(super) const SLIDE_SECONDS: f32 = 0.15;
 
 /// One tab's filter: the fields as typed, the filter its page shows, and the
 /// read in flight.
@@ -26,6 +33,10 @@ pub(super) struct State {
     edited: Option<Instant>,
     cancel: Cancellation,
     focus: bool,
+    /// The bar is shown (or sliding in). Per tab, closed at start.
+    open: bool,
+    /// Windows animations were off when the bar last opened or closed.
+    instant: bool,
 }
 
 impl State {
@@ -67,16 +78,30 @@ impl State {
         self.failed = None;
     }
     /// An unfiltered page replaced the filtered one (a sidebar search that
-    /// only All Commits contains).
+    /// only All Commits contains). The bar closes with it.
     pub fn forget(&mut self) {
         self.cancel.cancel();
-        self.clear();
+        self.close();
         self.applied = None;
         self.reading = false;
         self.requested = None;
     }
-    pub fn request_focus(&mut self) {
+    /// Show the bar (Ctrl+F, Repository → Filter) and focus Message.
+    pub fn open(&mut self) {
+        if !self.open {
+            self.open = true;
+            self.instant = header_status::reduced_motion();
+        }
         self.focus = true;
+    }
+    /// Hide the bar and clear its filter back to All Commits.
+    pub fn close(&mut self) {
+        if self.open {
+            self.open = false;
+            self.instant = header_status::reduced_motion();
+        }
+        self.focus = false;
+        self.clear();
     }
     /// The read for `requested` published its page.
     pub fn loaded(&mut self) {
@@ -101,11 +126,14 @@ pub(super) fn field_id(tab: u64, field: &'static str) -> egui::Id {
 }
 
 pub(super) struct Bar {
-    /// Esc in a field cleared the filter; the list takes focus.
-    pub escaped: bool,
+    /// Esc in the bar or its close button closed it; the list takes focus.
+    pub closed: bool,
 }
 
-/// Draw the bar for one tab. Its height never changes with the filter state.
+/// The bar's slot at the top of History for one tab. The slot grows from nothing
+/// to the bar's height (plus the usual gap) while the bar slides down inside it,
+/// clipped, so the list below moves with it. Closed, it takes no space and
+/// leaves nothing in the accessibility tree.
 pub(super) fn show(
     ui: &mut egui::Ui,
     tab: u64,
@@ -113,10 +141,66 @@ pub(super) fn show(
     state: &mut State,
     references: &[shovel_core::git::Reference],
     palette: &workspace_style::Palette,
+    popup_was_open: bool,
 ) -> Bar {
-    let mut escaped = false;
-    let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
-    ui.horizontal(|ui| {
+    let duration = if state.instant { 0. } else { SLIDE_SECONDS };
+    // Asked every frame, closed too, so the first opening already slides.
+    let shown = ui.ctx().animate_bool_with_time_and_easing(
+        egui::Id::unique(("history-filter-slide", tab)),
+        state.open,
+        duration,
+        egui::emath::easing::cubic_out,
+    );
+    if shown <= 0. {
+        return Bar { closed: false };
+    }
+    let height_id = egui::Id::unique("history-filter-height");
+    let height = ui
+        .data(|data| data.get_temp::<f32>(height_id))
+        .unwrap_or_else(|| ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Body) + 4.));
+    let gap = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.;
+    let (slot, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), (height + gap) * shown), egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = gap;
+    let bar = egui::Rect::from_min_size(egui::pos2(slot.left(), slot.bottom() - gap - height), egui::vec2(slot.width(), height));
+    let mut bar_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("history-filter-bar", tab))
+            .max_rect(bar)
+            .layout(egui::Layout::left_to_right(egui::Align::Center))
+            .accessibility_label(strings::text("HistoryFilterRegion"))
+            .accessibility_role(egui::accesskit::Role::Search),
+    );
+    bar_ui.set_clip_rect(slot.intersect(ui.clip_rect()));
+    let closed = row(&mut bar_ui, tab, worktree, state, references, palette, popup_was_open);
+    if !state.open && !state.draft().is_empty() {
+        // Typed into while sliding away: a hidden bar never hides commits.
+        state.clear();
+    }
+    let measured = bar_ui.min_rect().height();
+    if measured != height {
+        ui.data_mut(|data| data.insert_temp(height_id, measured));
+        ui.ctx().request_repaint();
+    }
+    Bar { closed }
+}
+
+/// The bar's controls in one row: heading, branch, author, message, path, Clear,
+/// status and, at the right end, the close button.
+fn row(
+    ui: &mut egui::Ui,
+    tab: u64,
+    worktree: &std::path::Path,
+    state: &mut State,
+    references: &[shovel_core::git::Reference],
+    palette: &workspace_style::Palette,
+    popup_was_open: bool,
+) -> bool {
+    // A dropdown takes Esc first; only a later Esc closes the bar.
+    let escape = !popup_was_open && ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let mut focused = false;
+    let mut closed = false;
+    {
         ui.spacing_mut().item_spacing.x = 6.;
         let (filtered_text, idle_text) = (strings::text("HistoryFilterActive"), strings::text("HistoryFilterLabel"));
         let font = egui::TextStyle::Body.resolve(ui.style());
@@ -153,6 +237,7 @@ pub(super) fn show(
             })
             .response;
         name(ui, &branch, "HistoryFilterBranch");
+        focused |= branch.has_focus();
         if state.reference != before {
             state.edited();
             state.edited = None;
@@ -161,7 +246,8 @@ pub(super) fn show(
             fonts.layout_no_wrap(strings::text("HistoryFiltering"), font.clone(), palette.text).size().x
         });
         let clear_width = 60.;
-        let fields = (ui.available_width() - status_width - clear_width - 4. * ui.spacing().item_spacing.x).max(180.);
+        let close_size = ui.spacing().interact_size.y;
+        let fields = (ui.available_width() - status_width - clear_width - close_size - 5. * ui.spacing().item_spacing.x).max(180.);
         let mut changed = false;
         for (key, hint, value, share) in [
             ("author", "HistoryFilterAuthor", &mut state.author, 0.25),
@@ -176,9 +262,8 @@ pub(super) fn show(
             let response = output.response;
             name(ui, &response, hint);
             changed |= response.changed();
-            if escape && (response.has_focus() || response.lost_focus()) {
-                escaped = true;
-            }
+            // A text field gives up focus on the Esc that closes the bar.
+            focused |= response.has_focus() || response.lost_focus();
             if key == "message" && std::mem::take(&mut state.focus) {
                 response.request_focus();
             }
@@ -189,17 +274,49 @@ pub(super) fn show(
         let any = !state.draft().is_empty() || state.filtered();
         let clear = ui.add_enabled(any, egui::Button::new(strings::text("HistoryFilterClear")).min_size(egui::vec2(clear_width, 0.)));
         name(ui, &clear, "HistoryFilterClearName");
+        focused |= clear.has_focus();
         if clear.clicked() {
             state.clear();
         }
         let status = if state.pending(worktree) { strings::text("HistoryFiltering") } else { String::new() };
         ui.add_sized([status_width, ui.spacing().interact_size.y], egui::Label::new(RichText::new(status).color(palette.muted)));
-    });
-    if escaped {
-        ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        state.clear();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let close = close_button(ui, close_size, palette);
+            focused |= close.has_focus();
+            closed |= close.clicked();
+        });
     }
-    Bar { escaped }
+    if escape && focused {
+        ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        closed = true;
+    }
+    if closed {
+        state.close();
+    }
+    closed
+}
+
+/// A small square × with hover, pressed and focus states, named "Close filter".
+fn close_button(ui: &mut egui::Ui, size: f32, palette: &workspace_style::Palette) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
+    let label = strings::text("HistoryFilterClose");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), &label));
+    let response = response.on_hover_text(label);
+    let painter = ui.painter();
+    if response.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 4., palette.pressed);
+    } else if response.hovered() {
+        painter.rect_filled(rect, 4., palette.hover);
+    }
+    if response.has_focus() {
+        painter.rect_stroke(rect, 4., egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
+    }
+    let color = if response.hovered() || response.has_focus() { palette.text } else { palette.muted };
+    let center = rect.center();
+    for direction in [egui::vec2(3.5, 3.5), egui::vec2(3.5, -3.5)] {
+        painter.line_segment([center - direction, center + direction], egui::Stroke::new(1.4, color));
+    }
+    response
 }
 
 fn name(ui: &egui::Ui, response: &egui::Response, key: &str) {
@@ -208,6 +325,13 @@ fn name(ui: &egui::Ui, response: &egui::Response, key: &str) {
 }
 
 impl Workspace {
+    /// Repository → Filter: open the selected tab's bar as Ctrl+F does.
+    pub(super) fn open_history_filter(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.selected) {
+            tab.view.filter.open();
+        }
+    }
+
     /// Start, restart or cancel the selected tab's filter read. Runs every frame
     /// History is shown; it only compares fields and clocks on the UI thread.
     pub(super) fn poll_history_filter(&mut self, ctx: &egui::Context) {

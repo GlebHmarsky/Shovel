@@ -224,6 +224,7 @@ impl Workspace {
 
     pub(super) fn repository_menu(&mut self, ui: &mut egui::Ui) {
         use operations::Kind;
+        self.repository_row_filter(ui);
         for group in [
             &[Item::Refresh, Item::UndoLastCommit][..],
             &[
@@ -286,6 +287,20 @@ impl Workspace {
             ui.close();
         }
         self.repository_row_stashes(ui);
+    }
+
+    /// Filter opens the History filter bar; Ctrl+F does the same from History.
+    fn repository_row_filter(&mut self, ui: &mut egui::Ui) {
+        let button = egui::Button::new(strings::text("RepositoryFilter"))
+            .shortcut_text(shortcut_text(ui.ctx(), egui::Modifiers::CTRL, egui::Key::F));
+        if ui
+            .add_enabled(self.tabs.get(self.selected).is_some(), button)
+            .on_disabled_hover_text(strings::text("RepositorySelectFirst"))
+            .clicked()
+        {
+            self.open_history_filter();
+            ui.close();
+        }
     }
 
     fn repository_row_stashes(&mut self, ui: &mut egui::Ui) {

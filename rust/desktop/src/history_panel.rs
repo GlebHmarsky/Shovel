@@ -44,14 +44,21 @@ impl Workspace {
                             && input.key_pressed(egui::Key::F)
                     })
                 {
-                    tab.view.filter.request_focus();
+                    tab.view.filter.open();
                 }
                 let references = tab
                     .history
                     .as_ref()
                     .map_or(&[][..], |history| history.snapshot.references.as_slice());
-                let filter_bar =
-                    history_filter::show(ui, tab.id, &tab.path, &mut tab.view.filter, references, &palette);
+                let filter_bar = history_filter::show(
+                    ui,
+                    tab.id,
+                    &tab.path,
+                    &mut tab.view.filter,
+                    references,
+                    &palette,
+                    popup_was_open,
+                );
                 let filtered = tab.view.filter.filtered();
                 if tab.view.preview.is_some() || tab.view.initial_history {
                     ui.label(tab.history_notice(&ctx));
@@ -72,7 +79,7 @@ impl Workspace {
                     )
                 });
                 let history_input = !shortcuts_blocked && !popup_was_open;
-                if filter_bar.escaped {
+                if filter_bar.closed {
                     list_focus.request_focus();
                 } else if history_input
                     && filtered

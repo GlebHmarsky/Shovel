@@ -20,26 +20,137 @@ fn labels(ctx: &egui::Context, app: &mut Workspace) -> Vec<String> {
         .collect()
 }
 
+const BAR: [&str; 7] = ["History filter", "Branch filter", "Author", "Message", "Path", "Clear filter", "Close filter"];
+
+/// One frame's History list top and the bottom of the bar's Message field, if shown.
+fn layout(ctx: &egui::Context, app: &mut Workspace, events: Vec<egui::Event>) -> (f64, Option<f64>, Vec<String>) {
+    let tree = accessibility(ctx, app, events);
+    let bounds = |label: &str| {
+        tree.nodes.iter().find(|(_, node)| node.label() == Some(label)).and_then(|(_, node)| node.bounds())
+    };
+    let list = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == egui::accesskit::Role::List)
+        .and_then(|(_, node)| node.bounds())
+        .expect("History list");
+    let names = tree.nodes.iter().filter_map(|(_, node)| node.label().map(str::to_owned)).collect();
+    (list.y0, bounds("Message").map(|field| field.y1), names)
+}
+
+fn pin_animations(reduced: bool) {
+    crate::header_status::REDUCED_MOTION.with(|setting| setting.set(Some(reduced)));
+}
+
 #[test]
-fn ctrl_f_focuses_the_named_filter_fields_and_escape_clears_them() {
+fn ctrl_f_slides_the_hidden_bar_down_and_escape_slides_it_away() {
+    pin_animations(false);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = workspace();
     let tab = app.tabs[app.selected].id;
-    let names = labels(&ctx, &mut app);
-    for name in ["Branch filter", "Author", "Message", "Path", "Clear filter", "All Commits"] {
-        assert!(names.iter().any(|label| label == name), "{name} in {names:?}");
-    }
+    let (top, field, names) = layout(&ctx, &mut app, vec![]);
+    assert!(field.is_none() && !BAR.iter().any(|name| names.iter().any(|label| label == name)), "{names:?}");
+    assert_eq!(layout(&ctx, &mut app, vec![]).0, top, "a closed bar takes no space");
+
     press(&mut app, &ctx, egui::Key::F, egui::Modifiers::CTRL);
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(field_id(tab, "message")));
+    // Each frame is 1/60 s; the slide pushes the list down over several of them.
+    let mut tops = vec![];
+    let (end, bottom, names) = loop {
+        let (now, field, names) = layout(&ctx, &mut app, vec![]);
+        if tops.last() == Some(&now) {
+            break (now, field.unwrap(), names);
+        }
+        tops.push(now);
+        assert!(tops.len() < 30, "the slide never settled: {tops:?}");
+    };
+    assert!(tops.len() >= 4 && tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    assert!(tops[0] > top && end >= bottom, "list {end} starts below the bar {bottom}");
+    for name in BAR {
+        assert!(names.iter().any(|label| label == name), "{name} in {names:?}");
+    }
+
+    // Ctrl+F while open only focuses Message again.
     paint(&mut app, &ctx, vec![egui::Event::Text("fix".into())]);
     let state = &app.tabs[app.selected].view.filter;
     assert_eq!(state.message, "fix");
     assert!(state.pending(std::path::Path::new("Bravo")) && !state.filtered());
+    ctx.memory_mut(|memory| memory.surrender_focus(field_id(tab, "message")));
+    press(&mut app, &ctx, egui::Key::F, egui::Modifiers::CTRL);
+    assert_eq!(ctx.memory(|memory| memory.focused()), Some(field_id(tab, "message")));
+    assert_eq!(layout(&ctx, &mut app, vec![]).0, end);
+
+    // Esc in the bar closes it, clears the filter and gives the list focus.
     press(&mut app, &ctx, egui::Key::Escape, egui::Modifiers::NONE);
     let state = &app.tabs[app.selected].view.filter;
-    assert!(state.message.is_empty() && !state.pending(std::path::Path::new("Bravo")));
+    assert!(!state.open && state.message.is_empty() && !state.pending(std::path::Path::new("Bravo")));
     assert_ne!(ctx.memory(|memory| memory.focused()), Some(field_id(tab, "message")));
+    let mut tops = vec![];
+    while tops.last() != Some(&top) {
+        tops.push(layout(&ctx, &mut app, vec![]).0);
+        assert!(tops.len() < 30, "the bar never closed: {tops:?}");
+    }
+    assert!(tops.len() >= 3 && tops.windows(2).all(|pair| pair[0] > pair[1]), "{tops:?}");
+    let names = layout(&ctx, &mut app, vec![]).2;
+    assert!(!BAR.iter().any(|name| names.iter().any(|label| label == name)), "{names:?}");
+}
+
+/// Clicks the node named `name`, as a pointer would.
+fn click_named(app: &mut Workspace, ctx: &egui::Context, name: &str) -> (f64, Option<f64>, Vec<String>) {
+    let tree = accessibility(ctx, app, vec![]);
+    let bounds = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some(name))
+        .and_then(|(_, node)| node.bounds())
+        .unwrap_or_else(|| panic!("missing {name}"));
+    let pos = egui::pos2(((bounds.x0 + bounds.x1) / 2.) as f32, ((bounds.y0 + bounds.y1) / 2.) as f32);
+    paint(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+    paint(app, ctx, vec![crate::workspace_interaction_tests::button(pos, true)]);
+    // The release frame's layout.
+    layout(ctx, app, vec![crate::workspace_interaction_tests::button(pos, false)])
+}
+
+#[test]
+fn repository_filter_and_close_button_switch_the_bar_at_once_per_tab() {
+    pin_animations(true);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    let tab = app.tabs[app.selected].id;
+    let (top, ..) = layout(&ctx, &mut app, vec![]);
+    click_named(&mut app, &ctx, &strings::text("RepositoryMenu"));
+    let tree = accessibility(&ctx, &mut app, vec![]);
+    let item = tree
+        .nodes
+        .iter()
+        .find_map(|(_, node)| node.label().filter(|label| label.starts_with("Filter")))
+        .unwrap()
+        .to_owned();
+    assert!(item.starts_with(&strings::text("RepositoryFilter")));
+    // The click's own frame shows the whole bar; with animations off nothing slides.
+    let (opened, bottom, _) = click_named(&mut app, &ctx, &item);
+    assert!(app.tabs[app.selected].view.filter.open);
+    assert_eq!(ctx.memory(|memory| memory.focused()), Some(field_id(tab, "message")));
+    assert!(opened >= bottom.unwrap() && opened > top);
+    assert_eq!(layout(&ctx, &mut app, vec![]).0, opened);
+    paint(&mut app, &ctx, vec![egui::Event::Text("fix".into())]);
+
+    // Open or closed belongs to the tab.
+    let first = app.selected;
+    app.selected = (first + 1) % app.tabs.len();
+    let (_, field, _) = layout(&ctx, &mut app, vec![]);
+    assert!(field.is_none() && !app.tabs[app.selected].view.filter.open);
+    app.selected = first;
+    assert_eq!(layout(&ctx, &mut app, vec![]).0, opened);
+
+    click_named(&mut app, &ctx, "Close filter");
+    let state = &app.tabs[first].view.filter;
+    assert!(!state.open && state.message.is_empty() && state.wanted(&app.tabs[first].path).is_none());
+    // Gone from the first frame after the click.
+    let (closed, field, _) = layout(&ctx, &mut app, vec![]);
+    assert!(field.is_none() && closed == top);
 }
 
 #[test]
@@ -141,6 +252,15 @@ fn typed_filters_page_cancel_on_retype_and_clear_back_to_all_commits() {
     assert!(!app.tabs[0].view.filter.filtered());
     assert_eq!(subjects(&app), all);
 
+    // Closing the bar clears its filter back to All Commits.
+    press(&mut app, &ctx, egui::Key::F, egui::Modifiers::CTRL);
+    filter(&mut app, &ctx, vec![egui::Event::Text("Commit 7".into())]);
+    assert!(app.tabs[0].view.filter.filtered());
+    click_label(&mut app, &ctx, "Close filter");
+    settle(&mut app, &ctx);
+    assert!(!app.tabs[0].view.filter.filtered() && !app.tabs[0].view.filter.open);
+    assert_eq!(subjects(&app), all);
+
     // Finding a commit the filter hides clears the filter.
     press(&mut app, &ctx, egui::Key::F, egui::Modifiers::CTRL);
     filter(&mut app, &ctx, vec![egui::Event::Text("Commit 1".into())]);
@@ -148,6 +268,7 @@ fn typed_filters_page_cancel_on_retype_and_clear_back_to_all_commits() {
     let hidden = fixture.command(&["rev-parse", "main~310"], b"");
     app.locate(hidden.clone(), &ctx);
     wait(&mut app, &ctx);
-    assert!(!app.tabs[0].view.filter.filtered() && app.tabs[0].view.filter.message.is_empty());
+    let state = &app.tabs[0].view.filter;
+    assert!(!state.filtered() && !state.open && state.message.is_empty());
     assert_eq!(app.tabs[0].selected, Some(hidden));
 }
