@@ -27,7 +27,8 @@ impl LocalAction {
             Self::Branch(Action::Checkout { target: Checkout::Detached(commit), .. }) => {
                 Some(commit.chars().take(8).collect())
             }
-            Self::Repository(shovel_core::repository_actions::Action::DeleteTag { name, .. }) => {
+            Self::Repository(shovel_core::repository_actions::Action::DeleteTag { name, .. })
+            | Self::Repository(shovel_core::repository_actions::Action::BranchAt { name, .. }) => {
                 Some(name.clone())
             }
             Self::Repository(shovel_core::repository_actions::Action::RemoveWorktree { path, .. }) => {

@@ -19,7 +19,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - Toolbar: Fetch and Sync (or Pull and Push with ahead/behind badges, Settings → Git → Network buttons), Commit, Open In, and Console (Git Bash). Each Open In or Console start is an Activity entry; a Git Bash console stays open there until it closes, and a closing tool refreshes its repository.
 - Menus: File (recent repositories, Settings), Repository, View, Window, Help (shortcuts, release notes, updates).
 - File → Clone repository… clones a URL or local path into a new or empty folder and opens it. Its collapsed Options add a shallow depth (fetch can deepen it later), single branch, recursive submodules or bare; they reset every time. A bare clone has no working tree, so it opens no tab and Shovel explains why.
-- The Repository menu covers the History filter (Ctrl+F), stash, branch, tag, worktree (new, prune), Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5) and Undo Last Commit.
+- The Repository menu covers the History filter (Ctrl+F), stash, branch, tag, worktree (new, prune), Apply Patch, Bisect, Git Flow, LFS setup, Git executable, Refresh (F5), Undo Last Commit, Stashes and Reflog.
 
 ## History
 
@@ -52,6 +52,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 
 - A banner above History shows a paused merge, rebase, cherry-pick or revert, with Resolve, Continue (once conflicts are verified clear) and Abort (confirmed).
 - The conflict view shows two source cards with verified commit and author details. Pick one side, or both to open the configured external merge tool. An optional text editor is available.
+- Repository → Reflog… opens a modeless window listing what Git recorded for HEAD, or a chosen local branch, 200 entries per page: local time, the action (commit, checkout, reset, rebase…), short SHA and subject. Commits no branch, remote branch or tag reaches are marked Lost. Selecting a row shows the commit and its files. Create branch here… names a new branch at the commit and never replaces an existing one; Check out (detached)… uses the checkout review with its local-changes choices and starts on Cancel; Copy SHA copies the full SHA. The window refreshes when the repository changes.
 
 ## Files and inspection
 

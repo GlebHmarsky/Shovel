@@ -171,6 +171,9 @@ impl crate::Workspace {
         for view in &mut self.stash_views {
             self.preferences_dirty |= view.layout.sync(&mut self.settings, view.open, exiting);
         }
+        for view in &mut self.reflog_views {
+            self.preferences_dirty |= view.layout.sync(&mut self.settings, view.open, exiting);
+        }
         for inspector in self
             .editors
             .iter_mut()

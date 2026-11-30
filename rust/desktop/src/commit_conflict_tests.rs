@@ -668,6 +668,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
         remotes: Default::default(),
         initialization: Default::default(),
         stash_views: vec![],
+        reflog_views: vec![],
         history_menu: None,
         reference_menu: None,
         deferred_history: Default::default(),

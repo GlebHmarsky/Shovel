@@ -287,6 +287,7 @@ impl Workspace {
             ui.close();
         }
         self.repository_row_stashes(ui);
+        self.repository_row_reflog(ui);
     }
 
     /// Filter opens the History filter bar; Ctrl+F does the same from History.

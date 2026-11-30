@@ -51,6 +51,8 @@ pub mod process;
 #[cfg(windows)]
 pub mod recovery;
 #[cfg(windows)]
+pub mod reflog;
+#[cfg(windows)]
 pub mod remotes;
 #[cfg(windows)]
 pub mod repository_actions;

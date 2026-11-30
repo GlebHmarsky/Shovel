@@ -3,7 +3,6 @@
 Build these when the owner or testers ask. Order does not imply priority.
 
 - [ ] Interactive rebase editor (reorder, squash, edit, drop).
-- [ ] Reflog browser with recovery of lost commits.
 - [ ] Push with `--force-with-lease`, behind an explicit confirmation.
 - [ ] Single-line staging inside a hunk.
 - [ ] Image previews in diffs.

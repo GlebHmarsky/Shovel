@@ -71,6 +71,8 @@ struct Review {
     started: bool,
     can_retry: bool,
     status: String,
+    /// The review starts on Cancel, as the Reflog's checkouts do.
+    cancel_first: bool,
 }
 impl Review {
     fn new(target: Checkout) -> Self {
@@ -81,6 +83,7 @@ impl Review {
             context: None,
             receiver: None,
             cancel: Cancellation::default(),
+            cancel_first: false,
             started: false,
             can_retry: false,
             status: text("CheckoutReading"),
@@ -318,6 +321,14 @@ impl Dialogs {
     pub fn checkout_commit(&mut self, snapshot: &Snapshot, commit: Commit) {
         let mut review = Review::new(Checkout::Detached(commit.hash.clone()));
         review.commit = Some(Box::new(commit));
+        self.set(snapshot, Form::Checkout(review));
+    }
+    /// A detached checkout of a reflog entry, often a lost commit: it moves HEAD
+    /// away from any branch, so the review starts on Cancel.
+    pub fn checkout_commit_from_reflog(&mut self, snapshot: &Snapshot, commit: Commit) {
+        let mut review = Review::new(Checkout::Detached(commit.hash.clone()));
+        review.commit = Some(Box::new(commit));
+        review.cancel_first = true;
         self.set(snapshot, Form::Checkout(review));
     }
     pub fn confirm_stash_drop(
@@ -865,7 +876,11 @@ impl Dialogs {
                             } else {
                                 ui.strong(review.target_text());
                             }
-                            let mut initial = InitialFocus::Primary;
+                            let mut initial = if review.cancel_first {
+                                InitialFocus::Cancel
+                            } else {
+                                InitialFocus::Primary
+                            };
                             if review
                                 .context
                                 .as_ref()
@@ -879,7 +894,7 @@ impl Dialogs {
                                 ] {
                                     let radio =
                                         ui.radio_value(&mut review.changes, changes, text(label));
-                                    if review.changes == changes {
+                                    if review.changes == changes && !review.cancel_first {
                                         initial = InitialFocus::Control(radio);
                                     }
                                 }

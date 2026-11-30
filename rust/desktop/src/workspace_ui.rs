@@ -28,7 +28,9 @@ impl eframe::App for Workspace {
         self.main_geometry.observe(&ctx);
         let sidebar_commit = self.settings.commit_in_workspace();
         let native_editor = self.editors.iter().any(|editor| editor.open && !editor.inline);
-        let stash_confirmation = self.stash_views.iter().any(stashes::View::confirming);
+        // A review inside a Stashes or Reflog window blocks the workspace behind it.
+        let stash_confirmation = self.stash_views.iter().any(stashes::View::confirming)
+            || self.reflog_views.iter().any(reflog::View::confirming);
         let inline_prompt = self.inline_editor().is_some_and(|i| self.editors[i].has_prompt());
         let authenticating = self.operations.authentication_open();
         let choosing = self.git_selection.busy() || self.repository_picker.is_some()
@@ -171,6 +173,7 @@ impl eframe::App for Workspace {
             view.show(&ctx, &mut self.operations, &self.scheduler, enabled);
             native_owner_blocks |= enabled && view.native_modal_visible(&ctx);
         }
+        native_owner_blocks |= self.show_reflog_views(&ctx, stash_input, stash_confirmation);
         let failure_editor = self.operations.failure_path().and_then(|path| {
             self.editors.iter().position(|editor| {
                 editor.open && !editor.inline && Self::same_path(&editor.path, path)
