@@ -20,6 +20,11 @@ pub const SYNC_MIGRATION: &str = "SyncButtonMigration";
 /// How Local Changes lays out its file panes: one of [`COMMIT_FILE_VIEWS`], the first by default.
 pub const COMMIT_FILE_VIEW: &str = "CommitFileView";
 pub const COMMIT_FILE_VIEWS: [&str; 3] = ["List", "Tree", "Combined"];
+/// Automatic fetch interval for new profiles, in seconds.
+pub const AUTO_FETCH_DEFAULT_SECONDS: u64 = 300;
+/// Bumped when the default cadence changes. Revision 2 moved the untouched 60 s default to
+/// 300 s once; the Settings page writes the current revision with every chosen interval.
+pub const AUTO_FETCH_CADENCE_REVISION: i64 = 2;
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -97,7 +102,8 @@ impl Settings {
                 .unwrap_or(fallback)
                 .clamp(min, max);
             if name == "UiScale" {
-                value = (value * 10.).round() / 10.;
+                // Scale is chosen in 1% steps.
+                value = (value * 100.).round() / 100.;
             }
             self.set(name, json!(value));
         }
@@ -116,19 +122,19 @@ impl Settings {
             .get("AutoFetchCadenceRevision")
             .and_then(Value::as_i64)
             .unwrap_or(0);
+        let default = AUTO_FETCH_DEFAULT_SECONDS as i64;
         let seconds = self
             .get("AutoFetchIntervalSeconds")
             .and_then(Value::as_i64)
-            .unwrap_or(60);
-        self.set(
-            "AutoFetchIntervalSeconds",
-            json!(if revision == 0 && seconds == 10 {
-                60
-            } else {
-                seconds.clamp(10, 3600)
-            }),
-        );
-        self.set("AutoFetchCadenceRevision", json!(1));
+            .unwrap_or(default);
+        // Older defaults (10 s before revision 1, 60 s before revision 2) were never a choice
+        // the profile could record apart from the default, so they move to the new one once.
+        let seconds = match (revision, seconds) {
+            (0, 10) | (0 | 1, 60) => default,
+            _ => seconds.clamp(10, 3600),
+        };
+        self.set("AutoFetchIntervalSeconds", json!(seconds));
+        self.set("AutoFetchCadenceRevision", json!(AUTO_FETCH_CADENCE_REVISION));
         // The release that added Sync switched every profile to it once. The marker keeps a
         // later "Separate Pull and Push" choice from ever being reset.
         if self.get(SYNC_MIGRATION).and_then(Value::as_u64) != Some(1) {
@@ -381,12 +387,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let mut store = SettingsStore::new(temp.path().into());
         let mut settings = store.load().unwrap();
-        settings.set("UiScale", json!(1.3));
+        settings.set("UiScale", json!(1.25));
         settings.set("ExternalMergeTool", json!({"Mode": 2, "CustomCommand": "tool $MERGED"}));
         settings.set("UnknownFuturePreference", json!("retained"));
         store.save(&settings).unwrap();
         let actual = SettingsStore::new(temp.path().into()).load().unwrap();
-        assert_eq!(actual.ui_scale(), 1.3);
+        assert_eq!(actual.ui_scale(), 1.25);
         assert_eq!(actual.get("ExternalMergeTool"), settings.get("ExternalMergeTool"));
         assert_eq!(actual.get("UnknownFuturePreference"), Some(&json!("retained")));
     }
@@ -438,12 +444,31 @@ mod tests {
         settings.set("AutoFetchIntervalSeconds", json!(10));
         settings.normalize();
         assert_eq!(settings.get("AutoFetchIntervalSeconds"), Some(&json!(10)));
+        // An explicit 60 s saved at the current revision is kept.
+        settings.set("AutoFetchIntervalSeconds", json!(60));
+        settings.normalize();
+        assert_eq!(settings.get("AutoFetchIntervalSeconds"), Some(&json!(60)));
         settings.set("UpdateChannel", json!("win-stable"));
         settings.normalize();
         assert_eq!(settings.channel(), Channel::Beta);
         settings.set_channel(Channel::Stable);
         settings.normalize();
         assert_eq!(settings.channel(), Channel::Stable);
+    }
+    #[test]
+    fn untouched_fetch_interval_moves_to_five_minutes_once() {
+        assert_eq!(Settings::default().get("AutoFetchIntervalSeconds"), Some(&json!(300)));
+        for (revision, before, after) in [(1, 60, 300), (0, 10, 300), (0, 60, 300), (1, 120, 120)] {
+            let mut settings = Settings::default();
+            settings.set("AutoFetchCadenceRevision", json!(revision));
+            settings.set("AutoFetchIntervalSeconds", json!(before));
+            settings.normalize();
+            assert_eq!(settings.get("AutoFetchIntervalSeconds"), Some(&json!(after)));
+            // The marker makes the move one-time: a later 60 s choice stays.
+            settings.set("AutoFetchIntervalSeconds", json!(60));
+            settings.normalize();
+            assert_eq!(settings.get("AutoFetchIntervalSeconds"), Some(&json!(60)));
+        }
     }
     #[test]
     fn sync_button_is_the_default_and_the_one_time_switch_never_repeats() {

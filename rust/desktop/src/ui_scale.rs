@@ -33,13 +33,30 @@ pub fn install(ctx: &egui::Context) {
         ctx.on_begin_pass("Shovel scale shortcuts", Arc::new(|ui| shortcut(ui.ctx())));
     }
 }
-pub fn set(ctx: &egui::Context, value: f32) {
-    install(ctx);
-    let value = if value.is_finite() {
-        ((value * 10.).round() / 10.).clamp(0.7, 2.)
+const MIN: f32 = 0.7;
+const MAX: f32 = 2.;
+/// A scale chosen in Settings, in 1% steps within the supported range.
+fn whole_percent(value: f32) -> f32 {
+    if value.is_finite() {
+        ((value * 100.).round() / 100.).clamp(MIN, MAX)
     } else {
         1.
+    }
+}
+/// One Ctrl+Plus (`up`) or Ctrl+Minus step: to the next multiple of 10% in that direction,
+/// so 125% goes to 130% or 120%, and 130% to 140% or 120%.
+fn shortcut_step(value: f32, up: bool) -> f32 {
+    let percent = (value * 100.).round();
+    let tenths = if up {
+        (percent / 10.).floor() + 1.
+    } else {
+        (percent / 10.).ceil() - 1.
     };
+    (tenths / 10.).clamp(MIN, MAX)
+}
+pub fn set(ctx: &egui::Context, value: f32) {
+    install(ctx);
+    let value = whole_percent(value);
     ctx.data_mut(|data| {
         let mut state = data.get_temp::<State>(state_id()).unwrap();
         state.desired = value;
@@ -81,7 +98,7 @@ fn shortcut(ctx: &egui::Context) {
                 && matches!(key, egui::Key::Plus | egui::Key::Equals | egui::Key::Minus)
             {
                 if *pressed && !repeat {
-                    steps.push(if *key == egui::Key::Minus { -1. } else { 1. });
+                    steps.push(*key != egui::Key::Minus);
                 }
                 return false;
             }
@@ -96,8 +113,8 @@ fn shortcut(ctx: &egui::Context) {
     let next = ctx.data_mut(|data| {
         let mut state = data.get_temp::<State>(state_id()).unwrap();
         let before = state.desired;
-        for step in steps {
-            state.desired = ((state.desired * 10. + step).round() / 10.).clamp(0.7, 2.);
+        for up in steps {
+            state.desired = shortcut_step(state.desired, up);
         }
         if state.desired == before {
             return None;
@@ -160,6 +177,16 @@ mod tests {
     }
     fn near(a: f64, b: f64) {
         assert!((a - b).abs() < 0.00001, "{a} != {b}");
+    }
+
+    #[test]
+    fn shortcuts_snap_to_ten_percent_and_settings_keep_whole_percents() {
+        for (from, up, down) in [(1.25, 1.3, 1.2), (1.3, 1.4, 1.2), (0.7, 0.8, 0.7), (2., 2., 1.9), (1.01, 1.1, 1.)] {
+            near(shortcut_step(from, true) as f64, up);
+            near(shortcut_step(from, false) as f64, down);
+        }
+        near(whole_percent(1.254) as f64, 1.25);
+        near(whole_percent(f32::NAN) as f64, 1.);
     }
 
     #[test]

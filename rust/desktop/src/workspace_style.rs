@@ -1158,11 +1158,40 @@ pub fn avatar_bold_font(ctx: &egui::Context, size: f32) -> Option<egui::FontId> 
 /// Side of the square file status badge, in points (style guide: File status badges).
 pub const BADGE_SIZE: f32 = 16.;
 
+/// Whole-pixel geometry of a status badge centred on `center` at `ppp` pixels per point: the
+/// square, and the horizontal and vertical bars of `+` (`−` is the horizontal bar alone).
+/// Every edge lands on a whole pixel at any scale (a font `+` blurs or skews at 125–130%).
+/// Bar thickness and length share a parity, so the `+` is symmetric; when the side has the
+/// other parity the mark sits half a pixel off centre, as a hinted glyph would.
+fn badge_geometry(center: egui::Pos2, ppp: f32) -> (egui::Rect, egui::Rect, egui::Rect) {
+    // The integer nearest to `ideal` with the parity of `like`.
+    let near = |ideal: f32, like: f32| {
+        let down = ideal.floor();
+        let down = if (down - like).rem_euclid(2.) == 0. { down } else { down - 1. };
+        if ideal - down > 1. { down + 2. } else { down }
+    };
+    let side = (BADGE_SIZE * ppp).round();
+    // About the stroke weight of the badge letters.
+    let bar = (1.25 * ppp).round().max(1.);
+    let arm = near(BADGE_SIZE * 0.5 * ppp, bar);
+    let min = (center.to_vec2() * ppp - egui::vec2(side, side) / 2.).round();
+    let px = |x: f32, y: f32, w: f32, h: f32| {
+        egui::Rect::from_min_size((min + egui::vec2(x, y)).to_pos2() / ppp, egui::vec2(w, h) / ppp)
+    };
+    let (inset, bar_inset) = (((side - arm) / 2.).floor(), ((side - bar) / 2.).floor());
+    (
+        px(0., 0., side, side),
+        px(inset, bar_inset, arm, bar),
+        px(bar_inset, inset, bar, arm),
+    )
+}
+
 /// The shared file status badge, centred on `center`: a rounded square with a centred glyph
 /// (`M`, `+`, `−`, `R`, `C`, `T`), or an orange warning triangle with `!` for a conflict.
+/// The square and the `+` and `−` marks are vector shapes on the pixel grid.
 pub fn status_badge(ui: &egui::Ui, center: egui::Pos2, code: char, conflicted: bool, on_dark: bool) {
     let palette = Palette::current(ui);
-    let rect = egui::Rect::from_center_size(center, egui::vec2(BADGE_SIZE, BADGE_SIZE));
+    let (rect, across, down) = badge_geometry(center, ui.ctx().pixels_per_point());
     let painter = ui.painter().with_clip_rect(rect.expand(1.).intersect(ui.clip_rect()));
     let outline = egui::Stroke::new(if palette.high_contrast { 1. } else { 0. }, palette.text);
     let ink = if palette.high_contrast { palette.text } else { Color32::BLACK };
@@ -1178,12 +1207,16 @@ pub fn status_badge(ui: &egui::Ui, center: egui::Pos2, code: char, conflicted: b
     }
     let fill = if palette.high_contrast { palette.canvas } else { Palette::change_status(code, on_dark) };
     painter.rect(rect, 3., fill, outline, egui::StrokeKind::Inside);
-    let glyph = match code {
-        'A' => "+".to_owned(),
-        'D' => "\u{2212}".to_owned(),
-        other => other.to_string(),
-    };
-    centered_glyph(&painter, rect, &glyph, egui::FontId::monospace(11.), ink);
+    match code {
+        'A' => {
+            painter.rect_filled(across, 0., ink);
+            painter.rect_filled(down, 0., ink);
+        }
+        'D' => {
+            painter.rect_filled(across, 0., ink);
+        }
+        other => centered_glyph(&painter, rect, &other.to_string(), egui::FontId::monospace(11.), ink),
+    }
 }
 
 /// Centres a glyph's ink, not its line box, so letters do not sit low or to one side.
@@ -1191,7 +1224,8 @@ fn centered_glyph(painter: &egui::Painter, rect: egui::Rect, glyph: &str, font: 
     let galley = painter.layout_no_wrap(glyph.to_owned(), font, color);
     let ink = galley.mesh_bounds;
     let position = rect.center() - ink.center().to_vec2();
-    painter.galley(position.round(), galley, color);
+    let ppp = painter.pixels_per_point();
+    painter.galley((position.to_vec2() * ppp).round().to_pos2() / ppp, galley, color);
 }
 
 #[cfg(test)]
@@ -1358,27 +1392,52 @@ mod badge_tests {
     use super::*;
 
     #[test]
+    fn badge_squares_and_marks_sit_on_whole_pixels_and_centred_at_any_scale() {
+        let whole = |v: f32| (v - v.round()).abs() < 0.001;
+        for percent in 70..=200 {
+            let ppp = percent as f32 / 100.;
+            for center in [egui::pos2(40., 30.), egui::pos2(40.3, 30.65)] {
+                let (square, across, down) = badge_geometry(center, ppp);
+                for rect in [square, across, down] {
+                    let px = [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(|v| v * ppp);
+                    assert!(px.into_iter().all(whole), "{percent}%: {rect:?} is off the pixel grid");
+                    assert!(rect.width() * ppp > 0.999 && rect.height() * ppp > 0.999);
+                }
+                assert!((square.width() - BADGE_SIZE).abs() * ppp <= 0.501, "{percent}%: {square:?}");
+                assert!((square.center() - center).length() * ppp <= 1.001, "{percent}%");
+                // The `+` is symmetric and at most half a pixel off the square's centre per axis.
+                assert!((across.center() - down.center()).length() < 0.001, "{percent}%");
+                assert!((across.size() - egui::vec2(down.height(), down.width())).length() < 0.001);
+                let off = (across.center() - square.center()) * ppp;
+                assert!(off.x.abs() <= 0.501 && off.y.abs() <= 0.501, "{percent}%: {across:?} in {square:?}");
+            }
+        }
+    }
+
+    #[test]
     fn status_glyphs_sit_centered_in_badges_at_100_and_150_percent() {
-        for zoom in [1., 1.5] {
+        for zoom in [1., 1.3, 1.5] {
             for (code, conflicted) in [('M', false), ('A', false), ('D', false), ('R', false), ('U', true)] {
                 let ctx = egui::Context::default();
                 ctx.set_zoom_factor(zoom);
                 let center = egui::pos2(40., 30.);
                 let output = ctx.run_ui(Default::default(), |ui| status_badge(ui, center, code, conflicted, false));
-                let mut glyphs = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                let glyph = output.shapes.iter().find_map(|shape| match &shape.shape {
                     egui::Shape::Text(text) => Some(text.pos + text.galley.mesh_bounds.center().to_vec2()),
                     _ => None,
                 });
-                let ink = glyphs.next().expect("one glyph");
-                drop(glyphs);
-                let square = output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
-                    if (rect.rect.size() - egui::vec2(BADGE_SIZE, BADGE_SIZE)).length() < 0.01));
+                let square = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if (rect.rect.width() - BADGE_SIZE).abs() * zoom <= 1. => Some(rect.rect),
+                    _ => None,
+                });
                 output.drop_without_applying_deltas();
-                assert_eq!(square, !conflicted, "{code}: a conflict is a triangle, every other status a square");
-                if !conflicted {
-                    // Positions snap to whole pixels, so an odd ink width leaves at most half a pixel per axis.
-                    let off = ink - center;
-                    assert!(off.x.abs() <= 0.5 && off.y.abs() <= 0.5, "{code} at {zoom}: glyph ink {ink:?} is off the badge centre {center:?}");
+                assert_eq!(square.is_some(), !conflicted, "{code}: a conflict is a triangle, every other status a square");
+                // `+` and `−` are drawn bars, not text; letters are text.
+                assert_eq!(glyph.is_some(), !matches!(code, 'A' | 'D'), "{code}");
+                if let (Some(ink), Some(square)) = (glyph, square) {
+                    // Positions snap to whole pixels, so an odd ink width leaves at most a pixel per axis.
+                    let off = ink - square.center();
+                    assert!(off.x.abs() * zoom <= 1. && off.y.abs() * zoom <= 1., "{code} at {zoom}: glyph ink {ink:?} is off the badge centre");
                 }
             }
         }
