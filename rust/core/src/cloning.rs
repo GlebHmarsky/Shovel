@@ -10,13 +10,27 @@ use crate::{
 use std::{
     ffi::OsString,
     fs,
+    num::NonZeroU32,
     path::{Path, PathBuf},
 };
-#[derive(Clone, Debug)]
+/// One clone request. The Clone dialog starts from `Default` each time it
+/// opens: options are never remembered, so a shallow, single-branch or bare
+/// clone is always a fresh, deliberate choice.
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     pub source: String,
     pub directory: PathBuf,
+    /// `--branch`: a branch or tag to check out; blank uses the remote default.
     pub branch: String,
+    /// `--depth`; `None` clones full history. `git fetch --deepen` or
+    /// `--unshallow` extends it later.
+    pub depth: Option<NonZeroU32>,
+    /// `--single-branch`: only `branch`, or the remote default when blank.
+    pub single_branch: bool,
+    /// `--recurse-submodules`. A bare clone has no working tree for them.
+    pub recurse_submodules: bool,
+    /// `--bare`: Git data only, with no working tree.
+    pub bare: bool,
 }
 impl Options {
     pub fn valid(&self) -> bool {
@@ -24,6 +38,7 @@ impl Options {
             && initialization::destination(&self.directory).is_ok()
             && !self.branch.starts_with('-')
             && !self.branch.chars().any(char::is_control)
+            && !(self.bare && self.recurse_submodules)
     }
 }
 fn valid_source(source: &str) -> bool {
@@ -107,6 +122,25 @@ impl Git {
         if !options.branch.is_empty() {
             args.push(format!("--branch={}", options.branch).into());
         }
+        if options.bare {
+            args.push("--bare".into());
+        }
+        if let Some(depth) = options.depth {
+            // Git ignores --depth for a plain local path; --no-local uses the
+            // regular transport so the depth applies there too. --depth alone
+            // implies --single-branch, which stays a separate choice.
+            args.push(format!("--depth={depth}").into());
+            args.push("--no-local".into());
+            if !options.single_branch {
+                args.push("--no-single-branch".into());
+            }
+        }
+        if options.single_branch {
+            args.push("--single-branch".into());
+        }
+        if options.recurse_submodules {
+            args.push("--recurse-submodules".into());
+        }
         args.push("--".into());
         args.push(options.source.clone().into());
         args.push(target.as_os_str().to_owned());
@@ -127,15 +161,27 @@ impl Git {
             },
             output: captured_output(&result),
         };
-        if target.is_dir()
-            && initialization::validate(&target).is_ok()
-            && let Ok(repository) = self.inspect(&target, &cancel)
-            && initialization::same(&repository.worktree, &target)
-        {
-            completed.repository = Some(repository);
-        }
-        if completed.succeeded && completed.repository.is_none() {
-            completed.message = "CloneUnverified";
+        if options.bare {
+            // A bare result has no worktree to inspect or open in a tab.
+            if completed.succeeded {
+                completed.message =
+                    if target.is_dir() && crate::identity::bare_repository(&target) {
+                        "CloneBareSucceeded"
+                    } else {
+                        "CloneUnverified"
+                    };
+            }
+        } else {
+            if target.is_dir()
+                && initialization::validate(&target).is_ok()
+                && let Ok(repository) = self.inspect(&target, &cancel)
+                && initialization::same(&repository.worktree, &target)
+            {
+                completed.repository = Some(repository);
+            }
+            if completed.succeeded && completed.repository.is_none() {
+                completed.message = "CloneUnverified";
+            }
         }
         if let Some(failure) = auth.and_then(authentication::Session::failure) {
             completed.succeeded = false;
@@ -175,11 +221,22 @@ mod tests {
                     source: "https://example.invalid/repo.git".into(),
                     directory: PathBuf::from(r"C:\fixtures\not-created"),
                     branch: branch.into(),
+                    ..Default::default()
                 }
                 .valid(),
                 expected
             );
         }
+        // A bare clone has no working tree to check submodules out in.
+        let bare = |recurse_submodules| Options {
+            source: "https://example.invalid/repo.git".into(),
+            directory: PathBuf::from(r"C:\fixtures\not-created"),
+            bare: true,
+            recurse_submodules,
+            ..Default::default()
+        };
+        assert!(bare(false).valid());
+        assert!(!bare(true).valid());
         for source in [
             "",
             "relative/path",

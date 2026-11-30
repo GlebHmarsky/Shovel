@@ -288,7 +288,7 @@ mod tests {
                         let clone = crate::cloning::Options {
                             directory: target.clone(),
                             source: parent.to_string_lossy().into_owned(),
-                            branch: String::new(),
+                            ..Default::default()
                         };
                         assert_eq!(
                             git.initialize_repository(&init).err().unwrap().code(),

@@ -137,7 +137,28 @@ impl Fixture {
             source: self.source.to_string_lossy().into_owned(),
             directory: self.temp.path().join(name),
             branch: branch.into(),
+            ..Default::default()
         }
+    }
+    /// A bare `remote.git` made from the source, whose main gains a third
+    /// commit adding the `sub` submodule. Returns its `file://` URL, which
+    /// the clone options must work with.
+    fn bare_remote_with_submodule(&self) -> String {
+        let root = self.temp.path();
+        let url = |path: &Path| format!("file:///{}", path.to_string_lossy().replace('\\', "/"));
+        let sub = root.join("sub");
+        self.command(root, &["init", "--initial-branch=main", sub.to_str().unwrap()]);
+        fs::write(sub.join("inner.txt"), b"inner\n").unwrap();
+        self.command(&sub, &["add", "."]);
+        self.command(&sub, &["commit", "-m", "inner"]);
+        let remote = root.join("remote.git");
+        let work = root.join("work");
+        self.command(root, &["clone", "--bare", self.source.to_str().unwrap(), remote.to_str().unwrap()]);
+        self.command(root, &["clone", remote.to_str().unwrap(), work.to_str().unwrap()]);
+        self.command(&work, &["-c", "protocol.file.allow=always", "submodule", "add", &url(&sub), "sub"]);
+        self.command(&work, &["commit", "-m", "add sub"]);
+        self.command(&work, &["push", "origin", "main"]);
+        url(&remote)
     }
     fn export(&self, root: &Path, case: &str, message: &str) {
         let Some(output) = std::env::var_os("SHOVEL_CLONE_PARITY_OUTPUT") else {
@@ -219,6 +240,62 @@ fn native_clone_preserves_default_branch_explicit_branch_and_detached_tag() {
         );
         f.export(&options.directory, case, result.message);
     }
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn clone_options_apply_alone_and_together_against_a_file_url() {
+    let f = Fixture::new();
+    let source = f.bare_remote_with_submodule();
+    let clone = |name: &str, change: &dyn Fn(&mut Options)| {
+        let mut options = f.options(name, "");
+        options.source = source.clone();
+        change(&mut options);
+        let result = f.git.clone_repository(&options, None, None).unwrap();
+        assert!(result.succeeded, "{name}: {}", result.output);
+        options.directory
+    };
+    let count = |root: &Path| f.command(root, &["rev-list", "--count", "HEAD"]);
+    let remotes = |root: &Path| f.command(root, &["branch", "--remotes", "--format=%(refname:short)"]);
+    // Shallow alone keeps every branch; only history is cut.
+    let shallow = clone("shallow", &|o| o.depth = std::num::NonZeroU32::new(1));
+    assert_eq!(count(&shallow), "1");
+    assert!(remotes(&shallow).contains("origin/feature/topic"));
+    assert!(!shallow.join("sub/inner.txt").exists(), "submodules stay unpopulated");
+    // Single branch alone keeps full history of the remote default branch.
+    let single = clone("single", &|o| o.single_branch = true);
+    assert_eq!(count(&single), "3");
+    assert!(!remotes(&single).contains("feature/topic"));
+    assert!(!single.join(".git/shallow").exists());
+    // Both together, on a named branch.
+    let both = clone("both", &|o| {
+        o.depth = std::num::NonZeroU32::new(1);
+        o.single_branch = true;
+        o.branch = "feature/topic".into();
+    });
+    assert_eq!(count(&both), "1");
+    let both_remotes = remotes(&both);
+    assert!(both_remotes.contains("origin/feature/topic") && !both_remotes.contains("origin/main"));
+    assert_eq!(fs::read(both.join("file.txt")).unwrap(), b"feature\n");
+    // Recursive populates the submodule.
+    let recursive = clone("recursive", &|o| o.recurse_submodules = true);
+    assert_eq!(fs::read(recursive.join("sub/inner.txt")).unwrap(), b"inner\n");
+    // Bare: Git data only, verified, never offered as a worktree.
+    let mut bare = f.options("bare", "");
+    bare.source = source.clone();
+    bare.bare = true;
+    let result = f.git.clone_repository(&bare, None, None).unwrap();
+    assert!(result.succeeded, "{}", result.output);
+    assert_eq!(result.message, "CloneBareSucceeded");
+    assert!(result.repository.is_none());
+    assert!(shovel_core::identity::bare_repository(&bare.directory));
+    assert!(!bare.directory.join("file.txt").exists());
+    // A bare clone cannot also check out submodules; nothing is created.
+    let mut refused = f.options("refused", "");
+    refused.source = source;
+    refused.bare = true;
+    refused.recurse_submodules = true;
+    assert_eq!(f.git.clone_repository(&refused, None, None).err().unwrap().code(), "CloneInvalid");
+    assert!(!refused.directory.exists());
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]

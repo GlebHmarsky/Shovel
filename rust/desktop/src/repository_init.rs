@@ -10,6 +10,7 @@ use shovel_core::{
     scheduler::{Lane, Outcome, Scheduler},
 };
 use std::{
+    num::NonZeroU32,
     path::PathBuf,
     sync::{
         Arc,
@@ -52,10 +53,143 @@ impl Request {
         }
     }
 }
+/// A fresh form, with the clone options collapsed and empty, opens every time.
+/// Clone options are deliberately not remembered: a shallow, single-branch or
+/// bare clone must never silently carry over into the next clone.
+#[derive(Default)]
 struct Form {
     source: String,
     directory: String,
     branch: String,
+    options_open: bool,
+    /// Shallow depth as typed; digits only, blank for full history.
+    depth: String,
+    single_branch: bool,
+    recurse_submodules: bool,
+    bare: bool,
+}
+impl Form {
+    /// The blank depth is full history; anything else must be 1 or more.
+    fn depth(&self) -> Result<Option<NonZeroU32>, ()> {
+        let depth = self.depth.trim();
+        if depth.is_empty() {
+            Ok(None)
+        } else {
+            depth.parse().map(Some).map_err(|_| ())
+        }
+    }
+    /// The request the Clone button submits, or `None` while it is invalid.
+    fn clone_options(&self) -> Option<cloning::Options> {
+        let options = cloning::Options {
+            source: self.source.trim().into(),
+            directory: self.directory.trim().into(),
+            branch: self.branch.trim().into(),
+            depth: self.depth().ok()?,
+            single_branch: self.single_branch,
+            recurse_submodules: self.recurse_submodules,
+            bare: self.bare,
+        };
+        options.valid().then_some(options)
+    }
+}
+/// The collapsed Options area of the Clone dialog, after the branch field.
+/// Each control has a one-line explanation; impossible choices cannot be made.
+fn clone_options(ui: &mut egui::Ui, form: &mut Form) {
+    disclosure(ui, &mut form.options_open, &text("CloneOptions"));
+    if !form.options_open {
+        return;
+    }
+    ui.indent("clone-options", |ui| {
+        ui.horizontal(|ui| {
+            let depth_label = ui.label(text("CloneDepth"));
+            let depth = ui
+                .add(egui::TextEdit::singleline(&mut form.depth).desired_width(90.))
+                .labelled_by(depth_label.id);
+            if depth.changed() {
+                // Only a whole number can be typed; 0 is refused by `Form::depth`.
+                form.depth.retain(|c| c.is_ascii_digit());
+            }
+        });
+        ui.label(text("CloneDepthHelp"));
+        crate::workspace_style::dialog_checkbox(
+            ui,
+            &mut form.single_branch,
+            text("CloneSingleBranch"),
+        );
+        ui.label(text("CloneSingleBranchHelp"));
+        ui.add_enabled_ui(!form.bare, |ui| {
+            crate::workspace_style::dialog_checkbox(
+                ui,
+                &mut form.recurse_submodules,
+                text("CloneRecursive"),
+            )
+        });
+        ui.label(text("CloneRecursiveHelp"));
+        if crate::workspace_style::dialog_checkbox(ui, &mut form.bare, text("CloneBare")).changed()
+            && form.bare
+        {
+            // A bare clone has no working tree to check submodules out in.
+            form.recurse_submodules = false;
+        }
+        ui.label(text("CloneBareHelp"));
+    });
+}
+/// A verified bare clone: no worktree, so no tab, yet a successful run.
+fn bare_cloned(result: &initialization::Completed) -> bool {
+    result.succeeded && result.message == "CloneBareSucceeded"
+}
+/// The clone options header. It opens without animation, so the dialog never
+/// slides (style guide), and reports its expanded state to screen readers.
+/// Collapsed by default because `Form::default` starts it closed.
+fn disclosure(ui: &mut egui::Ui, open: &mut bool, label: &str) -> egui::Response {
+    let palette = crate::workspace_style::Palette::current(ui);
+    let enabled = ui.is_enabled();
+    let color = if enabled { palette.text } else { palette.disabled };
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        color,
+    );
+    let (rect, mut response) = ui.allocate_exact_size(
+        egui::vec2(galley.size().x + 26., ui.spacing().interact_size.y.max(26.)),
+        egui::Sense::click(),
+    );
+    if response.clicked() {
+        response.request_focus();
+        *open = !*open;
+        response.mark_changed();
+    }
+    // A button with an expanded state: the standard disclosure pattern.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let expanded = *open;
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(expanded));
+    let painter = ui.painter();
+    let center = egui::pos2(rect.left() + 9., rect.center().y);
+    let points = if expanded {
+        [(-4.5, -2.5), (4.5, -2.5), (0., 3.5)]
+    } else {
+        [(-2.5, -4.5), (-2.5, 4.5), (3.5, 0.)]
+    };
+    painter.add(egui::Shape::convex_polygon(
+        points.map(|(x, y)| center + egui::vec2(x, y)).to_vec(),
+        color,
+        egui::Stroke::NONE,
+    ));
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            4.,
+            egui::Stroke::new(1.5, palette.focus),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.galley(
+        egui::pos2(rect.left() + 20., rect.center().y - galley.size().y / 2.),
+        galley,
+        color,
+    );
+    response
 }
 pub struct Controller {
     kind: Kind,
@@ -110,11 +244,7 @@ impl Controller {
     fn open_kind(&mut self, kind: Kind) {
         if !self.busy {
             self.kind = kind;
-            self.form = Some(Form {
-                source: String::new(),
-                directory: String::new(),
-                branch: String::new(),
-            });
+            self.form = Some(Form::default());
         }
     }
     pub fn take_activity(&mut self) -> Option<(PathBuf, OwnedActivity)> {
@@ -156,17 +286,30 @@ impl Controller {
                 }
                 Event::Completed(result) => {
                     self.busy = false;
-                    let (path, status, output, notice) = match *result {
+                    let (path, status, output, notice, failed) = match *result {
                         Ok(result) => {
                             let status = text(result.message);
-                            let notice = (!result.succeeded || result.repository.is_none())
+                            if bare_cloned(&result) {
+                                // No tab: say what a bare repository is, as
+                                // opening one would, and keep the run a success.
+                                let notice = format!(
+                                    "{status}\n\n{}",
+                                    text("IdentityBareRepository")
+                                );
+                                (None, status, result.output, Some(notice), false)
+                            } else {
+                                let notice = (!result.succeeded
+                                    || result.repository.is_none())
                                 .then(|| status.clone());
-                            (
-                                result.repository.map(|r| r.worktree),
-                                status,
-                                result.output,
-                                notice,
-                            )
+                                let failed = notice.is_some();
+                                (
+                                    result.repository.map(|r| r.worktree),
+                                    status,
+                                    result.output,
+                                    notice,
+                                    failed,
+                                )
+                            }
                         }
                         Err(error) => {
                             let output = if let Error::Git(shovel_core::git::Error::Command {
@@ -179,7 +322,7 @@ impl Controller {
                                 String::new()
                             };
                             let status = text(&error.code());
-                            (None, status.clone(), output, Some(status))
+                            (None, status.clone(), output, Some(status), true)
                         }
                     };
                     // Streaming fallback contains only complete, redacted lines.
@@ -191,7 +334,7 @@ impl Controller {
                     self.summary = Some(status.clone());
                     if let Some(activity) = &mut self.activity {
                         activity.done = true;
-                        activity.failed = notice.is_some();
+                        activity.failed = failed;
                         activity.status = status;
                         activity.output = output.chars().take(32768).collect();
                     } else {
@@ -202,7 +345,7 @@ impl Controller {
                             status,
                             output: output.chars().take(32768).collect(),
                             done: true,
-                            failed: notice.is_some(),
+                            failed,
                             reopen_commit: None,
                         });
                     }
@@ -249,12 +392,7 @@ impl Controller {
         let mut close = false;
         let mut create = false;
         let ready = if self.kind == Kind::Clone {
-            cloning::Options {
-                source: form.source.trim().into(),
-                directory: form.directory.trim().into(),
-                branch: form.branch.trim().into(),
-            }
-            .valid()
+            form.clone_options().is_some()
         } else {
             initialization::destination(&PathBuf::from(&form.directory)).is_ok()
         };
@@ -327,11 +465,14 @@ impl Controller {
                     .labelled_by(branch_label.id);
                     if self.kind == Kind::Initialize {
                         ui.label(text("InitBranchHelp"));
+                    } else {
+                        clone_options(ui, &mut form);
                     }
                     ui.label(text(match (self.kind, ready) {
                         (Kind::Initialize, true) => "InitReady",
                         (Kind::Initialize, false) => "InitEnterDirectory",
                         (Kind::Clone, true) => "CloneReady",
+                        (Kind::Clone, false) if form.depth().is_err() => "CloneDepthInvalid",
                         (Kind::Clone, false) => "CloneInvalid",
                     }));
                 });
@@ -350,20 +491,19 @@ impl Controller {
                 });
             },
         );
-        if create && let Some(git) = git {
+        let request = match self.kind {
+            Kind::Clone => form.clone_options().map(Request::Clone),
+            Kind::Initialize => Some(Request::Initialize(Options {
+                directory: form.directory.clone().into(),
+                initial_branch: form.branch.clone(),
+            })),
+        };
+        if create
+            && let Some(git) = git
+            && let Some(request) = request
+        {
             self.submit(
-                if self.kind == Kind::Clone {
-                    Request::Clone(cloning::Options {
-                        source: form.source.trim().into(),
-                        directory: form.directory.trim().into(),
-                        branch: form.branch.trim().into(),
-                    })
-                } else {
-                    Request::Initialize(Options {
-                        directory: form.directory.into(),
-                        initial_branch: form.branch,
-                    })
-                },
+                request,
                 origin,
                 git.clone(),
                 scheduler,
@@ -446,7 +586,7 @@ impl Controller {
             };
             let outcome = if result
                 .as_ref()
-                .is_ok_and(|r| r.succeeded && r.repository.is_some())
+                .is_ok_and(|r| r.succeeded && r.repository.is_some() || bare_cloned(r))
             {
                 Outcome::Succeeded
             } else {

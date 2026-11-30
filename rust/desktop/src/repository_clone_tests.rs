@@ -66,6 +66,93 @@ fn clone_options_cancel_without_git_or_destination_work() {
     assert!(h.app.scheduler.records().is_empty());
     assert!(!h.app.initialization.is_open());
 }
+#[test]
+fn clone_options_start_collapsed_follow_keyboard_order_and_refuse_impossible_choices() {
+    use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+    use egui::{Key, Modifiers};
+    let mut h = Harness::new();
+    let target = h.temp.path().join("never-created");
+    let mut missing = h.app.git.as_ref().unwrap().as_ref().clone();
+    missing.executable = h.temp.path().join("missing-git.exe");
+    h.app.git = Some(Arc::new(missing));
+    options(&mut h, "https://example.invalid/repo.git", &target);
+    let labelled = |h: &mut Harness, key: &str| {
+        let label = text(key);
+        h.tree(vec![]).nodes.iter().find(|(_, n)| n.label().or(n.value()) == Some(label.as_str())).map(|(_, n)| (n.is_disabled(), n.is_expanded()))
+    };
+    // Collapsed by default: only the Options button shows, closed.
+    assert_eq!(labelled(&mut h, "CloneOptions"), Some((false, Some(false))));
+    assert_eq!(labelled(&mut h, "CloneBare"), None);
+    let collapsed = ["WindowClose", "CloneSource", "CloneDirectory", "InitBrowse", "CloneBranch", "CloneOptions", "CloneSubmit", "ActionCancel"].map(text);
+    let expanded = ["WindowClose", "CloneSource", "CloneDirectory", "InitBrowse", "CloneBranch", "CloneOptions", "CloneDepth", "CloneSingleBranch", "CloneRecursive", "CloneBare", "CloneSubmit", "ActionCancel"].map(text);
+    let mut render = |e| h.render(e);
+    assert_keyboard_path(&mut render, &collapsed[1], &collapsed.each_ref().map(String::as_str));
+    // Keyboard only: Tab to Options, Enter opens it, Tab reaches the depth field.
+    for _ in 0..4 {
+        tap(&mut render, Key::Tab, Modifiers::NONE);
+    }
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    assert_keyboard_path(&mut render, &expanded[5], &expanded.each_ref().map(String::as_str));
+    tap(&mut render, Key::Tab, Modifiers::NONE);
+    // Only digits can be typed, and 0 keeps Clone disabled.
+    render(vec![egui::Event::Text("x0".into())]).drop_without_applying_deltas();
+    drop(render);
+    assert_eq!(h.app.initialization.form.as_ref().unwrap().depth, "0");
+    assert_eq!(labelled(&mut h, "CloneSubmit"), Some((true, None)));
+    assert!(labelled(&mut h, "CloneDepthInvalid").is_some());
+    let mut render = |e| h.render(e);
+    render(vec![egui::Event::Text("3".into())]).drop_without_applying_deltas();
+    // Space checks Single branch, Recursive and Bare in turn; Bare turns
+    // Recursive off and keeps it off.
+    for _ in 0..3 {
+        tap(&mut render, Key::Tab, Modifiers::NONE);
+        tap(&mut render, Key::Space, Modifiers::NONE);
+    }
+    drop(render);
+    assert_eq!(labelled(&mut h, "CloneRecursive"), Some((true, None)));
+    let request = h.app.initialization.form.as_ref().unwrap().clone_options().unwrap();
+    assert_eq!(request.depth.map(|d| d.get()), Some(3));
+    assert!(request.single_branch && request.bare && !request.recurse_submodules);
+    // Options are not remembered: the next Clone dialog starts collapsed and empty.
+    h.click(&text("ActionCancel"));
+    options(&mut h, "https://example.invalid/repo.git", &target);
+    let form = h.app.initialization.form.as_ref().unwrap();
+    assert!(!form.options_open && form.depth.is_empty() && !form.single_branch && !form.bare);
+    h.click(&text("ActionCancel"));
+    assert!(!target.exists());
+    assert!(h.app.scheduler.records().is_empty());
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn bare_clone_opens_no_tab_and_explains_the_missing_working_tree() {
+    let mut h = Harness::new();
+    let source = source(&h);
+    let remote = h.temp.path().join("remote.git");
+    command(&h, h.temp.path(), &["clone", "--bare", source.to_str().unwrap(), remote.to_str().unwrap()]);
+    let url = format!("file:///{}", remote.to_string_lossy().replace('\\', "/"));
+    let target = h.temp.path().join("bare-clone");
+    options(&mut h, &url, &target);
+    h.click(&text("CloneOptions"));
+    // The checkbox may be scrolled below the footer in this small viewport,
+    // so reach it from the Options button by keyboard.
+    let mut render = |e| h.render(e);
+    for _ in 0..4 {
+        crate::dialog_keyboard_tests::tap(&mut render, egui::Key::Tab, egui::Modifiers::NONE);
+    }
+    crate::dialog_keyboard_tests::tap(&mut render, egui::Key::Space, egui::Modifiers::NONE);
+    drop(render);
+    assert!(h.app.initialization.form.as_ref().unwrap().clone_options().unwrap().bare);
+    h.click(&text("CloneSubmit"));
+    h.until(|a| !a.initialization.busy);
+    assert!(h.app.tabs.is_empty(), "a bare clone is never opened as a tab");
+    assert_eq!(
+        h.app.notice,
+        Some(format!("{}\n\n{}", text("CloneBareSucceeded"), text("IdentityBareRepository")))
+    );
+    assert!(shovel_core::identity::bare_repository(&target));
+    assert!(h.app.operations.failure_path().is_none(), "a bare clone is a successful run");
+    assert!(h.app.operations.summary(&target).unwrap().contains(&text("CloneBareSucceeded")));
+}
 struct Release(PathBuf);
 impl Drop for Release {
     fn drop(&mut self) {
