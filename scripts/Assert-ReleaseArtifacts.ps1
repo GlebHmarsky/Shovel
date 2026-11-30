@@ -37,13 +37,22 @@ function Assert-RustPayload {
     }
 }
 
+$RustMetadataArchive = 'release-metadata.zip'
+
+# Files people rarely need, published inside release-metadata.zip so the release page shows only
+# the installer, the update package (installed copies fetch it by this exact URL) and that archive.
+# Installed copies read the feed from the rust-beta/rust-stable alias release, not from here.
+function Get-RustMetadataNames($Plan) {
+    @($Plan.Feed, "$($Plan.Feed).sig", 'release-info.json', 'release-notes.md', 'SHA256SUMS.txt')
+}
+
 function Get-RustPublicAssetNames($Plan) {
-    @($Plan.Installer, $Plan.Package, $Plan.Feed, "$($Plan.Feed).sig", 'release-info.json', 'release-notes.md', 'SHA256SUMS.txt')
+    @($Plan.Installer, $Plan.Package, $RustMetadataArchive)
 }
 
 function Get-RustInstallerAssetNames($Plan) {
     # Velopack also produces these three channel-specific files for the CI archive.
-    @(Get-RustPublicAssetNames $Plan) + @(
+    @($Plan.Installer, $Plan.Package) + @(Get-RustMetadataNames $Plan) + @($RustMetadataArchive) + @(
         "assets.$($Plan.Channel).json", "RELEASES-$($Plan.Channel)", "$($Plan.Product)-$($Plan.Channel)-Portable.zip"
     )
 }
@@ -54,8 +63,53 @@ function Get-RustInstallerFiles([string]$Directory, $Plan) {
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Name -cnotin $allowed) {
             throw 'Unexpected file or directory in Rust installer output.'
         }
-        if ($item.Name -cne 'SHA256SUMS.txt') { $item }
+        if ($item.Name -cnotin @('SHA256SUMS.txt', $RustMetadataArchive)) { $item }
     }
+}
+
+# Writes release-metadata.zip once per build. Resumed publications reuse these exact bytes.
+function New-RustReleaseMetadata([string]$Directory, $Plan) {
+    $path = Join-Path $Directory $RustMetadataArchive
+    $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew)
+    try {
+        $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($name in Get-RustMetadataNames $Plan) {
+                $entry = $archive.CreateEntry($name, [IO.Compression.CompressionLevel]::Optimal)
+                $entry.LastWriteTime = [DateTimeOffset]::new(2000, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+                $target = $entry.Open()
+                try { $target.Write([IO.File]::ReadAllBytes((Join-Path $Directory $name))) } finally { $target.Dispose() }
+            }
+        } finally { $archive.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+# Writes the archive's files next to it; files already there must have identical bytes.
+function Expand-RustReleaseMetadata([string]$Directory, $Plan) {
+    $expected = @(Get-RustMetadataNames $Plan)
+    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $Directory $RustMetadataArchive))
+    try {
+        $seen = @{}
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName -cnotin $expected -or $seen.ContainsKey($entry.FullName) -or $entry.Length -gt 1MB) {
+                throw 'Unexpected entry in release metadata archive.'
+            }
+            $seen[$entry.FullName] = $true
+            $source = $entry.Open()
+            $memory = [IO.MemoryStream]::new()
+            try { $source.CopyTo($memory) } finally { $source.Dispose() }
+            $bytes = $memory.ToArray()
+            $path = Join-Path $Directory $entry.FullName
+            if (Test-Path -LiteralPath $path) {
+                if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -ne (Get-FileHash -LiteralPath $path).Hash) {
+                    throw "Release metadata archive differs from $($entry.FullName)."
+                }
+            } else {
+                [IO.File]::WriteAllBytes($path, $bytes)
+            }
+        }
+        if ($seen.Count -ne $expected.Count) { throw 'Release metadata archive is incomplete.' }
+    } finally { $archive.Dispose() }
 }
 
 function Read-RustChecksumMap([string]$Directory, [string[]]$AllowedNames) {
@@ -73,9 +127,11 @@ function Read-RustChecksumMap([string]$Directory, [string[]]$AllowedNames) {
 function Get-RustInstallerHashes([string]$Directory, $Plan) {
     $files = @(Get-RustInstallerFiles $Directory $Plan)
     $hashes = Read-RustChecksumMap $Directory $files.Name
-    foreach ($name in @(Get-RustPublicAssetNames $Plan) + $files.Name) {
+    foreach ($name in @($Plan.Installer, $Plan.Package) + @(Get-RustMetadataNames $Plan) + $files.Name) {
         if ($name -cne 'SHA256SUMS.txt' -and !$hashes.ContainsKey($name)) { throw "Missing verified artifact: $name" }
     }
+    if (!(Test-Path -LiteralPath (Join-Path $Directory $RustMetadataArchive))) { throw "Missing verified artifact: $RustMetadataArchive" }
+    Expand-RustReleaseMetadata $Directory $Plan
     foreach ($file in $files) {
         if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne $hashes[$file.Name]) { throw "Changed release artifact: $($file.Name)" }
     }

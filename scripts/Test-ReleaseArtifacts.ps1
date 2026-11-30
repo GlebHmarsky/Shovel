@@ -58,7 +58,7 @@ try {
 
     $installer = [IO.Directory]::CreateDirectory((Join-Path $fixture 'installer')).FullName
     $checksums = Join-Path $installer 'SHA256SUMS.txt'
-    $names = @(Get-RustPublicAssetNames $plan | Where-Object { $_ -cne 'SHA256SUMS.txt' }) +
+    $names = @($plan.Installer, $plan.Package) + @(Get-RustMetadataNames $plan | Where-Object { $_ -cne 'SHA256SUMS.txt' }) +
         @("assets.$($plan.Channel).json", "RELEASES-$($plan.Channel)", "$($plan.Product)-$($plan.Channel)-Portable.zip")
     $lines = foreach ($name in $names) {
         $path = Join-Path $installer $name
@@ -66,8 +66,20 @@ try {
         (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant() + '  ' + $name
     }
     $lines | Set-Content -LiteralPath $checksums
+    Assert-Refusal { Get-RustInstallerHashes $installer $plan } 'Missing verified artifact: release-metadata.zip'
+    New-RustReleaseMetadata $installer $plan
     $verified = Get-RustInstallerHashes $installer $plan
     if ($verified.Count -ne 9) { throw 'Expected all installer and pinned Velopack outputs.' }
+    if ((Get-RustPublicAssetNames $plan).Count -ne 3) { throw 'The release page should list only the installer, package and metadata archive.' }
+    # A public download holds only the three assets; the archive restores the rest byte for byte.
+    $download = [IO.Directory]::CreateDirectory((Join-Path $fixture 'download')).FullName
+    foreach ($name in Get-RustPublicAssetNames $plan) { Copy-Item -LiteralPath (Join-Path $installer $name) -Destination $download }
+    Expand-RustReleaseMetadata $download $plan
+    foreach ($name in Get-RustMetadataNames $plan) {
+        if ((Get-FileHash -LiteralPath (Join-Path $download $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $installer $name)).Hash) { throw "Metadata archive changed $name." }
+    }
+    [IO.File]::WriteAllText((Join-Path $download 'release-notes.md'), 'tampered')
+    Assert-Refusal { Expand-RustReleaseMetadata $download $plan } 'Release metadata archive differs from release-notes.md.'
     $assets = @(foreach ($name in Get-RustPublicAssetNames $plan) {
         $file = Get-Item -LiteralPath (Join-Path $installer $name)
         @{name=$name; state='uploaded'; size=$file.Length; digest=('sha256:' + (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant())}
@@ -81,9 +93,13 @@ try {
     $missing = @(Get-RustDraftRepairs $draft $plan $installer)
     if ($missing.Count -ne 1 -or $missing[0].EmptyUploadId -ne 99 -or $missing[0].Name -cne $starter.name) { throw 'Interrupted empty draft upload recovery failed.' }
     $draft.assets=$assets
-    $feedAsset=$assets.Where({$_.name -ceq $plan.Feed})[0].Clone()
+    $feedAssets = @(foreach ($name in @($plan.Feed, "$($plan.Feed).sig")) {
+        $file = Get-Item -LiteralPath (Join-Path $installer $name)
+        @{name=$name; state='uploaded'; size=$file.Length; digest=('sha256:' + (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant())}
+    })
+    $feedAsset=$feedAssets[0]
     $feedAsset.id=100
-    $sigAsset=$assets.Where({$_.name -ceq "$($plan.Feed).sig"})[0].Clone()
+    $sigAsset=$feedAssets[1]
     $sigAsset.id=101
     $alias=@{tag_name=$plan.FeedTag; prerelease=$true; assets=@($feedAsset,$sigAsset)}
     if (@(Get-RustFeedRepairs $alias $plan $installer).Count) { throw 'Matching public feed should not be touched.' }

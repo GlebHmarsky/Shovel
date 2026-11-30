@@ -77,11 +77,12 @@ function Get-RustFeedRepairs($Alias, $Plan, [string]$Directory) {
 function Assert-RustPublishedBundle($Release, $Plan, [string]$Directory, [string]$Fingerprint, [string]$Verifier) {
     if ($Release.draft) { throw 'Versioned Rust release is still a draft.' }
     $assets = Get-RustReleaseAssetMap $Release $Plan
+    Expand-RustReleaseMetadata $Directory $Plan
     $hashes = Read-RustChecksumMap $Directory @(Get-RustInstallerAssetNames $Plan)
     foreach ($name in Get-RustPublicAssetNames $Plan) {
         $asset = $assets[$name]
         if (!(Test-RustAssetBytes $asset (Get-Item -LiteralPath (Join-Path $Directory $name))) -or
-            ($name -cne 'SHA256SUMS.txt' -and $asset.digest -cne ('sha256:' + $hashes[$name]))) {
+            ($name -cne $RustMetadataArchive -and $asset.digest -cne ('sha256:' + $hashes[$name]))) {
             throw "Immutable Rust download differs from the release digest or checksum: $name"
         }
     }

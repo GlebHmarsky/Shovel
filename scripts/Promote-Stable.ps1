@@ -12,6 +12,7 @@ param(
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Get-ReleasePlan.ps1')
+. (Join-Path $PSScriptRoot 'Assert-ReleaseArtifacts.ps1')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $approval=Get-StableApproval (Join-Path $root "distribution/rust-stable-$Version-approval.json") $Version
@@ -32,13 +33,14 @@ if(!$VerifierPath){
 
 # 1. The approved Beta bytes, checked against the approval and the production verifier.
 New-Item -ItemType Directory -Force $inputDirectory | Out-Null
-$betaNames=@($beta.Feed,"$($beta.Feed).sig",$beta.Package,'release-notes.md')
+$betaNames=@($beta.Package,$RustMetadataArchive)
 foreach($name in $betaNames){
     $file=Join-Path $inputDirectory $name
     if(!(Test-Path -LiteralPath $file)){
         Invoke-WebRequest "https://github.com/$repository/releases/download/$($beta.Tag)/$name" -OutFile $file -TimeoutSec 300
     }
 }
+Expand-RustReleaseMetadata $inputDirectory $beta
 $betaPackage=Join-Path $inputDirectory $beta.Package
 if((Get-FileHash -LiteralPath $betaPackage).Hash -ne $approval.BetaPackageSHA256.ToUpperInvariant()){throw 'The Beta package differs from the owner-approved one.'}
 & $VerifierPath $beta.Channel $Version $source (Join-Path $inputDirectory $beta.Feed) (Join-Path $inputDirectory "$($beta.Feed).sig") $betaPackage
@@ -107,6 +109,7 @@ if($LASTEXITCODE -ne 0){throw 'The production verifier rejected the Stable packa
 $names=@($stable.Installer,$stable.Package,$stable.Feed,"$($stable.Feed).sig",'release-info.json','release-notes.md')
 $names | ForEach-Object {(Get-FileHash -LiteralPath (Join-Path $output $_)).Hash.ToLowerInvariant()+'  '+$_} |
     Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding utf8NoBOM
+if(Test-Path -LiteralPath (Join-Path $output $RustMetadataArchive)){Expand-RustReleaseMetadata $output $stable}else{New-RustReleaseMetadata $output $stable}
 Write-Host "Verified $($expected.Count) unchanged application files and the signed Stable feed for $Version."
 if(!$Publish){Write-Output $output;return}
 
@@ -150,10 +153,11 @@ try{
     if($LASTEXITCODE -ne 0){throw 'Could not fast-forward the Stable release branch to the approved commit.'}
     $body=Get-Content -LiteralPath (Join-Path $output 'release-notes.md') -Raw
     $release=Invoke-RestMethod "$api/releases" -Headers $headers -Method Post -ContentType application/json -Body (@{tag_name=$stable.Tag;target_commitish=$source;name="Shovel $Version – Stable";body=$body;draft=$true;prerelease=$false;make_latest='false'} | ConvertTo-Json)
-    foreach($name in ($names+@('SHA256SUMS.txt'))){Send-Asset $release $name}
+    foreach($name in Get-RustPublicAssetNames $stable){Send-Asset $release $name}
     Invoke-RestMethod "$api/releases/$($release.id)" -Headers $headers -Method Patch -ContentType application/json -Body '{"draft":false,"prerelease":false,"make_latest":"true"}' | Out-Null
     $probe=Join-Path $work 'anonymous'
-    Test-Anonymous $stable.Tag @($stable.Installer,$stable.Package,$stable.Feed,"$($stable.Feed).sig") $probe
+    Test-Anonymous $stable.Tag @(Get-RustPublicAssetNames $stable) $probe
+    Expand-RustReleaseMetadata $probe $stable
     & $VerifierPath $stable.Channel $Version $source (Join-Path $probe $stable.Feed) (Join-Path $probe "$($stable.Feed).sig") (Join-Path $probe $stable.Package)
     if($LASTEXITCODE -ne 0){throw 'The anonymously downloaded Stable release failed verification.'}
     if(!$alias){

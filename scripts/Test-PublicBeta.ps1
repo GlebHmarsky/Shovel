@@ -34,7 +34,7 @@ if (!(Get-RustReleaseTag $root "$repositoryUrl.git" $plan)) {
 
 $release = Invoke-RestMethod "$api/releases/tags/$($plan.Tag)" -TimeoutSec 30 @metadataAuth
 $assets = Get-RustReleaseAssetMap $release $plan
-if ($release.draft -or $assets.Count -ne 7) {
+if ($release.draft -or $assets.Count -ne @(Get-RustPublicAssetNames $plan).Count) {
     throw 'The public Windows Beta release is incomplete.'
 }
 # A fresh directory prevents a failed retry from recording old or partial bytes.
@@ -46,6 +46,7 @@ foreach ($name in $names) {
     Invoke-WebRequest "$repositoryUrl/releases/download/$($plan.Tag)/$name" `
         -OutFile (Join-Path $directory $name) -TimeoutSec 120
 }
+Expand-RustReleaseMetadata $directory $plan
 $info = Get-Content -Raw -LiteralPath (Join-Path $directory 'release-info.json') | ConvertFrom-Json
 Assert-RustPublishedBundle $release $plan $directory $info.SourceFingerprint $verifierPath
 
@@ -56,7 +57,7 @@ foreach ($name in $names) {
 foreach ($name in @($plan.Feed, "$($plan.Feed).sig")) {
     $alias = Join-Path $directory "alias-$name"
     Invoke-WebRequest "$repositoryUrl/releases/download/$($plan.FeedTag)/$name" -OutFile $alias -TimeoutSec 90
-    if ((Get-FileHash -LiteralPath $alias).Hash -cne $hashes[$name]) {
+    if ((Get-FileHash -LiteralPath $alias).Hash -cne (Get-FileHash -LiteralPath (Join-Path $directory $name)).Hash) {
         throw "Live Beta $name differs from the verified release."
     }
 }

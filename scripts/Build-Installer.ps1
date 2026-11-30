@@ -73,6 +73,7 @@ try{
     Get-RustInstallerFiles $output $plan | Sort-Object Name | ForEach-Object {
         (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.Name
     } | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding utf8NoBOM
+    New-RustReleaseMetadata $output $plan
     $null = Get-RustInstallerHashes $output $plan
     Write-Output $output
 }finally{$key.Dispose();$public.Dispose()}

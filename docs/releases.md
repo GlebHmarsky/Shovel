@@ -9,6 +9,7 @@ Shovel is published as free GitHub releases of `GlebHmarsky/Shovel`. Installed c
 3. Commit with a title that describes the behavior, then push to master.
 4. The [Windows workflow](../.github/workflows/rust-windows.yml) builds, checks, packages, signs the feed and publishes `rust-v<version>-win-rust-beta` as a prerelease. Testers on Beta get the update within an hour.
 
+- Each versioned release shows three files: `Shovel-Setup.exe`, the `.nupkg` (installed copies download it by that exact URL, so its name never changes) and `release-metadata.zip` (signed feed, signature, `release-info.json`, release notes, `SHA256SUMS.txt`). Installed copies read the feed from the `rust-beta`/`rust-stable` release, not from the zip. Releases up to 0.66.0 list those files separately.
 - A push without a version bump only produces a build artifact.
 - **Interrupted publication:** rerun the workflow on the same tagged commit. It restores the original installer and finishes the upload or feed.
 - **Verify a published Beta** (optional): build the verifier with `cargo build --locked -p shovel-core --example verify_update_bundle`, then run `scripts/Test-PublicBeta.ps1` with the version, source commit, run ID and that verifier.

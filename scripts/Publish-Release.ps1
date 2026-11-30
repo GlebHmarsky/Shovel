@@ -120,7 +120,7 @@ try {
     Assert-RustPublishedBundle $published $plan $immutable $fingerprint $verifier
     if($release.draft){
         foreach($name in $assetNames){
-            if($name -cne 'SHA256SUMS.txt' -and (Get-FileHash -LiteralPath (Join-Path $immutable $name)).Hash -ne $hashes[$name]){throw 'Public release differs from the submitted build.'}
+            if((Get-FileHash -LiteralPath (Join-Path $immutable $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $directory $name)).Hash){throw 'Public release differs from the submitted build.'}
         }
     }
     $remote=Invoke-RestMethod "$api/commits/$($plan.ReleaseBranch)" -Headers $headers
