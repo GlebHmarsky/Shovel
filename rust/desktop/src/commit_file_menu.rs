@@ -643,7 +643,7 @@ impl Editor {
         );
         if accept || cancel || dismissed {
             if !stash && let Some(id) = self.files_focus {
-                ctx.memory_mut(|memory| memory.request_focus(id));
+                crate::workspace_style::return_focus(ctx, id);
             }
             if accept {
                 self.submit_file_action(confirmation, ctx);

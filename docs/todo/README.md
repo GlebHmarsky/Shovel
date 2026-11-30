@@ -11,7 +11,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | File | Covers | Top item |
 | --- | --- | --- |
 | [cleanup.md](cleanup.md) | Internal "Rust" naming, old builds on disk | P1 (owner): remove old Codex worktrees |
-| [code-structure.md](code-structure.md) | Splitting oversized source files | P2: split the large test files |
+| [code-structure.md](code-structure.md) | Splitting oversized source files | — |
 | [ui.md](ui.md) | Owner-reported layout, header, labels, badges, icons and settings | P1: owner review of tag and Orange colors |
 | [sync.md](sync.md) | Single Sync button replacing Pull and Push | P2: per-repository mode override |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P2: localization readiness |

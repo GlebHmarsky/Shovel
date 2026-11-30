@@ -549,8 +549,17 @@ pub fn dim_owner(ctx: &egui::Context) {
     .rect_filled(ctx.content_rect(), 0., Color32::from_black_alpha(100));
 }
 
+fn owner_focus_key(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("dialog-owner-focus", ctx.viewport_id()))
+}
+
+/// Call once per pass, before the owner's widgets, with whether a dialog blocks
+/// the owner. Opening one takes keyboard focus from the owner; closing it gives
+/// focus back. egui blocks the owner's layers for one more pass after a modal
+/// closes (it checks the previous pass's top modal layer) and drops the focus of
+/// widgets it blocks, so focus returns only once that layer is gone.
 pub fn modal_focus(ctx: &egui::Context, blocking: bool) {
-    let id = egui::Id::unique(("dialog-owner-focus", ctx.viewport_id()));
+    let id = owner_focus_key(ctx);
     let previous = ctx.data(|data| data.get_temp::<Option<egui::Id>>(id));
     if blocking && previous.is_none() {
         let focus = ctx.memory_mut(|memory| {
@@ -562,11 +571,25 @@ pub fn modal_focus(ctx: &egui::Context, blocking: bool) {
         });
         ctx.data_mut(|data| data.insert_temp(id, focus));
         egui::Popup::close_all(ctx);
-    } else if !blocking && let Some(focus) = previous {
+    } else if !blocking
+        && let Some(focus) = previous
+        && ctx.memory(|memory| memory.top_modal_layer()).is_none()
+    {
         ctx.data_mut(|data| data.remove::<Option<egui::Id>>(id));
         if let Some(focus) = focus {
             ctx.memory_mut(|memory| memory.request_focus(focus));
         }
+    }
+}
+
+/// From a closing dialog: the owner widget `modal_focus` gives focus back to,
+/// in place of the one that had it when the dialog opened.
+pub fn return_focus(ctx: &egui::Context, target: egui::Id) {
+    let id = owner_focus_key(ctx);
+    if ctx.data(|data| data.get_temp::<Option<egui::Id>>(id)).is_some() {
+        ctx.data_mut(|data| data.insert_temp(id, Some(target)));
+    } else {
+        ctx.memory_mut(|memory| memory.request_focus(target));
     }
 }
 

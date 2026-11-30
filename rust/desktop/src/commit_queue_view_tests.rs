@@ -9,7 +9,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     h.until(|e| !e.action_busy());
     let legacy_subject = "S".repeat(82);
     h.editor.draft.subject = legacy_subject.clone();
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     assert_eq!(h.editor.draft.subject, legacy_subject);
     assert!(out.shapes.iter().any(
         |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-10")
@@ -29,7 +29,6 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
         (subject.x0 + 15.) as f32,
         ((subject.y0 + subject.y1) / 2.) as f32,
     );
-    out.drop_without_applying_deltas();
     h.render(vec![egui::Event::PointerMoved(point)])
         .drop_without_applying_deltas();
     for pressed in [true, false] {
@@ -42,14 +41,13 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
         .drop_without_applying_deltas();
     }
     h.select_all();
-    let out = h.render(vec![egui::Event::Text("S".repeat(82))]);
+    let out = released(h.render(vec![egui::Event::Text("S".repeat(82))]));
     assert_eq!(h.editor.draft.subject, "S".repeat(72));
     assert!(
         out.shapes
             .iter()
             .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "0"))
     );
-    out.drop_without_applying_deltas();
     h.select_all();
     h.render(vec![egui::Event::Paste("é".repeat(90))])
         .drop_without_applying_deltas();
@@ -67,20 +65,18 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     }
     assert!(h.editor.draft.description.is_empty());
     let first_line = "B".repeat(93);
-    let out = h.render(vec![egui::Event::Text(first_line.clone())]);
+    let out = released(h.render(vec![egui::Event::Text(first_line.clone())]));
     assert!(
         !out.shapes
             .iter()
             .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-21"))
     );
-    out.drop_without_applying_deltas();
-    let out = h.render(vec![egui::Event::Paste("\nTail".into())]);
+    let out = released(h.render(vec![egui::Event::Paste("\nTail".into())]));
     assert!(
         !out.shapes
             .iter()
             .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "68"))
     );
-    out.drop_without_applying_deltas();
     assert_eq!(h.editor.draft.subject, title);
     assert_eq!(h.editor.draft.description, format!("{first_line}\nTail"));
     h.select_all();
@@ -93,7 +89,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     // Without an upstream, Shift disables only Commit and Push, and Ctrl+Shift+Enter
     // leaves the draft; Ctrl+Enter still commits.
     h.modifiers = egui::Modifiers::SHIFT;
-    let frame = h.render(vec![]);
+    let frame = released(h.render(vec![]));
     let nodes = &frame
         .platform_output
         .accesskit_update
@@ -108,7 +104,6 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
             .iter()
             .any(|(_, node)| node.value() == Some(text("CommitNoUpstream").as_str()))
     );
-    frame.drop_without_applying_deltas();
     h.commit_shortcut(true, false);
     assert!(h.editor.open && !h.editor.busy);
     h.commit_shortcut(false, false);
@@ -140,7 +135,7 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
             output
         };
         render(&mut h, vec![]).drop_without_applying_deltas();
-        let output = render(&mut h, vec![]);
+        let output = released(render(&mut h, vec![]));
         // The editor is sized to its content: the Commit button ends within normal padding of its bottom.
         let editor = h.editor.message_height;
         assert!((100. ..200.).contains(&editor), "commit editor is {editor} px tall");
@@ -154,10 +149,9 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
         let bounds = splitters.next().unwrap().1.bounds().unwrap();
         assert!(splitters.next().is_none());
         let x = ((bounds.x0 + bounds.x1) / 2.) as f32;
-        output.drop_without_applying_deltas();
         let mut render_at = |y| render(&mut h, vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
         let boundary = size.y - editor;
-        let above = render_at(boundary - 12.);
+        let above = released(render_at(boundary - 12.));
         assert_eq!(above.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
         assert!(above.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::LineSegment { points, .. } if
@@ -165,10 +159,8 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
                 && points[1].y.min(shape.clip_rect.bottom()) <= boundary + 1.
                 && points[1].y.min(shape.clip_rect.bottom()) >= boundary - 1.
         )));
-        above.drop_without_applying_deltas();
-        let below = render_at(boundary + 12.);
+        let below = released(render_at(boundary + 12.));
         assert_ne!(below.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
-        below.drop_without_applying_deltas();
         assert!(boundary > 0.);
     }
 }
@@ -194,7 +186,7 @@ fn local_changes_shows_added_markers_and_centers_binary_cards() {
     h.refresh();
     h.until(|editor| !editor.loading);
 
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let added_markers = out
         .shapes
         .iter()
@@ -205,7 +197,6 @@ fn local_changes_shows_added_markers_and_centers_binary_cards() {
         })
         .count();
     assert_eq!(added_markers, 2);
-    out.drop_without_applying_deltas();
 
     for (row, tiles) in [
         ("Untracked · new.uasset", 1),
@@ -213,7 +204,7 @@ fn local_changes_shows_added_markers_and_centers_binary_cards() {
     ] {
         h.click(row);
         h.until(|editor| editor.diff_current);
-        let out = h.render(vec![]);
+        let out = released(h.render(vec![]));
         let mut preview_tiles = out
             .shapes
             .iter()
@@ -247,15 +238,13 @@ fn local_changes_shows_added_markers_and_centers_binary_cards() {
                 .unwrap();
             assert!((heading.center().x - tile.center().x).abs() < 5.);
         }
-        out.drop_without_applying_deltas();
     }
     h.click("Staged · Added · new.cpp");
     h.until(|editor| editor.diff_current);
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     assert!(out.shapes.iter().any(|shape| matches!(&shape.shape,
         egui::Shape::Text(label) if label.galley.text().ends_with("+ return 42;")
     )));
-    out.drop_without_applying_deltas();
 }
 
 #[test]
@@ -265,16 +254,14 @@ fn diff_remains_visible_during_selection_refresh_and_after_the_file_becomes_clea
     h.click("Unstaged · Modified · one.txt");
     h.until(|editor| editor.diff_current);
     let assert_visible = |h: &mut Harness, line: &str| {
-        let output = h.render(vec![]);
+        let output = released(h.render(vec![]));
         let expected = format!(" + {line}");
-        let y = output.shapes.iter().find_map(|shape| match &shape.shape {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(label) if label.galley.text().ends_with(&expected) => {
                 Some(label.visual_bounding_rect().top())
             }
             _ => None,
-        }).unwrap_or_else(|| panic!("missing diff line {line}"));
-        output.drop_without_applying_deltas();
-        y
+        }).unwrap_or_else(|| panic!("missing diff line {line}"))
     };
     let before_selection = assert_visible(&mut h, "one");
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
@@ -325,7 +312,7 @@ fn lfs_preview_shows_both_extensions_and_logical_sizes_without_text_controls() {
     h.until(|editor| !editor.loading && editor.working_ready());
     h.click("Unstaged · Modified · nested/meter.uasset");
     h.until(|editor| editor.diff_current);
-    let output = h.render(vec![]);
+    let output = released(h.render(vec![]));
     let labels: Vec<_> = output
         .shapes
         .iter()
@@ -349,7 +336,6 @@ fn lfs_preview_shows_both_extensions_and_logical_sizes_without_text_controls() {
     ] {
         assert!(!labels.contains(&text(key).as_str()));
     }
-    output.drop_without_applying_deltas();
 }
 
 #[test]
@@ -362,7 +348,7 @@ fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whol
     h.click("Unstaged · Modified · one.txt");
     h.until(|editor| editor.diff_current);
     assert!(h.editor.loading);
-    let output = h.render(vec![]);
+    let output = released(h.render(vec![]));
     let rows = output.shapes.iter().filter_map(|shape| match &shape.shape {
         egui::Shape::Text(label)
             if label.galley.text().ends_with(" - base") || label.galley.text().ends_with(" + one") =>
@@ -376,7 +362,6 @@ fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whol
         _ => None,
     }).any(|label| ["DiffIgnoreWhitespace", "DiffWholeFile", "DiffSideBySide", "DiffPreviousHunk", "DiffNextHunk"]
         .iter().any(|key| label == text(key)));
-    output.drop_without_applying_deltas();
     assert_eq!(rows.len(), 2);
     assert!(!controls);
     for (x, left) in rows {
@@ -388,12 +373,11 @@ fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whol
     // The settled diff starts under its header without Git headers.
     h.click("Unstaged · Modified · one.txt");
     h.until(|e| e.diff_current && !e.loading);
-    let output = h.render(vec![]);
+    let output = released(h.render(vec![]));
     let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
         egui::Shape::Text(label) => Some((label.galley.text().to_owned(), egui::Rect::from_min_size(label.pos, label.galley.size()))),
         _ => None,
     }).collect::<Vec<_>>();
-    output.drop_without_applying_deltas();
     for header in ["diff --git", "index ", "--- a/", "+++ b/"] {
         assert!(!texts.iter().any(|(text, _)| text.contains(header)), "Git header {header:?} was painted: {texts:?}");
     }
@@ -413,7 +397,7 @@ fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whol
     let normal = h.point(&text("CommitStage"));
     h.modifiers = egui::Modifiers::SHIFT;
     assert_eq!(h.point(&text("CommitStageAll")), normal);
-    let output = h.render(vec![]);
+    let output = released(h.render(vec![]));
     let nodes = &output
         .platform_output
         .accesskit_update
@@ -425,7 +409,6 @@ fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whol
             .iter()
             .all(|(_, node)| !matches!(node.label(), Some("Stage" | "Unstage" | "Refresh")))
     );
-    output.drop_without_applying_deltas();
     h.click(&text("CommitStageAll"));
     h.until(|editor| editor.working_ready() && !editor.busy);
     assert_eq!(
@@ -477,13 +460,11 @@ fn previous_and_next_change_move_between_hunks() {
     h.until(|editor| editor.diff_current);
     // Which hunk headers are painted, by their old start line.
     let headers = |h: &mut Harness| {
-        let output = h.render(vec![]);
-        let found = ["@@ -2,", "@@ -117,", "@@ -237,"]
+        let output = released(h.render(vec![]));
+        ["@@ -2,", "@@ -117,", "@@ -237,"]
             .map(|header| output.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(label) if label.galley.text().contains(header))
-            }));
-        output.drop_without_applying_deltas();
-        found
+            }))
     };
     let key = |h: &mut Harness, shift: bool| {
         let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
@@ -553,7 +534,7 @@ fn shift_selects_a_file_range_window_focus_controls_its_color_and_select_all_tak
     let points = [h.point(one), h.point(two), h.point(last)];
     let palette = crate::workspace_style::Palette::for_mode(h.ctx.global_style().visuals.dark_mode);
     for focused in [true, false, true] {
-        let output = h.render(vec![egui::Event::WindowFocused(focused)]);
+        let output = released(h.render(vec![egui::Event::WindowFocused(focused)]));
         let expected = if focused {
             palette.active_selection
         } else if h.ctx.global_style().visuals.dark_mode {
@@ -572,7 +553,6 @@ fn shift_selects_a_file_range_window_focus_controls_its_color_and_select_all_tak
         let unstaged = labels.iter().filter(|&&label| label == "Unstaged (4)").count();
         let subgroup = labels.contains(&"Untracked (2)");
         let duplicate = labels.iter().any(|label| label.starts_with("Tracked files"));
-        output.drop_without_applying_deltas();
         assert_eq!(filled, [true; 3], "window focus = {focused}");
         assert_eq!(unstaged, 1);
         assert!(!subgroup, "untracked files have no subheading of their own");

@@ -119,6 +119,20 @@ pub(super) fn accessibility(
     output.drop_without_applying_deltas();
     tree.expect("accessibility is enabled on the context")
 }
+/// One frame's paint and platform output, taken out and the frame released before
+/// the caller reads accessibility nodes or asserts on what it painted.
+pub(super) struct Released {
+    pub(super) platform_output: egui::PlatformOutput,
+    pub(super) shapes: Vec<egui::epaint::ClippedShape>,
+}
+pub(super) fn released(mut output: egui::FullOutput) -> Released {
+    let released = Released {
+        platform_output: std::mem::take(&mut output.platform_output),
+        shapes: std::mem::take(&mut output.shapes),
+    };
+    output.drop_without_applying_deltas();
+    released
+}
 pub(super) fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,

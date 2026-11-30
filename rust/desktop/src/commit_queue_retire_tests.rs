@@ -98,9 +98,7 @@ fn exercise_retired_commit(replace: bool) {
     let mut copy_point = None;
     let mut saw_failure_log = false;
     for _ in 0..3 {
-        let mut out = frame(&ctx, &mut app, vec![]);
-        // Released at once: the asserts below run while the frame is inspected.
-        out.textures_delta.clear();
+        let out = released(frame(&ctx, &mut app, vec![]));
         for (_, node) in &out.platform_output.accesskit_update.as_ref().unwrap().nodes {
             saw_failure_log |= node
                 .label()
@@ -120,14 +118,13 @@ fn exercise_retired_commit(replace: bool) {
                 (r.y0 + r.y1) as f32 / 2.,
             ));
         }
-        out.drop_without_applying_deltas();
     }
     assert!(saw_failure_log, "the failure log survives editor retirement");
     let mut click = |pos| {
         frame(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)]).drop_without_applying_deltas();
         let mut copied = None;
         for pressed in [true, false] {
-            let out = frame(
+            let out = released(frame(
                 &ctx,
                 &mut app,
                 vec![egui::Event::PointerButton {
@@ -136,13 +133,12 @@ fn exercise_retired_commit(replace: bool) {
                     pressed,
                     modifiers: Default::default(),
                 }],
-            );
+            ));
             for command in &out.platform_output.commands {
                 if let egui::OutputCommand::CopyText(value) = command {
                     copied = Some(value.clone());
                 }
             }
-            out.drop_without_applying_deltas();
         }
         copied
     };

@@ -1,5 +1,6 @@
 use super::*;
 use shovel_core::process::{self, Lifetime};
+use crate::workspace_interaction_tests::{Released, released};
 use std::{fs, path::Path};
 
 fn command(git: &Git, root: &Path, args: &[&str]) -> process::Result {
@@ -147,7 +148,7 @@ impl Harness {
         }
     }
     fn point(&mut self, predicate: impl Fn(&egui::accesskit::Node) -> bool) -> egui::Pos2 {
-        let output = self.render(vec![]);
+        let output = released(self.render(vec![]));
         let nodes = &output
             .platform_output
             .accesskit_update
@@ -173,7 +174,6 @@ impl Harness {
                         .collect::<Vec<_>>()
                 )
             });
-        output.drop_without_applying_deltas();
         point.unwrap_or_else(|missing| panic!("{missing}"))
     }
     fn at(&mut self, point: egui::Pos2) {
@@ -281,7 +281,7 @@ fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
     h.editor
         .observe_stash_conflict(operations.stash_conflict(&root));
     h.open();
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let labels = out
         .shapes
         .iter()
@@ -290,7 +290,6 @@ fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    out.drop_without_applying_deltas();
     assert!(labels.iter().any(|label| label == "stash@{0}"));
     assert!(
         labels
@@ -318,7 +317,7 @@ fn summary_and_checkboxes_only_preview_then_explicit_resolution_stages_and_recon
     let index = h.editor.context.as_ref().unwrap().index_stamp.clone();
     // The summary shows verified sources and only the selected sides' connector paths.
     let palette = crate::workspace_style::Palette::for_mode(h.ctx.global_style().visuals.dark_mode);
-    let focus_paths = |output: &egui::FullOutput| {
+    let focus_paths = |output: &Released| {
         output
             .shapes
             .iter()
@@ -330,7 +329,7 @@ fn summary_and_checkboxes_only_preview_then_explicit_resolution_stages_and_recon
             })
             .count()
     };
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
     let file_label = nodes
         .iter()
@@ -350,7 +349,6 @@ fn summary_and_checkboxes_only_preview_then_explicit_resolution_stages_and_recon
         })
         .collect::<Vec<_>>();
     let both_focused = focus_paths(&out);
-    out.drop_without_applying_deltas();
     assert!(file_label && merge_disabled && !markers_shown);
     for branch in ["main", "side"] {
         assert!(labels.iter().any(|label| label == branch));
@@ -365,9 +363,8 @@ fn summary_and_checkboxes_only_preview_then_explicit_resolution_stages_and_recon
     assert_eq!(both_focused, 2);
 
     h.click(&text("ConflictCurrentSide"));
-    let out = h.render(vec![]);
+    let out = released(h.render(vec![]));
     let one_focused = focus_paths(&out);
-    out.drop_without_applying_deltas();
     assert_eq!(one_focused, 1);
     let incoming = h.point(|node| node.label() == Some(text("ConflictIncomingSide").as_str()));
     let select = h.point(|node| node.label() == Some(text("ConflictUseTheirs").as_str()));
