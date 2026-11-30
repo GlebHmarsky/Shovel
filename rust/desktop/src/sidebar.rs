@@ -64,7 +64,9 @@ impl Cache {
         workers: &crate::read_workers::Workers,
     ) {
         let key = (snapshot.identity.fingerprint.clone(), snapshot.fingerprint.clone());
-        if self.receiver.is_some() && self.reading.as_ref() == Some(&key) {
+        // Keep an identical read only while it can still answer; a cancelled one
+        // (shutdown drain, eviction) must be replaced.
+        if self.receiver.is_some() && self.reading.as_ref() == Some(&key) && !self.cancel.is_cancelled() {
             return;
         }
         self.invalidate();
