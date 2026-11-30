@@ -64,6 +64,9 @@ pub struct Editor {
     pub size: egui::Vec2,
     geometry: crate::window_geometry::Geometry,
     files_width: f32,
+    /// The Unstaged list's share of the height both file lists split, set by dragging the
+    /// Staged header.
+    unstaged_share: f32,
     /// Height of the commit message panel in the last frame.
     pub(super) message_height: f32,
     pub external_merge_tool: shovel_core::conflicts::ToolSettings,
@@ -166,6 +169,7 @@ impl Editor {
             size: egui::vec2(1200., 800.),
             geometry: Default::default(),
             files_width: 380.,
+            unstaged_share: 0.5,
             message_height: 0.,
             external_merge_tool: Default::default(),
             stash_conflict: None,

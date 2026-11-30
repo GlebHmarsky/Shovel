@@ -16,6 +16,7 @@ impl Editor {
                 value("Height", 800., 620., 4320.),
             );
             self.files_width = value("FilesWidth", 380., 250., 3000.);
+            self.unstaged_share = value("UnstagedShare", 0.5, 0., 1.);
         }
         if let Some(layout) = crate::window_geometry::saved_layout(settings, "CommitWindow") {
             self.size = egui::vec2(
@@ -34,6 +35,7 @@ impl Editor {
             ("Width", self.size.x),
             ("Height", self.size.y),
             ("FilesWidth", self.files_width),
+            ("UnstagedShare", self.unstaged_share),
         ] {
             layout.insert(key.into(), serde_json::json!(value));
         }
