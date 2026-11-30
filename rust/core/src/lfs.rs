@@ -14,11 +14,11 @@ use std::{
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
-struct Pointer {
-    oid: String,
-    size: u64,
+pub(crate) struct Pointer {
+    pub(crate) oid: String,
+    pub(crate) size: u64,
 }
-fn pointer(bytes: &[u8]) -> Option<Pointer> {
+pub(crate) fn pointer(bytes: &[u8]) -> Option<Pointer> {
     let text = std::str::from_utf8(bytes).ok()?;
     let lines = text.split('\n').collect::<Vec<_>>();
     if lines.len() != 4

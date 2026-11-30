@@ -32,6 +32,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - The context menu offers copy SHA, checkout, new branch or tag, cherry-pick (reviewed), revert, and Reset Branch to Here (one review with Soft, Mixed or Hard; Mixed is the default).
 - The lower pane has Commit (metadata, message, collapsed file rows with inline diffs) and Changes (file list plus diff).
 - Every text diff with more than one hunk has Previous change and Next change buttons (Shift+F7 and F7). A header near the top of the view counts as the current hunk.
+- Image diffs: a binary PNG, JPEG, GIF (first frame), BMP or ICO change shows Old and New side by side (only New when added, only Old when deleted), scaled to fit and never past 100%, on a checkerboard, each with its size in pixels and bytes. Local Changes compares index with working file (unstaged) or HEAD with index (staged); commits compare with the parent. LFS images use the local LFS store, or show the pointer with a note. Sides over 32 MiB or that fail to decode say so. Image and Details switch to the binary cards.
 
 ## Local Changes and commit
 

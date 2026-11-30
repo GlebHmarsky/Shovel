@@ -24,6 +24,7 @@ mod history_review;
 use history_menu::HistoryMenu;
 mod history_row;
 mod history_view;
+mod image_diff;
 mod historical_files;
 mod management;
 mod numbers;

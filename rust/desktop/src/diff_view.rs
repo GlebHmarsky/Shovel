@@ -11,6 +11,8 @@ pub struct View {
     pub selection: LineSelection,
     /// The widget holding the line cursor, for returning focus after a review.
     pub lines_focus: Option<egui::Id>,
+    /// Image previews for binary image changes; bound to Git by the owning pane.
+    pub images: crate::image_diff::Previews,
 }
 impl Default for View {
     fn default() -> Self {
@@ -20,6 +22,7 @@ impl Default for View {
             navigation: Navigation::default(),
             selection: LineSelection::default(),
             lines_focus: None,
+            images: Default::default(),
         }
     }
 }
@@ -269,6 +272,14 @@ impl View {
         command
     }
     fn body(&mut self, ui: &mut egui::Ui, diff: &FileDiff, actions: Option<LineActions>) -> Option<LineCommand> {
+        match &diff.image {
+            Some(sources) if diff.kind == Kind::Binary => {
+                if !self.images.show(ui, diff, sources) {
+                    return None;
+                }
+            }
+            _ => self.images.clear(),
+        }
         if diff.kind == Kind::Binary {
             if diff.old.absent && !diff.new.absent {
                 card(ui, false, &diff.new, diff.new_extension.as_deref());
