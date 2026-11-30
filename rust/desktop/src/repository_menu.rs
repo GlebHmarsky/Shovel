@@ -17,6 +17,9 @@ pub(super) enum Item {
     /// Reviews opened from the sidebar, not menu rows.
     DeleteTag,
     RemoveWorktree,
+    AddSubmodule,
+    DeinitSubmodule,
+    RemoveSubmodule,
     Patch,
     ExportPatch,
     Bisect,
@@ -45,6 +48,9 @@ impl Item {
             Self::PruneWorktrees => "RepositoryPruneWorktrees",
             Self::DeleteTag => "TagDeleteMenu",
             Self::RemoveWorktree => "WorktreeRemoveMenu",
+            Self::AddSubmodule => "SubmoduleAddMenu",
+            Self::DeinitSubmodule => "SubmoduleDeinitMenu",
+            Self::RemoveSubmodule => "SubmoduleRemoveMenu",
             Self::Patch => "RepositoryApplyPatch",
             Self::ExportPatch => "HistoryExportPatch",
             Self::Bisect => "RepositoryBisect",
@@ -432,6 +438,12 @@ impl Workspace {
                             ctx,
                         );
                     }
+                    Submission::Submodule(action) => {
+                        self.operations.submit_submodule(action, &dialog.snapshot, git, &self.scheduler, ctx);
+                    }
+                    Submission::SubmoduleChange(change) => {
+                        self.operations.submit_submodule_change(change, &dialog.snapshot, git, &self.scheduler, ctx);
+                    }
                 }
             }
         } else if dialog.open {
@@ -443,6 +455,8 @@ impl Workspace {
 enum Submission {
     Repository(Action),
     Stash(shovel_core::stashes::Action),
+    Submodule(shovel_core::submodules::Action),
+    SubmoduleChange(shovel_core::submodules::Change),
     /// A tag deletion that also deletes the remote tag.
     Network {
         action: shovel_core::network::Action,
@@ -483,6 +497,12 @@ impl Dialog {
     pub(super) fn review(snapshot: Snapshot, review: crate::management::Review) -> Self {
         let mut dialog = Self::new(review.item(), snapshot, None);
         dialog.review = Some(review);
+        dialog
+    }
+    /// The Add submodule form: URL, path inside the repository, optional branch.
+    pub(super) fn add_submodule(snapshot: Snapshot) -> Self {
+        let mut dialog = Self::new(Item::AddSubmodule, snapshot, None);
+        dialog.target.clear();
         dialog
     }
     pub(super) fn export_patch(
@@ -614,6 +634,7 @@ impl Dialog {
                 crate::management::Submission::Network { action, target } => {
                     Submission::Network { action, target }
                 }
+                crate::management::Submission::Submodule(action) => Submission::Submodule(action),
             });
         }
         let mut dismissed = false;
@@ -665,6 +686,12 @@ impl Dialog {
                         }
                         Item::Feature(_) => field(ui, "RepositoryFeatureName", &mut self.name),
                         Item::LfsPattern(_) => field(ui, "RepositoryLfsPattern", &mut self.name),
+                        Item::AddSubmodule => {
+                            field(ui, "SubmoduleUrl", &mut self.name);
+                            field(ui, "SubmodulePath", &mut self.destination);
+                            field(ui, "SubmoduleBranch", &mut self.detail);
+                            ui.add(egui::Label::new(strings::text("SubmoduleAddExplanation")).wrap());
+                        }
                         Item::Bisect if !is_bisecting => {
                             field(ui, "RepositoryGoodRevision", &mut self.name);
                             field(ui, "RepositoryBadRevision", &mut self.target);
@@ -719,6 +746,7 @@ impl Dialog {
             Item::FlowInit => "RepositoryConfigure",
             Item::LfsPattern(true) => "FileLfsTrack",
             Item::LfsPattern(false) => "FileLfsUntrack",
+            Item::AddSubmodule => "SubmoduleAddConfirm",
             _ => self.item.label(),
         }
     }
@@ -736,6 +764,8 @@ impl Dialog {
                 named && !self.detail.trim().is_empty() && self.name.trim() != self.detail.trim()
             }
             Item::Feature(_) | Item::LfsPattern(_) => named,
+            // A path inside the repository, never an absolute one.
+            Item::AddSubmodule => named && !self.destination.trim().is_empty() && !path,
             _ => false,
         }
     }
@@ -776,6 +806,13 @@ impl Dialog {
                 pattern: name,
                 track,
             },
+            Item::AddSubmodule => {
+                return Some(Submission::SubmoduleChange(shovel_core::submodules::Change::Add {
+                    url: name,
+                    path: self.destination.trim().to_owned(),
+                    branch: self.detail.trim().to_owned(),
+                }));
+            }
             _ => return None,
         };
         Some(Submission::Repository(action))

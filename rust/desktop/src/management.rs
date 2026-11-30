@@ -1,4 +1,4 @@
-//! Tag and worktree management from the sidebar. Menus read cached state only;
+//! Tag, worktree and submodule management from the sidebar. Menus read cached state only;
 //! the destructive reviews name their exact targets and start on Cancel, and the
 //! accepted action is revalidated by Git on a worker.
 use super::*;
@@ -7,11 +7,13 @@ use shovel_core::{
     git::{Commit, Reference, Snapshot},
     network,
     repository_actions::Action,
+    sidebar::Submodule,
+    submodules::{self, Details},
     worktrees::Worktree,
 };
 use std::path::Path;
 
-/// What a sidebar tag or worktree menu asked for, handled after the sidebar is drawn.
+/// What a sidebar tag, worktree or submodule menu asked for, handled after the sidebar is drawn.
 pub(crate) enum Request {
     PushTag { snapshot: Snapshot, tag: String, remote: String },
     DeleteTag { snapshot: Snapshot, tag: Reference },
@@ -19,6 +21,29 @@ pub(crate) enum Request {
     RemoveWorktree { snapshot: Snapshot, worktree: Worktree },
     PruneWorktrees { snapshot: Snapshot, targets: Vec<Worktree> },
     NewWorktree,
+    AddSubmodule(Snapshot),
+    /// Deinit with `remove` false, removal with it true; both open a review.
+    ReviewSubmodule { snapshot: Snapshot, module: Submodule, remove: bool },
+}
+
+/// Review data a worker reads after the review opens.
+pub(crate) enum Loaded<T> {
+    Waiting(mpsc::Receiver<Result<T, String>>),
+    Ready(T),
+    Failed(String),
+}
+
+impl<T> Loaded<T> {
+    fn poll(&mut self) {
+        if let Self::Waiting(receiver) = self {
+            match receiver.try_recv() {
+                Ok(Ok(value)) => *self = Self::Ready(value),
+                Ok(Err(error)) => *self = Self::Failed(error),
+                Err(mpsc::TryRecvError::Disconnected) => *self = Self::Failed(text("ActionReadFailed")),
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
 }
 
 pub(crate) enum Review {
@@ -34,11 +59,32 @@ pub(crate) enum Review {
         open_tab: bool,
     },
     PruneWorktrees(Vec<Worktree>),
+    Submodule {
+        module: Submodule,
+        remove: bool,
+        details: Loaded<Details>,
+    },
 }
 
 pub(crate) enum Submission {
     Local(Action),
     Network { action: network::Action, target: String },
+    Submodule(submodules::Action),
+}
+
+/// A bounded list of paths, with the count of any not shown.
+fn path_list(ui: &mut egui::Ui, id: &str, paths: &[String], total: usize) {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(140.)
+        .show(ui, |ui| {
+            for path in paths {
+                ui.add(egui::Label::new(path).truncate()).on_hover_text(path);
+            }
+            if total > paths.len() {
+                ui.label(strings::format("SubmoduleMore", &[&(total - paths.len()).to_string()]));
+            }
+        });
 }
 
 /// The tag's short name.
@@ -111,6 +157,8 @@ impl Review {
             Self::DeleteTag { .. } => Item::DeleteTag,
             Self::RemoveWorktree { .. } => Item::RemoveWorktree,
             Self::PruneWorktrees(_) => Item::PruneWorktrees,
+            Self::Submodule { remove: true, .. } => Item::RemoveSubmodule,
+            Self::Submodule { remove: false, .. } => Item::DeinitSubmodule,
         }
     }
 
@@ -119,6 +167,8 @@ impl Review {
             Self::DeleteTag { .. } => "TagDeleteTitle",
             Self::RemoveWorktree { .. } => "WorktreeRemoveTitle",
             Self::PruneWorktrees(_) => "WorktreePruneTitle",
+            Self::Submodule { remove: true, .. } => "SubmoduleRemoveTitle",
+            Self::Submodule { remove: false, .. } => "SubmoduleDeinitTitle",
         }
     }
 
@@ -128,6 +178,8 @@ impl Review {
             Self::DeleteTag { .. } => "TagDeleteActivity",
             Self::RemoveWorktree { .. } => "WorktreeRemoveActivity",
             Self::PruneWorktrees(_) => "WorktreePruneActivity",
+            Self::Submodule { remove: true, .. } => "ActionTitleSubmoduleRemove",
+            Self::Submodule { remove: false, .. } => "ActionTitleSubmoduleDeinit",
         }
     }
 
@@ -251,6 +303,80 @@ impl Review {
                         }),
                     )
                 }
+                Self::Submodule { module, remove, details } => {
+                    details.poll();
+                    let wrap = |ui: &mut egui::Ui, line: String| {
+                        ui.add(egui::Label::new(line).wrap());
+                    };
+                    let working = snapshot.worktree.join(&module.path);
+                    let working = working.to_string_lossy().replace('/', "\\");
+                    let (label, operation) = if *remove {
+                        ("SubmoduleRemoveConfirm", submodules::Operation::Remove)
+                    } else {
+                        ("SubmoduleDeinitConfirm", submodules::Operation::Deinit)
+                    };
+                    wrap(ui, strings::format(
+                        if *remove { "SubmoduleRemoveConfirmation" } else { "SubmoduleDeinitConfirmation" },
+                        &[&module.path],
+                    ));
+                    let ready = match details {
+                        Loaded::Waiting(_) => {
+                            ui.label(text("SubmoduleReviewLoading"));
+                            false
+                        }
+                        Loaded::Failed(error) => {
+                            wrap(ui, error.clone());
+                            false
+                        }
+                        Loaded::Ready(details) if *remove => {
+                            // Every target the removal deletes, named in full.
+                            let modules = details.modules.to_string_lossy().replace('/', "\\");
+                            wrap(ui, strings::format("SubmoduleRemoveWorking", &[&working]));
+                            wrap(ui, strings::format("SubmoduleRemoveEntry", &[&details.name]));
+                            wrap(ui, strings::format(
+                                if details.modules_present { "SubmoduleRemoveModules" } else { "SubmoduleRemoveModulesMissing" },
+                                &[&modules],
+                            ));
+                            if details.change_count > 0 {
+                                ui.add_space(4.);
+                                wrap(ui, strings::format("SubmoduleRemoveChanges", &[&details.change_count.to_string()]));
+                                path_list(ui, "submodule-changes", &details.changes, details.change_count);
+                            }
+                            ui.add_space(4.);
+                            wrap(ui, text("SubmoduleRemoveStaged"));
+                            true
+                        }
+                        Loaded::Ready(details) => {
+                            if !details.initialized {
+                                wrap(ui, text("SubmoduleNotInitialized"));
+                                false
+                            } else if details.change_count > 0 {
+                                // Git refuses these; say so before anything runs.
+                                wrap(ui, text("SubmoduleDeinitDirtyReview"));
+                                path_list(ui, "submodule-changes", &details.changes, details.change_count);
+                                false
+                            } else {
+                                wrap(ui, strings::format("SubmoduleDeinitFiles", &[&working, &details.file_count.to_string()]));
+                                path_list(ui, "submodule-files", &details.files, details.file_count);
+                                ui.add_space(4.);
+                                wrap(ui, strings::format(
+                                    "SubmoduleDeinitKeeps",
+                                    &[&details.modules.to_string_lossy().replace('/', "\\")],
+                                ));
+                                true
+                            }
+                        }
+                    };
+                    (
+                        text(label),
+                        ready.then(|| {
+                            Submission::Submodule(submodules::Action {
+                                target: module.clone(),
+                                operation,
+                            })
+                        }),
+                    )
+                }
             }
         });
         workspace_style::dialog_footer(ui, |ui| {
@@ -315,6 +441,34 @@ impl Workspace {
                 self.open_review(snapshot, Review::PruneWorktrees(targets));
             }
             Request::NewWorktree => self.invoke_repository_item(Item::Worktree, ctx),
+            Request::AddSubmodule(snapshot) => {
+                if self.repository_dialog.is_none() && !self.repository_form_open() {
+                    self.repository_dialog = Some(repository_menu::Dialog::add_submodule(snapshot));
+                }
+            }
+            Request::ReviewSubmodule { snapshot, module, remove } => {
+                if self.repository_dialog.is_some() || self.repository_form_open() {
+                    return;
+                }
+                let details = match self.git.clone() {
+                    None => Loaded::Failed(text("GitErrorMissingGit")),
+                    Some(git) => {
+                        let (sender, receiver) = mpsc::channel();
+                        let lease = self.read_workers.start_required();
+                        let (ctx, snapshot, module) = (ctx.clone(), snapshot.clone(), module.clone());
+                        thread::spawn(move || {
+                            let _lease = lease;
+                            let result = git
+                                .submodule_details(&snapshot, &module, &Cancellation::default())
+                                .map_err(|e| text(&e.code()));
+                            let _ = sender.send(result);
+                            ctx.request_repaint();
+                        });
+                        Loaded::Waiting(receiver)
+                    }
+                };
+                self.open_review(snapshot, Review::Submodule { module, remove, details });
+            }
         }
     }
 

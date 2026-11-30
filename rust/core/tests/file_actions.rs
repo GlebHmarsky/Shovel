@@ -1023,6 +1023,53 @@ fn ignore_extensions_apply_repository_wide_and_nested_override_is_reported() {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn ignore_targets_write_patterns_relative_to_each_rule_file_and_hide_the_file() {
+    use shovel_core::file_rules::{Action, Scope};
+    let f = Fixture::new();
+    f.base();
+    // The global file comes from the isolated configuration; its folder does not exist yet.
+    let global = f._temp.path().join("user config").join("ignore");
+    f.cmd(&["config", "--global", "core.excludesFile", global.to_str().unwrap()]);
+    fs::create_dir_all(f.root.join("sub/deep")).unwrap();
+    fs::write(f.root.join("sub/.gitignore"), "# nested").unwrap();
+    for path in ["root.tmp", "sub/deep/near.tmp", "sub/deep/own.tmp", "local.tmp", "global.tmp"] {
+        fs::write(f.root.join(path), "keep").unwrap();
+    }
+    let cases: [(&str, Scope, bool, PathBuf, &[u8]); 5] = [
+        ("root.tmp", Scope::Root, false, f.root.join(".gitignore"), b"/root.tmp\n"),
+        ("sub/deep/near.tmp", Scope::Nested, true, f.root.join("sub/.gitignore"), b"# nested\n/deep/near.tmp\n"),
+        ("sub/deep/own.tmp", Scope::Nested, false, f.root.join("sub/deep/.gitignore"), b"/own.tmp\n"),
+        ("local.tmp", Scope::Exclude, true, f.root.join(".git/info/exclude"), b"/local.tmp\n"),
+        ("global.tmp", Scope::Global, false, global.clone(), b"/global.tmp\n"),
+    ];
+    for (path, scope, exists, file, ending) in cases {
+        let c = f.context();
+        let targets = f
+            .git
+            .ignore_targets(&c, &[path.to_owned()], &Cancellation::default())
+            .unwrap();
+        assert_eq!(targets[0].scope, Scope::Root);
+        let target = targets
+            .iter()
+            .find(|t| t.scope == scope && (scope != Scope::Nested || t.exists == exists))
+            .unwrap_or_else(|| panic!("{path}: {targets:?}"));
+        let same = |a: &std::path::Path| a.to_string_lossy().replace('/', "\\").to_lowercase();
+        assert_eq!(same(&target.file), same(&file), "{path}");
+        let r = f
+            .git
+            .edit_ignore_rules(&c, &selected(&c, Group::Untracked, &[path]), Action::IgnorePaths, target)
+            .unwrap();
+        assert!(r.succeeded(), "{path}: {:?} {}", r.message, r.output);
+        assert_eq!(r.warning, None, "{path}");
+        assert!(fs::read(&file).unwrap().ends_with(ending), "{path}");
+        assert!(!r.updated.unwrap().entries.iter().any(|e| e.path == path), "{path} still listed");
+        assert_eq!(fs::read(f.root.join(path)).unwrap(), b"keep");
+    }
+    assert_eq!(fs::read(&global).unwrap(), b"/global.tmp\n");
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn rule_edit_rejects_locked_invalid_encoding_and_oversized_files_without_rewrite() {
     use shovel_core::file_rules::Action;
     use std::os::windows::fs::OpenOptionsExt;
