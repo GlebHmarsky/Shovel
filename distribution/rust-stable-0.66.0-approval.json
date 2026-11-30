@@ -1,0 +1,8 @@
+{
+  "Version": "0.66.0",
+  "SourceCommit": "c7e1843a0306c7dee63188e2e3e3eb5fbf0b04ea",
+  "BetaPackageSHA256": "5E804730C085C8BFA4C64142738356BC3F9B9AA511D480791598D5AF0D5EE405",
+  "OwnerApproval": "2026-11-30: if everything is okay, make the current version stable; after the automated checks passed: i test it myself, all good",
+  "ParityVerified": false,
+  "Scope": "Promotion of the exact public 0.66.0 Beta binaries to Stable and GitHub Latest"
+}
