@@ -27,7 +27,7 @@ Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reus
 ## Layout stability and messages
 
 - Messages never shift or resize the layout: no layout jumps, and no animation. Show something new that needs attention in a modal (`show_dialog` with the close button, Escape and OK), never as inline text that pushes other controls.
-- The one allowed animation is the header's idle/busy roll: it stays inside its fixed, clipped block, so nothing else moves. Honor Windows "reduce animations" there too.
+- Two animations are allowed. The header's idle/busy roll stays inside its fixed, clipped block, so nothing else moves. The History filter bar, opened only on request (Ctrl+F, Repository → Filter), slides down and pushes the list. Both honor Windows "reduce animations".
 
 ## File status badges
 
