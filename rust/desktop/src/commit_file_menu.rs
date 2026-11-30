@@ -64,7 +64,6 @@ pub(super) struct Confirmation {
     pub selection: Selection,
     pub action: FileAction,
     pub message: String,
-    keyboard_focus: bool,
 }
 impl Confirmation {
     fn new(selection: Selection, action: FileAction) -> Self {
@@ -72,7 +71,6 @@ impl Confirmation {
             selection,
             action,
             message: String::new(),
-            keyboard_focus: true,
         }
     }
 }
@@ -527,7 +525,7 @@ impl Editor {
             true,
             true,
             |ui| {
-                crate::workspace_style::dialog_body(ui, |ui| {
+                let field = crate::workspace_style::dialog_body(ui, |ui| {
                     let repository = &selection.context.repository;
                     let root = repository.worktree.to_string_lossy();
                     let root = crate::path_text::PathText::new(ctx, &root);
@@ -594,52 +592,29 @@ impl Editor {
                     if !current {
                         ui.label(text("FileMenuStale"));
                     }
-                    if stash {
+                    stash.then(|| {
                         let label = ui.label(text("StashMessage"));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut confirmation.message)
-                                .char_limit(4096)
-                                .hint_text(text("StashMessage")),
-                        )
-                        .labelled_by(label.id);
+                        let field = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut confirmation.message)
+                                    .char_limit(4096)
+                                    .hint_text(text("StashMessage")),
+                            )
+                            .labelled_by(label.id);
                         if confirmation.message.len() > 4096 || confirmation.message.contains('\0')
                         {
                             ui.label(text("StashMessageLimit"));
                         }
-                    }
+                        field
+                    })
                 });
                 let enabled = current
                     && !self.action_busy()
                     && (!stash
                         || confirmation.message.len() <= 4096
                             && !confirmation.message.contains('\0'));
-                let (left, right, enter) = if stash {
-                    (false, false, false)
-                } else {
-                    ui.input_mut(|input| {
-                        let left = input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft);
-                        let right = input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight);
-                        let mut enter = false;
-                        input.events.retain(|event| {
-                            if let egui::Event::Key {
-                                key: egui::Key::Enter,
-                                pressed: true,
-                                repeat,
-                                modifiers,
-                                ..
-                            } = event
-                            {
-                                enter |= !repeat && modifiers.is_none();
-                                return false;
-                            }
-                            true
-                        });
-                        (left, right, enter)
-                    })
-                };
-                crate::workspace_style::dialog_actions(ui, |ui| {
-                    let dismiss = ui.button(text("ActionCancel"));
-                    let discard = ui.add_enabled(
+                crate::workspace_style::dialog_footer(ui, |ui| {
+                    let primary = ui.add_enabled(
                         enabled,
                         egui::Button::new(text(if stash {
                             "FileStashButton"
@@ -647,17 +622,22 @@ impl Editor {
                             "FileDiscardButton"
                         })),
                     );
-                    if !stash {
-                        if left || !enabled && (confirmation.keyboard_focus || discard.has_focus())
-                        {
-                            dismiss.request_focus();
-                        } else if enabled && (right || confirmation.keyboard_focus) {
-                            discard.request_focus();
+                    let dismiss = ui.button(text("ActionCancel"));
+                    // A stash starts on its message. A discard starts on Cancel, so
+                    // Enter never discards unprompted, and returns there whenever the
+                    // reviewed targets turn stale or current again.
+                    match &field {
+                        Some(field) => {
+                            crate::workspace_style::dialog_initial_focus(ui, "stash", &[field])
                         }
-                        confirmation.keyboard_focus = false;
+                        None => crate::workspace_style::dialog_initial_focus(
+                            ui,
+                            ("discard", enabled),
+                            &[&dismiss],
+                        ),
                     }
-                    accept = discard.clicked() || enabled && enter && discard.has_focus();
-                    cancel = dismiss.clicked() || enter && dismiss.has_focus();
+                    accept = primary.clicked();
+                    cancel = dismiss.clicked();
                 });
             },
         );

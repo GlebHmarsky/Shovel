@@ -56,6 +56,10 @@ pub struct Context {
     pub(crate) filters: Vec<OsString>,
     pub(crate) standard_lfs: bool,
     pub(crate) index_copy: IndexCopy,
+    /// A targeted reconciliation built this context right after its action and
+    /// re-confirmed the identity and configuration of `repository`, so the full
+    /// read that follows may take its directories instead of running `rev-parse`.
+    pub(crate) reconciled: bool,
 }
 /// The ordinary `.git/index` bytes that `index_stamp` was read from, with Git's
 /// `ls-files --stage --debug` listing of them. Identical bytes give an identical
@@ -409,6 +413,11 @@ struct BranchStatus<'a> {
     branch: &'a [u8],
     rows: &'a [u8],
 }
+/// Whether a status branch header saw the HEAD commit and branch that `repository` has.
+fn status_matches(head: &[u8], branch: &[u8], repository: &Snapshot) -> bool {
+    head == repository.head.as_deref().unwrap_or("(initial)").as_bytes()
+        && branch == repository.branch.as_deref().unwrap_or("(detached)").as_bytes()
+}
 
 fn status_branch(mut bytes: &[u8]) -> Result<BranchStatus<'_>, Error> {
     let mut head = None;
@@ -757,7 +766,26 @@ impl Git {
     /// this worktree's on-disk identity, whose fingerprint covers the `.git` pointer
     /// and directory IDs. Refs, index, configuration and status are always read
     /// fresh and checked against each other as usual.
+    ///
+    /// A reconciled `previous` (see [`Context::reconciled`]) stands in for
+    /// `verified` while the configuration still has its stamp, which also rules
+    /// out a `core.worktree` change; otherwise the read runs again with `rev-parse`.
     pub fn working_copy_verified(
+        &self,
+        root: &Path,
+        verified: Option<&crate::git::Snapshot>,
+        previous: Option<&Context>,
+        cancel: &Cancellation,
+    ) -> Result<Context, Error> {
+        let Some(reconciled) = previous.filter(|p| verified.is_none() && p.reconciled) else {
+            return self.read_working_copy(root, verified, previous, cancel);
+        };
+        match self.read_working_copy(root, Some(&reconciled.repository), previous, cancel) {
+            Ok(context) if context.config_stamp == reconciled.config_stamp => Ok(context),
+            _ => self.read_working_copy(root, None, previous, cancel),
+        }
+    }
+    fn read_working_copy(
         &self,
         root: &Path,
         verified: Option<&crate::git::Snapshot>,
@@ -837,14 +865,7 @@ impl Git {
             (None, Some(p)) if p.config_stamp == config_stamp => p.head_message.clone(),
             (None, _) => self.working_head_message(root, &repository, cancel)?,
         };
-        if status_head != repository.head.as_deref().unwrap_or("(initial)").as_bytes()
-            || status_branch
-                != repository
-                    .branch
-                    .as_deref()
-                    .unwrap_or("(detached)")
-                    .as_bytes()
-        {
+        if !status_matches(&status_head, &status_branch, &repository) {
             return Err(Error::Stale);
         }
         let merge_message = if repository.operations == ["merge"] {
@@ -883,6 +904,7 @@ impl Git {
             filters,
             standard_lfs,
             index_copy,
+            reconciled: false,
         })
     }
     fn working_head_message(
@@ -1216,10 +1238,12 @@ impl Git {
     ) -> Result<Option<Context>, Error> {
         let reviewed = &context.repository;
         let root = &reviewed.worktree;
-        let ((after, outside, index_copy), mut actual) = std::thread::scope(|scope| {
+        let ((after, outside, index_copy), status) = std::thread::scope(|scope| {
             let index = std::thread::Builder::new()
                 .spawn_scoped(scope, || self.captured_index(reviewed, targets, cancel))?;
-            let status = self.read_worktree_status(root, &context.filters, true, targets, cancel);
+            // The branch header confirms HEAD and its branch, as `for-each-ref HEAD` would.
+            let status =
+                self.read_status_bytes(root, &context.filters, true, targets, true, cancel);
             let index = index.join()
                 .map_err(|_| std::io::Error::other("index reconciliation worker stopped"))??;
             Ok::<_, Error>((index, status?))
@@ -1228,18 +1252,23 @@ impl Git {
         if outside.as_deref() != Some(prior_outside) {
             return Ok(None);
         }
+        let status = status_branch(&status)?;
+        if !status_matches(status.head, status.branch, reviewed) {
+            return Ok(None);
+        }
+        let mut actual = parse_status(status.rows)?;
         if context.standard_lfs {
             crate::lfs::normalize(self, root, &mut actual, cancel)?;
         }
         if actual
             .iter()
             .any(|entry| !ordinary_modification(entry) || !targets.contains(entry.path.as_str()))
-            || !self.validate_index_state(context, cancel, || {
-                if index_copy.listing(self.regular_index_image(reviewed)).is_some() {
-                    return Ok(true);
-                }
-                Ok(self.semantic_index(reviewed, cancel)? == after)
-            })?
+            || identity::read(root)? != reviewed.identity
+            || git::operation_markers(&reviewed.git_directory) != reviewed.operations
+            || self.config_stamp(root, cancel)? != context.config_stamp
+            || index_copy.listing(self.regular_index_image(reviewed)).is_none()
+                && self.semantic_index(reviewed, cancel)? != after
+            || identity::read(root)? != reviewed.identity
         {
             return Ok(None);
         }
@@ -1253,6 +1282,7 @@ impl Git {
             .sort_by(|a, b| a.group.cmp(&b.group).then(a.path.cmp(&b.path)));
         updated.index_stamp = after;
         updated.index_copy = index_copy;
+        updated.reconciled = true;
         Ok(Some(updated))
     }
     // Bound this fast check to an ordinary worktree index. Split and sparse

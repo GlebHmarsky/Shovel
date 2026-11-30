@@ -199,12 +199,15 @@ impl Editor {
                             ui.label(strings::format("ConflictCloseEdits", &[&pane.path]));
                         }
                     });
-                    crate::workspace_style::dialog_actions(ui, |ui| {
-                        if ui.button(text("ActionCancel")).clicked() {
-                            answer = Some(false);
-                        }
-                        if ui.button(text("RustDiscardConflictText")).clicked() {
+                    crate::workspace_style::dialog_footer(ui, |ui| {
+                        let discard = ui.button(text("RustDiscardConflictText"));
+                        let cancel = ui.button(text("ActionCancel"));
+                        crate::workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+                        if discard.clicked() {
                             answer = Some(true);
+                        }
+                        if cancel.clicked() {
+                            answer = Some(false);
                         }
                     });
                 },

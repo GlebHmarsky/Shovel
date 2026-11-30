@@ -1118,19 +1118,58 @@ fn lfs_and_ignore_submenus_write_only_the_selected_root_rules() {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn discard_starts_focused_and_left_enter_cancels() {
+fn commit_window_reviews_start_safe_and_tab_in_footer_order() {
+    use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+    use egui::{Key, Modifiers};
     let mut h = Harness::new();
-    h.click("Unstaged · Modified · file.txt");
-    h.key(egui::Key::Delete, egui::Modifiers::NONE);
-    assert!(h.editor.file_confirmation.is_some());
-    h.key(egui::Key::ArrowLeft, egui::Modifiers::NONE);
-    h.key(egui::Key::Enter, egui::Modifiers::NONE);
-    assert!(h.editor.file_confirmation.is_none());
+    let [close, cancel] = ["WindowClose", "ActionCancel"].map(text);
+    let head = h.editor.context.as_ref().unwrap().repository.head.clone();
+
+    // Amend rewrites history: it starts on Cancel, so Enter keeps HEAD.
+    h.editor.amend = true;
+    h.editor.draft.subject = "reviewed replacement".into();
+    h.editor.edited();
+    h.editor.request_commit(false, &h.ctx);
+    assert!(h.editor.confirm_amend.is_some());
+    let amend = text("CommitAmendReview");
+    let mut render = |e| h.render(e);
+    assert_keyboard_path(&mut render, &cancel, &[&*close, &*amend, &*cancel]);
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    drop(render);
+    assert!(h.editor.confirm_amend.is_none() && !h.editor.busy);
+    h.editor.amend = false;
+
+    // A stash starts on its message field, and Escape cancels it.
+    h.menu();
+    h.click(&strings::format("FileStashLabel", &["1"]));
+    let (message, stash) = (text("StashMessage"), text("FileStashButton"));
+    let mut render = |e| h.render(e);
+    assert_keyboard_path(&mut render, &message, &[&*close, &*message, &*stash, &*cancel]);
+    tap(&mut render, Key::Escape, Modifiers::NONE);
+    drop(render);
+    assert!(h.editor.file_confirmation.is_none() && !h.editor.busy);
+
+    // A discard starts on Cancel: Enter and Escape both keep the file.
+    let discard = text("FileDiscardButton");
+    for key in [Key::Enter, Key::Escape] {
+        h.click("Unstaged · Modified · file.txt");
+        h.key(Key::Delete, Modifiers::NONE);
+        assert!(h.editor.file_confirmation.is_some());
+        let mut render = |e| h.render(e);
+        assert_keyboard_path(&mut render, &cancel, &[&*close, &*discard, &*cancel]);
+        tap(&mut render, key, Modifiers::NONE);
+        drop(render);
+        assert!(h.editor.file_confirmation.is_none() && !h.editor.busy);
+    }
     assert_eq!(fs::read(h.editor.path.join("file.txt")).unwrap(), b"worktree\n");
+    assert_eq!(h.editor.context.as_ref().unwrap().repository.head, head);
 
-
-    h.key(egui::Key::Delete, egui::Modifiers::NONE);
-    h.key(egui::Key::Enter, egui::Modifiers::NONE);
-    h.until(|editor| !editor.busy && editor.file_confirmation.is_none());
+    // Moving to Discard first is the deliberate confirmation.
+    h.click("Unstaged · Modified · file.txt");
+    h.key(Key::Delete, Modifiers::NONE);
+    h.key(Key::Tab, Modifiers::SHIFT);
+    h.key(Key::Enter, Modifiers::NONE);
+    assert!(h.editor.file_confirmation.is_none() && h.editor.busy);
+    h.until(|editor| !editor.busy);
     assert_eq!(fs::read(h.editor.path.join("file.txt")).unwrap(), b"staged\n");
 }
