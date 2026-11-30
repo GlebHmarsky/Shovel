@@ -116,7 +116,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
 }
 
 #[test]
-fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
+fn file_lists_end_at_the_commit_editor_whose_description_grows_with_its_text_up_to_a_cap() {
     let mut h = Harness::new();
     h.editor.inline = true;
     for (size, zoom) in [(egui::vec2(1100., 680.), 1.), (egui::vec2(650., 310.), 2.)] {
@@ -163,6 +163,106 @@ fn inline_file_splitter_ends_at_the_fixed_commit_editor() {
         assert_ne!(below.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
         assert!(boundary > 0.);
     }
+    // The same 1100 × 680 point layout at 100% and at 150%; bounds are in points.
+    for zoom in [1., 1.5] {
+        let size = egui::vec2(1100., 680.);
+        let area = 680.;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.set_zoom_factor(zoom);
+        let render = |h: &mut Harness, events| {
+            let mut output = ctx.run_ui(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            }, |ui| h.editor.show_inline(ui, true));
+            output.textures_delta.clear();
+            released(output)
+        };
+        // One frame per draft, as a restored draft gets: the message panel is at its final
+        // height at once, stays there, and the file splitter ends exactly where it starts.
+        let show = |h: &mut Harness, description: String, again: bool| {
+            h.editor.draft.description = description;
+            let out = render(h, vec![]);
+            let height = h.editor.message_height;
+            let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+            let bounds = |role: egui::Role, label: Option<&str>| {
+                nodes.iter()
+                    .find(|(_, n)| n.role() == role && label.is_none_or(|l| n.label() == Some(l)))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap_or_else(|| panic!("missing {role:?}"))
+            };
+            let files = bounds(egui::Role::Splitter, None).y1 as f32;
+            assert!((files + height - area).abs() <= 1., "files {files} + message {height} at {zoom}");
+            let commit = bounds(egui::Role::Button, Some(&text("Commit"))).y1 as f32;
+            assert!(commit <= area && area - commit <= 16., "Commit ends at {commit} at {zoom}");
+            if again {
+                render(h, vec![]);
+                assert_eq!(h.editor.message_height, height, "the box grew over frames at {zoom}");
+            }
+            (height, out)
+        };
+        // The new context applies its zoom in its first frame.
+        render(&mut h, vec![]);
+        let lines = |count: usize| (0..count).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+        let minimum = show(&mut h, String::new(), false).0;
+        assert_eq!(show(&mut h, lines(3), false).0, minimum);
+        let four = show(&mut h, lines(4), false).0;
+        let row = show(&mut h, lines(5), false).0 - four;
+        assert!(row > 10. && (four - minimum - row).abs() <= 1., "row {row}, {minimum} → {four}");
+        // One long line wraps at the box's width and grows it by its wrapped rows.
+        let wrapped = show(&mut h, "x".repeat(700), true).0;
+        assert!(wrapped >= minimum + 2. * row - 0.5, "{wrapped} for a wrapped line at {zoom}");
+        // A long draft stops at half the area, the lists keep four rows each, and the box scrolls.
+        let (capped, out) = show(&mut h, lines(200), true);
+        assert!(capped <= area / 2. + 0.5 && area - capped >= 240., "capped at {capped}");
+        let description = |out: &crate::workspace_interaction_tests::Released| {
+            out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with("line 0\n") => {
+                    Some((t.pos.y + t.galley.size().y, shape.clip_rect))
+                }
+                _ => None,
+            }).expect("description text")
+        };
+        let (bottom, clip) = description(&out);
+        assert!(bottom > clip.bottom() + 100., "the capped box scrolls");
+        // Typing at the end scrolls the caret into view without resizing anything.
+        let node = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .find(|(_, n)| n.role() == egui::Role::MultilineTextInput)
+            .and_then(|(_, n)| n.bounds()).unwrap();
+        let point = egui::pos2(node.x0 as f32 + 20., node.y0 as f32 + 8.);
+        render(&mut h, vec![egui::Event::PointerMoved(point)]);
+        for pressed in [true, false] {
+            render(&mut h, vec![crate::workspace_interaction_tests::button(point, pressed)]);
+        }
+        let end = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        render(&mut h, vec![egui::Event::Key {
+            key: egui::Key::End, physical_key: Some(egui::Key::End), pressed: true, repeat: false, modifiers: end,
+        }]);
+        render(&mut h, vec![egui::Event::Text("!".into())]);
+        let out = render(&mut h, vec![]);
+        assert!(h.editor.draft.description.ends_with("line 199!"));
+        assert_eq!(h.editor.message_height, capped);
+        let (bottom, clip) = description(&out);
+        assert!((clip.top()..=clip.bottom() + 1.).contains(&bottom), "caret row {bottom} in {clip:?}");
+        // Removing the text shrinks the box back to its original height.
+        assert_eq!(show(&mut h, String::new(), false).0, minimum);
+    }
+    // The separate Commit window takes the extra height from its file lists the same way.
+    h.editor.inline = false;
+    let measure = |h: &mut Harness, description: &str| {
+        h.editor.draft.description = description.into();
+        let out = released(h.render(vec![]));
+        let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        // The file panel's splitter, not the embedded window's resize edges.
+        let splitter = nodes.iter().find(|(_, n)| n.role() == egui::Role::Splitter && n.label() == Some("Resize panel"))
+            .and_then(|(_, n)| n.bounds()).unwrap();
+        (h.editor.message_height, splitter.y1 as f32)
+    };
+    let (short, files) = measure(&mut h, "");
+    let (tall, shorter_files) = measure(&mut h, &"more\n".repeat(12));
+    assert!(tall > short + 50., "{short} → {tall}");
+    assert!((files - shorter_files - (tall - short)).abs() <= 1., "{files} → {shorter_files}");
 }
 
 #[test]
