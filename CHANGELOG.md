@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.65.0 - 2026-11-30
+
+- History has a filter bar: narrow the list by branch, author, message or file and folder path. Git does the filtering, 200 rows per page as before. Ctrl+F focuses it, Esc or Clear removes it, and filters stay with their tab until restart. Author and message filters show the graph as dots, because Git cannot link the matching commits.
+- Tags can be pushed one at a time to a chosen remote, and deleted after one review that names the tag and its commit, optionally on a remote too.
+- The sidebar lists worktrees with their branch and state. Open one in a tab, remove it after a review that shows the exact path (forcing removal of one with changes is a separate, explained choice), or prune stale entries from the Repository menu.
+- The Commit window's Amend, Discard and Stash reviews start on a safe control and Tab follows the buttons as shown. Holding Enter or pressing Ctrl+Enter no longer confirms an open review, and Left then Enter in the Discard review no longer discards.
+- Staging or unstaging a file starts two fewer Git processes.
+
 ## Rust 0.64.0 - 2026-11-30
 
 - Pull and Push are now one Sync button, and this update switches you to it once. Sync fetches, pulls when there are incoming commits and pushes when there are outgoing ones, with your saved Pull and Push options. It never pushes after a failed or conflicted pull and never force pushes. To get the separate buttons back, choose Settings → Git → Network buttons → Separate Pull and Push; Shovel keeps that choice.
