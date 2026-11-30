@@ -321,7 +321,8 @@ mod tests {
         let tab = &app.tabs[0];
         assert!(tab.error.is_none() && tab.sidebar.error.is_none(), "{:?} {:?}", tab.error, tab.sidebar.error);
         assert!(tab.sidebar.value.is_some() && tab.view.filter.filtered());
-        let subjects: Vec<_> = tab.page.as_ref().unwrap().entries.iter().map(|e| e.commit.subject().to_owned()).collect();
+        let rows = tab.rows.as_ref().unwrap();
+        let subjects: Vec<_> = (0..rows.len()).map(|row| rows.index.subject(row).to_owned()).collect();
         assert_eq!(subjects, ["Commit 123"], "the filtered page");
         // One History read, then one filter read (and at most one refresh for a late
         // notice about the fixture's own files): frames restarted nothing.
