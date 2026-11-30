@@ -320,11 +320,12 @@ pub fn sync_button(
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum MenuChoice {
     Pull,
     Push,
     Options,
+    ForcePush(PushTarget),
 }
 
 impl Controller {
@@ -333,7 +334,7 @@ impl Controller {
         self.runs.iter().any(|run| {
             !run.done
                 && !run.background
-                && matches!(run.label, "Sync" | "Pull" | "Push")
+                && matches!(run.label, "Sync" | "Pull" | "Push" | "ForcePushRun")
                 && crate::Workspace::same_path(&run.path, path)
         })
     }
@@ -408,6 +409,8 @@ impl Controller {
                 button.on_disabled_hover_text(&tooltip)
             };
             let mut choice = None;
+            // Cached: only a branch whose upstream has diverged from it can be forced.
+            let force = super::force_push::diverged_target(snapshot, &self.divergence.state);
             ui.add_enabled_ui(available, |ui| {
                 workspace_style::options_menu(ui, text("SyncMenu"), |ui| {
                     for (key, item) in [
@@ -419,6 +422,16 @@ impl Controller {
                             choice = Some(item);
                             ui.close();
                         }
+                    }
+                    ui.separator();
+                    let forced = ui
+                        .add_enabled(force.is_some(), egui::Button::new(text("ForcePushOffer")))
+                        .on_disabled_hover_text(text("ForcePushMenuDisabled"));
+                    if forced.clicked()
+                        && let Some(target) = force.clone()
+                    {
+                        choice = Some(MenuChoice::ForcePush(target));
+                        ui.close();
                     }
                 });
             });
@@ -441,6 +454,11 @@ impl Controller {
                 }
                 Some(MenuChoice::Options) => {
                     self.open_sync_options(path, snapshot, settings, scheduler, &ctx);
+                }
+                Some(MenuChoice::ForcePush(target)) => {
+                    if let Some(snapshot) = snapshot {
+                        self.review_force_push(snapshot, target, git.clone(), scheduler, &ctx);
+                    }
                 }
                 None => {}
             }

@@ -626,3 +626,52 @@ fn tag_push_never_forces_and_a_failed_remote_deletion_keeps_the_local_tag() {
     assert!(command(&f.git, &f.remote, &["tag", "--list"]).is_empty());
     assert!(command(&f.git, &f.root, &["tag", "--list"]).is_empty());
 }
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn force_push_leases_the_reviewed_remote_commit_and_refuses_when_it_moved() {
+    use shovel_core::force_push;
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
+    fs::write(f.root.join("local"), "local\n").unwrap();
+    command(&f.git, &f.root, &["add", "local"]);
+    command(&f.git, &f.root, &["commit", "-m", "local"]);
+    let local = command(&f.git, &f.root, &["rev-parse", "HEAD"]);
+    let theirs = f.incoming("theirs", "remote\n");
+    let rejected = f.run(Action::Push { target: None, all_tags: false, set_upstream: false });
+    assert!(!rejected.succeeded());
+    assert!(force_push::rejected_for_new_commits(&rejected.output, "main"), "{}", rejected.output);
+    let target = PushTarget {
+        source: "main".into(),
+        commit: None,
+        destination: Target { remote: "origin".into(), branch: "main".into() },
+    };
+    let review = || {
+        let fetched = f.run(Action::Fetch { remote: Some("origin".into()), all: false });
+        assert!(fetched.succeeded(), "{}", fetched.output);
+        f.git.force_push_preview(&f.root, &target, &cancel).unwrap()
+    };
+    let preview = review();
+    assert_eq!((preview.expected.as_str(), preview.target.commit.as_deref()), (theirs.as_str(), Some(local.as_str())));
+    let overwritten = preview.overwritten.iter().map(|e| (&*e.hash, &*e.subject)).collect::<Vec<_>>();
+    assert_eq!(overwritten, [(&*theirs, "incoming")]);
+    assert_eq!((preview.overwritten_total, preview.replacing_total), (1, 1));
+    assert_eq!(preview.replacing[0].hash, local);
+
+    // The remote moved after the review: the lease refuses and nothing is overwritten.
+    let moved = f.incoming("moved", "again\n");
+    let lease = |preview: &force_push::Preview| Action::ForcePush {
+        target: preview.target.clone(),
+        expected: preview.expected.clone(),
+    };
+    let refused = f.run(lease(&preview));
+    assert_eq!(refused.message.as_deref(), Some("ForcePushLeaseFailed"), "{}", refused.output);
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "main"]), moved);
+
+    // A fresh review leases the new tip and replaces both remote commits.
+    let preview = review();
+    assert_eq!((preview.expected.as_str(), preview.overwritten_total), (moved.as_str(), 2));
+    let pushed = f.run(lease(&preview));
+    assert!(pushed.succeeded(), "{} {:?}", pushed.output, pushed.message);
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "main"]), local);
+}

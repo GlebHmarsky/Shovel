@@ -61,9 +61,11 @@ impl LocalAction {
 }
 
 /// What an accepted network job runs once its repository is validated.
-enum Work {
+pub(super) enum Work {
     Network { action: Action, resolve_push: bool },
     Sync(Box<shovel_core::sync::Plan>),
+    /// Fetch the push target's remote, then read the force push review.
+    ForcePreview(PushTarget),
 }
 
 impl Controller {
@@ -187,9 +189,9 @@ impl Controller {
         self.activate_work(ticket, target, Work::Sync(Box::new(forms.plan())), snapshot, git, scheduler, ctx);
     }
 
-    /// One accepted network job: Fetch, Pull or Push, or a whole Sync.
+    /// One accepted network job: Fetch, Pull or Push, a whole Sync, or a force push review.
     #[allow(clippy::too_many_arguments)]
-    fn activate_work(
+    pub(super) fn activate_work(
         &mut self,
         (request, sequence): (u64, u64),
         target: Option<String>,
@@ -249,8 +251,14 @@ impl Controller {
                             ));
                             ctx.request_repaint();
                         }
-                        git.execute_network(&review, action, Some(&auth), Some(progress))
-                            .map_err(|e| error_log(&e))
+                        let completed = git
+                            .execute_network(&review, action, Some(&auth), Some(progress))
+                            .map_err(|e| error_log(&e))?;
+                        force_push::after_push(&git, &review, action, &completed, sequence, &sender);
+                        Ok(completed)
+                    }
+                    Work::ForcePreview(target) => {
+                        force_push::preview(&git, &review, target, &auth, progress, &sender)
                     }
                     Work::Sync(plan) => {
                         let synced = git
@@ -260,6 +268,9 @@ impl Controller {
                             captured.worktree.clone(),
                             synced.push_rejected,
                         ));
+                        if synced.push_rejected {
+                            force_push::after_push(&git, &review, &plan.push, &synced.completed, sequence, &sender);
+                        }
                         let mut completed = synced.completed;
                         let summary = if synced.steps == [shovel_core::sync::Step::Fetch]
                             && completed.succeeded()

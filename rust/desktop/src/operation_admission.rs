@@ -14,6 +14,9 @@ pub(super) enum RequestKind {
     SyncOptions,
     /// A tag push or remote tag deletion, labelled by its Activity text key.
     Tag(&'static str),
+    /// The fetch and read behind the force push review, then the reviewed push.
+    ForceReview,
+    ForcePush,
 }
 impl RequestKind {
     fn for_worktree(self, settings: &Settings, worktree: &Path) -> Self {
@@ -37,6 +40,8 @@ impl RequestKind {
             Self::SyncToolbar | Self::Sync => "Sync",
             Self::SyncOptions => "SyncOptions",
             Self::Tag(label) => label,
+            Self::ForceReview => "ForcePushReview",
+            Self::ForcePush => "ForcePushRun",
         }
     }
     fn lane(self) -> Lane {
