@@ -25,6 +25,8 @@ pub struct Cache {
     pub submodule_name: Option<String>,
     known_superproject: bool,
     receiver: Option<Receiver<Read>>,
+    /// The identity and ref fingerprints the read in flight was started for.
+    reading: Option<(String, String)>,
     cancel: Cancellation,
 }
 impl Drop for Cache {
@@ -45,10 +47,15 @@ impl Cache {
             )
         });
     }
+    /// A real change (watcher event, refresh, finished action) drops the read in flight.
     pub fn invalidate(&mut self) {
         self.cancel.cancel();
         self.receiver = None;
+        self.reading = None;
     }
+    /// Reads the lists for `snapshot`. A read already running for the same
+    /// snapshot is kept, not restarted: asking again without a change in
+    /// between must not keep a read from ever finishing.
     pub fn start(
         &mut self,
         git: Arc<Git>,
@@ -56,7 +63,12 @@ impl Cache {
         ctx: &egui::Context,
         workers: &crate::read_workers::Workers,
     ) {
+        let key = (snapshot.identity.fingerprint.clone(), snapshot.fingerprint.clone());
+        if self.receiver.is_some() && self.reading.as_ref() == Some(&key) {
+            return;
+        }
         self.invalidate();
+        self.reading = Some(key);
         self.cancel = Cancellation::default();
         let cancel = self.cancel.clone();
         let snapshot = crate::history_cache::metadata(snapshot);
@@ -67,23 +79,31 @@ impl Cache {
         let lease = workers.start(cancel.clone());
         thread::spawn(move || {
             let _lease = lease;
-            #[cfg(test)]
-            crate::history_cache::tests::wait_for_read(&snapshot.worktree);
-            let sidebar = git.sidebar(&snapshot, &cancel).map_err(|e| text(&e.code()));
-            // The history read's rev-parse already answered; ask Git only for a
-            // snapshot that did not come from it.
-            let superproject = if discover_superproject {
-                snapshot
-                    .superproject
-                    .clone()
-                    .or_else(|| git.superproject_worktree(&snapshot, &cancel).ok())
-            } else {
-                None
-            };
-            let _ = sender.send(Read {
-                sidebar,
-                superproject,
+            // Always answer, so a joined read can never be one that died silently.
+            let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                crate::history_cache::tests::wait_for_read(&snapshot.worktree);
+                let sidebar = git.sidebar(&snapshot, &cancel).map_err(|e| text(&e.code()));
+                // The history read's rev-parse already answered; ask Git only for a
+                // snapshot that did not come from it.
+                let superproject = if discover_superproject {
+                    snapshot
+                        .superproject
+                        .clone()
+                        .or_else(|| git.superproject_worktree(&snapshot, &cancel).ok())
+                } else {
+                    None
+                };
+                Read {
+                    sidebar,
+                    superproject,
+                }
+            }))
+            .unwrap_or_else(|_| Read {
+                sidebar: Err(text("SidebarFailed")),
+                superproject: None,
             });
+            let _ = sender.send(read);
             ctx.request_repaint();
         });
     }
@@ -91,6 +111,7 @@ impl Cache {
         let mut changed = false;
         if let Some(result) = self.receiver.as_ref().and_then(|r| r.try_recv().ok()) {
             self.receiver = None;
+            self.reading = None;
             if let Some(parent) = result.superproject {
                 self.set_superproject(path, parent.as_deref());
             }
@@ -252,5 +273,58 @@ mod tests {
         );
         cache.poll(&ctx, &snapshot.worktree);
         assert_eq!(cache.value.as_ref().unwrap().branches.len(), 4);
+    }
+
+    /// A frame every 10 ms, each receiving results first as eframe does, while the
+    /// History, sidebar and filter reads run. The filter is asked for again by every
+    /// frame and the sidebar is asked for again for the same snapshot: identical
+    /// requests keep the read in flight, so each read starts once and finishes.
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn reads_finish_while_frames_paint_every_10_ms() {
+        let f = Fixture::new();
+        let ctx = egui::Context::default();
+        let mut app = crate::workspace_interaction_tests::workspace();
+        app.tabs.clear();
+        app.settings.set("AutoFetchEnabled", serde_json::json!(false));
+        app.settings.set("CheckUpdatesPeriodically", serde_json::json!(false));
+        let git = Arc::new(f.git.clone());
+        app.git = Some(git.clone());
+        app.open(f.root.clone(), &ctx);
+        app.open_history_filter();
+        app.tabs[0].view.filter.message = "Commit 123".into();
+        let first = app.tabs[0].view.generation;
+        assert!(app.tabs[0].loading, "the History read is in flight");
+        let (mut sidebar_seen, end) = (false, Instant::now() + Duration::from_secs(20));
+        loop {
+            app.receive(&ctx);
+            frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+            let tab = &mut app.tabs[0];
+            if tab.sidebar.pending() {
+                sidebar_seen = true;
+                let snapshot = tab.history.as_ref().unwrap().snapshot.clone();
+                tab.sidebar.start(git.clone(), &snapshot, &ctx, &app.read_workers);
+            }
+            let filter = &tab.view.filter;
+            if sidebar_seen && !tab.loading && !tab.sidebar.pending() && !filter.pending(&tab.path) && app.read_workers.idle() {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "reads did not finish: loading {}, sidebar {}, filter {}",
+                tab.loading,
+                tab.sidebar.pending(),
+                filter.pending(&tab.path)
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        let tab = &app.tabs[0];
+        assert!(tab.error.is_none() && tab.sidebar.error.is_none(), "{:?} {:?}", tab.error, tab.sidebar.error);
+        assert!(tab.sidebar.value.is_some() && tab.view.filter.filtered());
+        let subjects: Vec<_> = tab.page.as_ref().unwrap().entries.iter().map(|e| e.commit.subject().to_owned()).collect();
+        assert_eq!(subjects, ["Commit 123"], "the filtered page");
+        // One History read, then one filter read (and at most one refresh for a late
+        // notice about the fixture's own files): frames restarted nothing.
+        assert!(tab.view.generation.wrapping_sub(first) <= 2, "{} History reads", tab.view.generation.wrapping_sub(first) + 1);
     }
 }
