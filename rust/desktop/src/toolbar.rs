@@ -8,6 +8,7 @@ impl Workspace {
     pub(super) fn show_toolbar(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
         let FrameFlags { activity_was_open, sidebar_commit, modal_open, palette, .. } = flags;
         let mut activity_anchor = None;
+        let mut activity_toggle = None;
         egui::Panel::top("toolbar")
             // The bottom gap keeps the header block off the repository tabs below it.
             .frame(workspace_style::pane(palette.chrome, 6, 0).inner_margin(egui::Margin {
@@ -355,6 +356,7 @@ impl Workspace {
                             });
                         let rect = context_response.response.rect;
                         activity_anchor = Some(rect.center_bottom() + egui::vec2(0., 4.));
+                        activity_toggle = Some(rect);
                         let activity = context_response.response.interact(egui::Sense::click());
                         let activity_title = strings::text("ActivityTitle");
                         activity.widget_info(|| {
@@ -411,7 +413,7 @@ impl Workspace {
             let mut open = true;
             let selected_path = self.tabs.get(self.selected).map(|t| t.path.clone());
             let available = ctx.content_rect();
-            let min_size = egui::vec2(360., 180.);
+            let min_size = egui::vec2(360., 200.);
             let size = egui::vec2(760., 415.)
                 .min(available.size() - egui::vec2(16., 80.))
                 .max(min_size);
@@ -434,14 +436,20 @@ impl Workspace {
                 }
             }
             let mut reopen = None;
-            workspace_style::show_closable_window(&ctx, window, &title, &mut open, |ui| {
+            let dismissible = !modal_open && !self.closing;
+            workspace_style::show_light_dismiss_window(&ctx, window, &title, &mut open, activity_toggle, dismissible, |ui| {
+                    // Fill the saved size whatever the content, so an empty tab keeps the window's size.
+                    ui.set_min_size(ui.available_size());
                     ui.horizontal_wrapped(|ui| {
                         for (filter, key) in [
                             (operations::ActivityFilter::All, "ActivityAll"),
                             (operations::ActivityFilter::User, "ActivityUser"),
                             (operations::ActivityFilter::Background, "ActivityBackground"),
                         ] {
-                            ui.selectable_value(&mut self.operations.filter, filter, strings::text(key));
+                            let selected = self.operations.filter == filter;
+                            if workspace_style::accent_tab(ui, selected, &strings::text(key)).clicked() {
+                                self.operations.filter = filter;
+                            }
                         }
                         ui.separator();
                         ui.checkbox(&mut self.activity_all, strings::text("ActivityAllRepositories"));
