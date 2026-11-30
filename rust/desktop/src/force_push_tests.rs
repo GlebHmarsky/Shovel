@@ -52,7 +52,7 @@ fn a_refused_push_offers_a_reviewed_lease_that_only_its_button_confirms() {
     let mine = commit(&work, "mine.txt");
     let remote_tip = || command(&git, &remote, &["rev-parse", "main"]);
 
-    let helper = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ShovelAskPass.exe");
+    let helper = crate::test_askpass();
     assert!(helper.is_file(), "build shovel-askpass before this focused check");
     let mut controller = Controller { helper: Some(helper), ..Default::default() };
     let scheduler = Scheduler::default();

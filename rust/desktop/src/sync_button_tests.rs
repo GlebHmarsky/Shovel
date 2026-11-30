@@ -294,7 +294,7 @@ fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
     let (temp, git, _) = tracked();
     let work = temp.path().to_path_buf();
     let remote = work.join("remote.git");
-    let helper = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ShovelAskPass.exe");
+    let helper = crate::test_askpass();
     assert!(helper.is_file(), "build shovel-askpass before this focused check");
     let mut controller = Controller { helper: Some(helper), ..Default::default() };
     let scheduler = Scheduler::default();

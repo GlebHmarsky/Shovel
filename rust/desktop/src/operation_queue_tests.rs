@@ -6,8 +6,7 @@ use crate::workspace_interaction_tests::{frame, workspace};
 use std::fs;
 
 fn controller() -> Controller {
-    let helper =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ShovelAskPass.exe");
+    let helper = crate::test_askpass();
     assert!(
         helper.is_file(),
         "build shovel-askpass before this focused check"

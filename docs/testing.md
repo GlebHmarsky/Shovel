@@ -17,7 +17,7 @@ Testing time is a cost the owner pays on every change, so it is capped. Do not a
 
 ## 1. Every change and every Beta (automated, no desktop)
 
-From the repository root, in PowerShell 7.4+ (`pwsh`). Cargo is not on the owner's PATH: dot-source `scripts/Use-Toolchain.ps1` first, which uses the pinned toolchain in the ignored `artifacts/rust-tools/`.
+From the repository root, in PowerShell 7.4+ (`pwsh`). Cargo is not on the owner's PATH: dot-source `scripts/Use-Toolchain.ps1` first, which uses the pinned toolchain in the ignored `artifacts/rust-tools/`. Inside an agent worktree (`.claude/worktrees/<name>`) it also points `CARGO_TARGET_DIR` at `<root>/target/<name>`, with the root taken from the ignored `artifacts/agent-root.txt` (the owner's is `Q:\ShovelAgents`); agents dot-source the main checkout's copy. Remove merged agent worktrees and their target folders after each batch.
 
 ```powershell
 . ./scripts/Use-Toolchain.ps1

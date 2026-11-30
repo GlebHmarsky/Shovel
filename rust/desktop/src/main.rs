@@ -142,6 +142,12 @@ mod workspace_tests;
 mod submodule_tests;
 #[cfg(test)]
 mod workspace_interaction_tests;
+/// ShovelAskPass.exe beside the test binaries (`<target>/debug`), wherever `CARGO_TARGET_DIR` puts them.
+#[cfg(test)]
+pub(crate) fn test_askpass() -> std::path::PathBuf {
+    let test = std::env::current_exe().unwrap();
+    test.parent().and_then(std::path::Path::parent).unwrap().join("ShovelAskPass.exe")
+}
 #[cfg(test)]
 mod workspace_tabs_tests;
 #[cfg(test)]

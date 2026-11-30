@@ -135,7 +135,7 @@ fn settle(app: &mut Workspace, ctx: &egui::Context) {
 fn opened(f: &RepositoryFixture, ctx: &egui::Context) -> Workspace {
     let mut app = f.workspace();
     app.operations.set_authentication_helper(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ShovelAskPass.exe"),
+        crate::test_askpass(),
     );
     app.open(f.root.clone(), ctx);
     settle(&mut app, ctx);

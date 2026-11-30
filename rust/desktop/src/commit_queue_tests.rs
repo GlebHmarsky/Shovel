@@ -203,7 +203,7 @@ impl Harness {
         fs::write(&config, text).unwrap();
         self.git(&["push", "-u", "team", "main:refs/heads/review/main"]);
         self.activity.set_authentication_helper(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ShovelAskPass.exe"),
+            crate::test_askpass(),
         );
         self.editor.authentication = Some(self.activity.external_authentication());
         self.editor.refresh(&self.ctx);

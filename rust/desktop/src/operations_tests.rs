@@ -472,8 +472,7 @@ fn remembered_flags_persist_and_explicit_targets_are_branch_bound() {
 fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
     let (temporary, git, snapshot) = fixture();
     let path = temporary.path();
-    let helper =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/ShovelAskPass.exe");
+    let helper = crate::test_askpass();
     assert!(
         helper.is_file(),
         "build shovel-askpass before this focused check"

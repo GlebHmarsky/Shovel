@@ -7,3 +7,12 @@ if (Test-Path -LiteralPath (Join-Path $localTools 'cargo/bin/cargo.exe')) {
     $env:PATH = (Join-Path $env:CARGO_HOME 'bin') + [IO.Path]::PathSeparator + $env:PATH
 }
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { throw 'Rust 1.99.1 MSVC toolchain is required. See rust-toolchain.toml.' }
+# Agent worktrees (.claude/worktrees/<name>) build into <agent root>/target/<name>, so their
+# large build output stays off the system drive. The root is SHOVEL_AGENT_ROOT or the first
+# line of the main checkout's ignored artifacts/agent-root.txt; without either nothing changes.
+$agentRoot = $env:SHOVEL_AGENT_ROOT
+$agentRootFile = Join-Path $rustRoot 'artifacts/agent-root.txt'
+if (-not $agentRoot -and (Test-Path -LiteralPath $agentRootFile)) { $agentRoot = (Get-Content -LiteralPath $agentRootFile -TotalCount 1).Trim() }
+if ($agentRoot -and (Get-Location).Path -match '[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)') {
+    $env:CARGO_TARGET_DIR = Join-Path $agentRoot "target/$($Matches[1])"
+}
