@@ -15,4 +15,9 @@ $agentRootFile = Join-Path $rustRoot 'artifacts/agent-root.txt'
 if (-not $agentRoot -and (Test-Path -LiteralPath $agentRootFile)) { $agentRoot = (Get-Content -LiteralPath $agentRootFile -TotalCount 1).Trim() }
 if ($agentRoot -and (Get-Location).Path -match '[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)') {
     $env:CARGO_TARGET_DIR = Join-Path $agentRoot "target/$($Matches[1])"
+    # Some tests hard-link their binary into TEMP, which needs the same drive as the build.
+    $agentTemp = Join-Path $agentRoot "tmp/$($Matches[1])"
+    New-Item -ItemType Directory -Force -Path $agentTemp | Out-Null
+    $env:TMP = $agentTemp
+    $env:TEMP = $agentTemp
 }
