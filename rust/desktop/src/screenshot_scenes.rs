@@ -22,6 +22,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "submodule-remove", size: WINDOW, build: submodule_remove },
     Scene { name: "reflog", size: WINDOW, build: reflog },
     Scene { name: "settings", size: WINDOW, build: settings },
+    Scene { name: "activity", size: WINDOW, build: activity },
+    Scene { name: "activity-user-empty", size: WINDOW, build: activity_user_empty },
     Scene { name: "local-changes", size: WINDOW, build: local_changes },
     Scene { name: "local-changes-tree", size: WINDOW, build: local_changes_tree },
     Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
@@ -407,4 +409,46 @@ fn reflog(shot: &mut Shot) {
 
 fn settings(shot: &mut Shot) {
     menu(shot, "FileMenu", "SettingsMenu");
+}
+
+/// Automatic fetches of the open repository in Activity: one done, one that failed.
+fn background_runs(shot: &mut Shot, root: &Path) {
+    for (succeeded, status, output) in [
+        (true, "RustAutoFetchDone", ""),
+        (false, "RustAutoFetchFailed", "fatal: unable to access 'https://git.example.invalid/beacon.git/'"),
+    ] {
+        shot.app.operations.record_background(crate::auto_fetch::Finished {
+            path: root.to_path_buf(),
+            succeeded,
+            status,
+            output: output.into(),
+        });
+    }
+}
+
+/// Activity from the header's corner menu, on All, after a commit and two automatic fetches.
+fn activity(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let root = repo.root.clone();
+    open(shot, repo);
+    background_runs(shot, &root);
+    shot.app.operations.record_local(
+        root,
+        "[main 3f2a9c1] Tune the beacon interval".into(),
+        "[main 3f2a9c1] Tune the beacon interval\n 1 file changed, 2 insertions(+), 1 deletion(-)\n".into(),
+        None,
+    );
+    shot.click(&strings::text("ActivityMenu"));
+    shot.pointer_away();
+}
+
+/// Activity on User with only automatic fetches: the empty tab keeps the window's size.
+fn activity_user_empty(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let root = repo.root.clone();
+    open(shot, repo);
+    background_runs(shot, &root);
+    shot.click(&strings::text("ActivityMenu"));
+    shot.click(&strings::text("ActivityUser"));
+    shot.pointer_away();
 }

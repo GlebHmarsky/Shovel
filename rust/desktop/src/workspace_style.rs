@@ -347,6 +347,103 @@ pub fn show_closable_window(
     });
 }
 
+/// A modeless popup window dismissed like a context menu: Escape or a press outside it closes
+/// it, except a press on `toggle`, the control that opens and closes it. It has a title and no
+/// close button; moving or resizing it never closes it. While `dismissible` is false (a modal
+/// owns input) it stays open. Escape goes to an open dropdown first.
+pub fn show_light_dismiss_window(
+    ctx: &egui::Context,
+    window: egui::Window<'_>,
+    title: &str,
+    open: &mut bool,
+    toggle: Option<egui::Rect>,
+    dismissible: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    if !*open {
+        return;
+    }
+    let dropdown_open = egui::Popup::is_any_open(ctx);
+    let shown = window.title_bar(false).show(ctx, |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 28.),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(title).heading())
+                        .truncate()
+                        .selectable(false),
+                );
+            },
+        );
+        ui.separator();
+        body(ui);
+    });
+    let Some(rect) = shown.filter(|_| dismissible).map(|shown| shown.response.rect) else {
+        return;
+    };
+    // The resize edges reach a few points past the frame; grabbing them is not "outside".
+    let style = ctx.global_style();
+    let edges = rect.expand(
+        style
+            .interaction
+            .resize_grab_radius_side
+            .max(style.interaction.resize_grab_radius_corner),
+    );
+    let outside = ctx.input(|input| {
+        input.pointer.any_pressed()
+            && input.pointer.press_origin().is_some_and(|pos| {
+                !edges.contains(pos) && toggle.is_none_or(|toggle| !toggle.contains(pos))
+            })
+    });
+    let escape = !dropdown_open
+        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if outside || escape {
+        *open = false;
+    }
+}
+
+/// The shared tab: flat text that turns the Appearance accent, with an accent underline, when
+/// selected. Hover, press and keyboard focus show their own feedback; the width never changes
+/// with selection. Use it for view switches such as Activity's All / User / Background.
+pub fn accent_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
+    let p = Palette::current(ui);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let color = if !ui.is_enabled() {
+        p.disabled
+    } else if selected {
+        p.accent
+    } else {
+        p.text
+    };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    let size = egui::vec2(galley.size().x + 20., 26.);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), selected, label)
+    });
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if response.is_pointer_button_down_on() {
+            painter.rect_filled(rect, 4., p.pressed);
+        } else if response.hovered() {
+            painter.rect_filled(rect, 4., p.hover);
+        }
+        if selected {
+            let y = rect.bottom() - 1.;
+            painter.line_segment(
+                [egui::pos2(rect.left() + 4., y), egui::pos2(rect.right() - 4., y)],
+                Stroke::new(2., p.accent),
+            );
+        }
+        if response.has_focus() {
+            painter.rect_stroke(rect, 4., Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
+        }
+        painter.galley(rect.center() - galley.size() / 2., galley, color);
+    }
+    response
+}
+
 fn dialog_heading(ui: &mut egui::Ui, title: &str, dismissible: bool) -> bool {
     let closed = ui
         .allocate_ui_with_layout(

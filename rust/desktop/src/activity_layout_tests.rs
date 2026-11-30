@@ -241,8 +241,87 @@ fn activity_opens_below_header_then_moves_resizes_and_closes() {
         resized.height() > moved.height() + 16.,
         "{moved:?} -> {resized:?}"
     );
-    sidebar_click(&ctx, &mut app, "Close window", egui::PointerButton::Primary);
-    assert!(!app.activity_open);
+    // Moving and resizing kept it open; it has no close button and closes like a context menu.
+    assert!(app.activity_open);
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    render(&mut app, vec![escape]);
+    assert!(!app.activity_open, "Escape closes Activity");
+    let open = |app: &mut crate::Workspace| {
+        drag(app, header, header);
+        assert!(app.activity_open);
+    };
+    open(&mut app);
+    // Its header toggles it closed rather than closing it on press and reopening it on release.
+    drag(&mut app, header, header);
+    assert!(!app.activity_open, "the header toggles Activity closed");
+    open(&mut app);
+    let outside = egui::pos2(area().left().min(200.) / 2., 600.);
+    assert!(!area().contains(outside));
+    drag(&mut app, outside, outside);
+    assert!(!app.activity_open, "a click outside closes Activity");
+}
+
+#[test]
+fn activity_keeps_its_size_across_tabs_and_an_empty_list() {
+    use crate::workspace_interaction_tests::{frame, sidebar_click, workspace};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    // Only an automatic fetch, so the User tab is empty.
+    app.operations.record_background(crate::auto_fetch::Finished {
+        path: "Bravo".into(),
+        succeeded: true,
+        status: "RustAutoFetchDone",
+        output: String::new(),
+    });
+    let render = |app: &mut crate::Workspace, events| {
+        frame(&ctx, app, events).drop_without_applying_deltas();
+    };
+    app.activity_open = true;
+    render(&mut app, vec![]);
+    render(&mut app, vec![]);
+    let area = || ctx.memory(|memory| memory.area_rect(egui::Id::unique("workspace-activity"))).unwrap();
+    let opened = area();
+    for tab in ["ActivityUser", "ActivityBackground", "ActivityUser"] {
+        sidebar_click(&ctx, &mut app, &text(tab), egui::PointerButton::Primary);
+        render(&mut app, vec![]);
+        render(&mut app, vec![]);
+        assert_eq!(area().size(), opened.size(), "{tab}");
+    }
+    let output = frame(&ctx, &mut app, vec![]);
+    let empty = output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == text("ActivityEmpty"))
+    });
+    output.drop_without_applying_deltas();
+    assert!(empty, "the User tab is empty");
+    // The empty User tab still resizes down from the grip to no less than the minimum.
+    let grip = area().right_bottom() - egui::vec2(2., 2.);
+    let pointer = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let to = grip - egui::vec2(0., 120.);
+    render(&mut app, vec![egui::Event::PointerMoved(grip)]);
+    render(&mut app, vec![pointer(grip, true)]);
+    render(&mut app, vec![egui::Event::PointerMoved(to)]);
+    render(&mut app, vec![pointer(to, false)]);
+    render(&mut app, vec![]);
+    let smaller = area();
+    assert!((smaller.height() - (opened.height() - 120.)).abs() < 4., "{opened:?} -> {smaller:?}");
+    render(&mut app, vec![pointer(smaller.right_bottom() - egui::vec2(2., 2.), true)]);
+    let tiny = smaller.right_bottom() - egui::vec2(0., 600.);
+    render(&mut app, vec![egui::Event::PointerMoved(tiny)]);
+    render(&mut app, vec![pointer(tiny, false)]);
+    render(&mut app, vec![]);
+    assert!(area().height() >= 200., "{:?}", area());
 }
 
 #[test]
