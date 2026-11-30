@@ -147,6 +147,11 @@ impl View {
         self.confirming() && !crate::native_windows::handle(ctx, self.viewport).is_null()
     }
 
+    /// A page is shown and no read is running or due (screenshot scenes wait for it).
+    #[cfg(test)]
+    pub(crate) fn settled(&self) -> bool {
+        self.page.is_some() && !self.reading && !self.refresh_needed
+    }
     pub fn can_retire(&self) -> bool {
         !self.open && !self.reading
     }

@@ -154,3 +154,7 @@ mod workspace_history_actions_tests;
 mod workspace_conflict_tests;
 #[cfg(test)]
 mod workspace_shutdown_tests;
+#[cfg(test)]
+mod screenshots;
+#[cfg(test)]
+mod screenshot_scenes;
