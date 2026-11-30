@@ -317,3 +317,5 @@ mod draft_tests;
 mod index_tests;
 #[path = "commit_queue_retire_tests.rs"]
 mod retire_tests;
+#[path = "commit_line_staging_tests.rs"]
+mod line_staging_tests;

@@ -35,7 +35,8 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 ## Local Changes and commit
 
 - Opens as a separate Commit window or a sidebar view (Settings → Appearance).
-- Lists conflicted, unstaged, untracked and staged files with multi-select (Ctrl, Shift, Ctrl+A). Stage or unstage selected files or hunks; hold Shift to act on the whole section.
+- Lists conflicted, unstaged, untracked and staged files with multi-select (Ctrl, Shift, Ctrl+A). Stage or unstage selected files; hold Shift to act on the whole section.
+- Line staging: in a text diff, click a `+`/`−` line (Shift extends, Ctrl toggles, drag selects a range; with the diff focused, Up/Down move, Space toggles, Shift+Up/Down extends). Stage lines, Unstage lines and Discard lines (one review naming the file and line count, starting on Cancel) sit in the diff bar and the line context menu. New, deleted, CRLF and no-final-newline files work; renamed, binary, LFS and filtered files refuse. A diff that no longer matches the index or file is refused, not applied.
 - File menu: open, show in Explorer, copy paths, external diff, discard (confirmed), stash selected, ignore, LFS track, save patch, History, Blame.
 - Commit editor: 72-character guide (50 recommended), Ctrl+Enter to commit, amend, and Commit+Push. Drafts are saved per worktree and survive restarts and failed commits.
 

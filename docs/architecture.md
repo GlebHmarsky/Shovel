@@ -25,7 +25,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 | Area | Modules |
 | --- | --- |
 | Git reads and history | `git` (reads, snapshots), `graph` (lanes), `history_filter` (filtered `log` arguments), `history_cache` (startup preview), `sidebar`, `divergence` |
-| Working copy | `working` (status, stage, commit), `diff` (bounded diffs, hunks), `files` (selected-file actions), `file_rules` (ignore/attributes), `file_tools` (external diff), `lfs`, `patches`, `drafts` |
+| Working copy | `working` (status, stage, commit), `diff` (bounded diffs, hunks), `line_staging` (patches for selected diff lines), `files` (selected-file actions), `file_rules` (ignore/attributes), `file_tools` (external diff), `lfs`, `patches`, `drafts` |
 | Branches and history actions | `branches`, `history_actions` (reset, revert, cherry-pick), `repository_actions` (Repository menu), `recovery` (sequences), `conflicts`, `conflict_text` |
 | Stashes and files | `stashes`, `selected_stash`, `historical` (historical file actions), `file_history` (history, Blame) |
 | Network and repositories | `network` (fetch/pull/push), `authentication` (askpass broker), `remotes`, `cloning`, `initialization`, `submodules` |

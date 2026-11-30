@@ -41,6 +41,8 @@ pub mod divergence;
 #[cfg(windows)]
 mod lfs;
 #[cfg(windows)]
+mod line_staging;
+#[cfg(windows)]
 pub mod network;
 #[cfg(windows)]
 pub mod operation;

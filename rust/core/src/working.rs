@@ -107,6 +107,44 @@ pub enum Action {
         preview: std::sync::Arc<crate::diff::HunkPreview>,
         ids: Vec<usize>,
     },
+    /// Selected changed lines of the displayed diff of `change`. `lines` index
+    /// `diff.lines`; execution refuses unless Git still produces the same patch.
+    Lines {
+        change: Box<Change>,
+        diff: std::sync::Arc<crate::diff::FileDiff>,
+        lines: Vec<usize>,
+        target: LineTarget,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineTarget {
+    /// Apply the selection to the index (unstaged or untracked rows).
+    Stage,
+    /// Remove the selection from the index (staged rows).
+    Unstage,
+    /// Remove the selection from the worktree file (unstaged or untracked rows).
+    Discard,
+}
+impl LineTarget {
+    pub fn accepts(self, entry: &Change) -> bool {
+        let group = match self {
+            Self::Stage | Self::Discard => matches!(entry.group, Group::Unstaged | Group::Untracked),
+            Self::Unstage => entry.group == Group::Staged,
+        };
+        group && line_candidate(entry)
+    }
+}
+/// Rows whose diff can be split by line: ordinary text files without a rename,
+/// copy, type change or submodule. The patch header is checked again at execution.
+pub fn line_candidate(entry: &Change) -> bool {
+    entry.original.is_none()
+        && entry.submodule == "N..."
+        && match entry.group {
+            Group::Untracked => entry.code == '?',
+            Group::Unstaged => matches!(entry.code, 'M' | 'D'),
+            Group::Staged => matches!(entry.code, 'M' | 'A' | 'D'),
+            _ => false,
+        }
 }
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -134,6 +172,18 @@ pub enum Error {
     HunkSelection,
     #[error("HunkUnsupportedPath")]
     HunkPath,
+    #[error("LineStale")]
+    LineStale,
+    #[error("LineSelectChange")]
+    LineSelection,
+    #[error("LineEndOfFile")]
+    LineEndOfFile,
+    #[error("LineUnavailableChangeType")]
+    LineUnsupported,
+    #[error("LineUnavailableContent")]
+    LineContent,
+    #[error("LineUnavailableFiltered")]
+    LineFiltered,
     #[error("ActionReadFailed")]
     Io(#[from] std::io::Error),
     #[error("ActionReadFailed")]
@@ -163,6 +213,7 @@ fn index_targets<'a>(context: &Context, action: &'a Action) -> BTreeSet<&'a str>
     let entries = match action {
         Action::Stage(entries) | Action::Unstage(entries) => entries.as_slice(),
         Action::Hunks { preview, .. } => std::slice::from_ref(&preview.change),
+        Action::Lines { change, .. } => std::slice::from_ref(&**change),
         Action::Commit { .. } => return BTreeSet::new(),
     };
     // status takes pathspecs on the Windows command line. Wide selections and
@@ -1076,6 +1127,69 @@ impl Git {
                     || self.config_stamp(root, &cancel)? != context.config_stamp
                 {
                     return Err(Error::HunkStale);
+                }
+                args.extend(["--", "-"].map(OsString::from));
+                args
+            }
+            Action::Lines { change, diff, lines, target } => {
+                if !target.accepts(change) || context.change(change.group, &change.path) != Some(&**change) {
+                    return Err(if line_candidate(change) { Error::LineStale } else { Error::LineUnsupported });
+                }
+                if diff.kind != crate::diff::Kind::Text {
+                    return Err(Error::LineContent);
+                }
+                let staged = change.group == Group::Staged;
+                // The worktree file matters to every row but a staged one.
+                let content = |cancel: &Cancellation| {
+                    if staged { Ok(String::new()) } else { crate::diff::content_stamp(root, &change.path, cancel) }
+                };
+                let before = content(&cancel)?;
+                let (supported, attributes) = self.hunk_attributes(root, &change.path, &cancel)?;
+                if !supported {
+                    return Err(Error::LineFiltered);
+                }
+                let current = self.file_diff(context, change, crate::diff::Options::default(), &cancel)?;
+                if current.kind != crate::diff::Kind::Text {
+                    return Err(Error::LineContent);
+                }
+                if current.patch != diff.patch || content(&cancel)? != before {
+                    return Err(Error::LineStale);
+                }
+                input = crate::line_staging::select(&current.patch, lines, *target != LineTarget::Stage)?;
+                let mut args = ["-c", "apply.ignoreWhitespace=false", "apply", "--whitespace=nowarn"]
+                    .map(OsString::from)
+                    .to_vec();
+                if *target != LineTarget::Discard {
+                    args.push("--cached".into());
+                }
+                if *target != LineTarget::Stage {
+                    args.push("--reverse".into());
+                }
+                let mut check = args.clone();
+                check.extend(["--check", "--", "-"].map(OsString::from));
+                let mut request = self.request(root, check, Lifetime::Read, 1024 * 1024);
+                request.input = input.clone();
+                let validation_elapsed = started.elapsed();
+                let checked = process::run(&request, &cancel, output.clone())?;
+                if !checked.success() {
+                    let reconciling = Instant::now();
+                    let updated = self.refresh_after(reviewed, Some(context), &cancel);
+                    return Ok(Completed {
+                        command: checked,
+                        commit: None,
+                        updated,
+                        needs_full_scan: false,
+                        validation_elapsed,
+                        reconciliation_elapsed: reconciling.elapsed(),
+                    });
+                }
+                if !self.current_index_target(reviewed, &cancel)?
+                    || !self.index_unchanged(context, &cancel)?
+                    || content(&cancel)? != before
+                    || self.hunk_attributes(root, &change.path, &cancel)?.1 != attributes
+                    || self.config_stamp(root, &cancel)? != context.config_stamp
+                {
+                    return Err(Error::LineStale);
                 }
                 args.extend(["--", "-"].map(OsString::from));
                 args
