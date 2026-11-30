@@ -615,8 +615,8 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
     v.hyperlink_color = p.focus;
     v.error_fg_color = p.diff_removed_text;
     v.window_stroke = Stroke::new(1., p.border);
-    v.window_corner_radius = 5.into();
-    v.menu_corner_radius = 5.into();
+    v.window_corner_radius = radius::MEDIUM.into();
+    v.menu_corner_radius = radius::MEDIUM.into();
     v.selection.bg_fill = p.active_selection;
     v.selection.stroke = Stroke::new(1., p.selection_text);
     for (widget, fill, foreground) in [
@@ -642,7 +642,7 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
         widget.weak_bg_fill = fill;
         widget.bg_stroke = Stroke::new(1., p.border);
         widget.fg_stroke = Stroke::new(1., foreground);
-        widget.corner_radius = 4.into();
+        widget.corner_radius = radius::SMALL.into();
         widget.expansion = 0.;
     }
     // egui paints a focused button, radio or checkbox with the active style;
@@ -959,6 +959,13 @@ fn network_arrow(
             Stroke::NONE,
         ));
     }
+}
+
+/// The one corner-radius scale (docs/style-guide.md): small for chips, badges and
+/// buttons, medium for selections, panels, windows and menus. Use these, never one-off values.
+pub mod radius {
+    pub const SMALL: u8 = 4;
+    pub const MEDIUM: u8 = 5;
 }
 
 /// Phosphor Icons Regular 2.1.2 (MIT, third-party/PHOSPHOR-LICENSE.txt), drawn through [`paint_icon`].
