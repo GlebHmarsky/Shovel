@@ -71,10 +71,14 @@ impl Workspace {
                         return;
                     };
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(strings::format(
-                            "RecoverySequencePaused",
-                            &[&branches::recovery_name(state.kind)],
-                        ));
+                        ui.label(if state.editing && !state.current.is_empty() {
+                            strings::format("RecoveryRebaseEditing", &[&state.current[..8]])
+                        } else {
+                            strings::format(
+                                "RecoverySequencePaused",
+                                &[&branches::recovery_name(state.kind)],
+                            )
+                        });
                         match conflicts {
                             Some(true) => {
                                 let (fill, text) = palette.accent_control(ui.visuals().dark_mode);
@@ -112,6 +116,20 @@ impl Workspace {
                             None => {
                                 ui.weak(strings::text("RecoveryStatusChecking"));
                             }
+                        }
+                        // A paused rebase can also move past its current commit.
+                        if state.kind == recovery::Kind::Rebase
+                            && state.can_skip()
+                            && ui
+                                .add_enabled(
+                                    !busy && self.git.is_some(),
+                                    egui::Button::new(strings::text("ActionTitleSkip")),
+                                )
+                                .on_hover_text(strings::text("RecoverySkipHelp"))
+                                .clicked()
+                        {
+                            self.branches
+                                .confirm_recovery(snapshot, recovery::Action::Skip);
                         }
                         if ui
                             .add_enabled(

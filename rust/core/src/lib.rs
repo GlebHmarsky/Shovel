@@ -51,6 +51,8 @@ pub mod patches;
 #[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
+pub mod rebase_plan;
+#[cfg(windows)]
 pub mod recovery;
 #[cfg(windows)]
 pub mod reflog;

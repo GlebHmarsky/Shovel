@@ -10,6 +10,7 @@ enum LocalAction {
     Remote(shovel_core::remotes::Action),
     Submodule(shovel_core::submodules::Action),
     Repository(shovel_core::repository_actions::Action),
+    RebasePlan(Box<shovel_core::rebase_plan::Plan>),
 }
 impl LocalAction {
     /// The branch or commit a branch action names in the header; other local actions name none.
@@ -34,6 +35,7 @@ impl LocalAction {
             Self::Repository(shovel_core::repository_actions::Action::RemoveWorktree { path, .. }) => {
                 Some(path.to_string_lossy().into_owned())
             }
+            Self::RebasePlan(plan) => Some(plan.branch.clone()),
             _ => None,
         }
     }
@@ -52,6 +54,7 @@ impl LocalAction {
             Self::Stash(action) => format!("stash:{action:?}"),
             Self::Submodule(action) => format!("submodule:{action:?}"),
             Self::Repository(action) => format!("repository:{:x}", Sha256::digest(format!("{action:?}"))),
+            Self::RebasePlan(plan) => format!("rebase-plan:{:x}", Sha256::digest(format!("{plan:?}"))),
             Self::Remote(action) => format!(
                 "remote:{:x}",
                 Sha256::digest(format!("{action:?}").as_bytes())
@@ -405,6 +408,13 @@ impl Controller {
             ctx,
         );
     }
+    pub(crate) fn submit_rebase_plan(
+        &mut self, plan: shovel_core::rebase_plan::Plan, snapshot: &Snapshot, git: Arc<Git>,
+        scheduler: &Scheduler, ctx: &egui::Context,
+    ) {
+        let action = LocalAction::RebasePlan(Box::new(plan));
+        self.submit_local("ActionTitleRebaseInteractive", action, snapshot, git, scheduler, ctx);
+    }
     pub(crate) fn submit_repository_action(
         &mut self, label: &'static str, action: shovel_core::repository_actions::Action,
         snapshot: &Snapshot, git: Arc<Git>, scheduler: &Scheduler, ctx: &egui::Context,
@@ -513,6 +523,9 @@ impl Controller {
                             }
                             LocalAction::History(action) => {
                                 git.execute_history(&prepared, action, Some(progress))
+                            }
+                            LocalAction::RebasePlan(plan) => {
+                                git.execute_rebase_plan(&prepared, plan, Some(progress))
                             }
                             LocalAction::Recovery(_)
                             | LocalAction::Stash(_)

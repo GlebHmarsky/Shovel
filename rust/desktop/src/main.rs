@@ -34,6 +34,7 @@ mod remotes;
 mod renderer;
 mod repository_init;
 mod repository_menu;
+mod rebase_editor;
 mod recovery_ui;
 mod reflog;
 mod repository_tools;

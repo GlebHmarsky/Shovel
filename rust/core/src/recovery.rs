@@ -6,6 +6,7 @@ use crate::{
     identity,
     operation::{Completed, Error, Transcript},
     process::{self, Cancellation, Lifetime},
+    rebase_plan,
     working::MutationGate,
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,9 @@ pub struct State {
     pub target: String,
     pub current: String,
     pub branch: String,
+    /// A rebase stopped at an `edit` step to let the commit be amended.
+    #[serde(default)]
+    pub editing: bool,
 }
 impl State {
     pub fn can_skip(&self) -> bool {
@@ -80,6 +84,7 @@ pub(crate) fn read(directory: &Path, operations: &[String]) -> std::io::Result<O
         "rebase-merge/done",
         "rebase-merge/message",
         "rebase-merge/autostash",
+        "rebase-merge/amend",
         "rebase-apply/head-name",
         "rebase-apply/orig-head",
         "rebase-apply/onto",
@@ -172,6 +177,7 @@ pub(crate) fn read(directory: &Path, operations: &[String]) -> std::io::Result<O
         target: hash(target),
         current: hash(current),
         branch,
+        editing: kind == Kind::Rebase && values.contains_key("rebase-merge/amend"),
     }))
 }
 impl Git {
@@ -262,20 +268,23 @@ impl Git {
         stage(Stage::Recovering);
         let mut log = Transcript::default();
         // Preserve the existing commit message; native hooks, signing and existing
-        // rebase exec commands remain Git-owned. No invisible editor or todo edit.
-        let result = log
-            .write_with_editor(
-                self,
-                &expected.worktree,
-                [
-                    "-c",
-                    "submodule.recurse=false",
-                    state.kind.command(),
-                    action.argument(),
-                ],
-                "true",
-            )
-            .map(|_| None);
+        // rebase exec commands remain Git-owned. No invisible editor or todo edit,
+        // except the messages a Shovel rebase plan prepared for its remaining steps.
+        let mut request = Transcript::editor_request(
+            self,
+            &expected.worktree,
+            [
+                "-c",
+                "submodule.recurse=false",
+                state.kind.command(),
+                action.argument(),
+            ],
+            "true",
+        );
+        if state.kind == Kind::Rebase && action != Action::Abort {
+            rebase_plan::kept_message_editor(&mut request, &expected.git_directory);
+        }
+        let result = log.run(&request).map(|_| None);
         stage(Stage::Reconciling);
         log.finish(self, &expected.worktree, result)
     }

@@ -113,7 +113,7 @@ fn shortcut_text(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key
 impl Workspace {
     pub(super) fn repository_form_open(&self) -> bool {
         self.operations.modal_open() || self.remotes.is_open() || self.branches.is_open()
-            || self.repository_dialog.is_some()
+            || self.repository_dialog.is_some() || self.rebase_editor.is_some()
     }
 
     fn repository_menu_unavailable(&self, item: Item) -> Option<&'static str> {
