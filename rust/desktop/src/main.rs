@@ -18,6 +18,7 @@ mod git_identity;
 mod git_selection;
 mod header_status;
 mod history_cache;
+mod history_filter;
 mod history_menu;
 mod history_review;
 use history_menu::HistoryMenu;

@@ -45,6 +45,7 @@ impl Workspace {
                 Event::Loaded(id, ..)
                 | Event::Remotes(id, ..)
                 | Event::Page(id, ..)
+                | Event::Filtered(id, ..)
                 | Event::Located(id, ..)
                 | Event::Preview(id, ..)
                 | Event::InitialHistory(id, ..) => Some(*id),
@@ -289,7 +290,11 @@ impl Workspace {
                             !watch.covers(&snapshot.identity.fingerprint)
                         });
                         let replaced_page = matches!(read, history_view::Read::Page(..));
+                        tab.view.filter.loaded();
                         tab.publish_history(read, first);
+                        if tab.view.filter.filtered() {
+                            tab.update_lane_color();
+                        }
                         if first && tab.view.home_requested {
                             tab.finish_history_home();
                         }
@@ -357,6 +362,21 @@ impl Workspace {
                         }
                     }
                 }
+                Event::Filtered(id, generation, page) => {
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .chain(self.retained_tabs.iter_mut())
+                        .find(|t| t.id == id && t.view.generation == generation)
+                    {
+                        if tab.view.external_history_change {
+                            tab.view.filter.interrupted();
+                            tab.loading = false;
+                        } else {
+                            tab.publish_filtered_page(*page);
+                        }
+                    }
+                }
                 Event::Located(id, generation, hash, stash, result) => {
                     let active = self.tabs.get(self.selected).is_some_and(|tab| tab.id == id);
                     if let Some(tab) = self
@@ -372,14 +392,22 @@ impl Workspace {
                             continue;
                         }
                         match result {
-                            Ok(Some((page, previous))) => {
+                            Ok(Some((page, previous, cleared))) => {
+                                if cleared {
+                                    tab.view.filter.forget();
+                                    tab.view.clear_views();
+                                } else {
+                                    tab.view.remember(tab.page.as_ref(), &tab.selected);
+                                }
                                 tab.error = None;
-                                tab.view.remember(tab.page.as_ref(), &tab.selected);
                                 tab.view.restore(&page, &mut tab.selected);
                                 tab.page = Some(page);
                                 tab.previous = previous;
                                 tab.selected = Some(hash);
                                 tab.scroll_selected = true;
+                                if cleared {
+                                    tab.update_lane_color();
+                                }
                                 tab.estimate_cache();
                                 if active && stash { self.show_history(ctx); }
                             }
@@ -423,6 +451,7 @@ impl Workspace {
                         .find(|t| t.id == id && t.view.generation == generation)
                     {
                         tab.loading = false;
+                        tab.view.filter.read_failed();
                         tab.view.home_requested = false;
                         tab.view.checking_identity = false;
                         tab.discard_initial_history();

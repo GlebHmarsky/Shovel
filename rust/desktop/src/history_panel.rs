@@ -36,6 +36,23 @@ impl Workspace {
                     });
                     return;
                 };
+                if !shortcuts_blocked
+                    && ctx.input(|input| {
+                        input.modifiers.ctrl
+                            && !input.modifiers.shift
+                            && !input.modifiers.alt
+                            && input.key_pressed(egui::Key::F)
+                    })
+                {
+                    tab.view.filter.request_focus();
+                }
+                let references = tab
+                    .history
+                    .as_ref()
+                    .map_or(&[][..], |history| history.snapshot.references.as_slice());
+                let filter_bar =
+                    history_filter::show(ui, tab.id, &tab.path, &mut tab.view.filter, references, &palette);
+                let filtered = tab.view.filter.filtered();
                 if tab.view.preview.is_some() || tab.view.initial_history {
                     ui.label(tab.history_notice(&ctx));
                 }
@@ -51,10 +68,19 @@ impl Workspace {
                     egui::WidgetInfo::labeled(
                         egui::Role::List,
                         ui.is_enabled(),
-                        strings::text("AllCommits"),
+                        strings::text(if filtered { "HistoryFilteredCommits" } else { "AllCommits" }),
                     )
                 });
                 let history_input = !shortcuts_blocked && !popup_was_open;
+                if filter_bar.escaped {
+                    list_focus.request_focus();
+                } else if history_input
+                    && filtered
+                    && list_focus.has_focus()
+                    && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                {
+                    tab.view.filter.clear();
+                }
                 let Some(page) = &tab.page else {
                     if history_input
                         && list_focus.has_focus()
@@ -65,7 +91,14 @@ impl Workspace {
                     }
                     return;
                 };
-                if page.entries.is_empty() {
+                if page.entries.is_empty() && filtered {
+                    ui.horizontal(|ui| {
+                        ui.label(strings::text("HistoryFilterNoMatch"));
+                        if ui.button(strings::text("HistoryFilterClear")).clicked() {
+                            tab.view.filter.clear();
+                        }
+                    });
+                } else if page.entries.is_empty() {
                     ui.label(strings::text("HistoryEmptyAll"));
                 }
                 let mut row_focus = None;
@@ -267,6 +300,9 @@ impl Workspace {
                     }
                 }
             });
+        if inline_editor.is_none() {
+            self.poll_history_filter(&ctx);
+        }
         if let Some(step) = history_tab {
             let index = self
                 .selected

@@ -3,6 +3,7 @@ use super::*;
 pub(super) use shovel_core::git::HistoryRead as Read;
 /// The remote configuration read with a history, for the tab's remotes cache.
 pub(super) type Remotes = Result<shovel_core::remotes::Configuration, String>;
+use shovel_core::history_filter::Filter;
 use shovel_core::identity::Identity;
 use std::{collections::BTreeMap, time::Instant};
 
@@ -95,6 +96,7 @@ pub(super) struct State {
     pub restore_offset: Option<egui::Vec2>,
     pub home_requested: bool,
     pub current_lane_color: Option<usize>,
+    pub filter: history_filter::State,
     views: BTreeMap<usize, SavedView>,
 }
 impl State {
@@ -188,13 +190,15 @@ fn identity_failure(changed: bool) -> Failure {
     }
 }
 
+/// `previous` is the shown history's identity and, unless this read must
+/// publish a fresh first page, its refs fingerprint.
 pub(super) fn read_expected(
     git: &Git,
     path: &std::path::Path,
-    previous: Option<(&Identity, &str)>,
-    first: bool,
+    previous: Option<(&Identity, Option<&str>)>,
     expected_identity: Option<&str>,
     initial_history: Option<&dyn Fn(&Page)>,
+    filter: Option<&Filter>,
     cancel: &Cancellation,
 ) -> Result<(Read, Remotes), Failure> {
     let identity = shovel_core::identity::read(path).map_err(|_| {
@@ -212,11 +216,15 @@ pub(super) fn read_expected(
     {
         return Err(identity_failure(true));
     }
-    let previous_fingerprint = previous
-        .filter(|_| !first)
-        .map(|(_, fingerprint)| fingerprint);
-    let result =
-        git.read_history_and_remotes(path, &identity, previous_fingerprint, initial_history, cancel);
+    let previous_fingerprint = previous.and_then(|(_, fingerprint)| fingerprint);
+    let result = git.read_history_and_remotes(
+        path,
+        &identity,
+        previous_fingerprint,
+        initial_history,
+        filter,
+        cancel,
+    );
     if shovel_core::identity::read(path).ok().as_ref() != Some(&identity) {
         return Err(identity_failure(true));
     }
@@ -233,21 +241,71 @@ fn read(
     read_expected(
         git,
         path,
-        previous.map(|h| (&h.snapshot.identity, h.snapshot.fingerprint.as_str())),
-        first,
+        previous.map(|h| (&h.snapshot.identity, (!first).then_some(h.snapshot.fingerprint.as_str()))),
         previous.map(|h| h.snapshot.identity.fingerprint.as_str()),
+        None,
         None,
         &Cancellation::default(),
     )
     .map(|(read, _)| read)
 }
+#[cfg(test)]
 pub(super) fn read_page(
     git: &Git,
     history: &History,
     cursor: &Cursor,
     cancel: &Cancellation,
 ) -> Result<Page, Failure> {
-    let result = git.page(history, cursor, cancel);
+    read_filtered_page(git, history, cursor, None, cancel)
+}
+pub(super) enum Filtered {
+    Page(Page),
+    /// The refs had moved, so the whole history was read again with the filter.
+    Reloaded(Read, Remotes),
+}
+/// The first page for a changed filter (`None` reads All Commits again).
+pub(super) fn read_filter(
+    git: &Git,
+    history: &History,
+    path: &std::path::Path,
+    filter: Option<&Filter>,
+    cancel: &Cancellation,
+) -> Result<Filtered, Failure> {
+    match page_result(git, history, &Cursor::default(), filter, cancel) {
+        Err(shovel_core::git::Error::Changed) if !cancel.is_cancelled() => {
+            let fingerprint = &history.snapshot.identity.fingerprint;
+            let (read, remotes) =
+                read_expected(git, path, None, Some(fingerprint), None, filter, cancel)?;
+            Ok(Filtered::Reloaded(read, remotes))
+        }
+        result => verified_page(history, result).map(Filtered::Page),
+    }
+}
+fn page_result(
+    git: &Git,
+    history: &History,
+    cursor: &Cursor,
+    filter: Option<&Filter>,
+    cancel: &Cancellation,
+) -> Result<Page, shovel_core::git::Error> {
+    match filter {
+        Some(filter) => git.filtered_page(history, filter, cursor, cancel),
+        None => git.page(history, cursor, cancel),
+    }
+}
+pub(super) fn read_filtered_page(
+    git: &Git,
+    history: &History,
+    cursor: &Cursor,
+    filter: Option<&Filter>,
+    cancel: &Cancellation,
+) -> Result<Page, Failure> {
+    verified_page(history, page_result(git, history, cursor, filter, cancel))
+}
+fn verified_page(
+    history: &History,
+    result: Result<Page, shovel_core::git::Error>,
+) -> Result<Page, Failure> {
     if shovel_core::identity::read(&history.snapshot.worktree)
         .ok()
         .as_ref()
@@ -263,6 +321,7 @@ pub(super) fn anchor_refresh(
     git: &Git,
     read: Read,
     anchor: Option<(String, usize)>,
+    filter: Option<&Filter>,
     cancel: &Cancellation,
 ) -> Result<(Read, Vec<Cursor>), Failure> {
     let (Read::Page(history, first), Some((hash, prior_offset))) = (&read, anchor) else {
@@ -279,7 +338,7 @@ pub(super) fn anchor_refresh(
             break;
         }
         push_cursor(&mut previous, page.cursor);
-        page = read_page(git, history, &next, cancel)?;
+        page = read_filtered_page(git, history, &next, filter, cancel)?;
         if page.entries.iter().any(|entry| entry.commit.hash == hash) {
             return Ok((Read::Page(history.clone(), Box::new(page)), previous));
         }
@@ -508,6 +567,9 @@ impl Tab {
                 &[&crate::dates::local(ctx, saved_at)],
             );
         }
+        if self.view.filter.pending(&self.path) {
+            return strings::text("HistoryFiltering");
+        }
         if self.loading {
             return strings::text(if self.page.is_some() {
                 "HistoryRefreshing"
@@ -519,6 +581,9 @@ impl Tab {
             return strings::text("RustHistoryStale");
         }
         match &self.page {
+            Some(page) if page.entries.is_empty() && self.view.filter.filtered() => {
+                strings::text("HistoryFilterNoMatch")
+            }
             Some(page) if page.entries.is_empty() => strings::text("HistoryEmptyAll"),
             Some(page) if page.next.is_none() => strings::text(
                 if self.history.as_ref().is_some_and(|h| h.snapshot.shallow) {

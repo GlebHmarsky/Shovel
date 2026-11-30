@@ -19,7 +19,11 @@ pub(crate) enum Event {
     /// instead of reading the remote configuration again.
     Remotes(u64, u64, history_view::Remotes),
     Page(u64, u64, Box<Page>, bool, Option<f32>),
-    Located(u64, u64, String, bool, Result<Option<(Page, Vec<Cursor>)>, String>),
+    /// The first page of a changed History filter.
+    Filtered(u64, u64, Box<Page>),
+    /// The page holding the commit, its previous cursors, and whether the
+    /// History filter was cleared to find it.
+    Located(u64, u64, String, bool, Result<Option<(Page, Vec<Cursor>, bool)>, String>),
     Failed(u64, u64, history_view::Failure),
     Saved(Box<SettingsStore>, Result<(), String>),
     PreferencesSaved(Box<SettingsStore>, Box<Settings>, Result<(), String>, u64),

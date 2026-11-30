@@ -1,6 +1,7 @@
 //! Native Git reads and immutable history snapshots. UI owners schedule these
 //! blocking calls on workers and discard obsolete generations.
 use crate::graph;
+use crate::history_filter::{Filter, Graph};
 use crate::process::{self, Cancellation, Lifetime, Request};
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
@@ -498,7 +499,7 @@ impl Git {
         initial_page: Option<&dyn Fn(&Page)>,
         cancel: &Cancellation,
     ) -> Result<HistoryRead, Error> {
-        self.read_history_and_remotes(root, identity, previous_fingerprint, initial_page, cancel)
+        self.read_history_and_remotes(root, identity, previous_fingerprint, initial_page, None, cancel)
             .map(|(read, _)| read)
     }
 
@@ -506,13 +507,15 @@ impl Git {
     /// names and the configuration come from the config listing the history read
     /// runs anyway, so the sidebar's Remotes need no Git process of their own.
     /// A configuration the remotes cache cannot present is returned as its error;
-    /// it does not fail the history.
+    /// it does not fail the history. A nonempty `filter` makes the first page a
+    /// filtered one.
     pub fn read_history_and_remotes(
         &self,
         root: &Path,
         identity: &crate::identity::Identity,
         previous_fingerprint: Option<&str>,
         initial_page: Option<&dyn Fn(&Page)>,
+        filter: Option<&Filter>,
         cancel: &Cancellation,
     ) -> Result<(HistoryRead, Result<crate::remotes::Configuration, crate::operation::Error>), Error> {
         let mut snapshot = Snapshot::with_directories(
@@ -569,6 +572,7 @@ impl Git {
                     &Cursor::default(),
                     history.snapshot.clone(),
                     Some(&verify_worktree),
+                    filter,
                     cancel,
                 )?;
                 Ok::<_, Error>(HistoryRead::Page(Box::new(history), Box::new(page)))
@@ -884,7 +888,24 @@ impl Git {
         if current.fingerprint != history.snapshot.fingerprint {
             return Err(Error::Changed);
         }
-        self.page_from_observed_refs(history, cursor, current, None, cancel)
+        self.page_from_observed_refs(history, cursor, current, None, None, cancel)
+    }
+
+    /// [`Self::page`] narrowed by `filter`; an empty filter reads the ordinary page.
+    /// Pages chain through their cursors exactly like unfiltered ones.
+    pub fn filtered_page(
+        &self,
+        history: &History,
+        filter: &Filter,
+        cursor: &Cursor,
+        cancel: &Cancellation,
+    ) -> Result<Page, Error> {
+        let mut current = history.snapshot.clone();
+        self.refresh_refs(&mut current, cancel)?;
+        if current.fingerprint != history.snapshot.fingerprint {
+            return Err(Error::Changed);
+        }
+        self.page_from_observed_refs(history, cursor, current, None, Some(filter), cancel)
     }
 
     /// Start the projection from a freshly inspected snapshot. The page read
@@ -896,7 +917,7 @@ impl Git {
     ) -> Result<(History, Page), Error> {
         let history = self.history(snapshot, cancel)?;
         let current = history.snapshot.clone();
-        let page = self.page_from_observed_refs(&history, &Cursor::default(), current, None, cancel)?;
+        let page = self.page_from_observed_refs(&history, &Cursor::default(), current, None, None, cancel)?;
         Ok((history, page))
     }
 
@@ -906,22 +927,31 @@ impl Git {
         cursor: &Cursor,
         mut current: Snapshot,
         initial_page: Option<&dyn Fn(&Page)>,
+        filter: Option<&Filter>,
         cancel: &Cancellation,
     ) -> Result<Page, Error> {
+        let filter = filter.filter(|filter| !filter.is_empty());
         let mut args = vec!["log".into(), "--topo-order".into()];
         args.extend(log_options());
         args.push(format!("--skip={}", cursor.raw_offset));
         args.push(format!("--max-count={}", PAGE_SIZE + 1));
-        args.extend(["--branches", "--remotes", "--tags"].map(str::to_owned));
-        args.extend(history.snapshot.head.iter().cloned());
+        args.extend(filter.map(Filter::options).unwrap_or_default());
+        if let Some(reference) = filter.and_then(|filter| filter.reference.clone()) {
+            args.push(reference);
+        } else {
+            args.extend(["--branches", "--remotes", "--tags"].map(str::to_owned));
+            args.extend(history.snapshot.head.iter().cloned());
+        }
         args.push("--".into());
-        let have_roots = history.snapshot.head.is_some()
+        args.extend(filter.map(Filter::pathspecs).unwrap_or_default());
+        let have_roots = filter.is_some_and(|filter| filter.reference.is_some())
+            || history.snapshot.head.is_some()
             || history.snapshot.references.iter().any(|reference| {
                 ["refs/heads/", "refs/remotes/", "refs/tags/"]
                     .iter()
                     .any(|prefix| reference.name.starts_with(prefix))
             });
-        let raw = if !have_roots {
+        let mut raw = if !have_roots {
             Vec::new()
         } else {
             parse_commits(
@@ -931,7 +961,15 @@ impl Git {
                 PAGE_SIZE + 1,
             )?
         };
-        let page = Self::project_page(history, cursor, &raw)?;
+        let page = match filter.map(Filter::graph) {
+            None => Self::project_page(history, cursor, &raw, &history.stashes, None)?,
+            Some(Graph::Full) => Self::project_page(history, cursor, &raw, &[], None)?,
+            Some(Graph::Rewritten) => {
+                let lanes = self.restore_real_parents(&history.snapshot.worktree, &mut raw, cancel)?;
+                Self::project_page(history, cursor, &raw, &[], Some(&lanes))?
+            }
+            Some(Graph::Simplified) => Self::project_simplified_page(history, cursor, &raw)?,
+        };
         if let Some(publish) = initial_page {
             publish(&page);
         }
@@ -942,13 +980,19 @@ impl Git {
         Ok(page)
     }
 
-    fn project_page(history: &History, cursor: &Cursor, raw: &[Commit]) -> Result<Page, Error> {
+    /// `lanes` replaces each raw commit's parents for drawing the graph.
+    fn project_page(
+        history: &History,
+        cursor: &Cursor,
+        raw: &[Commit],
+        all_stashes: &[Commit],
+        lanes: Option<&[Vec<String>]>,
+    ) -> Result<Page, Error> {
         let mut projected = Vec::new();
-        let stash_tips = history.stashes.iter().map(|stash| stash.hash.as_str()).collect::<HashSet<_>>();
+        let stash_tips = all_stashes.iter().map(|stash| stash.hash.as_str()).collect::<HashSet<_>>();
         let mut ordinary_stash_tips = cursor.ordinary_stash_tips.iter().cloned().collect::<HashSet<_>>();
         for (raw_index, commit) in raw.iter().enumerate() {
-            let stashes = history
-                .stashes
+            let stashes = all_stashes
                 .iter()
                 .filter(|stash| (2..=3).contains(&stash.parents.len())
                     && stash.parents.first() == Some(&commit.hash)
@@ -980,7 +1024,7 @@ impl Git {
                 if index == count {
                     (
                         commit.hash.as_str(),
-                        commit.parents.as_slice(),
+                        lanes.map_or(commit.parents.as_slice(), |lanes| lanes[raw_index].as_slice()),
                         graph::Placement::Commit { stashes: count, vertical_stash: vertical },
                     )
                 } else {
@@ -1028,6 +1072,50 @@ impl Git {
                 }
             })
             .collect();
+        Ok(Page {
+            entries,
+            cursor: cursor.clone(),
+            next,
+        })
+    }
+
+    /// A page whose rows are unconnected dots in one column; see `history_filter`.
+    fn project_simplified_page(history: &History, cursor: &Cursor, raw: &[Commit]) -> Result<Page, Error> {
+        if cursor
+            .expected
+            .as_ref()
+            .is_some_and(|expected| raw.first().is_none_or(|commit| commit.hash != *expected))
+        {
+            return Err(Error::Changed);
+        }
+        let entries = raw
+            .iter()
+            .take(PAGE_SIZE)
+            .map(|commit| Entry {
+                commit: commit.clone(),
+                graph: graph::Row {
+                    node: 0,
+                    color: 0,
+                    width: 1,
+                    is_merge: commit.parents.len() > 1,
+                    stash_link: None,
+                    lines: Vec::new(),
+                },
+                references: history
+                    .snapshot
+                    .references
+                    .iter()
+                    .filter(|r| r.hash == commit.hash && !r.name.starts_with("stash@{"))
+                    .cloned()
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        let next = raw.get(PAGE_SIZE).map(|commit| Cursor {
+            offset: cursor.offset + entries.len(),
+            raw_offset: cursor.raw_offset + PAGE_SIZE,
+            expected: Some(commit.hash.clone()),
+            ..Cursor::default()
+        });
         Ok(Page {
             entries,
             cursor: cursor.clone(),
