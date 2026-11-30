@@ -92,6 +92,11 @@ impl Rows {
         &self.drawn.as_ref().unwrap().2
     }
 
+    /// Drops the drawn rows kept for repaints; the next draw builds them again.
+    pub fn release_drawn(&mut self) {
+        self.drawn = None;
+    }
+
     pub fn append(&mut self, segment: HistoryIndex) {
         self.index.append(segment);
         self.drawn = None;

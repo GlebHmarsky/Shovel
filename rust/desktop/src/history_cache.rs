@@ -200,30 +200,18 @@ impl Workspace {
                 break;
             }
             let records = self.scheduler.active_records();
-            let oldest = self
-                .retained_tabs
-                .iter_mut()
-                .filter(|t| {
+            let oldest = (0..self.retained_tabs.len())
+                .filter(|index| {
+                    let t = &self.retained_tabs[*index];
                     t.rows.is_some()
                         && !t.loading
                         && !t.view.checking_identity
                         && t.locating.is_none()
-                        && !self.operations.has_pending(&t.path)
-                        && !t.observed_snapshot().is_some_and(|s| {
-                            records.iter().any(|r| r.repository == s.identity.fingerprint)
-                        })
-                        && !self
-                            .editors
-                            .iter()
-                            .any(|e| Self::same_path(&e.path, &t.path) && !e.can_retire())
-                        && !self
-                            .stash_views
-                            .iter()
-                            .any(|v| Self::same_path(&v.path, &t.path) && !v.can_retire())
+                        && !self.keeps_data(t, &records)
                 })
-                .min_by_key(|t| t.view.last_use);
-            let Some(tab) = oldest else { break };
-            tab.evict_history();
+                .min_by_key(|index| self.retained_tabs[*index].view.last_use);
+            let Some(index) = oldest else { break };
+            self.retained_tabs[index].evict_history();
         }
     }
 }

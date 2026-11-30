@@ -129,6 +129,25 @@ impl crate::Workspace {
     }
 }
 
+/// Frees the cached pictures of the repositories at `released` unless a
+/// repository at `kept` uses the same source. Gravatar pictures are shared by
+/// every repository and stay within the cache's own bound.
+pub fn release(ctx: &egui::Context, released: &[&Path], kept: &[&Path]) {
+    let Some(session) = session(ctx) else {
+        return;
+    };
+    let mut state = session.state.lock().unwrap();
+    let kept: Vec<Source> = kept.iter().filter_map(|path| state.sources.get(*path).cloned()).collect();
+    let free: Vec<Source> = released
+        .iter()
+        .filter_map(|path| state.sources.get(*path).cloned())
+        .filter(|source| !kept.contains(source))
+        .collect();
+    if !free.is_empty() {
+        state.cache.retain(|key, _| !free.contains(&key.source));
+    }
+}
+
 pub fn picture(ctx: &egui::Context, worktree: &Path, commit: &Commit) -> Option<TextureHandle> {
     session(ctx)?.picture(ctx, worktree, commit, |request, cancel| {
         request.load(cancel)

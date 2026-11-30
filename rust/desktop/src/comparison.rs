@@ -150,6 +150,32 @@ impl Pane {
     pub fn is_loading(&self) -> bool {
         self.loading
     }
+    /// Gives back the file list, diffs and image previews of a tab left in the
+    /// background; the commit, parent and file stay chosen for [`Self::reload`].
+    /// A pane whose file actions are running or under review keeps everything.
+    pub(super) fn release(&mut self) -> bool {
+        if self.actions.busy > 0 || self.actions.modal() || self.released() {
+            return false;
+        }
+        self.cancel();
+        self.error = None;
+        self.comparison = None;
+        self.diff = None;
+        self.displayed_commit.clear();
+        self.displayed_file.clear();
+        self.cache = Default::default();
+        self.view.images.clear();
+        true
+    }
+    pub(super) fn released(&self) -> bool {
+        self.selected.is_some() && self.comparison.is_none() && !self.loading && self.error.is_none()
+    }
+    /// Reads the released comparison again when its tab is shown.
+    pub(super) fn reload(&mut self, ctx: &egui::Context) {
+        if self.released() {
+            self.load_files(ctx);
+        }
+    }
     #[cfg(test)]
     pub(super) fn selected_hash(&self) -> Option<&str> {
         self.selected.as_ref().map(|commit| commit.hash.as_str())

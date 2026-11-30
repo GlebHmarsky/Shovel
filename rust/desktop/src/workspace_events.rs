@@ -243,7 +243,8 @@ impl Workspace {
                     };
                     let snapshot = read.snapshot();
                     self.remember_identity(&owner_path, &snapshot.identity.fingerprint);
-                    if self.tabs.get(self.selected).is_some_and(|tab| tab.id == id) {
+                    let shown = self.tabs.get(self.selected).is_some_and(|tab| tab.id == id);
+                    if shown {
                         self.remember_recent_repository(&owner_path);
                     }
                     let mut reopen_inline = false;
@@ -330,9 +331,15 @@ impl Workspace {
                                 ctx,
                                 &self.read_workers,
                             );
-                            if prewarmed {
+                            if prewarmed && shown {
                                 prime_comparison(tab, git, &self.settings, &self.read_workers, ctx);
                             }
+                        }
+                        // Startup warm-up prepares a background tab only to its first
+                        // screen; the rest is read once the tab is shown.
+                        if prewarmed && !shown {
+                            tab.view.tier = tab_memory::Tier::Idle;
+                            tab.keep_first_screen();
                         }
                     }
                     if !self.closing
@@ -794,6 +801,7 @@ impl Workspace {
             self.reveal_stash(hash, ctx);
         }
         self.poll_tab_markers(ctx);
+        self.update_tab_memory(std::time::Instant::now(), ctx);
         self.warm_restored_tabs(ctx);
         if self.preferences_dirty && !self.saving {
             self.save_preferences(ctx);

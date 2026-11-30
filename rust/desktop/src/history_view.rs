@@ -81,7 +81,10 @@ pub(super) struct State {
     pub prewarm: bool,
     pub preview: Option<(shovel_core::git::Snapshot, chrono::DateTime<chrono::Utc>)>,
     pub initial_history: bool,
+    /// When the tab was last shown or left; background tiers age from it.
     pub last_use: Option<Instant>,
+    /// How much of the tab stays in memory (see `tab_memory`).
+    pub tier: tab_memory::Tier,
     pub bytes: usize,
     pub stale: bool,
     pub identity_blocked: bool,
@@ -461,7 +464,11 @@ impl Tab {
     /// New rows for the tab. After an ordinary refresh the selection and the
     /// top visible commit stay where they were once the stream lists them.
     fn replace_history_rows(&mut self, history: History, rows: HistoryIndex, first: bool) {
-        let anchor = (!first).then(|| self.top_anchor()).flatten();
+        // Rows cut to their first screen keep the anchor of the view they had,
+        // which may lie past the rows still here.
+        let cut = self.rows.as_ref().is_some_and(|rows| !rows.whole());
+        let kept = cut.then(|| self.view.anchor.take()).flatten();
+        let anchor = (!first).then(|| kept.or_else(|| self.top_anchor())).flatten();
         let previous_total = self.rows.as_ref().map(history_rows::Rows::total);
         let filtered = self.view.filter.filtered();
         let mut rows = history_rows::Rows::new(rows, self.view.generation, self.view.read_cancel.clone());
@@ -484,7 +491,7 @@ impl Tab {
         self.rows_arrived();
     }
 
-    fn top_anchor(&self) -> Option<(String, f32)> {
+    pub(super) fn top_anchor(&self) -> Option<(String, f32)> {
         if self.view.offset.y <= 0.5 {
             return None;
         }

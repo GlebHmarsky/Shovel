@@ -55,6 +55,7 @@ mod update_transfer;
 mod native_windows;
 mod window_geometry;
 mod tab_markers;
+mod tab_memory;
 mod workspace_split;
 mod workspace_style;
 mod workspace_tabs;

@@ -167,10 +167,12 @@ impl Workspace {
         if index >= self.tabs.len() {
             return;
         }
+        let now = std::time::Instant::now();
         if self.selected != index
             && let Some(previous) = self.tabs.get_mut(self.selected)
         {
             previous.view.reopen_commit_owner = None;
+            previous.view.last_use = Some(now);
         }
         self.selected = index;
         if self.tabs[index].history.is_some() && !self.tabs[index].view.identity_blocked {
@@ -178,7 +180,9 @@ impl Workspace {
             self.remember_recent_repository(&path);
         }
         self.tab_markers.invalidate(self.tabs[index].id);
-        self.tabs[index].view.last_use = Some(std::time::Instant::now());
+        self.tabs[index].view.last_use = Some(now);
+        // An Idle tab shows its first screen now and reads the rest below.
+        self.update_tab_memory(now, ctx);
         egui::Popup::close_all(ctx);
         self.history_menu = None;
         self.reference_menu = None;
@@ -212,6 +216,7 @@ impl Workspace {
                 self.auto_fetch.forget(&owner.path);
             }
             owner.locating = None;
+            self.release_closed_tab(&mut owner, ctx);
             self.retained_tabs.push(owner);
         }
         self.tab_drag = None;

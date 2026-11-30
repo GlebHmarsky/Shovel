@@ -10,7 +10,9 @@ use std::{
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn restored_tab_prewarms_after_the_active_history_and_keeps_its_rows_when_selected() {
+fn restored_tab_warms_to_its_first_screen_and_an_idle_tab_reloads_where_it_was() {
+    use crate::tab_memory::{RECENT_FOR, Tier};
+    use shovel_core::history_index::FIRST_ROWS;
     let first = Fixture::new();
     let second = Fixture::new();
     let ctx = egui::Context::default();
@@ -32,16 +34,45 @@ fn restored_tab_prewarms_after_the_active_history_and_keeps_its_rows_when_select
     release.send(()).unwrap();
     loop {
         app.receive(&ctx);
-        if app.tabs[index].comparison.as_ref().is_some_and(|pane| !pane.is_loading()) { break; }
-        assert!(Instant::now() < deadline, "restored comparison did not warm");
+        if !app.tabs[index].loading && app.tabs[index].rows.is_some() { break; }
+        assert!(Instant::now() < deadline, "restored tab did not warm");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let foreground = app.tabs[index].rows.as_ref().unwrap().stream;
+    // Warm-up stops at the first screen: no stream, no comparison.
+    let tab = &app.tabs[index];
+    assert_eq!(tab.view.tier, Tier::Idle);
+    assert_eq!(tab.rows.as_ref().unwrap().len(), FIRST_ROWS);
+    assert!(!tab.rows.as_ref().unwrap().streaming && tab.comparison.is_none());
+
+    // Shown, it paints its first screen at once and reads the rest behind it.
     let switched = Instant::now();
     app.select_tab(index, &ctx);
+    assert!(app.tabs[index].loading);
     paint(&mut app, &ctx, vec![]);
-    assert_eq!(app.tabs[index].rows.as_ref().unwrap().stream, foreground);
+    assert_eq!(app.tabs[index].rows.as_ref().unwrap().len(), FIRST_ROWS);
     println!("warm restored-tab first layout after selection: {:?}", switched.elapsed());
+    wait(&mut app, &ctx);
+    assert_eq!(app.tabs[index].rows.as_ref().unwrap().len(), 610);
+
+    // Scrolled past its first screen, left until Idle and shown again, it
+    // returns to the same commit and scroll position once the rows arrive.
+    let tab = &mut app.tabs[index];
+    let selected = tab.rows.as_ref().unwrap().hash(400);
+    tab.selected = selected.clone();
+    tab.view.offset.y = 300. * crate::history_row::HEIGHT;
+    let other = app.tabs.iter().position(|tab| tab.id == active).unwrap();
+    app.select_tab(other, &ctx);
+    wait(&mut app, &ctx);
+    app.update_tab_memory(Instant::now() + RECENT_FOR, &ctx);
+    assert_eq!(app.tabs[index].view.tier, Tier::Idle);
+    assert_eq!(app.tabs[index].rows.as_ref().unwrap().len(), FIRST_ROWS);
+    app.select_tab(index, &ctx);
+    paint(&mut app, &ctx, vec![]);
+    wait(&mut app, &ctx);
+    let tab = &app.tabs[index];
+    assert_eq!(tab.rows.as_ref().unwrap().len(), 610);
+    assert_eq!(tab.selected, selected);
+    assert_eq!(tab.view.offset.y, 300. * crate::history_row::HEIGHT);
 }
 
 // Run with --ignored --nocapture and SHOVEL_NAVIGATION_FIXTURES pointing to a

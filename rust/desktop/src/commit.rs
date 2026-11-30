@@ -313,6 +313,23 @@ impl Editor {
         self.open = false;
         self.flush(ctx);
     }
+    /// Gives back the diff and image previews of a hidden editor whose tab was
+    /// left; the focused file reads its diff again when the editor reopens. An
+    /// editor with work, a prompt or a conflict resolver keeps everything.
+    pub(super) fn release_diff(&mut self) -> bool {
+        if !self.can_retire() || self.conflict.is_some() || self.diff.is_none() {
+            return false;
+        }
+        self.diff_cancel.cancel();
+        self.diff_generation += 1;
+        self.diff = None;
+        self.displayed_file = None;
+        self.diff_current = false;
+        self.diff_view.selection.clear();
+        self.diff_view.images.clear();
+        self.diff_deferred = self.focused.is_some();
+        true
+    }
     pub fn has_prompt(&self) -> bool {
         self.confirm_amend.is_some()
             || self.leave.is_some()

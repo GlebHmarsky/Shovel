@@ -627,6 +627,31 @@ impl Controller {
         });
         self.trim_finished();
     }
+    /// The one Tab memory background entry, rewritten whenever a tab changes tier.
+    pub fn record_memory(&mut self, status: String, output: String) {
+        if let Some(run) = self.runs.iter_mut().find(|run| run.label == "ActivityTabMemory") {
+            run.status = status;
+            run.output = crate::activity_output::bounded(output);
+            return;
+        }
+        let sequence = self.next;
+        self.next += 1;
+        self.runs.push(Run {
+            background: true,
+            sequence,
+            request: 0,
+            path: PathBuf::new(),
+            label: "ActivityTabMemory",
+            target: None,
+            status,
+            output: crate::activity_output::bounded(output),
+            done: true,
+            dialog_open: false,
+            reopen_commit: None,
+            show_failure: false,
+        });
+        self.trim_finished();
+    }
     pub fn record_background(&mut self, result: crate::auto_fetch::Finished) {
         let sequence = self.next;
         self.next += 1;
