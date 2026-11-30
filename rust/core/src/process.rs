@@ -102,6 +102,9 @@ impl Admission {
         }
     }
 }
+// Two read slots. A third (A/B, 2026-11-30, `Measure-Performance.ps1` with and without -Load)
+// sped up opens that compete with other reads (a second open, a status read, staging) by
+// 80–250 ms, but not a plain open, whose first rows were unchanged or slower.
 static READS: Admission = Admission::new(2);
 static COMMANDS: Admission = Admission::new(4);
 struct Permit<'a>(&'a Admission);

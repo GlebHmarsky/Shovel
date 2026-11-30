@@ -5,8 +5,10 @@
 # prints the median time and Git process count per event and writes Build/performance.json.
 # Optimized build, like the shipped app. No network, no desktop window; fixtures are deleted afterwards.
 # -Trace prints every Git process with its start time, admission wait and run time.
+# -Load runs `measure_opening_under_load` instead: first rows beside a second open, an
+# automatic fetch or a status read, and staging and commit latency while History loads.
 [CmdletBinding()]
-param([int]$Samples = 7, [switch]$Trace)
+param([int]$Samples = 7, [switch]$Trace, [switch]$Load)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Use-Toolchain.ps1')
@@ -57,7 +59,8 @@ try {
         if ($Trace) { $env:SHOVEL_TRACE_PROCESSES = '1' }
         & cargo build --locked -p shovel-askpass
         if ($LASTEXITCODE -ne 0) { throw 'Askpass build failed.' }
-        $log = & cargo test --release --locked -p shovel-desktop --bin Shovel history_view::tests::measure_repository_navigation -- --ignored --exact --nocapture 2>&1 | ForEach-Object { "$_" }
+        $test = if ($Load) { 'measure_opening_under_load' } else { 'measure_repository_navigation' }
+        $log = & cargo test --release --locked -p shovel-desktop --bin Shovel "history_view::refresh_tests::$test" -- --ignored --exact --nocapture 2>&1 | ForEach-Object { "$_" }
         if ($LASTEXITCODE -ne 0) { $log | Select-Object -Last 30 | Write-Host; throw 'Benchmark failed.' }
     } finally { Pop-Location; Remove-Item Env:SHOVEL_TRACE_PROCESSES -ErrorAction SilentlyContinue }
     if ($Trace) { $log | Where-Object { $_ -like 'TRACE*' -or $_ -like 'MARK*' } | Write-Output }
@@ -65,8 +68,9 @@ try {
     if (!$json) { throw 'Benchmark printed no measurements.' }
     $measurements = $json | ConvertFrom-Json
     $median = { param($values) $sorted = @($values | Sort-Object); $sorted[[int][Math]::Floor($sorted.Count / 2)] }
-    $rows = $measurements | Group-Object repository, event | ForEach-Object {
+    $rows = $measurements | Group-Object scenario, repository, event | ForEach-Object {
         [pscustomobject]@{
+            Scenario     = $_.Group[0].scenario
             Repository   = $_.Group[0].repository
             Event        = $_.Group[0].event
             Milliseconds = [Math]::Round((& $median $_.Group.milliseconds), 0)
@@ -82,7 +86,7 @@ try {
         Samples = $Samples
         Medians = $rows
         Measurements = $measurements
-    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'performance.json') -Encoding utf8NoBOM
+    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output $(if ($Load) { 'performance-load.json' } else { 'performance.json' })) -Encoding utf8NoBOM
 } finally {
     Remove-Item -LiteralPath $fixtures -Recurse -Force -ErrorAction SilentlyContinue
 }
