@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    history_view::tests::{Fixture, page, position, wait},
+    history_view::tests::{Fixture, position, wait},
     workspace_interaction_tests::{frame, workspace},
 };
 use std::fs;
@@ -40,7 +40,6 @@ fn orderly_close_reloads_selected_preview_without_commands_and_live_history_repl
     profile(&mut app, fixture._temp.path());
     let profile_dir = app.startup_store().unwrap().directory;
     app.ensure_tab(fixture.root.join("inactive-not-opened"));
-    page(&mut app, &ctx, true);
     let expected = position(&mut app, &ctx, 12, egui::vec2(0., 230.));
     app.close(&ctx);
     settle_save(&mut app, &ctx);
@@ -51,7 +50,8 @@ fn orderly_close_reloads_selected_preview_without_commands_and_live_history_repl
     let saved = cache
         .read(&fixture.root, &app.known_identity(&fixture.root).unwrap())
         .unwrap();
-    assert_eq!(saved.offset, 200);
+    // Only the first screen is kept.
+    assert_eq!(saved.rows.len(), shovel_core::history_index::FIRST_ROWS);
     assert_eq!(saved.selected.as_deref(), Some(expected.0.as_str()));
     assert_eq!(saved.vertical, expected.1.y);
     // Run the real initialized-event path with Git unavailable. The cached view is
@@ -70,23 +70,13 @@ fn orderly_close_reloads_selected_preview_without_commands_and_live_history_repl
         ))
         .unwrap();
     await_preview(&mut reopened, &ctx);
-    assert!(reopened.tabs[1].page.is_none() && !reopened.tabs[1].loading);
+    assert!(reopened.tabs[1].rows.is_none() && !reopened.tabs[1].loading);
     let tab = &reopened.tabs[0];
     assert!(tab.history.is_none() && tab.owner_snapshot.is_none());
     assert!(reopened.capture_startup_preview().is_none());
-    assert_eq!(tab.page.as_ref().unwrap().cursor.offset, 200);
+    assert_eq!(tab.rows.as_ref().unwrap().len(), shovel_core::history_index::FIRST_ROWS);
     assert_eq!(tab.selected.as_deref(), Some(expected.0.as_str()));
-    let subject = tab
-        .page
-        .as_ref()
-        .unwrap()
-        .entries
-        .iter()
-        .find(|entry| entry.commit.hash == expected.0)
-        .unwrap()
-        .commit
-        .subject()
-        .to_owned();
+    let subject = tab.rows.as_ref().unwrap().commit(&expected.0).unwrap().subject().to_owned();
     let output = frame(&ctx, &mut reopened, vec![]);
     let labels = output
         .platform_output
@@ -112,7 +102,8 @@ fn orderly_close_reloads_selected_preview_without_commands_and_live_history_repl
     wait(&mut reopened, &ctx);
     assert!(reopened.tabs[0].view.preview.is_none());
     // Live history replaces the preview at the restored position, like any refresh.
-    assert_eq!(reopened.tabs[0].page.as_ref().unwrap().cursor.offset, 200);
+    assert_eq!(reopened.tabs[0].rows.as_ref().unwrap().len(), 610);
+    assert_eq!(reopened.tabs[0].view.offset, expected.1);
     assert_eq!(reopened.tabs[0].selected.as_deref(), Some(expected.0.as_str()));
     assert!(reopened.tabs[0].history.is_some() && reopened.tabs[0].owner_snapshot.is_some());
     assert!(reopened.tabs[1].history.is_none());
@@ -128,7 +119,7 @@ fn late_preview_wrong_generation_and_changed_identity_never_replace_live_state()
     app.startup_store().unwrap().save(Some(&preview));
     let id = app.tabs[0].id;
     let generation = app.tabs[0].view.generation;
-    let allocation = app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize;
+    let stream = app.tabs[0].rows.as_ref().unwrap().stream;
     app.sender
         .send(Event::Preview(
             id,
@@ -137,10 +128,7 @@ fn late_preview_wrong_generation_and_changed_identity_never_replace_live_state()
         ))
         .unwrap();
     app.receive(&ctx);
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize,
-        allocation
-    );
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().stream, stream);
     app.tabs[0].evict_history();
     app.sender
         .send(Event::Preview(
@@ -150,13 +138,13 @@ fn late_preview_wrong_generation_and_changed_identity_never_replace_live_state()
         ))
         .unwrap();
     app.receive(&ctx);
-    assert!(app.tabs[0].page.is_none());
+    assert!(app.tabs[0].rows.is_none());
     app.closing = true;
     app.sender
         .send(Event::Preview(id, generation, Some(Box::new(preview))))
         .unwrap();
     app.receive(&ctx);
-    assert!(app.tabs[0].page.is_none());
+    assert!(app.tabs[0].rows.is_none());
     app.closing = false;
     settle_save(&mut app, &ctx);
     fs::rename(fixture.root.join(".git"), fixture.root.join("old.git")).unwrap();
@@ -166,11 +154,11 @@ fn late_preview_wrong_generation_and_changed_identity_never_replace_live_state()
         Event::Preview(_, _, None) => {}
         _ => panic!("changed directory produced a preview"),
     }
-    assert!(app.tabs[0].page.is_none());
+    assert!(app.tabs[0].rows.is_none());
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
+fn open_tabs_keep_their_rows_and_only_closed_idle_rows_compete_for_cache() {
     use shovel_core::scheduler::{Lane, Outcome};
     let fixtures = (0..4).map(|_| Fixture::new()).collect::<Vec<_>>();
     let ctx = egui::Context::default();
@@ -202,18 +190,17 @@ fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
         app.git = Some(Arc::new(fixture.git.clone()));
         app.open(fixture.root.clone(), &ctx);
         wait(&mut app, &ctx);
-        if index == 1 {
-            page(&mut app, &ctx, true);
-        }
+        let _ = index;
     }
-    assert!(app.tabs.iter().all(|tab| tab.page.is_some()));
-    let allocation = app.tabs[1].page.as_ref().unwrap().entries.as_ptr();
+    assert!(app.tabs.iter().all(|tab| tab.rows.is_some()));
+    // The rows of one read keep its generation; replaced rows get a newer one.
+    let allocation = app.tabs[1].rows.as_ref().unwrap().stream;
     let selection = app.tabs[1].selected.clone();
     app.git = Some(Arc::new(fixtures[1].git.clone()));
     app.select_tab(1, &ctx);
     wait(&mut app, &ctx);
-    assert_eq!(app.tabs[1].page.as_ref().unwrap().cursor.offset, 200);
-    assert_eq!(app.tabs[1].page.as_ref().unwrap().entries.as_ptr(), allocation);
+    assert_eq!(app.tabs[1].rows.as_ref().unwrap().len(), 610);
+    assert_eq!(app.tabs[1].rows.as_ref().unwrap().stream, allocation);
     assert_eq!(app.tabs[1].selected, selection);
 
     frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
@@ -221,17 +208,17 @@ fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
     app.close_tab(app.tabs[1].id, &ctx);
     app.open(fixtures[1].root.clone(), &ctx);
     let reopened = &app.tabs[app.selected];
-    assert_eq!(reopened.page.as_ref().unwrap().entries.as_ptr(), allocation);
+    assert_eq!(reopened.rows.as_ref().unwrap().stream, allocation);
     assert_eq!(reopened.selected, selection);
     assert_eq!(reopened.comparison.as_ref().unwrap().details_index, 1);
     wait(&mut app, &ctx);
 
-    // Exercise the conservative budget independently of native Git's page output cap.
+    // Exercise the conservative budget independently of the rows' real size.
     for tab in &mut app.tabs {
         tab.view.bytes = 20 * 1024 * 1024;
     }
     app.evict_closed_history();
-    assert!(app.tabs.iter().all(|tab| tab.page.is_some()));
+    assert!(app.tabs.iter().all(|tab| tab.rows.is_some()));
     let active_id = app.tabs[0].id;
     let idle_id = app.tabs[1].id;
     let survivor = app.tabs[app.selected].id;
@@ -240,11 +227,11 @@ fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
     app.evict_closed_history();
     assert_eq!(app.tabs.len(), 1);
     assert_eq!(app.tabs[0].view.generation, survivor_generation);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().entries.as_ptr(), allocation);
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().stream, allocation);
     let active = app.retained_tabs.iter().find(|tab| tab.id == active_id).unwrap();
-    assert!(active.page.is_some(), "accepted owner was evicted");
+    assert!(active.rows.is_some(), "accepted owner was evicted");
     let idle = app.retained_tabs.iter().find(|tab| tab.id == idle_id).unwrap();
-    assert!(idle.page.is_none());
+    assert!(idle.rows.is_none());
     let snapshot = idle.observed_snapshot().unwrap();
     assert!(snapshot.references.is_empty());
     assert_eq!(snapshot.references.capacity(), 0);
@@ -256,7 +243,7 @@ fn open_tabs_keep_their_pages_and_only_closed_idle_pages_compete_for_cache() {
         thread::sleep(Duration::from_millis(5));
     }
     app.receive(&ctx);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().entries.as_ptr(), allocation);
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().stream, allocation);
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
@@ -270,7 +257,7 @@ fn evicted_repository_replacement_still_requires_explicit_reopen() {
     app.select_tab(0, &ctx);
     wait(&mut app, &ctx);
     assert!(app.tabs[0].view.identity_blocked);
-    assert!(app.tabs[0].page.is_none());
+    assert!(app.tabs[0].rows.is_none());
     app.open(fixture.root.clone(), &ctx);
     wait(&mut app, &ctx);
     assert!(!app.tabs[0].view.identity_blocked);
@@ -378,7 +365,7 @@ fn preview_publishes_before_held_native_initialization_and_actions_wait_for_live
     assert!(app.tabs[0].history.is_some());
     assert_eq!(app.tabs[0].selected.as_ref(), Some(&selected));
     assert_eq!(app.tabs[0].view.offset, offset);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().entries.len(), 200);
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().len(), 610);
     settle_save(&mut app, &ctx);
 }
 
@@ -414,9 +401,9 @@ fn automatic_fetch_updates_an_evicted_repository_without_preloading_inactive_his
         expected
     );
     assert!(app.tabs[0].refresh_again);
-    assert!(!app.tabs[0].loading && app.tabs[0].history.is_none() && app.tabs[0].page.is_none());
+    assert!(!app.tabs[0].loading && app.tabs[0].history.is_none() && app.tabs[0].rows.is_none());
     assert_eq!(app.tabs[0].view.generation, generation);
-    assert!(app.tabs[1].page.is_some());
+    assert!(app.tabs[1].rows.is_some());
     app.settings
         .set("AutoFetchEnabled", serde_json::json!(false));
     app.select_tab(0, &ctx);
@@ -560,7 +547,7 @@ fn shutdown_tracks_removed_comparison_and_commit_reads_and_blocks_new_comparison
         }
         app.read_workers.resume();
         let git = app.git.clone().unwrap();
-        let commit = app.tabs[0].page.as_ref().unwrap().entries[0].commit.clone();
+        let commit = app.tabs[0].rows.as_ref().unwrap().index.commit(0);
         let (started, release) = hold_read(fixture.root.clone());
         if editor_read {
             let mut editor = crate::commit::Editor::new(

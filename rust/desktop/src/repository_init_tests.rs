@@ -182,7 +182,7 @@ fn menu_create_opens_unborn_history_and_persists_the_real_repository_tab() {
         tab.history.as_ref().unwrap().snapshot.branch.as_deref(),
         Some("work/start")
     );
-    assert!(tab.page.as_ref().unwrap().entries.is_empty());
+    assert!(tab.rows.as_ref().unwrap().is_empty());
     assert_eq!(fs::read(target.join("keep.bin")).unwrap(), [0, 255, 2]);
     assert!(
         !target.join(".git/index").exists(),

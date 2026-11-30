@@ -552,10 +552,7 @@ mod tests {
         assert_eq!(app.tabs[0].view.generation, generation);
         assert!(!app.tabs[0].loading);
 
-        let tip = app.tabs[0].page.as_ref().unwrap().entries[1]
-            .commit
-            .hash
-            .clone();
+        let tip = app.tabs[0].rows.as_ref().unwrap().hash(1).unwrap();
         original.command(&["update-ref", "refs/heads/main", &tip], &[]);
         let started = Instant::now();
         until(&mut app, &ctx, |app| {
@@ -570,14 +567,8 @@ mod tests {
         app.open(other.root.clone(), &ctx);
         wait(&mut app, &ctx);
         let visible_generation = app.tabs[1].view.generation;
-        let prior_entry = app.tabs[0].page.as_ref().unwrap().entries[0]
-            .commit
-            .hash
-            .clone();
-        let next_tip = app.tabs[0].page.as_ref().unwrap().entries[1]
-            .commit
-            .hash
-            .clone();
+        let prior_entry = app.tabs[0].rows.as_ref().unwrap().hash(0).unwrap();
+        let next_tip = app.tabs[0].rows.as_ref().unwrap().hash(1).unwrap();
         original.command(&["update-ref", "refs/heads/main", &next_tip], &[]);
         until(&mut app, &ctx, |app| app.tabs[0].view.stale);
         assert!(!app.tabs[0].loading);
@@ -585,10 +576,7 @@ mod tests {
 
         let started = Instant::now();
         app.select_tab(0, &ctx);
-        assert_eq!(
-            app.tabs[0].page.as_ref().unwrap().entries[0].commit.hash,
-            prior_entry
-        );
+        assert_eq!(app.tabs[0].rows.as_ref().unwrap().first_hash().unwrap(), prior_entry);
         println!(
             "return to dirty tab with cached history: {:?}",
             started.elapsed()
@@ -680,6 +668,6 @@ mod tests {
         assert!(!app.retained_tabs[0].loading);
         app.open(fixture.root.clone(), &ctx);
         until(&mut app, &ctx, |app| app.tabs[0].view.identity_blocked);
-        assert!(app.tabs[0].page.is_none());
+        assert!(app.tabs[0].rows.is_none());
     }
 }

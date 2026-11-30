@@ -220,10 +220,9 @@ fn cherry_pick_preview_is_read_only_and_native_flags_preserve_intent() {
     let cancel = Cancellation::default();
     let captured = f.snapshot();
     let history = f.git.history(captured.clone(), &cancel).unwrap();
-    let page = f.git.page(&history, &Default::default(), &cancel).unwrap();
+    let entries = f.git.rows(&history, None, &cancel).unwrap().entries(0..usize::MAX);
     let source = |hash: &str| {
-        &page
-            .entries
+        &entries
             .iter()
             .find(|entry| entry.commit.hash == hash)
             .unwrap()

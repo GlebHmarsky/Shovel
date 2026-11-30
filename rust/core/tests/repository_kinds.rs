@@ -2,7 +2,7 @@
 //! Shallow, partial and sparse repositories open and read like ordinary ones.
 use shovel_core::{
     diff,
-    git::{Cursor, Git},
+    git::Git,
     process::{self, Cancellation, Lifetime},
     working::Group,
 };
@@ -58,11 +58,12 @@ fn shallow_history_ends_at_the_boundary_and_its_commit_details_read() {
     let snapshot = git.inspect(&root, &cancel).unwrap();
     assert!(snapshot.shallow);
     let history = git.history(snapshot, &cancel).unwrap();
-    let page = git.page(&history, &Cursor::default(), &cancel).unwrap();
-    let subjects = page.entries.iter().map(|e| e.commit.subject()).collect::<Vec<_>>();
+    let rows = git.rows(&history, None, &cancel).unwrap();
+    assert!(rows.complete());
+    let entries = rows.entries(0..rows.len());
+    let subjects = entries.iter().map(|e| e.commit.subject()).collect::<Vec<_>>();
     assert_eq!(subjects, ["c3", "c2"]);
-    assert!(page.next.is_none());
-    let boundary = &page.entries[1].commit;
+    let boundary = &entries[1].commit;
     assert!(boundary.parents.is_empty(), "the boundary has no locally available parent");
     // Commit details compare the boundary with the empty tree, like a root commit.
     let files = git.commit_files(&root, &boundary.hash, None, &cancel).unwrap();
@@ -78,10 +79,10 @@ fn partial_clone_fetches_missing_blobs_for_diffs_and_reports_local_changes() {
     let root = temp.path().join("partial");
     let cancel = Cancellation::default();
     let history = git.history(git.inspect(&root, &cancel).unwrap(), &cancel).unwrap();
-    let page = git.page(&history, &Cursor::default(), &cancel).unwrap();
-    assert_eq!(page.entries.len(), 3);
+    let entries = git.rows(&history, None, &cancel).unwrap().entries(0..usize::MAX);
+    assert_eq!(entries.len(), 3);
     // c2's blobs were never fetched; its diff needs them from the promisor remote.
-    let c2 = &page.entries[1].commit;
+    let c2 = &entries[1].commit;
     let files = git
         .commit_files(&root, &c2.hash, c2.parents.first().map(String::as_str), &cancel)
         .unwrap();

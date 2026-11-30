@@ -225,7 +225,12 @@ pub(crate) fn wait(app: &mut Workspace, ctx: &egui::Context) {
     while app
         .tabs
         .iter()
-        .any(|t| t.loading || t.locating.is_some() || t.view.checking_identity)
+        .any(|t| {
+            t.loading
+                || t.locating.is_some()
+                || t.view.checking_identity
+                || t.rows.as_ref().is_some_and(|rows| rows.streaming)
+        })
     {
         app.receive(ctx);
         assert!(
@@ -239,42 +244,6 @@ pub(crate) fn wait(app: &mut Workspace, ctx: &egui::Context) {
 pub(crate) fn paint(app: &mut Workspace, ctx: &egui::Context, events: Vec<egui::Event>) {
     frame(ctx, app, events).drop_without_applying_deltas();
 }
-pub(crate) fn page(app: &mut Workspace, ctx: &egui::Context, older: bool) {
-    let key = if older {
-        egui::Key::PageDown
-    } else {
-        egui::Key::PageUp
-    };
-    paint(
-        app,
-        ctx,
-        vec![
-            egui::Event::ModifiersChanged(egui::Modifiers::CTRL),
-            egui::Event::Key {
-                key,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::CTRL,
-            },
-        ],
-    );
-    wait(app, ctx);
-    paint(
-        app,
-        ctx,
-        vec![
-            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
-            egui::Event::Key {
-                key,
-                physical_key: None,
-                pressed: false,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-}
 pub(crate) fn position(
     app: &mut Workspace,
     ctx: &egui::Context,
@@ -282,7 +251,7 @@ pub(crate) fn position(
     offset: egui::Vec2,
 ) -> (String, egui::Vec2) {
     let tab = &mut app.tabs[0];
-    tab.selected = Some(tab.page.as_ref().unwrap().entries[row].commit.hash.clone());
+    tab.selected = tab.rows.as_ref().unwrap().hash(row);
     tab.view.restore_offset = Some(offset);
     paint(app, ctx, vec![]);
     (

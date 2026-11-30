@@ -132,6 +132,11 @@ pub struct Request {
     pub deadline: Duration,
     pub lifetime: Lifetime,
     pub(crate) foreground_read: bool,
+    /// Standard output goes only to the callback and is never captured, so
+    /// `capture_limit` bounds standard error alone. A streaming read holds its
+    /// read slot only until its first output: the slot pays for the start and
+    /// the first rows, and a long stream must not starve the other reads.
+    pub(crate) stream: bool,
 }
 impl Request {
     pub fn new(
@@ -149,6 +154,7 @@ impl Request {
             deadline: Duration::from_secs(15),
             lifetime: Lifetime::Read,
             foreground_read: false,
+            stream: false,
         }
     }
 }
@@ -355,21 +361,35 @@ impl Drop for Attributes {
     }
 }
 
+/// A streamed standard output: every byte goes to the callback, none is kept,
+/// and the read permit is released when the first bytes arrive.
+struct Streamed {
+    permit: Arc<Mutex<Option<Permit<'static>>>>,
+}
+
 fn drain(
     handle: OwnedHandle,
     limit: usize,
     overflow: Arc<AtomicBool>,
     callback: Option<OutputCallback>,
     is_error: bool,
+    streamed: Option<Streamed>,
 ) -> std::io::Result<thread::JoinHandle<std::io::Result<Vec<u8>>>> {
     thread::Builder::new().spawn(move || {
         let mut file = File::from(handle);
         let mut bytes = Vec::new();
-        let mut buffer = [0; 8192];
+        let mut buffer = vec![0; if streamed.is_some() { 64 * 1024 } else { 8192 }];
         loop {
             let count = file.read(&mut buffer)?;
             if count == 0 {
                 break;
+            }
+            if let Some(streamed) = &streamed {
+                drop(streamed.permit.lock().unwrap_or_else(|e| e.into_inner()).take());
+                if let Some(callback) = &callback {
+                    callback(is_error, &buffer[..count]);
+                }
+                continue;
             }
             let remaining = limit.saturating_sub(bytes.len());
             let captured = remaining.min(count);
@@ -425,9 +445,11 @@ fn run_before_launch(
         Lifetime::AutomaticFetch => (&READS, false),
         Lifetime::Read => (&READS, request.foreground_read),
     };
-    let Some(_permit) = lane.acquire(foreground, cancel) else {
+    let Some(permit) = lane.acquire(foreground, cancel) else {
         return Ok(cancelled_before_launch(start));
     };
+    // Held until the process ends, or for a stream until its first output.
+    let permit = Arc::new(Mutex::new(Some(permit)));
     let cancellable = request.lifetime != Lifetime::AcceptedCommand;
     // Match the native baseline: admission waiting contributes to displayed
     // elapsed time, but does not consume the process execution deadline.
@@ -487,6 +509,7 @@ fn run_before_launch(
         overflow.clone(),
         callback.clone(),
         false,
+        request.stream.then(|| Streamed { permit: permit.clone() }),
     )?;
     let stderr = drain(
         stderr_read,
@@ -494,6 +517,7 @@ fn run_before_launch(
         overflow.clone(),
         callback,
         true,
+        None,
     )?;
     let writer = if request.input.is_empty() {
         drop(stdin_write);

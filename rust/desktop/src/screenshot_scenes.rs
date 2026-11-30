@@ -11,6 +11,7 @@ use std::{cell::Cell, fs, path::Path};
 pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history", size: WINDOW, build: history },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
+    Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
     Scene { name: "sync-no-upstream", size: WINDOW, build: sync_no_upstream },
@@ -188,7 +189,8 @@ fn open(shot: &mut Shot, repo: Repo) {
 }
 /// The selected tab's loaded history, newest first.
 fn entries(shot: &Shot) -> Vec<shovel_core::git::Entry> {
-    shot.app.tabs[shot.app.selected].page.as_ref().unwrap().entries.clone()
+    let rows = &shot.app.tabs[shot.app.selected].rows.as_ref().unwrap().index;
+    rows.entries(0..rows.len())
 }
 fn commit_named(shot: &Shot, subject: &str) -> shovel_core::git::Commit {
     entries(shot)
@@ -215,6 +217,21 @@ fn menu(shot: &mut Shot, menu: &str, item: &str) {
 fn history(shot: &mut Shot) {
     open(shot, Repo::tracked());
     select(shot, "Merge branch 'feature/beacon'");
+}
+
+/// History while its stream is still listing: the rows read so far, then
+/// placeholders for the rows Git counted but has not listed yet, scrolled so
+/// both show. The stream is held at its first rows, as a slow Git would.
+fn history_streaming(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    let tab = &mut shot.app.tabs[shot.app.selected];
+    let rows = tab.rows.as_ref().expect("the listed history");
+    let read = rows.len().saturating_sub(3);
+    let mut streaming = crate::history_rows::Rows::new(rows.index.first_screen(read), rows.stream, Cancellation::default());
+    streaming.expected = Some(24_000);
+    tab.rows = Some(streaming);
+    tab.view.restore_offset = Some(egui::vec2(0., (read as f32 - 4.) * crate::history_row::HEIGHT));
+    shot.settle();
 }
 
 /// Repository → Filter, with a message typed.

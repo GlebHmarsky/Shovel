@@ -19,15 +19,7 @@ impl Workspace {
                     ui.disable();
                 }
                 if let Some(tab) = self.tabs.get_mut(self.selected)
-                    && let Some(commit) = tab
-                        .page
-                        .as_ref()
-                        .and_then(|p| {
-                            p.entries
-                                .iter()
-                                .find(|e| Some(&e.commit.hash) == tab.selected.as_ref())
-                        })
-                        .map(|e| e.commit.clone())
+                    && let Some(commit) = tab.selected_commit()
                 {
                     if tab.view.preview.is_some() || tab.view.initial_history {
                         egui::ScrollArea::vertical()

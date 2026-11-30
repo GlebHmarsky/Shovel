@@ -1,5 +1,5 @@
 use super::*;
-use crate::history_view::tests::{Fixture, click_label, page, paint, wait};
+use crate::history_view::tests::{Fixture, click_label, paint, wait};
 use crate::workspace_interaction_tests::{accessibility, workspace};
 
 /// Presses and releases `key` in two frames, as a person would.
@@ -174,7 +174,7 @@ fn read_results_settle_the_filter_state() {
     assert!(!state.pending(root) && !state.filtered());
 }
 
-/// Types into the focused filter field and waits until its page is shown.
+/// Types into the focused filter field and waits until its rows are listed.
 fn filter(app: &mut Workspace, ctx: &egui::Context, events: Vec<egui::Event>) {
     paint(app, ctx, events);
     settle(app, ctx);
@@ -186,7 +186,10 @@ fn settle(app: &mut Workspace, ctx: &egui::Context) {
         app.receive(ctx);
         paint(app, ctx, vec![]);
         let tab = &app.tabs[0];
-        if !tab.loading && !tab.view.filter.pending(&tab.path) {
+        if !tab.loading
+            && !tab.view.filter.pending(&tab.path)
+            && !tab.rows.as_ref().is_some_and(|rows| rows.streaming)
+        {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(60), "filter did not settle");
@@ -195,18 +198,19 @@ fn settle(app: &mut Workspace, ctx: &egui::Context) {
 }
 
 fn subjects(app: &Workspace) -> Vec<String> {
-    app.tabs[0].page.as_ref().unwrap().entries.iter().map(|entry| entry.commit.subject().to_owned()).collect()
+    let rows = &app.tabs[0].rows.as_ref().unwrap().index;
+    (0..rows.len()).map(|row| rows.subject(row).to_owned()).collect()
 }
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn typed_filters_page_cancel_on_retype_and_clear_back_to_all_commits() {
+fn typed_filters_stream_cancel_on_retype_and_clear_back_to_all_commits() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = fixture.app(&ctx);
     let all = subjects(&app);
-    let kept = app.tabs[0].page.as_ref().unwrap().entries[5].commit.hash.clone();
+    let kept = app.tabs[0].rows.as_ref().unwrap().hash(5).unwrap();
     app.tabs[0].selected = Some(kept.clone());
     press(&mut app, &ctx, egui::Key::F, egui::Modifiers::CTRL);
     filter(&mut app, &ctx, vec![egui::Event::Text("COMMIT 60".into())]);
@@ -215,7 +219,7 @@ fn typed_filters_page_cancel_on_retype_and_clear_back_to_all_commits() {
     assert_eq!(app.tabs[0].selected.as_ref(), Some(&kept), "a listed selection stays selected");
     assert!(labels(&ctx, &mut app).iter().any(|label| label == "Filtered commits"));
 
-    // Retyping while a read runs cancels it; only the newest filter's page shows.
+    // Retyping while a read runs cancels it; only the newest filter's rows show.
     let worktree = app.tabs[0].history.as_ref().unwrap().snapshot.worktree.clone();
     let (started, release) = history_cache::tests::hold_read(worktree);
     press(&mut app, &ctx, egui::Key::Backspace, egui::Modifiers::NONE);
@@ -232,16 +236,14 @@ fn typed_filters_page_cancel_on_retype_and_clear_back_to_all_commits() {
     settle(&mut app, &ctx);
     assert_eq!(subjects(&app), ["Commit 605"]);
 
-    // Paging past 200 rows keeps the filter.
+    // A filter matching more than the first screen streams every match.
     for _ in 0.."COMMIT 605".len() {
         press(&mut app, &ctx, egui::Key::Backspace, egui::Modifiers::NONE);
     }
     filter(&mut app, &ctx, vec![egui::Event::Text("Commit".into())]);
-    assert!(app.tabs[0].view.filter.filtered() && app.tabs[0].page.as_ref().unwrap().next.is_some());
-    page(&mut app, &ctx, true);
-    let second = app.tabs[0].page.as_ref().unwrap();
-    assert_eq!((second.cursor.offset, second.entries.len()), (200, 200));
-    assert!(second.entries.iter().all(|entry| entry.graph.node == 0 && entry.graph.lines.is_empty()));
+    let rows = &app.tabs[0].rows.as_ref().unwrap().index;
+    assert!(app.tabs[0].view.filter.filtered() && rows.complete() && rows.len() == 610);
+    assert!(rows.entries(300..340).iter().all(|entry| entry.graph.node == 0 && entry.graph.lines.is_empty()));
 
     // An empty result offers Clear, which shows All Commits again.
     filter(&mut app, &ctx, vec![egui::Event::Text(" no such text".into())]);

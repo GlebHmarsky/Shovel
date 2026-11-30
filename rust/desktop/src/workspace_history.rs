@@ -1,4 +1,4 @@
-//! Reads history pages for tabs and locates commits, refs and stashes in them.
+//! Reads and streams History rows for tabs and locates commits, refs and stashes in them.
 use super::*;
 
 impl Workspace {
@@ -28,13 +28,6 @@ impl Workspace {
 
     pub(super) fn refresh_owner(&mut self, id: u64, ctx: &egui::Context) {
         self.refresh_history(id, false, ctx);
-    }
-
-    pub(super) fn first_page(&mut self, ctx: &egui::Context) {
-        self.show_history(ctx);
-        if let Some(tab) = self.tabs.get(self.selected) {
-            self.refresh_history(tab.id, true, ctx);
-        }
     }
 
     pub(super) fn spawn_history_read(
@@ -93,40 +86,32 @@ impl Workspace {
         if tab.view.identity_blocked {
             return;
         }
-        if tab.loading || (!first && tab.locating.is_some()) {
+        if tab.loading {
             tab.refresh_again = true;
             return;
         }
-        tab.locate_cancel.cancel();
         if foreground {
             tab.view.prewarm = false;
         }
-        tab.locating = None;
         tab.loading = true;
         tab.divergence.mark_stale();
         tab.remotes.invalidate();
         tab.sidebar.invalidate();
         tab.view.external_history_change = false;
         let generation = tab.view.begin();
+        // Only whole rows, or rows a running stream still fills, can stay when the
+        // refs are unchanged; a stream that stopped early or rows cut to their first
+        // screen are read again.
         let previous = tab
             .history
             .as_ref()
-            .filter(|_| tab.page.is_some())
+            .filter(|_| tab.rows.as_ref().is_some_and(|rows| rows.whole()))
             .map(|history| {
                 (
                     history.snapshot.identity.clone(),
                     history.snapshot.fingerprint.clone(),
                 )
             });
-        let anchor = (!first).then(|| {
-            let page = tab.page.as_ref()?;
-            if page.cursor.offset == 0 && tab.view.offset.y <= 0.5 {
-                return None;
-            }
-            let index = (tab.view.offset.y / history_row::HEIGHT).floor() as usize;
-            let entry = page.entries.get(index)?;
-            Some((entry.commit.hash.clone(), page.cursor.offset))
-        }).flatten();
         let path = tab.path.clone();
         let id = tab.id;
         let watching = if open {
@@ -135,10 +120,12 @@ impl Workspace {
             None
         };
         let cancel = Cancellation::default();
+        tab.view.read_cancel = cancel.clone();
         let filter = tab.view.filter.applied().cloned();
-        let initial = (foreground && filter.is_none() && tab.page.is_none() && tab.observed_snapshot().is_none())
+        let initial = (foreground && filter.is_none() && tab.rows.is_none() && tab.observed_snapshot().is_none())
             .then(|| (self.sender.clone(), ctx.clone()));
-        let remotes_sender = self.sender.clone();
+        let sender = self.sender.clone();
+        let worker_ctx = ctx.clone();
         self.spawn_history_read(
             ctx,
             cancel.clone(),
@@ -150,10 +137,10 @@ impl Workspace {
                 #[cfg(test)]
                 history_cache::tests::wait_for_read(&path);
                 let git = git.as_ref().clone().with_foreground_reads(foreground);
-                let publish = |page: &Page| {
+                let publish = |rows: &HistoryIndex| {
                     if let Some((sender, ctx)) = &initial
                         && sender
-                            .send(Event::InitialHistory(id, generation, Box::new(page.clone())))
+                            .send(Event::InitialHistory(id, generation, Box::new(rows.clone())))
                             .is_ok()
                     {
                         ctx.request_repaint();
@@ -166,89 +153,26 @@ impl Workspace {
                         .as_ref()
                         .map(|(identity, fingerprint)| (identity, (!first).then_some(fingerprint.as_str()))),
                     known_identity.as_deref(),
-                    initial.as_ref().map(|_| &publish as &dyn Fn(&Page)),
+                    initial.as_ref().map(|_| &publish as &dyn Fn(&HistoryIndex)),
                     filter.as_ref(),
                     &cancel,
                 );
-                let result = result.and_then(|(read, remotes)| {
-                    let read = history_view::anchor_refresh(&git, read, anchor, filter.as_ref(), &cancel)?;
-                    Ok((read, remotes))
-                });
                 match result {
-                    Ok(((read, previous), remotes)) => {
-                        let _ = remotes_sender.send(Event::Remotes(id, generation, remotes));
-                        Event::Loaded(id, generation, read, first, previous)
+                    Ok((mut read, remotes)) => {
+                        let _ = sender.send(Event::Remotes(id, generation, remotes));
+                        let Some(stream) = read.take_stream() else {
+                            return Event::Loaded(id, generation, read, first);
+                        };
+                        let count = match &read {
+                            history_view::Read::Rows(history, ..) if filter.is_none() => {
+                                Some((git.clone(), history.as_ref().clone()))
+                            }
+                            _ => None,
+                        };
+                        let _ = sender.send(Event::Loaded(id, generation, read, first));
+                        worker_ctx.request_repaint();
+                        history_view::stream_rows(stream, count, id, generation, &sender, &worker_ctx, &cancel)
                     }
-                    Err(error) => Event::Failed(id, generation, error),
-                }
-            },
-            move || Event::Failed(id, generation, history_view::Failure::interrupted()),
-        );
-    }
-
-    pub(super) fn page(&mut self, older: bool, ctx: &egui::Context) {
-        self.read_history_page(older, None, ctx);
-    }
-
-    pub(super) fn read_history_page(
-        &mut self,
-        older: bool,
-        viewport_height: Option<f32>,
-        ctx: &egui::Context,
-    ) {
-        if self.closing || self.pending_exit || self.confirm_exit_without_save {
-            return;
-        }
-        self.show_history(ctx);
-        let Some(git) = self.git.clone() else {
-            return;
-        };
-        let Some(tab) = self.tabs.get_mut(self.selected) else {
-            return;
-        };
-        if tab.loading || tab.view.identity_blocked {
-            return;
-        }
-        if !older && tab.page.as_ref().is_some_and(|page| page.cursor.offset > 0)
-            && (tab.view.stale || tab.previous.is_empty())
-        {
-            self.first_page(ctx);
-            return;
-        }
-        if tab.view.stale {
-            return;
-        }
-        let (Some(history), Some(page)) = (&tab.history, &tab.page) else {
-            return;
-        };
-        let cursor = if older {
-            let Some(next) = page.next.clone() else {
-                return;
-            };
-            next
-        } else {
-            let Some(previous) = tab.previous.last().cloned() else {
-                return;
-            };
-            previous
-        };
-        tab.locate_cancel.cancel();
-        tab.locating = None;
-        tab.loading = true;
-        let generation = tab.view.begin();
-        let history = history.clone();
-        let filter = tab.view.filter.applied().cloned();
-        let id = tab.id;
-        let cancel = Cancellation::default();
-        self.spawn_history_read(
-            ctx,
-            cancel.clone(),
-            move || {
-                #[cfg(test)]
-                history_cache::tests::wait_for_read(&history.snapshot.worktree);
-                let git = git.as_ref().clone().with_foreground_reads(true);
-                match history_view::read_filtered_page(&git, &history, &cursor, filter.as_ref(), &cancel) {
-                    Ok(page) => Event::Page(id, generation, Box::new(page), older, viewport_height),
                     Err(error) => Event::Failed(id, generation, error),
                 }
             },
@@ -264,6 +188,9 @@ impl Workspace {
         self.locate_history_target(hash, true, ctx);
     }
 
+    /// Select a commit (or a stash row) anywhere in History. A commit the
+    /// stream has not listed yet is selected when it arrives; one the filter
+    /// hides is found in All Commits, and the filter is cleared.
     pub(super) fn locate_history_target(&mut self, hash: String, stash: bool, ctx: &egui::Context) {
         if self.closing || self.pending_exit || self.confirm_exit_without_save {
             return;
@@ -278,13 +205,9 @@ impl Workspace {
             return;
         }
         tab.view.pending_stash_reveal = None;
-        if tab
-            .page
-            .as_ref()
-            .is_some_and(|p| p.entries.iter().any(|e| e.commit.hash == hash))
-        {
-            tab.locate_cancel.cancel();
+        if tab.rows.as_ref().is_some_and(|rows| rows.position(&hash).is_some()) {
             tab.locating = None;
+            tab.view.anchor = None;
             tab.selected = Some(hash);
             tab.scroll_selected = true;
             if stash {
@@ -295,69 +218,37 @@ impl Workspace {
         if tab.loading || tab.view.stale {
             if stash {
                 tab.view.pending_stash_reveal = Some(hash);
-                if !tab.loading {
-                    self.refresh_at(self.selected, ctx);
-                }
+            } else {
+                tab.locating = Some((hash, false));
+            }
+            if !tab.loading {
+                self.refresh_at(self.selected, ctx);
             }
             return;
         }
-        let (Some(git), Some(history)) = (self.git.clone(), tab.history.clone()) else {
+        tab.locating = Some((hash, stash));
+        if !tab.rows.as_ref().is_some_and(|rows| rows.streaming) {
+            self.locate_not_listed(ctx);
+        }
+    }
+
+    /// The selected tab's rows are complete and do not list the commit it is
+    /// locating: search All Commits when a filter hides it, otherwise report it.
+    pub(super) fn locate_not_listed(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get_mut(self.selected) else { return };
+        let Some((hash, stash)) = tab.locating.clone() else { return };
+        if tab.view.filter.filtered() {
+            tab.view.filter.forget();
+            tab.view.clear_views();
+            let id = tab.id;
+            self.refresh_history(id, true, ctx);
             return;
-        };
-        tab.locate_cancel.cancel();
-        tab.locate_cancel = Cancellation::default();
-        tab.view.locate_generation = tab.view.locate_generation.wrapping_add(1);
-        let generation = tab.view.locate_generation;
-        let cancel = tab.locate_cancel.clone();
-        tab.locating = Some(hash.clone());
-        let id = tab.id;
-        let failed_hash = hash.clone();
-        let filter = tab.view.filter.applied().cloned();
-        self.spawn_history_read(
-            ctx,
-            cancel.clone(),
-            move || {
-                #[cfg(test)]
-                history_cache::tests::wait_for_read(&history.snapshot.worktree);
-                let git = git.as_ref().clone().with_foreground_reads(true);
-                let search = |filter: Option<&shovel_core::history_filter::Filter>|
-                    -> Result<Option<(Page, Vec<Cursor>)>, String> {
-                    let mut cursor = Cursor::default();
-                    let mut previous = Vec::new();
-                    loop {
-                        let page = match filter {
-                            Some(filter) => git.filtered_page(&history, filter, &cursor, &cancel),
-                            None => git.page(&history, &cursor, &cancel),
-                        }
-                        .map_err(error_text)?;
-                        if page.entries.iter().any(|e| e.commit.hash == hash) {
-                            return Ok(Some((page, previous)));
-                        }
-                        let Some(next) = page.next else {
-                            return Ok(None);
-                        };
-                        history_view::push_cursor(&mut previous, cursor);
-                        cursor = next;
-                    }
-                };
-                // A target the filter hides is found in All Commits, and the
-                // filter is cleared so the page shown is the one searched.
-                let mut result = search(filter.as_ref()).map(|found| found.map(|found| (found, false)));
-                if filter.is_some() && matches!(result, Ok(None)) {
-                    result = search(None).map(|found| found.map(|found| (found, true)));
-                }
-                let result = result.map(|found| found.map(|((page, previous), cleared)| (page, previous, cleared)));
-                Event::Located(id, generation, hash, stash, result)
-            },
-            move || {
-                Event::Located(
-                    id,
-                    generation,
-                    failed_hash,
-                    stash,
-                    Err(strings::text("RustHistoryWorkerFailed")),
-                )
-            },
-        );
+        }
+        tab.locating = None;
+        if stash {
+            self.open_stashes(Some(hash));
+        } else {
+            tab.error = Some(strings::text("RustRefNotFound"));
+        }
     }
 }

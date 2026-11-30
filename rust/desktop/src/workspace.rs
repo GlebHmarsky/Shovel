@@ -12,18 +12,24 @@ pub(crate) enum Event {
     ),
     SubmoduleOpened(u64, PathBuf, Result<PathBuf, String>),
     Preview(u64, u64, Option<Box<shovel_core::history_cache::Preview>>),
-    InitialHistory(u64, u64, Box<Page>),
+    InitialHistory(u64, u64, Box<HistoryIndex>),
     CachedIdentity(u64, u64, Result<(), history_view::Failure>),
-    Loaded(u64, u64, history_view::Read, bool, Vec<Cursor>),
+    /// A history read; its rows keep streaming as `Rows` of the same generation
+    /// unless they are complete.
+    Loaded(u64, u64, history_view::Read, bool),
     /// Sent just before the `Loaded` of the same read; `Loaded` then uses it
     /// instead of reading the remote configuration again.
     Remotes(u64, u64, history_view::Remotes),
-    Page(u64, u64, Box<Page>, bool, Option<f32>),
-    /// The first page of a changed History filter.
-    Filtered(u64, u64, Box<Page>),
-    /// The page holding the commit, its previous cursors, and whether the
-    /// History filter was cleared to find it.
-    Located(u64, u64, String, bool, Result<Option<(Page, Vec<Cursor>, bool)>, String>),
+    /// The first rows of a changed History filter; the rest stream as `Rows`.
+    Filtered(u64, u64, Box<HistoryIndex>),
+    /// The next rows of the stream started by read generation `u64`.
+    Rows(u64, u64, Box<HistoryIndex>),
+    /// That stream ended: every row was listed, or the error that stopped it.
+    RowsDone(u64, u64, Result<(), String>),
+    /// Rows that stream will list in all, counted by Git while it runs.
+    RowCount(u64, u64, usize),
+    /// The whole message of a commit past the rows that keep theirs.
+    Message(u64, String, Option<String>),
     Failed(u64, u64, history_view::Failure),
     Saved(Box<SettingsStore>, Result<(), String>),
     PreferencesSaved(Box<SettingsStore>, Box<Settings>, Result<(), String>, u64),
@@ -43,14 +49,13 @@ pub(crate) struct Tab {
     pub(crate) divergence: divergence::Counter,
     pub(crate) remotes: remotes::Cache,
     pub(crate) sidebar: sidebar::Cache,
-    pub(crate) page: Option<Page>,
+    pub(crate) rows: Option<history_rows::Rows>,
     pub(crate) selected: Option<String>,
-    pub(crate) previous: Vec<Cursor>,
     pub(crate) view: history_view::State,
     pub(crate) loading: bool,
     pub(crate) refresh_again: bool,
-    pub(crate) locating: Option<String>,
-    pub(crate) locate_cancel: Cancellation,
+    /// A commit to select once the stream lists it, and whether it is a stash.
+    pub(crate) locating: Option<(String, bool)>,
     pub(crate) scroll_selected: bool,
     pub(crate) error: Option<String>,
     pub(crate) comparison: Option<comparison::Pane>,
@@ -208,6 +213,9 @@ pub(crate) fn error_text(error: shovel_core::git::Error) -> String {
         shovel_core::git::Error::Invalid => strings::text("GitErrorInvalidOutput"),
         shovel_core::git::Error::Changed => strings::text("GitErrorChangedDuringRead"),
         shovel_core::git::Error::Io(_) => strings::text("IdentityUnavailable"),
+        shovel_core::git::Error::Graph(shovel_core::graph::GraphError::TooWide) => {
+            strings::text("GitErrorHistoryTooWide")
+        }
         _ => strings::text("HistoryFailed"),
     }
 }
@@ -220,13 +228,12 @@ pub(crate) fn prime_comparison(tab: &mut Tab, git: &Arc<Git>, settings: &Setting
     if tab.comparison.is_some() {
         return;
     }
-    let Some(commit) = tab.page.as_ref().and_then(|page| page.entries.iter()
-        .find(|entry| Some(&entry.commit.hash) == tab.selected.as_ref()))
+    let Some(commit) = tab.rows.as_ref().zip(tab.selected.as_ref()).and_then(|(rows, hash)| rows.commit(hash))
     else { return; };
     let mut pane = comparison::Pane::new(tab.path.clone(), git.clone()).with_read_workers(workers.clone());
     pane.details_index = settings.get("RustDetailsTab").and_then(|value| value.as_u64()).unwrap_or(0).min(1) as usize;
     pane.view.side_by_side = settings.get("DiffSideBySide").and_then(|value| value.as_bool()).unwrap_or(false);
     pane.view.font_size = settings.get("DiffFontSize").and_then(|value| value.as_f64()).unwrap_or(12.) as f32;
-    pane.select(&commit.commit, ctx);
+    pane.select(&commit, ctx);
     tab.comparison = Some(pane);
 }

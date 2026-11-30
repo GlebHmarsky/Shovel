@@ -409,9 +409,7 @@ impl Workspace {
                 }
             }
             Request::DeleteTag { snapshot, tag } => {
-                let commit = self.tabs.get(self.selected).and_then(|tab| tab.page.as_ref()).and_then(|page| {
-                    page.entries.iter().find(|entry| entry.commit.hash == tag.hash).map(|entry| entry.commit.clone())
-                });
+                let commit = self.tabs.get(self.selected).and_then(|tab| tab.rows.as_ref()).and_then(|rows| rows.commit(&tag.hash));
                 let review = Review::delete_tag(&snapshot, tag, commit);
                 self.open_review(snapshot, review);
             }

@@ -1,6 +1,6 @@
-//! History loading and refresh: prewarming, validation, identity changes, native pages and idle repaints.
+//! History loading and refresh: prewarming, validation, identity changes, native rows and idle repaints.
 use super::*;
-use super::tests::{Fixture, page, paint, position, run_git, wait};
+use super::tests::{Fixture, paint, position, run_git, wait};
 use crate::workspace_interaction_tests::{frame, workspace};
 use shovel_core::process::{self, Lifetime};
 use std::{
@@ -10,7 +10,7 @@ use std::{
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn restored_tab_prewarms_after_the_active_history_and_keeps_its_page_when_selected() {
+fn restored_tab_prewarms_after_the_active_history_and_keeps_its_rows_when_selected() {
     let first = Fixture::new();
     let second = Fixture::new();
     let ctx = egui::Context::default();
@@ -28,7 +28,7 @@ fn restored_tab_prewarms_after_the_active_history_and_keeps_its_page_when_select
     }
     assert_eq!(app.tabs[app.selected].id, active);
     assert!(app.tabs[app.selected].history.is_some());
-    assert!(app.tabs[index].loading && app.tabs[index].page.is_none());
+    assert!(app.tabs[index].loading && app.tabs[index].rows.is_none());
     release.send(()).unwrap();
     loop {
         app.receive(&ctx);
@@ -36,11 +36,11 @@ fn restored_tab_prewarms_after_the_active_history_and_keeps_its_page_when_select
         assert!(Instant::now() < deadline, "restored comparison did not warm");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let foreground = app.tabs[index].page.as_ref().unwrap().entries.as_ptr();
+    let foreground = app.tabs[index].rows.as_ref().unwrap().stream;
     let switched = Instant::now();
     app.select_tab(index, &ctx);
     paint(&mut app, &ctx, vec![]);
-    assert_eq!(app.tabs[index].page.as_ref().unwrap().entries.as_ptr(), foreground);
+    assert_eq!(app.tabs[index].rows.as_ref().unwrap().stream, foreground);
     println!("warm restored-tab first layout after selection: {:?}", switched.elapsed());
 }
 
@@ -87,7 +87,7 @@ fn measure_repository_navigation() {
             let start = now();
             app.open(root.clone(), &ctx);
             // What the user sees first: rows, possibly before the final validation.
-            while app.tabs[0].page.is_none() {
+            while app.tabs[0].rows.is_none() {
                 app.receive(&ctx);
                 assert!(start.0.elapsed() < Duration::from_secs(25), "no first rows");
                 thread::sleep(Duration::from_millis(1));
@@ -95,7 +95,7 @@ fn measure_repository_navigation() {
             paint(&mut app, &ctx, vec![]);
             record("first_rows_frame", start);
             wait(&mut app, &ctx);
-            assert_eq!(app.tabs[0].page.as_ref().unwrap().entries.len(), 200);
+            assert!(!app.tabs[0].rows.as_ref().unwrap().is_empty());
             paint(&mut app, &ctx, vec![]);
             record("cold_history_frame", start);
 
@@ -110,7 +110,7 @@ fn measure_repository_navigation() {
             wait(&mut app, &ctx);
             let start = now();
             app.select_tab(0, &ctx);
-            assert!(app.tabs[0].page.is_some());
+            assert!(app.tabs[0].rows.is_some());
             paint(&mut app, &ctx, vec![]);
             record("cached_tab_frame", start);
             wait(&mut app, &ctx);
@@ -120,7 +120,7 @@ fn measure_repository_navigation() {
             app.close_tab(id, &ctx);
             let start = now();
             app.open(root, &ctx);
-            assert!(app.tabs[app.selected].page.is_some());
+            assert!(app.tabs[app.selected].rows.is_some());
             paint(&mut app, &ctx, vec![]);
             record("closed_tab_reopen_frame", start);
             wait(&mut app, &ctx);
@@ -257,7 +257,7 @@ fn measure_opening_under_load() {
         while first.iter().any(Option::is_none) {
             app.receive(&ctx);
             for (time, path) in first.iter_mut().zip(paths) {
-                if time.is_none() && app.tabs.iter().any(|t| t.matches_path(path) && t.page.is_some()) {
+                if time.is_none() && app.tabs.iter().any(|t| t.matches_path(path) && t.rows.is_some()) {
                     paint(app, &ctx, vec![]);
                     *time = Some(start.elapsed());
                 }
@@ -266,7 +266,7 @@ fn measure_opening_under_load() {
             thread::sleep(Duration::from_millis(1));
         }
         wait(app, &ctx);
-        assert!(app.tabs.iter().all(|t| t.error.is_none() && t.page.is_some()));
+        assert!(app.tabs.iter().all(|t| t.error.is_none() && t.rows.is_some()));
         (first.into_iter().map(Option::unwrap).collect::<Vec<_>>(), start.elapsed())
     };
     // One untracked file staged, then committed, in Stage; (stage, commit) durations.
@@ -376,24 +376,25 @@ fn measure_opening_under_load() {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn changed_boundary_failed_refresh_and_retry_keep_useful_rows_until_validated() {
+fn changed_refs_failed_refresh_and_retry_keep_useful_rows_until_validated() {
     let fixture = Fixture::new();
     let ctx = egui::Context::default();
     let mut app = fixture.app(&ctx);
-    page(&mut app, &ctx, true);
-    let before = position(&mut app, &ctx, 21, egui::vec2(0., 480.));
-    let allocation = app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize;
-    // Exercise the paging/error path when filesystem notifications are unavailable.
+    // Deep in the list, past the first screen the first read published.
+    let before = position(&mut app, &ctx, 221, egui::vec2(0., 221. * history_row::HEIGHT));
+    let stream = app.tabs[0].rows.as_ref().unwrap().stream;
+    // Exercise the error path when filesystem notifications are unavailable.
     app.tabs[0].view.watch = None;
     fixture.command(&["commit", "--allow-empty", "-m", "external change"], &[]);
-    app.page(true, &ctx);
+    let mut unavailable = fixture.git.clone();
+    unavailable.executable = fixture.root.join("missing-git.exe");
+    app.git = Some(Arc::new(unavailable));
+    app.refresh(&ctx);
     wait(&mut app, &ctx);
     assert!(app.tabs[0].error.is_some());
     assert!(app.tabs[0].view.stale);
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize,
-        allocation
-    );
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().stream, stream);
+    paint(&mut app, &ctx, vec![]);
     assert_eq!(
         (
             app.tabs[0].selected.clone().unwrap(),
@@ -401,28 +402,16 @@ fn changed_boundary_failed_refresh_and_retry_keep_useful_rows_until_validated() 
         ),
         before
     );
-    let generation = app.tabs[0].view.generation;
-    app.page(true, &ctx);
-    assert_eq!(app.tabs[0].view.generation, generation);
-    let mut unavailable = fixture.git.clone();
-    unavailable.executable = fixture.root.join("missing-git.exe");
-    app.git = Some(Arc::new(unavailable));
-    app.refresh(&ctx);
-    wait(&mut app, &ctx);
-    assert!(app.tabs[0].view.stale);
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize,
-        allocation
-    );
     app.git = Some(Arc::new(fixture.git.clone()));
     app.refresh(&ctx);
     wait(&mut app, &ctx);
+    paint(&mut app, &ctx, vec![]);
     assert!(!app.tabs[0].view.stale);
     assert!(app.tabs[0].error.is_none());
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().cursor.offset, 200);
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().len(), 611);
     assert_eq!(app.tabs[0].selected.as_ref(), Some(&before.0));
+    // The same commit stays at the top, one row further down the list.
     assert_eq!(app.tabs[0].view.offset.y, before.1.y + history_row::HEIGHT);
-    assert_eq!(app.tabs[0].previous.len(), 1);
 }
 
 #[test]
@@ -437,7 +426,7 @@ fn replaced_identity_clears_presentation_and_requires_explicit_reopen() {
     app.refresh(&ctx);
     wait(&mut app, &ctx);
     assert!(app.tabs[0].view.identity_blocked);
-    assert!(app.tabs[0].page.is_none() && app.tabs[0].history.is_none());
+    assert!(app.tabs[0].rows.is_none() && app.tabs[0].history.is_none());
     assert_eq!(
         app.tabs[0].error.as_deref(),
         Some(strings::text("IdentityChanged").as_str())
@@ -447,7 +436,7 @@ fn replaced_identity_clears_presentation_and_requires_explicit_reopen() {
     app.open(fixture.root.clone(), &ctx);
     wait(&mut app, &ctx);
     assert!(!app.tabs[0].view.identity_blocked);
-    assert!(app.tabs[0].page.as_ref().unwrap().entries.is_empty());
+    assert!(app.tabs[0].rows.as_ref().unwrap().is_empty());
     assert_eq!(
         app.tabs[0]
             .history
@@ -463,8 +452,8 @@ fn replaced_identity_clears_presentation_and_requires_explicit_reopen() {
 #[test]
 fn initial_history_preserves_selection_on_validation_and_clears_on_failure() {
     let fixture = Fixture::new();
-    let Read::Page(history, page) = read(&fixture.git, &fixture.root, None, false).unwrap() else {
-        panic!("expected a first history page");
+    let Read::Rows(history, page, _stream) = read(&fixture.git, &fixture.root, None, false).unwrap() else {
+        panic!("expected the first history rows");
     };
     let ctx = egui::Context::default();
     let mut app = workspace();
@@ -478,7 +467,7 @@ fn initial_history_preserves_selection_on_validation_and_clears_on_failure() {
         .send(Event::InitialHistory(id, generation - 1, page.clone()))
         .unwrap();
     app.receive(&ctx);
-    assert!(app.tabs[0].page.is_none());
+    assert!(app.tabs[0].rows.is_none());
     app.sender
         .send(Event::InitialHistory(id, generation, page.clone()))
         .unwrap();
@@ -486,13 +475,13 @@ fn initial_history_preserves_selection_on_validation_and_clears_on_failure() {
     let tab = &app.tabs[0];
     assert!(tab.view.initial_history && tab.loading && tab.view.stale);
     assert!(tab.history.is_none() && tab.observed_snapshot().is_none());
-    assert!(tab.page.as_ref().unwrap().next.is_none());
+    assert!(!tab.rows.as_ref().unwrap().streaming);
     app.sender
         .send(Event::Failed(id, generation, Failure::interrupted()))
         .unwrap();
     app.receive(&ctx);
     let tab = &mut app.tabs[0];
-    assert!(tab.page.is_none() && tab.selected.is_none() && !tab.view.initial_history);
+    assert!(tab.rows.is_none() && tab.selected.is_none() && !tab.view.initial_history);
     tab.error = None;
     tab.loading = true;
     let generation = tab.view.begin();
@@ -500,19 +489,19 @@ fn initial_history_preserves_selection_on_validation_and_clears_on_failure() {
         .send(Event::InitialHistory(id, generation, page.clone()))
         .unwrap();
     app.receive(&ctx);
-    let selected = page.entries[50].commit.hash.clone();
+    let selected = page.hash(50);
     app.locate(selected.clone(), &ctx);
     let offset = egui::vec2(0., history_row::HEIGHT * 48.);
     app.tabs[0].view.offset = offset;
     app.sender
-        .send(Event::Loaded(id, generation, Read::Page(history, page), false, Vec::new()))
+        .send(Event::Loaded(id, generation, Read::Rows(history, page, None), false))
         .unwrap();
     app.receive(&ctx);
     let tab = &app.tabs[0];
     assert_eq!(tab.selected.as_deref(), Some(selected.as_str()));
     assert_eq!(tab.view.offset, offset);
     assert!(!tab.loading && !tab.view.initial_history && !tab.view.stale);
-    assert!(tab.observed_snapshot().is_some() && tab.page.as_ref().unwrap().next.is_some());
+    assert!(tab.observed_snapshot().is_some() && tab.rows.as_ref().unwrap().streaming);
 }
 
 #[test]
@@ -524,10 +513,10 @@ fn obsolete_results_cannot_publish_or_invalidate_newer_history() {
     let id = tab.id;
     let old = tab.view.generation;
     let history = tab.history.clone().unwrap();
-    let page = tab.page.clone().unwrap();
+    let page = tab.rows.as_ref().unwrap().index.first_screen(200);
     app.refresh(&ctx);
     wait(&mut app, &ctx);
-    let allocation = app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize;
+    let stream = app.tabs[0].rows.as_ref().unwrap().stream;
     app.sender
         .send(Event::Failed(id, old, identity_failure(true)))
         .unwrap();
@@ -535,21 +524,17 @@ fn obsolete_results_cannot_publish_or_invalidate_newer_history() {
         .send(Event::Loaded(
             id,
             old,
-            Read::Page(Box::new(history), Box::new(page.clone())),
+            Read::Rows(Box::new(history), Box::new(page.clone()), None),
             false,
-            Vec::new(),
         ))
         .unwrap();
-    app.sender
-        .send(Event::Page(id, old, Box::new(page), true, None))
-        .unwrap();
+    // Segments of an older read's stream cannot touch the rows of a newer one.
+    app.sender.send(Event::Rows(id, stream.wrapping_sub(1), Box::new(page))).unwrap();
+    app.sender.send(Event::RowsDone(id, stream.wrapping_sub(1), Err("obsolete".into()))).unwrap();
     app.receive(&ctx);
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize,
-        allocation
-    );
+    let rows = app.tabs[0].rows.as_ref().unwrap();
+    assert!(rows.stream == stream && rows.len() == 610 && rows.failed.is_none());
     assert!(!app.tabs[0].view.stale && !app.tabs[0].view.identity_blocked);
-    assert!(app.tabs[0].previous.is_empty());
     assert!(app.tabs[0].error.is_none());
 }
 
@@ -580,97 +565,61 @@ fn refreshed_history_waits_for_the_context_menu_and_keeps_the_visible_commit_anc
         thread::sleep(Duration::from_millis(5));
     }
     assert!(sidebar_point(&ctx, &mut app, &copy).is_some());
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries[0]
-            .commit
-            .subject(),
-        "Commit 610"
-    );
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().index.subject(0), "Commit 610");
     sidebar_click(&ctx, &mut app, &copy, egui::PointerButton::Primary);
     assert!(!egui::Popup::is_any_open(&ctx));
     wait(&mut app, &ctx);
     paint(&mut app, &ctx, vec![]);
     let tab = &app.tabs[0];
-    assert_eq!(
-        tab.page.as_ref().unwrap().entries[0].commit.subject(),
-        "new tip"
-    );
+    assert_eq!(tab.rows.as_ref().unwrap().index.subject(0), "new tip");
     assert_eq!(tab.selected.as_ref(), Some(&selected));
     assert_eq!(tab.view.offset.y, offset.y + history_row::HEIGHT);
 }
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn native_page_results_match_pinned_baseline_and_preserve_repository_bytes() {
+fn native_rows_match_pinned_baseline_and_preserve_repository_bytes() {
     let fixture = Fixture::new();
     let config_before = fs::read(fixture.root.join(".git/config")).unwrap();
     let head_before = fixture.command(&["rev-parse", "HEAD"], &[]);
     let mut records = vec![];
-    let mut record = |name: &str, page: &Page| {
+    let mut record = |name: &str, rows: &HistoryIndex| {
         let config = fs::read(fixture.root.join(".git/config")).unwrap();
         assert_eq!(config, config_before);
         assert!(!fixture.root.join(".git/index").exists());
         records.push(serde_json::json!({
-            "case": name, "offset": page.cursor.offset, "next": page.next.as_ref().map(|c| c.offset),
-            "hashes": page.entries.iter().map(|e| e.commit.hash.as_str()).collect::<Vec<_>>().join("\n"),
+            "case": name, "rows": rows.len(), "complete": rows.complete(),
+            "hashes": (0..rows.len()).map(|row| rows.hash(row)).collect::<Vec<_>>().join("\n"),
             "head": fixture.command(&["rev-parse", "HEAD"], &[]),
             "config": config.iter().map(|b| format!("{b:02X}")).collect::<String>(),
             "indexExists": false, "status": fixture.command(&["status", "--porcelain", "-z"], &[]),
         }));
     };
-    let Read::Page(mut history, first) = read(&fixture.git, &fixture.root, None, false).unwrap()
+    let Read::Rows(mut history, mut rows, Some(mut stream)) = read(&fixture.git, &fixture.root, None, false).unwrap()
     else {
-        panic!("first read must return a page");
+        panic!("first read must return the first screen and a stream");
     };
-    record("first", &first);
-    let second = read_page(
-        &fixture.git,
-        &history,
-        first.next.as_ref().unwrap(),
-        &Cancellation::default(),
-    )
-    .unwrap();
-    record("older", &second);
+    assert_eq!(rows.len(), 200);
+    record("first", &rows);
+    while let Some(segment) = stream.next(&Cancellation::default()).unwrap() {
+        rows.append(segment);
+    }
+    assert!(rows.complete() && rows.len() == 610);
+    record("all", &rows);
+    let baseline = fixture.command(&["log", "--topo-order", "--format=%H", "--branches", "--remotes", "--tags", "HEAD", "--"], &[]);
+    assert_eq!((0..rows.len()).map(|row| rows.hash(row)).collect::<Vec<_>>().join("\n"), baseline);
     let Read::Unchanged(snapshot) = read(&fixture.git, &fixture.root, Some(&history), false).unwrap()
     else {
-        panic!("unchanged refs must retain the current page");
+        panic!("unchanged refs must retain the current rows");
     };
     history.snapshot = *snapshot;
-    record("unchanged-refresh", &second);
-    let mut last = second.clone();
-    while let Some(next) = &last.next {
-        last = read_page(&fixture.git, &history, next, &Cancellation::default()).unwrap();
-    }
-    record("end", &last);
-    let newer = read_page(
-        &fixture.git,
-        &history,
-        &first.cursor,
-        &Cancellation::default(),
-    )
-    .unwrap();
-    record("newer", &newer);
+    record("unchanged-refresh", &rows);
     assert_eq!(fixture.command(&["rev-parse", "HEAD"], &[]), head_before);
-    fixture.command(
-        &[
-            "update-ref",
-            "refs/heads/main",
-            &first.entries[1].commit.hash,
-        ],
-        &[],
-    );
-    assert!(
-        read_page(
-            &fixture.git,
-            &history,
-            second.next.as_ref().unwrap(),
-            &Cancellation::default()
-        )
-        .is_err()
-    );
-    let Read::Page(_, changed) = read(&fixture.git, &fixture.root, Some(&history), false).unwrap()
+    fixture.command(&["update-ref", "refs/heads/main", &rows.hash(1)], &[]);
+    assert!(fixture.git.rows(&history, None, &Cancellation::default()).is_err());
+    let Read::Rows(_, changed, _) = read(&fixture.git, &fixture.root, Some(&history), false).unwrap()
     else {
-        panic!("changed refs must return a fresh page");
+        panic!("changed refs must return fresh rows");
     };
     record("changed-refresh", &changed);
     if let Some(output) = std::env::var_os("SHOVEL_HISTORY_PARITY_OUTPUT") {
@@ -685,7 +634,7 @@ fn fresh_activation_only_checks_identity_and_old_activation_refreshes_without_pr
     let ctx = egui::Context::default();
     let mut app = fixture.app(&ctx);
     app.ensure_tab(fixture.root.join("not-opened"));
-    let page_allocation = app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize;
+    let stream = app.tabs[0].rows.as_ref().unwrap().stream;
     let mut unavailable = fixture.git.clone();
     unavailable.executable = fixture.root.join("missing-git.exe");
     app.git = Some(Arc::new(unavailable));
@@ -697,20 +646,14 @@ fn fresh_activation_only_checks_identity_and_old_activation_refreshes_without_pr
         app.tabs[0].error.is_none(),
         "fresh activation must not run Git"
     );
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries.as_ptr() as usize,
-        page_allocation
-    );
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().stream, stream);
     assert!(app.tabs[1].history.is_none() && !app.tabs[1].loading);
     app.git = Some(Arc::new(fixture.git.clone()));
     fixture.command(
         &[
             "update-ref",
             "refs/heads/main",
-            &app.tabs[0].page.as_ref().unwrap().entries[1]
-                .commit
-                .hash
-                .clone(),
+            &app.tabs[0].rows.as_ref().unwrap().hash(1).unwrap(),
         ],
         &[],
     );
@@ -718,19 +661,14 @@ fn fresh_activation_only_checks_identity_and_old_activation_refreshes_without_pr
     paint(&mut app, &ctx, vec![egui::Event::WindowFocused(true)]);
     assert!(app.tabs[0].loading);
     wait(&mut app, &ctx);
-    assert_eq!(
-        app.tabs[0].page.as_ref().unwrap().entries[0]
-            .commit
-            .subject(),
-        "Commit 609"
-    );
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().index.subject(0), "Commit 609");
     assert!(app.tabs[1].history.is_none() && !app.tabs[1].loading);
     fs::rename(fixture.root.join(".git"), fixture.root.join("saved.git")).unwrap();
     fixture.command(&["init", "--initial-branch=new"], &[]);
     app.select_tab(0, &ctx); // Fresh age still must reject directory replacement.
     wait(&mut app, &ctx);
     assert!(app.tabs[0].view.identity_blocked);
-    assert!(app.tabs[0].page.is_none());
+    assert!(app.tabs[0].rows.is_none());
 }
 
 #[test]
@@ -744,18 +682,16 @@ fn refreshed_history_follows_new_tip_only_from_the_top() {
     app.refresh(&ctx);
     wait(&mut app, &ctx);
     assert_eq!(app.tabs[0].view.offset.y, 0.);
-    assert_eq!(app.tabs[0].page.as_ref().unwrap().entries[0].commit.subject(), "new at top");
+    assert_eq!(app.tabs[0].rows.as_ref().unwrap().index.subject(0), "new at top");
 
-    page(&mut app, &ctx, true);
-    let (selected, offset) = position(&mut app, &ctx, 4, egui::vec2(0., history_row::HEIGHT * 4. + 3.));
+    let (selected, offset) = position(&mut app, &ctx, 204, egui::vec2(0., history_row::HEIGHT * 204. + 3.));
     fixture.command(&["commit", "--allow-empty", "-m", "new while reading older"], &[]);
     app.refresh(&ctx);
     wait(&mut app, &ctx);
+    paint(&mut app, &ctx, vec![]);
     let tab = &app.tabs[0];
-    assert_eq!(tab.page.as_ref().unwrap().cursor.offset, 200);
     assert_eq!(tab.selected.as_ref(), Some(&selected));
     assert_eq!(tab.view.offset.y, offset.y + history_row::HEIGHT);
-    assert_eq!(tab.previous.len(), 1);
 }
 
 /// Idle CPU: with a repository open, a dirty working tree, the file watcher, automatic fetch

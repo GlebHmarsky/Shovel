@@ -2,8 +2,9 @@
 //! update repository ownership; a disk preview remains presentation-only.
 use super::*;
 use shovel_core::{
-    git::{Commit, Entry, Snapshot},
+    git::{Commit, Snapshot},
     history_cache::{PREVIEW_SCHEMA, Preview, Store},
+    history_index::FIRST_ROWS,
 };
 use std::time::{Duration, Instant};
 
@@ -23,14 +24,6 @@ fn commit_bytes(c: &Commit) -> usize {
             + c.committer_email.len()
             + c.parents.iter().map(String::len).sum::<usize>())
 }
-fn entry_bytes(e: &Entry) -> usize {
-    commit_bytes(&e.commit)
-        + e.graph.lines.len() * std::mem::size_of::<shovel_core::graph::Line>()
-        + e.references
-            .iter()
-            .map(|r| 128 + 2 * (r.name.len() + r.hash.len()))
-            .sum::<usize>()
-}
 impl Tab {
     pub(super) fn observed_snapshot(&self) -> Option<&Snapshot> {
         self.owner_snapshot
@@ -38,9 +31,7 @@ impl Tab {
             .or_else(|| self.history.as_ref().map(|h| &h.snapshot))
     }
     pub(super) fn estimate_cache(&mut self) {
-        self.view.bytes = self.page.as_ref().map_or(0, |page| {
-            page.entries.iter().map(entry_bytes).sum::<usize>()
-        }) + self.history.as_ref().map_or(0, |h| {
+        self.view.bytes = self.rows.as_ref().map_or(0, |rows| rows.index.bytes()) + self.history.as_ref().map_or(0, |h| {
             h.snapshot
                 .references
                 .iter()
@@ -54,11 +45,9 @@ impl Tab {
         // Keep only previously observed repository metadata. It is not an action
         // context and lets background fetch/accepted ownership survive eviction.
         self.history = None;
-        self.page = None;
+        self.rows = None;
         self.selected = None;
-        self.previous.clear();
         self.comparison = None;
-        self.locate_cancel.cancel();
         self.locating = None;
         self.scroll_selected = false;
         self.divergence = Default::default();
@@ -73,31 +62,9 @@ impl Tab {
         self.error = None;
     }
     pub(super) fn apply_preview(&mut self, preview: Preview) {
-        self.selected = preview.selected;
-        self.page = Some(Page {
-            entries: preview.entries,
-            next: None,
-            cursor: Cursor {
-                offset: preview.offset,
-                ..Default::default()
-            },
-        });
-        if !self
-            .page
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .any(|e| Some(&e.commit.hash) == self.selected.as_ref())
-        {
-            self.selected = self
-                .page
-                .as_ref()
-                .unwrap()
-                .entries
-                .first()
-                .map(|e| e.commit.hash.clone());
-        }
+        let rows = history_rows::Rows::fixed(preview.rows);
+        self.selected = preview.selected.filter(|hash| rows.position(hash).is_some()).or_else(|| rows.first_hash());
+        self.rows = Some(rows);
         self.view.offset = egui::vec2(preview.horizontal, preview.vertical);
         self.view.restore_offset = Some(self.view.offset);
         self.view.preview = Some((preview.repository, preview.saved_at));
@@ -191,38 +158,41 @@ impl Workspace {
     }
     pub(super) fn capture_startup_preview(&self) -> Option<Preview> {
         let tab = self.tabs.get(self.selected)?;
-        // A filtered page is never saved; filters do not outlive the session.
+        // Filtered rows are never saved; filters do not outlive the session.
         if tab.view.preview.is_some() || tab.view.stale || tab.view.filter.filtered() {
             return None;
         }
         let validated = tab.view.validated?;
         let history = tab.history.as_ref()?;
-        let page = tab.page.as_ref()?;
+        let rows = tab.rows.as_ref()?;
         let identity = self.known_identity(&tab.path)?;
         if identity != history.snapshot.identity.fingerprint {
             return None;
         }
+        // Only the first screen is kept, and the view only when it is inside it.
+        let first = rows.index.first_screen(FIRST_ROWS);
+        let selected = tab.selected.clone().filter(|hash| first.position(hash).is_some());
+        let inside = tab.view.offset.y + 40. * history_row::HEIGHT <= first.len() as f32 * history_row::HEIGHT;
         Some(Preview {
             schema: PREVIEW_SCHEMA,
             directory: tab.path.clone(),
             identity,
             repository: metadata(&history.snapshot),
-            entries: page.entries.clone(),
-            offset: page.cursor.offset,
-            selected: tab.selected.clone(),
-            vertical: tab.view.offset.y,
+            rows: first,
+            selected,
+            vertical: if inside { tab.view.offset.y } else { 0. },
             horizontal: tab.view.offset.x,
             saved_at: chrono::Utc::now() - chrono::Duration::from_std(validated.elapsed()).ok()?,
         })
     }
     pub(super) fn evict_closed_history(&mut self) {
-        // Every open tab keeps its presented page. The memory budget applies
+        // Every open tab keeps its presented rows. The memory budget applies
         // to the optional warm cache of closed tabs, not to visible workspaces.
         loop {
             let cached = self
                 .retained_tabs
                 .iter()
-                .filter(|t| t.page.is_some());
+                .filter(|t| t.rows.is_some());
             let (count, bytes) = cached.fold((0, 0usize), |(count, bytes), t| {
                 (count + 1, bytes.saturating_add(t.view.bytes))
             });
@@ -234,7 +204,7 @@ impl Workspace {
                 .retained_tabs
                 .iter_mut()
                 .filter(|t| {
-                    t.page.is_some()
+                    t.rows.is_some()
                         && !t.loading
                         && !t.view.checking_identity
                         && t.locating.is_none()

@@ -62,16 +62,14 @@ fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
             &Cancellation::default(),
         )
         .unwrap();
-    let page = git
-        .page(&history, &Cursor::default(), &Cancellation::default())
-        .unwrap();
+    let rows = git.rows(&history, None, &Cancellation::default()).unwrap();
     let mut app = workspace();
     app.tabs.truncate(1);
     app.selected = 0;
     app.tabs[0].path = root.clone();
     app.git = Some(Arc::new(git));
     app.tabs[0].history = Some(history);
-    app.tabs[0].page = Some(page);
+    app.tabs[0].rows = Some(crate::history_rows::Rows::fixed(rows));
     app.settings
         .set("AutoFetchEnabled", serde_json::json!(false));
     let ctx = egui::Context::default();
@@ -85,15 +83,12 @@ fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(app.tabs[0].selected.as_ref(), Some(&base));
-    assert!(!app.tabs[0].previous.is_empty());
     assert!(app.tabs[0].scroll_selected);
-    let entries = &app.tabs[0].page.as_ref().unwrap().entries;
+    let rows = &app.tabs[0].rows.as_ref().unwrap().index;
+    let entries = rows.entries(0..rows.len());
     let leaf = entries.iter().position(|entry| entry.commit.hash == stash).unwrap();
     assert!(entries[leaf].graph.is_stash());
     assert_eq!(entries[leaf + 1].commit.hash, base);
-    app.first_page(&ctx);
-    crate::history_view::tests::wait(&mut app, &ctx);
-    assert!(!app.tabs[0].page.as_ref().unwrap().entries.iter().any(|entry| entry.commit.hash == stash));
     app.settings.set("CommitInWorkspace", serde_json::json!(true));
     app.draft_store = Some(shovel_core::drafts::Store { directory: root.join("drafts") });
     app.open_commit();
@@ -149,15 +144,8 @@ fn sidebar_stash_with_detached_base_opens_inspector_without_changing_history_sel
     );
     assert_eq!(app.tabs[0].selected, selected);
     assert!(app.tabs[0].error.is_none());
-    assert!(
-        app.tabs[0]
-            .page
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .all(|entry| !entry.graph.is_stash())
-    );
+    let rows = &app.tabs[0].rows.as_ref().unwrap().index;
+    assert!(rows.entries(0..rows.len()).iter().all(|entry| !entry.graph.is_stash()));
 }
 
 #[test]
