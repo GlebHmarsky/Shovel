@@ -16,6 +16,7 @@ pub const KEYS: &[&str] = &[
     "CommitInWorkspace",
     shovel_core::settings::COMMIT_FILE_VIEW,
     "HistoryRefsOnRight",
+    "CommitDescriptionInList",
     "Avatars",
     "DiffSideBySide",
     "DiffFontSize",

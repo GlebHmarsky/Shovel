@@ -10,7 +10,8 @@ const MESSAGE_COLUMN: usize = 72;
 /// Room around the description's text inside its box, as at the original three-row height.
 const DESCRIPTION_PADDING: f32 = 8.;
 /// While the description grows, the file lists keep their headers and four rows each.
-const FILE_LISTS_MINIMUM: f32 = 2. * (28. + 4. * 22.) + 8.;
+/// The filter bar (28) above the panes, then each pane's header (28) and four rows (22).
+const FILE_LISTS_MINIMUM: f32 = 28. + 2. * (28. + 4. * 22.) + 8.;
 
 /// The description box's measured size. The box grows with its wrapped text, taking
 /// height from the file lists above, up to about half of the Local Changes area; then
