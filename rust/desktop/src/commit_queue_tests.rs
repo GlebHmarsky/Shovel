@@ -127,8 +127,9 @@ impl Harness {
             if ready(&self.editor) {
                 return;
             }
+            // A hang guard, not a speed check: Commit+Push starts many Git processes (testing.md).
             assert!(
-                started.elapsed() < Duration::from_secs(25),
+                started.elapsed() < Duration::from_secs(60),
                 "{:?}",
                 self.editor.status
             );
