@@ -1,6 +1,9 @@
 //! Persist window dimensions in Windows logical units, independent of app zoom.
 //! Egui viewport rectangles/commands instead use zoomed UI points.
+//! The main window's position and monitor live in `placement`, in physical pixels.
 use eframe::egui;
+
+pub mod placement;
 
 pub fn points(ctx: &egui::Context, native: egui::Vec2) -> egui::Vec2 {
     native / ctx.zoom_factor()
@@ -27,6 +30,23 @@ pub fn save_layout(
     size: egui::Vec2,
     maximized: bool,
 ) {
+    update_layout(
+        settings,
+        key,
+        [
+            ("Width", serde_json::json!(size.x)),
+            ("Height", serde_json::json!(size.y)),
+            ("Maximized", serde_json::json!(maximized)),
+        ],
+    );
+}
+
+/// Set fields of one `WindowLayouts` entry, keeping its other fields.
+pub fn update_layout(
+    settings: &mut shovel_core::settings::Settings,
+    key: &str,
+    fields: impl IntoIterator<Item = (&'static str, serde_json::Value)>,
+) {
     let mut layouts = settings
         .get("WindowLayouts")
         .and_then(|v| v.as_array())
@@ -38,12 +58,8 @@ pub fn save_layout(
     let mut value = index
         .and_then(|i| layouts[i].as_object().cloned())
         .unwrap_or_default();
-    for (key, data) in [
-        ("Key", serde_json::json!(key)),
-        ("Width", serde_json::json!(size.x)),
-        ("Height", serde_json::json!(size.y)),
-        ("Maximized", serde_json::json!(maximized)),
-    ] {
+    value.insert("Key".into(), serde_json::json!(key));
+    for (key, data) in fields {
         value.insert(key.into(), data);
     }
     value
@@ -61,6 +77,8 @@ pub fn save_layout(
 pub struct Geometry {
     last_zoom: Option<f32>,
     pub native_size: Option<egui::Vec2>,
+    /// The last normal (not maximized or minimized) outer rectangle.
+    pub outer: Option<placement::Placement>,
 }
 impl Geometry {
     pub fn observe(&mut self, ctx: &egui::Context) {
@@ -81,6 +99,11 @@ impl Geometry {
                 if size.is_finite() && size.x > 0. && size.y > 0. {
                     self.native_size = Some(size);
                 }
+            }
+            if let (Some(rect), Some(scale)) = (viewport.outer_rect, viewport.native_pixels_per_point)
+                && let Some(outer) = placement::Placement::from_viewport(rect, input.pixels_per_point(), scale)
+            {
+                self.outer = Some(outer);
             }
         });
     }
@@ -212,7 +235,21 @@ impl crate::Workspace {
             dimension("Width", "WindowWidth", 1200., 900.),
             dimension("Height", "WindowHeight", 800., 620.),
         );
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(points(ctx, native)));
+        // Without a saved position Windows places the window itself and cascades it to
+        // a new spot on every launch. Older profiles start centered on the primary monitor.
+        let window = crate::caption::root();
+        let bounds = (!window.is_null())
+            .then(|| {
+                let (saved, monitor) = layout
+                    .and_then(placement::saved)
+                    .or_else(|| Some((placement::sized(window, native)?, None)))?;
+                placement::restore(saved, monitor, &placement::monitors())
+            })
+            .flatten();
+        match bounds {
+            Some(bounds) => placement::apply(window, bounds),
+            None => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(points(ctx, native))),
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
             layout
                 .and_then(|v| v.get("Maximized"))
