@@ -2,7 +2,7 @@
 //! displayed snapshot; execution and required validation belong to the worker.
 use super::*;
 use shovel_core::{
-    file_rules::{self, Action as RuleAction},
+    file_rules::{self, Action as RuleAction, Scope, Target},
     files, operation,
 };
 
@@ -23,6 +23,8 @@ pub(super) enum FileAction {
     Stash,
     ExternalDiff,
     Rules(RuleAction),
+    /// Ignore rules written to a chosen file of this scope.
+    Ignore(RuleAction, Scope),
 }
 impl FileAction {
     pub(super) fn phase(self) -> &'static str {
@@ -30,7 +32,7 @@ impl FileAction {
             Self::Discard => "CommitPhaseDiscard",
             Self::Stash => "CommitPhaseStashFiles",
             Self::ExternalDiff => "CommitPhaseExternalDiff",
-            Self::Rules(action) => match action {
+            Self::Rules(action) | Self::Ignore(action, _) => match action {
                 RuleAction::IgnorePaths => "CommitPhaseIgnoreFiles",
                 RuleAction::IgnoreExtensions => "CommitPhaseIgnoreExtension",
                 RuleAction::LfsTrack => "CommitPhaseLfsTrack",
@@ -43,7 +45,9 @@ impl FileAction {
             Self::Discard => "CommitSucceededDiscard",
             Self::Stash => "CommitSucceededStashFiles",
             Self::ExternalDiff => "CommitSucceededExternalDiff",
-            Self::Rules(action) => match action {
+            // Exclude files are never staged, so there is nothing to review in Local Changes.
+            Self::Ignore(_, Scope::Exclude | Scope::Global) => "CommitSucceededIgnoreLocal",
+            Self::Rules(action) | Self::Ignore(action, _) => match action {
                 RuleAction::IgnorePaths => "CommitSucceededIgnoreFiles",
                 RuleAction::IgnoreExtensions => "CommitSucceededIgnoreExtension",
                 RuleAction::LfsTrack => "CommitSucceededLfsTrack",
@@ -56,7 +60,7 @@ impl FileAction {
             Self::Discard => "RustDiscardPartial",
             Self::Stash => "RustFileStashPartial",
             Self::ExternalDiff => "RustFileDiffPartial",
-            Self::Rules(_) => "RustFileRulesPartial",
+            Self::Rules(_) | Self::Ignore(..) => "RustFileRulesPartial",
         }
     }
 }
@@ -64,6 +68,8 @@ pub(super) struct Confirmation {
     pub selection: Selection,
     pub action: FileAction,
     pub message: String,
+    /// The Ignore dialog's rule file choice, in place of a discard or stash review.
+    pub ignore: Option<IgnoreForm>,
 }
 impl Confirmation {
     fn new(selection: Selection, action: FileAction) -> Self {
@@ -71,7 +77,46 @@ impl Confirmation {
             selection,
             action,
             message: String::new(),
+            ignore: None,
         }
+    }
+}
+/// The rule files Ignore can write to, read by a worker when the dialog opens.
+pub(super) struct IgnoreForm {
+    rules: RuleAction,
+    loading: Option<mpsc::Receiver<Result<Vec<Target>, String>>>,
+    targets: Vec<Target>,
+    error: Option<String>,
+    pub choice: usize,
+}
+impl IgnoreForm {
+    fn poll(&mut self) {
+        let Some(receiver) = &self.loading else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(targets)) => self.targets = targets,
+            Ok(Err(error)) => self.error = Some(error),
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => self.error = Some(text("ActionReadFailed")),
+        }
+        self.loading = None;
+    }
+    pub(super) fn chosen(&self) -> Option<&Target> {
+        self.targets.get(self.choice)
+    }
+}
+/// A rule file as the Ignore dialog names it.
+fn target_label(target: &Target) -> String {
+    let file = target.file.to_string_lossy().replace('/', "\\");
+    match target.scope {
+        Scope::Root => text("FileIgnoreTargetRoot"),
+        Scope::Nested if target.exists => {
+            strings::format("FileIgnoreTargetNearest", &[&format!("{}/.gitignore", target.folder)])
+        }
+        Scope::Nested => strings::format("FileIgnoreTargetFolder", &[&format!("{}/.gitignore", target.folder)]),
+        Scope::Exclude => text("FileIgnoreTargetExclude"),
+        Scope::Global => strings::format("FileIgnoreTargetGlobal", &[&file]),
     }
 }
 impl Editor {
@@ -465,14 +510,18 @@ impl Editor {
                     Confirmation::new(menu.selected.clone(), FileAction::ExternalDiff),
                     ctx,
                 ),
-                7..=10 => self.submit_file_action(
+                7 | 8 => self.begin_ignore(
+                    menu.selected.clone(),
+                    if action == 7 { RuleAction::IgnorePaths } else { RuleAction::IgnoreExtensions },
+                    ctx,
+                ),
+                9 | 10 => self.submit_file_action(
                     Confirmation::new(
                         menu.selected.clone(),
-                        FileAction::Rules(match action {
-                            7 => RuleAction::IgnorePaths,
-                            8 => RuleAction::IgnoreExtensions,
-                            9 => RuleAction::LfsTrack,
-                            _ => RuleAction::LfsUntrack,
+                        FileAction::Rules(if action == 9 {
+                            RuleAction::LfsTrack
+                        } else {
+                            RuleAction::LfsUntrack
                         }),
                     ),
                     ctx,
@@ -503,10 +552,132 @@ impl Editor {
             self.file_menu = Some(menu);
         }
     }
+    /// Opens the Ignore dialog; a worker finds the rule files it offers.
+    fn begin_ignore(&mut self, selection: Selection, rules: RuleAction, ctx: &egui::Context) {
+        let (sender, receiver) = mpsc::channel();
+        let lease = self.read_workers.start_required();
+        let (git, context, paths, repaint) = (
+            self.git.clone(),
+            selection.context.clone(),
+            files::paths(&selection.entries),
+            ctx.clone(),
+        );
+        thread::spawn(move || {
+            let _lease = lease;
+            let result = git
+                .ignore_targets(&context, &paths, &Cancellation::default())
+                .map_err(|e| text(&e.code()));
+            let _ = sender.send(result);
+            repaint.request_repaint();
+        });
+        let mut confirmation = Confirmation::new(selection, FileAction::Ignore(rules, Scope::Root));
+        confirmation.ignore = Some(IgnoreForm {
+            rules,
+            loading: Some(receiver),
+            targets: vec![],
+            error: None,
+            choice: 0,
+        });
+        self.file_confirmation = Some(confirmation);
+    }
+    fn show_ignore_confirmation(&mut self, ctx: &egui::Context, mut confirmation: Confirmation) {
+        let current = self.file_selection_current(&confirmation.selection);
+        let busy = self.action_busy();
+        let paths = files::paths(&confirmation.selection.entries);
+        let Some(form) = confirmation.ignore.as_mut() else {
+            return;
+        };
+        form.poll();
+        let mut accept = false;
+        let mut cancel = false;
+        let (_, dismissed) = crate::workspace_style::show_dialog(
+            ctx,
+            egui::Id::unique("ignore-files"),
+            &text("FileIgnoreTitle"),
+            480.,
+            true,
+            true,
+            |ui| {
+                let first = crate::workspace_style::dialog_body(ui, |ui| {
+                    let wrap = |ui: &mut egui::Ui, line: String| {
+                        ui.add(egui::Label::new(line).wrap());
+                    };
+                    ui.label(text("FileIgnoreTargetHeading"));
+                    if let Some(error) = &form.error {
+                        wrap(ui, error.clone());
+                    } else if form.loading.is_some() {
+                        ui.label(text("FileIgnoreTargetsLoading"));
+                    }
+                    let mut first = None;
+                    for (index, target) in form.targets.iter().enumerate() {
+                        let radio = ui
+                            .radio_value(&mut form.choice, index, target_label(target))
+                            .on_hover_text(target.file.to_string_lossy().replace('/', "\\"));
+                        first.get_or_insert(radio);
+                    }
+                    if let Some(target) = form.targets.get(form.choice) {
+                        ui.add_space(4.);
+                        // Who the rule affects, in one line.
+                        wrap(ui, text(match target.scope {
+                            Scope::Root | Scope::Nested => "FileIgnoreShared",
+                            Scope::Exclude => "FileIgnoreClone",
+                            Scope::Global => "FileIgnoreGlobal",
+                        }));
+                        match file_rules::ignore_rules(&paths, form.rules, &target.folder) {
+                            Ok(rules) => {
+                                ui.label(text("FileIgnoreRulesHeading"));
+                                egui::ScrollArea::vertical()
+                                    .id_salt("ignore-rules")
+                                    .max_height(120.)
+                                    .show(ui, |ui| {
+                                        for rule in &rules {
+                                            ui.add(egui::Label::new(egui::RichText::new(rule).monospace()).truncate());
+                                        }
+                                    });
+                            }
+                            Err(error) => wrap(ui, text(&error.code())),
+                        }
+                    }
+                    if !current {
+                        ui.label(text("FileMenuStale"));
+                    }
+                    first
+                });
+                let enabled = current && !busy && form.chosen().is_some();
+                crate::workspace_style::dialog_footer(ui, |ui| {
+                    let primary = ui.add_enabled(enabled, egui::Button::new(text("FileIgnoreButton")));
+                    let dismiss = ui.button(text("ActionCancel"));
+                    // The first rule file takes focus once the choices are read.
+                    match &first {
+                        Some(radio) => crate::workspace_style::dialog_initial_focus(ui, "ignore", &[radio]),
+                        None => crate::workspace_style::dialog_initial_focus(ui, "ignore-loading", &[&dismiss]),
+                    }
+                    accept = primary.clicked();
+                    cancel = dismiss.clicked();
+                });
+            },
+        );
+        let chosen = form.chosen().map(|target| FileAction::Ignore(form.rules, target.scope));
+        if accept || cancel || dismissed {
+            if let Some(id) = self.files_focus {
+                crate::workspace_style::return_focus(ctx, id);
+            }
+            if accept && let Some(action) = chosen {
+                confirmation.action = action;
+                self.submit_file_action(confirmation, ctx);
+            }
+        } else {
+            self.file_confirmation = Some(confirmation);
+        }
+    }
     pub(super) fn show_file_confirmation(&mut self, ctx: &egui::Context) {
         let Some(mut confirmation) = self.file_confirmation.take() else {
             return;
         };
+        if confirmation.ignore.is_some() {
+            self.show_ignore_confirmation(ctx, confirmation);
+            return;
+        }
         let selection = &confirmation.selection;
         let stash = confirmation.action == FileAction::Stash;
         let current = self.file_selection_current(selection);
@@ -653,6 +824,7 @@ impl Editor {
         }
     }
     fn submit_file_action(&mut self, confirmation: Confirmation, ctx: &egui::Context) {
+        let target = confirmation.ignore.as_ref().and_then(IgnoreForm::chosen).cloned();
         let Confirmation {
             selection,
             action,
@@ -685,6 +857,11 @@ impl Editor {
                     "file-rules:{action:?}:{}",
                     files::discard_key(&context, &entries)
                 ),
+                FileAction::Ignore(action, _) => format!(
+                    "file-rules:{action:?}:{:?}:{}",
+                    target.as_ref().map(|target| &target.file),
+                    files::discard_key(&context, &entries)
+                ),
             },
             Lane::WorkingCopy,
             move || {
@@ -695,6 +872,10 @@ impl Editor {
                     FileAction::Stash => git.stash_files(&context, &entries, &message),
                     FileAction::ExternalDiff => git.external_file_diff(&context, &entries),
                     FileAction::Rules(action) => git.edit_file_rules(&context, &entries, action),
+                    FileAction::Ignore(action, _) => match &target {
+                        Some(target) => git.edit_ignore_rules(&context, &entries, action, target),
+                        None => Err(operation::Error::Code("FileIgnoreTargetChanged")),
+                    },
                 };
                 let outcome = if result.as_ref().is_ok_and(files::Completed::succeeded) {
                     Outcome::Succeeded

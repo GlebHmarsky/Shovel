@@ -128,6 +128,34 @@ fn lfs_and_ignore_submenus_write_only_the_selected_root_rules() {
     assert!(!h.editor.path.join(".gitignore").exists());
     h.editor.git = original;
     h.click(&text("FileIgnorePaths"));
+    // The Ignore dialog reads its rule files on a worker and starts on the root .gitignore.
+    h.until(|e| {
+        e.file_confirmation
+            .as_ref()
+            .and_then(|c| c.ignore.as_ref())
+            .is_some_and(|form| form.chosen().is_some())
+    });
+    assert!(!h.editor.busy && !h.editor.scheduler.has_accepted_work());
+    // The dialog fits its loaded body over the next frames.
+    for _ in 0..3 {
+        h.render(vec![]).drop_without_applying_deltas();
+    }
+    let out = released(h.render(vec![]));
+    let labels: Vec<String> = out
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect();
+    let global = strings::format("FileIgnoreTargetGlobal", &[""]);
+    for target in [text("FileIgnoreTargetRoot"), text("FileIgnoreTargetExclude")] {
+        assert!(labels.contains(&target), "{target} in {labels:?}");
+    }
+    assert!(labels.iter().any(|label| label.starts_with(&global) && label.len() > global.len()));
+    h.click(&text("FileIgnoreButton"));
     assert!(h.editor.busy && h.editor.file_confirmation.is_none());
     h.until(|e| !e.busy);
     assert_eq!(h.editor.status, Some(text("CommitSucceededIgnoreFiles")));
