@@ -24,6 +24,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 
 - All Commits graph in 200-row pages. Stashes sit on a gray side lane attached to their base commit. Incoming commits that only exist upstream are muted gray, and the current branch uses the accent color.
 - Up/Down select a commit and update its details. Home returns to the newest commit.
+- The filter bar above the list narrows it by branch (instead of All Commits), author, message (both ignore case) and file or folder path. Git does the filtering, still 200 rows per page; typing waits briefly and a newer filter cancels the older read. Ctrl+F focuses it; Esc or Clear removes it, and "No commits match" offers Clear. The bar reads "Filtered" while a filter is active. Filters are per tab and not kept after restart. Stashes are hidden while filtering; author and message filters draw the graph as plain dots because Git cannot link the matching commits. Finding a sidebar entry the filter hides clears the filter.
 - The sidebar has Branches, Remotes, Tags, Stashes and Submodules. Clicking an entry finds it in history across pages.
 - The context menu offers copy SHA, checkout, new branch or tag, cherry-pick (reviewed), revert, and Reset Branch to Here (one review with Soft, Mixed or Hard; Mixed is the default).
 - The lower pane has Commit (metadata, message, collapsed file rows with inline diffs) and Changes (file list plus diff).

@@ -7,7 +7,6 @@ Build these when the owner or testers ask. Order does not imply priority.
 - [ ] Push with `--force-with-lease`, behind an explicit confirmation.
 - [ ] Single-line staging inside a hunk.
 - [ ] Image previews in diffs.
-- [ ] History filters: by branch, author, message or path.
 - [ ] Tag management (delete, push tags individually).
 - [ ] Submodules: add, remove, deinit, recursive update.
 - [ ] Worktree management beyond creation (list, remove, prune).

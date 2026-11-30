@@ -135,7 +135,8 @@ impl Workspace {
             None
         };
         let cancel = Cancellation::default();
-        let initial = (foreground && tab.page.is_none() && tab.observed_snapshot().is_none())
+        let filter = tab.view.filter.applied().cloned();
+        let initial = (foreground && filter.is_none() && tab.page.is_none() && tab.observed_snapshot().is_none())
             .then(|| (self.sender.clone(), ctx.clone()));
         let remotes_sender = self.sender.clone();
         self.spawn_history_read(
@@ -163,14 +164,15 @@ impl Workspace {
                     &path,
                     previous
                         .as_ref()
-                        .map(|(identity, fingerprint)| (identity, fingerprint.as_str())),
-                    first,
+                        .map(|(identity, fingerprint)| (identity, (!first).then_some(fingerprint.as_str()))),
                     known_identity.as_deref(),
                     initial.as_ref().map(|_| &publish as &dyn Fn(&Page)),
+                    filter.as_ref(),
                     &cancel,
                 );
                 let result = result.and_then(|(read, remotes)| {
-                    Ok((history_view::anchor_refresh(&git, read, anchor, &cancel)?, remotes))
+                    let read = history_view::anchor_refresh(&git, read, anchor, filter.as_ref(), &cancel)?;
+                    Ok((read, remotes))
                 });
                 match result {
                     Ok(((read, previous), remotes)) => {
@@ -235,6 +237,7 @@ impl Workspace {
         tab.loading = true;
         let generation = tab.view.begin();
         let history = history.clone();
+        let filter = tab.view.filter.applied().cloned();
         let id = tab.id;
         let cancel = Cancellation::default();
         self.spawn_history_read(
@@ -244,7 +247,7 @@ impl Workspace {
                 #[cfg(test)]
                 history_cache::tests::wait_for_read(&history.snapshot.worktree);
                 let git = git.as_ref().clone().with_foreground_reads(true);
-                match history_view::read_page(&git, &history, &cursor, &cancel) {
+                match history_view::read_filtered_page(&git, &history, &cursor, filter.as_ref(), &cancel) {
                     Ok(page) => Event::Page(id, generation, Box::new(page), older, viewport_height),
                     Err(error) => Event::Failed(id, generation, error),
                 }
@@ -309,6 +312,7 @@ impl Workspace {
         tab.locating = Some(hash.clone());
         let id = tab.id;
         let failed_hash = hash.clone();
+        let filter = tab.view.filter.applied().cloned();
         self.spawn_history_read(
             ctx,
             cancel.clone(),
@@ -316,11 +320,16 @@ impl Workspace {
                 #[cfg(test)]
                 history_cache::tests::wait_for_read(&history.snapshot.worktree);
                 let git = git.as_ref().clone().with_foreground_reads(true);
-                let result = (|| {
+                let search = |filter: Option<&shovel_core::history_filter::Filter>|
+                    -> Result<Option<(Page, Vec<Cursor>)>, String> {
                     let mut cursor = Cursor::default();
                     let mut previous = Vec::new();
                     loop {
-                        let page = git.page(&history, &cursor, &cancel).map_err(error_text)?;
+                        let page = match filter {
+                            Some(filter) => git.filtered_page(&history, filter, &cursor, &cancel),
+                            None => git.page(&history, &cursor, &cancel),
+                        }
+                        .map_err(error_text)?;
                         if page.entries.iter().any(|e| e.commit.hash == hash) {
                             return Ok(Some((page, previous)));
                         }
@@ -330,7 +339,14 @@ impl Workspace {
                         history_view::push_cursor(&mut previous, cursor);
                         cursor = next;
                     }
-                })();
+                };
+                // A target the filter hides is found in All Commits, and the
+                // filter is cleared so the page shown is the one searched.
+                let mut result = search(filter.as_ref()).map(|found| found.map(|found| (found, false)));
+                if filter.is_some() && matches!(result, Ok(None)) {
+                    result = search(None).map(|found| found.map(|found| (found, true)));
+                }
+                let result = result.map(|found| found.map(|((page, previous), cleared)| (page, previous, cleared)));
                 Event::Located(id, generation, hash, stash, result)
             },
             move || {

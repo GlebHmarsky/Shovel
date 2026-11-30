@@ -191,7 +191,8 @@ impl Workspace {
     }
     pub(super) fn capture_startup_preview(&self) -> Option<Preview> {
         let tab = self.tabs.get(self.selected)?;
-        if tab.view.preview.is_some() || tab.view.stale {
+        // A filtered page is never saved; filters do not outlive the session.
+        if tab.view.preview.is_some() || tab.view.stale || tab.view.filter.filtered() {
             return None;
         }
         let validated = tab.view.validated?;
