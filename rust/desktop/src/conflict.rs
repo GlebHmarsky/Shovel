@@ -714,7 +714,7 @@ impl Pane {
                     && (self.selected_side().is_none() || self.dirty)
                 {
                     ui.separator();
-                    ui.strong(self.result_label());
+                    let label = ui.strong(self.result_label()).id;
                     ui.weak(text("ConflictEditorHelp"));
                     let stage_edit = ui
                         .add_enabled(
@@ -731,6 +731,7 @@ impl Pane {
                                 .desired_rows(8)
                                 .desired_width(f32::INFINITY),
                         )
+                        .labelled_by(label)
                         .changed()
                     {
                         self.dirty = true;

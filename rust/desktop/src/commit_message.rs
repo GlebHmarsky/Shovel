@@ -206,10 +206,12 @@ impl Editor {
                             ui.label(strings::format("CommitPushTarget", &[&target.remote, &target.branch]));
                         }
                     });
-                    crate::workspace_style::dialog_actions(ui, |ui| {
-                        let canceled = ui.button(text("ActionCancel")).clicked();
-                        let confirmed = ui.button(text("CommitAmendReview")).clicked();
-                        (confirmed, canceled)
+                    crate::workspace_style::dialog_footer(ui, |ui| {
+                        let confirmed = ui.button(text("CommitAmendReview"));
+                        let canceled = ui.button(text("ActionCancel"));
+                        // Amend rewrites history: Enter cancels until the user moves focus.
+                        crate::workspace_style::dialog_initial_focus(ui, (), &[&canceled]);
+                        (confirmed.clicked(), canceled.clicked())
                     })
                 },
             );

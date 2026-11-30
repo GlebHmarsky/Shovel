@@ -541,18 +541,6 @@ pub fn dialog_body<T>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) ->
         .inner
 }
 
-/// Right-to-left footer: Tab visits the buttons against their visual order.
-/// Only the Commit window still uses it; new forms use `dialog_footer`.
-pub fn dialog_actions<T>(ui: &mut egui::Ui, actions: impl FnOnce(&mut egui::Ui) -> T) -> T {
-    ui.separator();
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), ui.spacing().interact_size.y.max(29.)),
-        egui::Layout::right_to_left(egui::Align::Center),
-        actions,
-    )
-    .inner
-}
-
 pub fn dim_owner(ctx: &egui::Context) {
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,

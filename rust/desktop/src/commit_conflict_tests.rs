@@ -513,6 +513,8 @@ fn recovery_controls_appear_below_tabs_after_rebase_pauses() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation() {
+    use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+    use egui::{Key, Modifiers};
     let mut h = Harness::new();
     h.until(|e| e.draft_loaded && e.context.is_some() && !e.loading);
     h.click("Unstaged · Modified · other.txt");
@@ -525,8 +527,13 @@ fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation()
     h.edit("resolved by editor\n");
     h.click("Unstaged · Modified · other.txt");
     assert!(h.editor.leave.is_some());
-    h.click(&text("ActionCancel"));
-    assert!(h.editor.unsaved_conflict());
+    // The prompt starts on Cancel, so Enter keeps the typed text.
+    let order = ["WindowClose", "RustDiscardConflictText", "ActionCancel"].map(text);
+    let mut render = |e| h.render(e);
+    assert_keyboard_path(&mut render, &order[2], &order.each_ref().map(String::as_str));
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    drop(render);
+    assert!(h.editor.leave.is_none() && h.editor.unsaved_conflict());
     assert_eq!(h.editor.focused.as_ref().unwrap().path, "conflict.txt");
     fs::write(
         h.editor.path.join(".git/index.lock"),
@@ -553,7 +560,8 @@ fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation()
     fs::remove_file(h.editor.path.join(".git/index.lock")).unwrap();
     h.editor.confirm_exit(&h.ctx);
     assert!(h.editor.exit_prompt_open());
-    h.click(&text("ActionCancel"));
+    h.render(vec![]).drop_without_applying_deltas();
+    tap(&mut |e| h.render(e), Key::Escape, Modifiers::NONE);
     assert!(h.editor.take_exit_cancelled());
     assert!(h.editor.open && h.editor.unsaved_conflict());
     h.editor.confirm_exit(&h.ctx);
