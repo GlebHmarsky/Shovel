@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.66.0 - 2026-11-30
+
+- Stage, unstage or discard single lines: select changed lines in a Local Changes diff (click, Shift, Ctrl, drag, or Up/Down and Space) and use Stage lines, Unstage lines or Discard lines in the diff header or the right-click menu. Discarding asks once, naming the file and the line count.
+- Repository → Reflog… shows where HEAD and each branch have been. Commits no branch or tag reaches are marked Lost; create a branch at one or check it out to get it back.
+- The History filter is hidden until you press Ctrl+F or choose Repository → Filter. It slides in above History and the × at its right end (or Esc) closes it and clears the filter.
+- Clone has Options for a shallow depth, a single branch, recursive submodules and a bare clone.
+- Closing a dialog gives keyboard focus back to what had it, so Delete works again in Local Changes after cancelling a discard.
+
 ## Rust 0.65.0 - 2026-11-30
 
 - History has a filter bar: narrow the list by branch, author, message or file and folder path. Git does the filtering, 200 rows per page as before. Ctrl+F focuses it, Esc or Clear removes it, and filters stay with their tab until restart. Author and message filters show the graph as dots, because Git cannot link the matching commits.
