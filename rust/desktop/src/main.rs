@@ -109,6 +109,10 @@ fn main() -> eframe::Result {
                 app.place_main_window_before_show(layout);
                 let (status, output) = renderer::describe(context.wgpu_render_state.as_ref(), &attempt);
                 app.operations.record_graphics(status, output);
+                let keys = shovel_core::updates::keys::built_in();
+                if let Some((status, output)) = update_check::ignored_keys_report(keys) {
+                    app.operations.record_update_keys(status, output);
+                }
                 Ok(Box::new(app))
             }),
         )

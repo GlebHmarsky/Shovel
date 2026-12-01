@@ -1,7 +1,6 @@
 //! The stable History graph, one row at a time. Stashes annotate their actual
 //! base without taking ownership of an ordinary branch lane. Lanes name commits
-//! by a 64-bit key (the first bytes of the hash): a key collision between two of
-//! at most 64 live lanes could only misdraw a line, never change listed data.
+//! by their whole hash; a comparison looks at the first eight bytes first.
 use serde::{Deserialize, Serialize};
 
 pub const MAX_LANES: usize = 64;
@@ -15,8 +14,25 @@ pub struct Lanes {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 struct Lane {
     /// The commit this lane waits for; `None` is a free lane.
-    key: Option<u64>,
+    key: Option<Hash>,
     color: usize,
+}
+/// A whole commit hash (SHA-1 or SHA-256), zero-padded. Equality compares the
+/// first eight bytes before the rest.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Hash {
+    prefix: u64,
+    rest: [u8; 24],
+}
+impl Hash {
+    pub(crate) fn new(hash: &[u8]) -> Self {
+        let mut bytes = [0; 32];
+        let n = hash.len().min(32);
+        bytes[..n].copy_from_slice(&hash[..n]);
+        let mut rest = [0; 24];
+        rest.copy_from_slice(&bytes[8..]);
+        Self { prefix: key(hash), rest }
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Line {
@@ -79,7 +95,7 @@ impl Lanes {
         std::mem::size_of::<Self>() + self.lanes.capacity() * std::mem::size_of::<Lane>()
     }
 
-    fn allocate(&mut self, key: u64) -> Result<usize, GraphError> {
+    fn allocate(&mut self, key: Hash) -> Result<usize, GraphError> {
         let lane = Lane { key: Some(key), color: self.next_color };
         self.next_color += 1;
         if let Some(index) = self.lanes.iter().position(|l| l.key.is_none()) {
@@ -101,11 +117,12 @@ impl Lanes {
     /// keeps only its node, color and width (enough to index a stream).
     pub(crate) fn step(
         &mut self,
-        key: u64,
-        parents: &[u64],
+        hash: &[u8],
+        parents: &[&[u8]],
         placement: Placement,
         lines: bool,
     ) -> Result<Row, GraphError> {
+        let key = Hash::new(hash);
         if parents.len() > MAX_LANES || self.lanes.len() > MAX_LANES {
             return Err(GraphError::TooWide);
         }
@@ -113,6 +130,7 @@ impl Lanes {
             let [base] = parents else {
                 return Err(GraphError::InvalidTopology);
             };
+            let base = Hash::new(base);
             let row_lines = if lines {
                 Self::passing(&self.lanes)
                     .map(|(i, l)| Line { from: i, from_y: 0., to: i, to_y: 1., color: l.color })
@@ -124,7 +142,7 @@ impl Lanes {
             let base_lane = self
                 .lanes
                 .iter()
-                .position(|lane| lane.key == Some(*base))
+                .position(|lane| lane.key == Some(base))
                 .or_else(|| self.lanes.iter().position(|lane| lane.key.is_none()))
                 .unwrap_or(self.lanes.len());
             if base_lane >= MAX_LANES {
@@ -160,10 +178,10 @@ impl Lanes {
                 lane.key = None;
             }
         }
-        let mut unique: Vec<u64> = Vec::with_capacity(parents.len());
-        for parent in parents {
-            if !unique.contains(parent) {
-                unique.push(*parent);
+        let mut unique: Vec<Hash> = Vec::with_capacity(parents.len());
+        for parent in parents.iter().map(|parent| Hash::new(parent)) {
+            if !unique.contains(&parent) {
+                unique.push(parent);
             }
         }
         let mut outgoing = Vec::with_capacity(unique.len());
@@ -232,10 +250,12 @@ mod tests {
     use super::*;
     use std::hash::{Hash, Hasher};
 
-    fn name(text: &str) -> u64 {
+    /// A 20-byte hash for a commit name.
+    fn name(text: &str) -> Vec<u8> {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         text.hash(&mut hasher);
-        hasher.finish()
+        let word = hasher.finish().to_le_bytes();
+        word.iter().chain(&word).chain(&word[..4]).copied().collect()
     }
     /// Rows for named commits, as a stream would place them.
     fn build<'a>(
@@ -247,7 +267,8 @@ mod tests {
             .into_iter()
             .map(|(hash, parents, placement)| {
                 let parents = parents.iter().map(|p| name(p)).collect::<Vec<_>>();
-                lanes.step(name(hash), &parents, placement, true)
+                let parents = parents.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                lanes.step(&name(hash), &parents, placement, true)
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok((rows, lanes))
@@ -396,7 +417,7 @@ mod tests {
         let cursor = Lanes {
             lanes: (0..MAX_LANES)
                 .map(|color| Lane {
-                    key: Some(name(&format!("parent{color}"))),
+                    key: Some(super::Hash::new(&name(&format!("parent{color}")))),
                     color,
                 })
                 .collect(),

@@ -349,10 +349,9 @@ impl Workspace {
                                                     .unwrap_or(&reference.name)
                                                     .to_owned()
                                             };
-                                            let detail = if key == "Branches" { tab.sidebar.tracking(reference) } else { String::new() };
-                                            let label = if detail.is_empty() { short } else { format!("{short}  {detail}") };
+                                            let tracking = if key == "Branches" { tab.sidebar.tracking(reference) } else { Default::default() };
                                             let stash = key == "Stashes";
-                                            let response = workspace_style::reference_row(
+                                            let response = workspace_style::tracked_reference_row(
                                                 ui,
                                                 RowState {
                                                     selected: selected[index],
@@ -360,8 +359,9 @@ impl Workspace {
                                                     joined_above: selected[index] && index > 0 && selected[index - 1],
                                                     joined_below: selected[index] && selected.get(index + 1) == Some(&true),
                                                 },
-                                                &label,
+                                                &short,
                                                 key,
+                                                &tracking,
                                             );
                                             let response = if stash {
                                                 response.on_hover_text(strings::text("StashSidebarSelect"))
@@ -468,8 +468,8 @@ impl Workspace {
                                                         && menu.owner == tab.id
                                                     {
                                                         if menu.stash_targets.len() > 1 {
-                                                            let count = menu.stash_targets.len().to_string();
-                                                            let label = strings::format("StashDropManyMenu", &[&count]);
+                                                            let count = menu.stash_targets.len();
+                                                            let label = strings::plural("StashDropManyMenu", count as u64, &[&count.to_string()]);
                                                             if context_menu::danger_item(ui, label, None, self.git.is_some()).clicked() {
                                                                 self.branches.confirm_stashes_drop(&menu.snapshot, menu.stash_targets.clone());
                                                             }

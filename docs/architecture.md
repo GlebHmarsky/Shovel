@@ -8,7 +8,7 @@ One Cargo workspace (`Cargo.toml`) pins Rust `1.99.1` (`rust-toolchain.toml`) an
 | `rust/desktop` (`shovel-desktop`) | `Shovel.exe` | eframe/egui 0.37 UI on wgpu; Velopack updater |
 | `rust/askpass` (`shovel-askpass`) | `ShovelAskPass.exe` | Git `GIT_ASKPASS`/`SSH_ASKPASS` helper; must sit next to `Shovel.exe` |
 
-Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI text, looked up by key through `strings.rs`).
+Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI text, looked up by key through `strings.rs`: `text`, `format` with `{0}` placeholders, `plural` with `Key.one`/`Key.other` CLDR forms; tests check every key and placeholder).
 
 ## Execution model
 
@@ -30,7 +30,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 | Stashes and files | `stashes`, `selected_stash`, `historical` (historical file actions), `file_history` (history, Blame) |
 | Network and repositories | `network` (fetch/pull/push), `sync`, `force_push` (rejection check, review, lease), `authentication` (askpass broker), `remotes`, `cloning`, `initialization`, `submodules` |
 | Platform | `process`, `scheduler`, `identity`, `case` (lock-name casing), `operation` (shared outcomes) |
-| Storage and updates | `settings` (+ `settings/avatars`, `settings/sidebar_sections` per-repository open sections, `settings/network_buttons` per-repository Sync or Pull and Push), `updates` (+ `updates/floor`) |
+| Storage and updates | `settings` (+ `settings/avatars`, `settings/sidebar_sections` per-repository open sections, `settings/network_buttons` per-repository Sync or Pull and Push), `updates` (+ `updates/floor`, `updates/keys`: the trusted update keys built in from `distribution/update-public*.pem`) |
 
 ## Desktop modules (`rust/desktop/src`)
 

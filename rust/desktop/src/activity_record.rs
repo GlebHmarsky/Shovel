@@ -25,13 +25,17 @@ pub(crate) enum Ending {
     Other,
 }
 
-/// `key` with its count, or its `…One` form for exactly one ("1 new commit").
+/// `key` with its count in the form the count needs ("1 new commit", "3 new commits").
 fn counted(key: &str, count: u64) -> String {
-    if count == 1 {
-        text(&format!("{key}One"))
-    } else {
-        strings::format(key, &[&count.to_string()])
-    }
+    strings::plural(key, count, &[&count.to_string()])
+}
+
+/// One result line from its parts ("3 new commits, 1 new tag"), or "Already up to date".
+fn joined(parts: Vec<String>) -> String {
+    parts
+        .into_iter()
+        .reduce(|line, part| strings::format("ActivityResultParts", &[&line, &part]))
+        .unwrap_or_else(|| text("ActivityUpToDate"))
 }
 
 /// What a fetch brought: "Already up to date", "3 new commits", "1 new commit, 1 new branch".
@@ -41,7 +45,7 @@ pub(crate) fn fetched(commits: u64, branches: u64, tags: u64) -> String {
         .filter(|(_, count)| *count > 0)
         .map(|(key, count)| counted(key, count))
         .collect();
-    if parts.is_empty() { text("ActivityUpToDate") } else { parts.join(", ") }
+    joined(parts)
 }
 
 /// What a Sync did: "Already up to date", "3 new commits", "Pushed 1 commit" or both counts.
@@ -92,9 +96,9 @@ pub(crate) fn pushed(output: &str, mut count: impl FnMut(&str) -> Option<u64>) -
         parts.push(counted("ActivityNewTags", tags));
     }
     if deleted > 0 {
-        parts.push(strings::format("ActivityDeletedRefs", &[&deleted.to_string()]));
+        parts.push(counted("ActivityDeletedRefs", deleted));
     }
-    Some(if parts.is_empty() { text("ActivityUpToDate") } else { parts.join(", ") })
+    Some(joined(parts))
 }
 
 /// A short reason for a failure in Git's output, or its first `fatal:` or `error:` line.
@@ -149,7 +153,7 @@ pub(crate) fn failed_line(error: &str) -> String {
 /// "Pushed 15 of 15 objects, average 2.3 MB/s".
 pub(crate) fn transfer_text(transfer: &Transfer) -> String {
     let key = if transfer.sent { "ActivityTransferSent" } else { "ActivityTransferReceived" };
-    let counts = strings::format(key, &[&transfer.done.to_string(), &transfer.total.to_string()]);
+    let counts = strings::plural(key, transfer.total, &[&transfer.done.to_string(), &transfer.total.to_string()]);
     match &transfer.rate {
         Some(rate) => strings::format("ActivityTransferAverage", &[&counts, rate]),
         None => counts,

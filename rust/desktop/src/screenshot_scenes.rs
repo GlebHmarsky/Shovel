@@ -37,6 +37,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "activity-user-empty", size: WINDOW, build: activity_user_empty },
     Scene { name: "activity-push-progress", size: WINDOW, build: activity_push_progress },
     Scene { name: "local-changes", size: WINDOW, build: local_changes },
+    Scene { name: "local-changes-empty", size: WINDOW, build: local_changes_empty },
+    Scene { name: "history-empty-repository", size: WINDOW, build: history_empty_repository },
     Scene { name: "local-changes-tree", size: WINDOW, build: local_changes_tree },
     Scene { name: "local-changes-multi-select", size: WINDOW, build: local_changes_multi_select },
     Scene { name: "file-history", size: WINDOW, build: file_history },
@@ -458,6 +460,23 @@ fn changes(shot: &mut Shot) -> Repo {
 fn local_changes(shot: &mut Shot) {
     let repo = changes(shot);
     shot.keep(repo);
+}
+
+/// Local Changes with nothing changed: both file lists and the diff pane show only their background.
+fn local_changes_empty(shot: &mut Shot) {
+    let repo = Repo::project();
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    repo.settle_index();
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.app.open_commit();
+    shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// A repository with no commits yet: History and the details pane show only their background.
+fn history_empty_repository(shot: &mut Shot) {
+    open(shot, Repo::new("harbor"));
 }
 
 /// Local Changes with the given file view and a deeper folder layout.

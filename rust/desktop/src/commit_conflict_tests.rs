@@ -307,7 +307,12 @@ fn accepted_stash_apply_supplies_the_exact_stash_card_and_author() {
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn summary_and_checkboxes_only_preview_then_explicit_resolution_stages_and_reconciles() {
     let mut h = Harness::new();
+    // Only the sizing pass: the growing description discards it and egui lays the
+    // frame out again at once, and that second, displayed pass may start the reads.
+    let passes = h.ctx.options(|o| o.max_passes);
+    h.ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
     h.render(vec![]).drop_without_applying_deltas();
+    h.ctx.options_mut(|o| o.max_passes = passes);
     assert!(
         !h.editor.initialized,
         "the invisible sizing pass must not start reads"

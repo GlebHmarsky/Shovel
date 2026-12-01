@@ -156,3 +156,22 @@ function Get-VerifiedRustReleaseHashes {
     if ($LASTEXITCODE -ne 0) { throw 'Production Rust verification failed.' }
     return $hashes
 }
+
+# Installed copies accept a feed signed by distribution/update-public.pem or, during a key
+# rotation, update-public-next.pem (docs/releases.md). A retired key only re-checks saved
+# records, so a release is never signed with it. Returns the matching file name.
+function Get-UpdateSigningKeyName {
+    param([Parameter(Mandatory)][Security.Cryptography.RSA]$Key, [Parameter(Mandatory)][string]$Distribution)
+    $signing = $Key.ExportSubjectPublicKeyInfoPem()
+    foreach ($name in @('update-public.pem', 'update-public-next.pem')) {
+        $path = Join-Path $Distribution $name
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $public = [Security.Cryptography.RSA]::Create()
+        try {
+            $readable = $true
+            try { $public.ImportFromPem([IO.File]::ReadAllText($path)) } catch { $readable = $false }
+            if ($readable -and $public.ExportSubjectPublicKeyInfoPem() -eq $signing) { return $name }
+        } finally { $public.Dispose() }
+    }
+    throw 'Signing key does not match a committed update public key.'
+}

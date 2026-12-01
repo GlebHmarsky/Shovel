@@ -123,6 +123,7 @@ impl Workspace {
         };
         let cancel = Cancellation::default();
         tab.view.read_cancel = cancel.clone();
+        tab.view.read_started = Some(std::time::Instant::now());
         let filter = tab.view.filter.applied().cloned();
         let initial = (foreground && filter.is_none() && tab.rows.is_none() && tab.observed_snapshot().is_none())
             .then(|| (self.sender.clone(), ctx.clone()));

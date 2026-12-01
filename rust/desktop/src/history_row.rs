@@ -57,7 +57,9 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
     }
     let pale = p.muted.lerp_to_gamma(p.canvas, 0.35);
     if !inline {
-        description_marker(&painter, egui::pos2(rect.left() + used + 6., rect.center().y), pale);
+        // Phosphor's ↩: the text font's own ↩ falls back to Segoe UI Emoji, a blue tile.
+        let center = egui::pos2(rect.left() + used + 11., rect.center().y);
+        crate::workspace_style::paint_icon(ui, center, crate::workspace_style::icon::ARROW_U_DOWN_LEFT, 12., pale);
         return;
     }
     let (text, color) = (format!("- {body}"), pale);
@@ -68,15 +70,6 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
     job.wrap.overflow_character = Some('\u{2026}');
     let galley = ui.painter().layout_job(job);
     painter.galley(egui::pos2(rect.left() + used + 6., rect.center().y - galley.size().y / 2.), galley, color);
-}
-
-/// A thin ↩ drawn from lines: the font's ↩ falls back to Segoe UI Emoji, a blue tile.
-fn description_marker(painter: &egui::Painter, left: egui::Pos2, color: Color32) {
-    let point = |x: f32, y: f32| left + egui::vec2(x, y);
-    let stroke = egui::Stroke::new(1.2, color);
-    let hook = [(5.5, -3.5), (7.5, -3.5), (9., -2.), (9., 0.5), (7.5, 2.), (1., 2.)];
-    painter.add(egui::Shape::line(hook.iter().map(|&(x, y)| point(x, y)).collect(), stroke));
-    painter.add(egui::Shape::line(vec![point(3.5, -0.5), point(1., 2.), point(3.5, 4.5)], stroke));
 }
 
 /// Room for the merged-remote dot inside a local branch label.
@@ -351,13 +344,17 @@ pub fn placeholder(ui: &mut Ui, lanes: usize, p: &Palette) {
     painter.rect_filled(block(rect.right() - 76. - 154., 96.), f32::from(radius::SMALL), bar);
 }
 
-pub fn show(
-    ui: &mut Ui,
-    entry: &Entry,
-    lanes: usize,
-    style: Style<'_>,
-    p: &Palette,
-) -> egui::Response {
+pub fn show(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette) -> egui::Response {
+    row(ui, entry, lanes, style, p, false)
+}
+
+/// A row read ahead of the History stream: its text with a placeholder graph,
+/// and nothing to click until the stream lists it.
+pub fn provisional(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette) -> egui::Response {
+    row(ui, entry, lanes, style, p, true)
+}
+
+fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, provisional: bool) -> egui::Response {
     let Style {
         list_focused,
         worktree,
@@ -371,7 +368,8 @@ pub fn show(
     } = style;
     let graph_width = lanes as f32 * 16.;
     let width = ui.available_width().max(graph_width + 599.);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::click());
+    let sense = if provisional { egui::Sense::hover() } else { egui::Sense::click() };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), sense);
     let c = &entry.commit;
     let committed = crate::dates::local(ui.ctx(), &c.committed);
     let refs = entry
@@ -444,12 +442,20 @@ pub fn show(
     let column = |x: f32, w: f32| {
         Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()))
     };
-    let graph_line = if incoming && !p.high_contrast {
-        stroke_matching(fg, under_graph, ui.ctx().pixels_per_point())
+    if provisional {
+        let bar = Rect::from_min_size(
+            egui::pos2(rect.left() + 6., rect.center().y - 4.),
+            egui::vec2((graph_width - 12.).max(8.), 8.),
+        );
+        ui.painter().rect_filled(bar, f32::from(radius::SMALL), p.muted.gamma_multiply(0.18));
     } else {
-        fg
-    };
-    graph(ui, entry, column(rect.left(), graph_width), p, fg, graph_line, &style);
+        let graph_line = if incoming && !p.high_contrast {
+            stroke_matching(fg, under_graph, ui.ctx().pixels_per_point())
+        } else {
+            fg
+        };
+        graph(ui, entry, column(rect.left(), graph_width), p, fg, graph_line, &style);
+    }
     let hash = column(rect.right() - 76., 72.);
     let date = column(hash.left() - 154., 150.);
     let author = column(date.left() - 134., 130.);
@@ -927,6 +933,8 @@ mod tests {
         entry.commit.message = "Subject line\n\nBody line one\nline two".into();
         for inline in [false, true] {
             let ctx = egui::Context::default();
+            crate::workspace_style::install_icon_font(&ctx);
+            ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
             let out = ctx.run_ui(Default::default(), |ui| {
                 ui.set_width(900.);
                 show(ui, &entry, 1, Style {
@@ -945,16 +953,14 @@ mod tests {
                 egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
                 _ => None,
             }).collect();
-            let pale = Palette::for_mode(true).muted.lerp_to_gamma(Palette::for_mode(true).canvas, 0.35);
-            let marker_lines = out.shapes.iter().filter(|shape| matches!(&shape.shape,
-                egui::Shape::Path(path) if path.stroke.color == egui::epaint::ColorMode::Solid(pale))).count();
             out.drop_without_applying_deltas();
             assert!(texts.iter().any(|text| text == "Subject line"), "{texts:?}");
             if inline {
                 assert!(texts.iter().any(|text| text == "- Body line one line two"), "{texts:?}");
             } else {
-                // A gray ↩ drawn from two lines, never the emoji glyph on a blue tile.
-                assert_eq!(marker_lines, 2);
+                // A gray Phosphor ↩, never the emoji glyph on a blue tile.
+                let hook = crate::workspace_style::icon::ARROW_U_DOWN_LEFT.to_string();
+                assert!(texts.contains(&hook), "{texts:?}");
                 assert!(!texts.iter().any(|text| text.contains('\u{21a9}')), "{texts:?}");
                 assert!(!texts.iter().any(|text| text.contains("Body line")), "{texts:?}");
             }

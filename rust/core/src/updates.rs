@@ -1,6 +1,5 @@
 //! Signed, product-bound update metadata. Feeds are read from fixed channel tags,
 //! and a validly signed feed for another product or channel is rejected.
-use rsa::{RsaPublicKey, pkcs8::DecodePublicKey, pss, signature::Verifier, traits::PublicKeyParts};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,12 +8,13 @@ use thiserror::Error;
 
 #[cfg(windows)]
 pub mod floor;
+pub mod keys;
+use keys::{KeyId, TrustedKeys};
 
 pub const PRODUCT: &str = "ShovelRust";
 pub const REPOSITORY: &str = "GlebHmarsky/Shovel";
 pub const MAX_FEED_BYTES: usize = 1024 * 1024;
 pub const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
-pub const PUBLIC_KEY: &str = include_str!("../../../distribution/update-public.pem");
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Channel {
@@ -132,6 +132,7 @@ pub struct VerifiedRelease {
     source_commit: String,
     asset: Asset,
     digest: [u8; 32],
+    verified_by: KeyId,
 }
 
 impl VerifiedRelease {
@@ -143,6 +144,10 @@ impl VerifiedRelease {
     }
     pub fn source_commit(&self) -> &str {
         &self.source_commit
+    }
+    /// The trusted key whose signature admitted this feed.
+    pub fn verified_by(&self) -> &KeyId {
+        &self.verified_by
     }
     pub fn file_name(&self) -> &str {
         &self.asset.file_name
@@ -229,31 +234,31 @@ impl VerifiedRelease {
     }
 }
 
+/// Verify a newly fetched feed against this build's feed keys.
 pub fn verify_feed(
     channel: Channel,
     bytes: &[u8],
     signature: &[u8],
 ) -> Result<VerifiedRelease, UpdateError> {
-    verify_feed_with_key(channel, PUBLIC_KEY, bytes, signature)
+    verify_with_keys(channel, keys::built_in(), false, bytes, signature)
 }
 
-fn verify_feed_with_key(
+/// `records` also tries records-only (retired) keys; only floor records,
+/// which were verified as feeds when saved, are checked that way.
+pub(crate) fn verify_with_keys(
     channel: Channel,
-    key: &str,
+    keys: &TrustedKeys,
+    records: bool,
     bytes: &[u8],
     signature: &[u8],
 ) -> Result<VerifiedRelease, UpdateError> {
     if bytes.len() > MAX_FEED_BYTES || signature.len() > 2048 {
         return Err(UpdateError::TooLarge);
     }
-    let public_key = RsaPublicKey::from_public_key_pem(key).map_err(|_| UpdateError::Signature)?;
-    if public_key.n().bits() < 3072 {
-        return Err(UpdateError::Signature);
-    }
-    let signature = pss::Signature::try_from(signature).map_err(|_| UpdateError::Signature)?;
-    pss::VerifyingKey::<Sha256>::new(public_key)
-        .verify(bytes, &signature)
-        .map_err(|_| UpdateError::Signature)?;
+    let verified_by = keys
+        .verify(records, bytes, signature)
+        .ok_or(UpdateError::Signature)?
+        .clone();
     let feed: Feed = serde_json::from_slice(bytes).map_err(|_| UpdateError::InvalidFeed)?;
     if feed.schema_version != 1
         || feed.product != PRODUCT
@@ -298,6 +303,7 @@ fn verify_feed_with_key(
         source_commit: feed.source_commit,
         asset,
         digest,
+        verified_by,
     })
 }
 
@@ -308,9 +314,110 @@ fn is_hex(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const TEST_KEY: &str = include_str!("../tests/fixtures/update-public.pem");
+    use keys::KeyRole::{Feeds, RecordsOnly};
+    const KEY_A: &str = include_str!("../tests/fixtures/update-public.pem");
+    const KEY_B: &str = include_str!("../tests/fixtures/update-public-b.pem");
+    const SHORT_KEY: &str = include_str!("../tests/fixtures/update-public-short.pem");
     const VALID: &[u8] = include_bytes!("../tests/fixtures/beta.json");
     const SIGNATURE: &[u8] = include_bytes!("../tests/fixtures/beta.json.sig");
+    const SIGNATURE_B: &[u8] = include_bytes!("../tests/fixtures/beta.json.key-b.sig");
+
+    fn with_key_a(
+        channel: Channel,
+        bytes: &[u8],
+        signature: &[u8],
+    ) -> Result<VerifiedRelease, UpdateError> {
+        let keys = TrustedKeys::parse(&[("a", Feeds, KEY_A)]);
+        verify_with_keys(channel, &keys, false, bytes, signature)
+    }
+
+    fn verify(
+        keys: &TrustedKeys,
+        signature: &[u8],
+    ) -> Result<VerifiedRelease, UpdateError> {
+        verify_with_keys(Channel::Beta, keys, false, VALID, signature)
+    }
+
+    #[test]
+    fn a_feed_signed_by_any_trusted_key_verifies_and_records_that_key() {
+        let a = TrustedKeys::parse(&[("a", Feeds, KEY_A)]);
+        let both = TrustedKeys::parse(&[("a", Feeds, KEY_A), ("b", Feeds, KEY_B)]);
+        assert_eq!(both.ignored(), &[]);
+        assert_eq!(verify(&a, SIGNATURE).unwrap().verified_by().name, "a");
+        let by_a = verify(&both, SIGNATURE).unwrap();
+        let by_b = verify(&both, SIGNATURE_B).unwrap();
+        assert_eq!(by_a.verified_by().name, "a");
+        assert_eq!(by_b.verified_by().name, "b");
+        assert_ne!(by_a.verified_by().sha256, by_b.verified_by().sha256);
+        assert_eq!(by_b.verified_by().sha256.len(), 64);
+        // A re-signed feed is the same package, so the floor treats it as equal.
+        assert!(by_a.same_package(&by_b));
+        assert!(matches!(verify(&a, SIGNATURE_B), Err(UpdateError::Signature)));
+        // Order decides only which key is recorded, never what verifies.
+        let reversed = TrustedKeys::parse(&[("b", Feeds, KEY_B), ("a", Feeds, KEY_A)]);
+        assert_eq!(verify(&reversed, SIGNATURE).unwrap().verified_by().name, "a");
+    }
+
+    #[test]
+    fn an_empty_unreadable_short_or_repeated_extra_key_is_ignored_and_reported() {
+        let garbage = "-----BEGIN PUBLIC KEY-----\nbm90IGEga2V5\n-----END PUBLIC KEY-----\n";
+        let truncated = &KEY_B[..KEY_B.len() / 2];
+        for (bad, reason) in [
+            ("", "the key file is empty"),
+            ("  \r\n", "the key file is empty"),
+            (garbage, "not an RSA public key in PEM form"),
+            (truncated, "not an RSA public key in PEM form"),
+            (SHORT_KEY, "shorter than 3072 bits"),
+            (KEY_A, "the same key is already trusted"),
+        ] {
+            let keys = TrustedKeys::parse(&[("a", Feeds, KEY_A), ("next", Feeds, bad)]);
+            assert_eq!(
+                keys.ignored(),
+                &[keys::IgnoredKey { name: "next", reason }]
+            );
+            assert_eq!(keys.keys().count(), 1);
+            assert_eq!(verify(&keys, SIGNATURE).unwrap().verified_by().name, "a");
+            assert!(matches!(verify(&keys, SIGNATURE_B), Err(UpdateError::Signature)));
+        }
+        // With nothing readable, nothing verifies.
+        let none = TrustedKeys::parse(&[("a", Feeds, ""), ("b", Feeds, SHORT_KEY)]);
+        assert_eq!(none.ignored().len(), 2);
+        assert!(matches!(verify(&none, SIGNATURE), Err(UpdateError::Signature)));
+    }
+
+    #[test]
+    fn a_tampered_feed_fails_with_every_trusted_key() {
+        let both = TrustedKeys::parse(&[("a", Feeds, KEY_A), ("b", Feeds, KEY_B)]);
+        let mut modified = VALID.to_vec();
+        modified[0] ^= 1;
+        for signature in [SIGNATURE, SIGNATURE_B] {
+            assert!(matches!(
+                verify_with_keys(Channel::Beta, &both, false, &modified, signature),
+                Err(UpdateError::Signature)
+            ));
+            assert!(matches!(
+                verify_with_keys(Channel::Beta, &both, true, &modified, signature),
+                Err(UpdateError::Signature)
+            ));
+            // A valid signature never admits another channel's feed.
+            assert!(matches!(
+                verify_with_keys(Channel::Stable, &both, false, VALID, signature),
+                Err(UpdateError::InvalidFeed)
+            ));
+        }
+        let mut swapped = SIGNATURE.to_vec();
+        swapped[0] ^= 1;
+        assert!(matches!(verify(&both, &swapped), Err(UpdateError::Signature)));
+    }
+
+    #[test]
+    fn a_retired_key_checks_saved_records_but_never_admits_a_new_feed() {
+        let retired = TrustedKeys::parse(&[("b", Feeds, KEY_B), ("a", RecordsOnly, KEY_A)]);
+        assert!(matches!(verify(&retired, SIGNATURE), Err(UpdateError::Signature)));
+        assert_eq!(verify(&retired, SIGNATURE_B).unwrap().verified_by().name, "b");
+        let record = verify_with_keys(Channel::Beta, &retired, true, VALID, SIGNATURE).unwrap();
+        assert_eq!(record.verified_by().name, "a");
+    }
 
     #[test]
     fn accepts_velopack_notes_html_spelling_without_ignoring_unknown_fields() {
@@ -342,7 +449,7 @@ mod tests {
 
     #[test]
     fn verifies_powershell_pss_signature_and_exact_package() {
-        let release = verify_feed_with_key(Channel::Beta, TEST_KEY, VALID, SIGNATURE).unwrap();
+        let release = with_key_a(Channel::Beta, VALID, SIGNATURE).unwrap();
         assert_eq!(release.version(), &Version::new(0, 48, 0));
         assert!(
             release
@@ -367,7 +474,7 @@ mod tests {
 
     #[test]
     fn cached_download_reuses_signed_bytes_and_only_removes_the_damaged_target() {
-        let release = verify_feed_with_key(Channel::Beta, TEST_KEY, VALID, SIGNATURE).unwrap();
+        let release = with_key_a(Channel::Beta, VALID, SIGNATURE).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join(release.file_name());
         let other = directory.path().join("other-release.nupkg");
@@ -410,9 +517,9 @@ mod tests {
     fn rejects_modified_feed_wrong_key_and_swapped_channel() {
         let mut modified = VALID.to_vec();
         modified[0] ^= 1;
-        assert!(verify_feed_with_key(Channel::Beta, TEST_KEY, &modified, SIGNATURE).is_err());
+        assert!(with_key_a(Channel::Beta, &modified, SIGNATURE).is_err());
         assert!(verify_feed(Channel::Beta, VALID, SIGNATURE).is_err());
-        assert!(verify_feed_with_key(Channel::Stable, TEST_KEY, VALID, SIGNATURE).is_err());
+        assert!(with_key_a(Channel::Stable, VALID, SIGNATURE).is_err());
     }
 
     #[test]
@@ -432,7 +539,7 @@ mod tests {
             ),
         ] {
             assert!(matches!(
-                verify_feed_with_key(Channel::Beta, TEST_KEY, bytes, signature),
+                with_key_a(Channel::Beta, bytes, signature),
                 Err(UpdateError::InvalidFeed)
             ));
         }

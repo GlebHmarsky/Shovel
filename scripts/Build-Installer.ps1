@@ -24,11 +24,10 @@ $output=Join-Path $root "Build/rust-$version-installer-$Channel"
 if(Test-Path -LiteralPath $output){throw 'Installer already exists. Increment the version instead of overwriting it.'}
 if(!(Test-Path -LiteralPath $PrivateKeyPath)){throw 'The existing signing key is required. Do not create a replacement.'}
 $key=[Security.Cryptography.RSA]::Create()
-$public=[Security.Cryptography.RSA]::Create()
 try{
     $key.ImportFromPem([IO.File]::ReadAllText($PrivateKeyPath))
-    $public.ImportFromPem([IO.File]::ReadAllText((Join-Path $root 'distribution/update-public.pem')))
-    if($key.ExportSubjectPublicKeyInfoPem() -ne $public.ExportSubjectPublicKeyInfoPem()){throw 'Signing key does not match committed verifier.'}
+    $signingKey=Get-UpdateSigningKeyName $key (Join-Path $root 'distribution')
+    Write-Host "Signing the feed with the key in distribution/$signingKey."
     New-Item -ItemType Directory -Path $output | Out-Null
     Push-Location $root
     try{
@@ -76,4 +75,4 @@ try{
     New-RustReleaseMetadata $output $plan
     $null = Get-RustInstallerHashes $output $plan
     Write-Output $output
-}finally{$key.Dispose();$public.Dispose()}
+}finally{$key.Dispose()}

@@ -901,7 +901,7 @@ pub fn action_with_count(
                     egui::WidgetInfo::labeled(
                         egui::Role::Label,
                         ui.is_enabled(),
-                        format!("{}: {value}", crate::strings::text(name)),
+                        crate::strings::format("LabelWithValue", &[&crate::strings::text(name), value]),
                     )
                 });
         }
@@ -968,7 +968,37 @@ pub fn paint_row_selection(
     (block, corners)
 }
 
+/// What a branch row shows after its name: Phosphor arrows with the commits ahead of and
+/// behind its upstream, a note such as "Upstream missing", or "…" while that is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tracking {
+    pub ahead: u64,
+    pub behind: u64,
+    pub note: String,
+    pub pending: bool,
+}
+impl Tracking {
+    /// Read after the row's name: "2 ahead, 1 behind", or the note.
+    pub fn spoken(&self) -> String {
+        let counts = [("SidebarAhead", self.ahead), ("SidebarBehind", self.behind)]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(key, count)| crate::strings::format(key, &[&count.to_string()]));
+        counts.chain((!self.note.is_empty()).then(|| self.note.clone())).collect::<Vec<_>>().join(", ")
+    }
+}
 pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str) -> egui::Response {
+    tracked_reference_row(ui, state, label, kind, &Tracking::default())
+}
+/// A [`reference_row`] that ends in the branch's [`Tracking`]. The accessible name is the
+/// label and the spoken tracking, like "main, 2 ahead, 1 behind".
+pub fn tracked_reference_row(
+    ui: &mut egui::Ui,
+    state: RowState,
+    label: &str,
+    kind: &str,
+    tracking: &Tracking,
+) -> egui::Response {
     let RowState { selected, current, joined_above, joined_below } = state;
     let p = Palette::current(ui);
     let (rect, response) =
@@ -998,26 +1028,72 @@ pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str
         .then(|| avatar_bold_font(ui.ctx(), type_scale::BODY))
         .flatten()
         .unwrap_or(egui::FontId::proportional(type_scale::BODY));
+    // The tracking keeps its room; a long name is the part that is cut short.
+    let detail_color = if selected { fg } else { p.muted };
+    let small = egui::FontId::proportional(type_scale::SMALL);
+    let mut detail = Vec::new();
+    for (glyph, count) in [(icon::ARROW_UP, tracking.ahead), (icon::ARROW_DOWN, tracking.behind)] {
+        if count > 0 {
+            detail.push((Some(glyph), count.to_string()));
+        }
+    }
+    if tracking.pending {
+        detail.push((None, "…".to_owned()));
+    }
+    if !tracking.note.is_empty() {
+        detail.push((None, tracking.note.clone()));
+    }
+    let detail: Vec<_> = detail
+        .into_iter()
+        .map(|(glyph, text)| (glyph, ui.painter().layout_no_wrap(text, small.clone(), detail_color)))
+        .collect();
+    let detail_width: f32 = detail
+        .iter()
+        .map(|(glyph, galley)| glyph.map_or(0., |_| TRACKING_ARROW) + galley.size().x)
+        .sum::<f32>()
+        + TRACKING_GAP * detail.len().saturating_sub(1) as f32;
+    let reserved = if detail.is_empty() { 0. } else { detail_width + 8. };
     let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, fg);
-    job.wrap.max_width = (rect.width() - 23.).max(1.);
+    // A cut name ends inside the selection block.
+    job.wrap.max_width = (rect.width() - 23. - SELECTION_INSET - reserved).max(1.);
     job.wrap.max_rows = 1;
     let galley = ui.painter().layout_job(job);
     let elided = galley.elided;
-    ui.painter()
-        .with_clip_rect(rect.intersect(ui.clip_rect()))
-        .galley(
-            egui::pos2(rect.left() + 22., rect.center().y - galley.size().y / 2.),
-            galley,
-            fg,
-        );
+    let mut x = rect.left() + 22. + galley.size().x + 8.;
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    painter.galley(egui::pos2(rect.left() + 22., rect.center().y - galley.size().y / 2.), galley, fg);
+    for (glyph, galley) in detail {
+        if let Some(glyph) = glyph {
+            paint_icon(ui, egui::pos2(x + TRACKING_ARROW / 2., rect.center().y), glyph, 12., detail_color);
+            x += TRACKING_ARROW;
+        }
+        let width = galley.size().x;
+        painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.), galley, detail_color);
+        x += width + TRACKING_GAP;
+    }
     if response.clicked() {
         response.request_focus();
     }
+    let spoken = tracking.spoken();
+    let name = if spoken.is_empty() { label.to_owned() } else { format!("{label}, {spoken}") };
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &name)
     });
     // Like a truncated label: the full name only when it does not fit.
     if elided { response.on_hover_text(label) } else { response }
+}
+/// Room for one ahead or behind arrow before its count, and the gap between the counts.
+const TRACKING_ARROW: f32 = 10.;
+const TRACKING_GAP: f32 = 5.;
+
+/// An empty pane paints nothing: the plain background already says there is nothing here.
+/// Screen readers still hear `description` from a label over the empty region, which is
+/// not allocated, so the pane's layout stays as it was.
+pub fn empty_state(ui: &mut egui::Ui, description: &str) -> egui::Response {
+    let rect = ui.available_rect_before_wrap();
+    let response = ui.interact(rect, ui.scope_id().with(("empty-state", description)), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), description));
+    response
 }
 
 pub fn options_menu(
@@ -1209,7 +1285,10 @@ const ICON_FAMILY: &str = "icons";
 /// Phosphor codepoints (`@phosphor-icons/web` 2.1.2, `src/regular/style.css`).
 pub mod icon {
     pub const ARROW_BEND_UP_RIGHT: char = '\u{e026}';
+    pub const ARROW_DOWN: char = '\u{e03e}';
     pub const ARROW_RIGHT: char = '\u{e06c}';
+    pub const ARROW_U_DOWN_LEFT: char = '\u{e07e}';
+    pub const ARROW_UP: char = '\u{e08e}';
     pub const CARET_DOWN: char = '\u{e136}';
     pub const CARET_RIGHT: char = '\u{e13a}';
     pub const CHECK: char = '\u{e182}';
@@ -1233,8 +1312,8 @@ pub mod icon {
 
     /// Every glyph above, for the font and rendering checks.
     #[cfg(test)]
-    pub const ALL: [char; 22] = [
-        ARROW_BEND_UP_RIGHT, ARROW_RIGHT, CARET_DOWN, CARET_RIGHT, CHECK, COPY, DOTS_SIX_VERTICAL,
+    pub const ALL: [char; 25] = [
+        ARROW_BEND_UP_RIGHT, ARROW_DOWN, ARROW_RIGHT, ARROW_U_DOWN_LEFT, ARROW_UP, CARET_DOWN, CARET_RIGHT, CHECK, COPY, DOTS_SIX_VERTICAL,
         FILE, FOLDER, FOLDER_OPEN, GIT_MERGE, LIST, LIST_CHECKS, MAGNIFYING_GLASS, MINUS, PROHIBIT,
         SQUARE, STACK, TAG, TERMINAL_WINDOW, TREE_VIEW, X,
     ];
@@ -1742,6 +1821,37 @@ mod badge_tests {
 #[cfg(test)]
 mod icon_tests {
     use super::*;
+
+    #[test]
+    fn a_branch_row_draws_ahead_and_behind_as_arrows_and_reads_them_as_words() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        install_icon_font(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+        let tracking = Tracking { ahead: 2, behind: 1, ..Default::default() };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(240.);
+            tracked_reference_row(ui, RowState::default(), "main", "Branches", &tracking);
+        });
+        let texts: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        let tree = out.platform_output.accesskit_update.take().unwrap();
+        out.drop_without_applying_deltas();
+        for painted in [icon::ARROW_UP.to_string(), "2".into(), icon::ARROW_DOWN.to_string(), "1".into()] {
+            assert!(texts.contains(&painted), "{painted:?} missing from {texts:?}");
+        }
+        assert!(!texts.iter().any(|text| text.contains(['↑', '↓'])), "{texts:?}");
+        assert!(
+            tree.nodes.iter().any(|(_, node)| node.label() == Some("main, 2 ahead, 1 behind")),
+            "the row reads its counts as words"
+        );
+    }
 
     #[test]
     fn the_bundled_icon_font_has_every_glyph_shovel_draws() {

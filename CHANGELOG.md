@@ -1,5 +1,15 @@
 # Changelog
 
+## Rust 0.73.0 - 2026-12-01
+
+- Text, buttons and corners follow one scale: body text 13, small text 11, titles 15; buttons are more compact. History subjects are now the same size as the author and date.
+- In Light, hovering a row is a pale tint instead of the selection blue, so it no longer looks like a second selection.
+- Jumping far down a large History shows those commits sooner: Shovel reads the rows on screen ahead of the full listing when that is faster, and draws their graph once the listing catches up.
+- A tab you have not viewed for a while reopens at the commit and scroll position you left, and fills in around it.
+- The window opens directly at its saved place instead of appearing at the default spot first.
+- Each repository can use the Sync button or separate Pull and Push buttons, whatever Settings says: right-click Fetch, Pull, Push or Sync, or use the Sync menu.
+- The sidebar no longer re-reads its lists after a refresh that changed nothing.
+
 ## Rust 0.72.0 - 2026-12-01
 
 - Activity lists each run like Fork: the action and its target ("Fetch 'origin'"), a one-line result such as "3 new commits", "Already up to date" or "Failed: repository not found", and the time. While Git works, its current progress updates in place. A finished run's details start with a summary such as "Pushed 4 of 4 objects, average 395 KB/s, succeeded", then each command and its output.

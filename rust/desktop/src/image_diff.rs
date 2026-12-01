@@ -246,7 +246,7 @@ impl Previews {
                 }
                 None | Some(State::Loading(_)) => message(ui, &painter, rect, &text("ImageLoading"), None),
                 Some(State::TooLarge(bytes)) => {
-                    let limit = format!("{} {}", MAX_BYTES >> 20, text("BinaryMiB"));
+                    let limit = strings::format("BinaryUnitValue", &[&(MAX_BYTES >> 20).to_string(), &text("BinaryMiB")]);
                     message(ui, &painter, rect, &strings::format("ImageTooLarge", &[&binary_size(*bytes), &limit]), None);
                 }
                 Some(State::LfsMissing(pointer)) => message(ui, &painter, rect, &text("ImageLfsMissing"), Some((pointer, true))),

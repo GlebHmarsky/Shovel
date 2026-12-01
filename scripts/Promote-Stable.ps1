@@ -91,13 +91,13 @@ if(!(Test-Path -LiteralPath $output)){
     if($assets.Count -ne 1 -or $assets[0].FileName -cne $stable.Package){throw 'Unexpected Stable package identity.'}
     [ordered]@{SchemaVersion=1;Product=$stable.Product;Channel=$stable.Channel;Architecture='win-x64';SourceCommit=$source;Assets=$assets} |
         ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $feed -Encoding utf8NoBOM
-    $key=[Security.Cryptography.RSA]::Create();$public=[Security.Cryptography.RSA]::Create()
+    $key=[Security.Cryptography.RSA]::Create()
     try{
         $key.ImportFromPem([IO.File]::ReadAllText($PrivateKeyPath))
-        $public.ImportFromPem([IO.File]::ReadAllText((Join-Path $root 'distribution/update-public.pem')))
-        if($key.ExportSubjectPublicKeyInfoPem() -ne $public.ExportSubjectPublicKeyInfoPem()){throw 'The signing key does not match the committed public key.'}
+        $signingKey=Get-UpdateSigningKeyName $key (Join-Path $root 'distribution')
+        Write-Host "Signing the Stable feed with the key in distribution/$signingKey."
         [IO.File]::WriteAllBytes("$feed.sig",$key.SignData([IO.File]::ReadAllBytes($feed),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pss))
-    }finally{$key.Dispose();$public.Dispose()}
+    }finally{$key.Dispose()}
     [ordered]@{Version=$Version;Product=$stable.Product;Channel=$stable.Channel;SourceCommit=$source;PromotionCommit=(git -C $root rev-parse HEAD);OwnerApproval=$approval.OwnerApproval;BetaPackageSHA256=$approval.BetaPackageSHA256.ToLowerInvariant();Authenticode=$false} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'release-info.json') -Encoding utf8NoBOM
 }

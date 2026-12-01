@@ -634,8 +634,8 @@ impl Dialogs {
                             )
                         }
                         Form::StashesDrop(targets) => {
-                            let count = targets.len().to_string();
-                            ui.label(strings::format("StashConfirmDropMany", &[&count]));
+                            let (number, count) = (targets.len() as u64, targets.len().to_string());
+                            ui.label(strings::plural("StashConfirmDropMany", number, &[&count]));
                             egui::ScrollArea::vertical()
                                 .max_height(115.)
                                 .show(ui, |ui| {
@@ -648,7 +648,7 @@ impl Dialogs {
                                     }
                                 });
                             (
-                                strings::format("StashDropMany", &[&count]),
+                                strings::plural("StashDropMany", number, &[&count]),
                                 Some(Submission::Stash(shovel_core::stashes::Action::DropMany(
                                     targets.clone(),
                                 ))),

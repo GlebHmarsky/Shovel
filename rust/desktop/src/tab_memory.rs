@@ -222,8 +222,9 @@ impl Workspace {
                 &[&tab.name(), &tab.view.tier.label(), &diff_view::binary_size(tab.view.bytes as u64)],
             ));
         }
-        let status = strings::format(
+        let status = strings::plural(
             "TabMemoryStatus",
+            background.0 as u64,
             &[&diff_view::binary_size(background.1 as u64), &background.0.to_string()],
         );
         self.operations.record_memory(status, lines.join("\n"));

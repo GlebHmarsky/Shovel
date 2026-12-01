@@ -1,5 +1,5 @@
 //! Repository-owned secondary sidebar data. Menus consume only published values.
-use crate::strings::text;
+use crate::{strings::text, workspace_style::Tracking};
 use eframe::egui;
 use shovel_core::{
     git::{Git, Snapshot},
@@ -152,35 +152,28 @@ impl Cache {
                     .sum::<usize>()
         })
     }
-    pub fn tracking(&self, reference: &shovel_core::git::Reference) -> String {
+    pub fn tracking(&self, reference: &shovel_core::git::Reference) -> Tracking {
         let Some(branch) = self
             .value
             .as_ref()
             .and_then(|v| v.branches.iter().find(|b| b.reference == reference.name))
         else {
-            return if reference.upstream.is_some() {
-                "…".into()
-            } else {
-                String::new()
-            };
+            return Tracking { pending: reference.upstream.is_some(), ..Default::default() };
         };
         if branch.tracking == "gone" {
-            return text("SidebarGone");
+            return Tracking { note: text("SidebarGone"), ..Default::default() };
         }
-        branch
-            .tracking
-            .split(',')
-            .filter_map(|part| {
-                let (key, value) = part.trim().split_once(' ')?;
-                let count = value.parse::<u64>().ok()?;
-                match key {
-                    "ahead" => Some(format!("↑ {count}")),
-                    "behind" => Some(format!("↓ {count}")),
-                    _ => None,
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+        let mut tracking = Tracking::default();
+        for part in branch.tracking.split(',') {
+            let Some((key, value)) = part.trim().split_once(' ') else { continue };
+            let Ok(count) = value.parse::<u64>() else { continue };
+            match key {
+                "ahead" => tracking.ahead = count,
+                "behind" => tracking.behind = count,
+                _ => {}
+            }
+        }
+        tracking
     }
 }
 
@@ -239,10 +232,10 @@ mod tests {
             .collect::<Vec<_>>();
         out.drop_without_applying_deltas();
         for label in [
-            "main  ↑ 2".to_owned(),
-            "behind  ↓ 2".to_owned(),
+            "main, 2 ahead".to_owned(),
+            "behind, 2 behind".to_owned(),
             "equal".to_owned(),
-            format!("gone  {}", text("SidebarGone")),
+            format!("gone, {}", text("SidebarGone")),
         ] {
             assert!(labels.contains(&label), "Missing {label}: {labels:?}");
         }

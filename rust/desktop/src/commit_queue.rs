@@ -470,7 +470,7 @@ impl Editor {
                             |commit| strings::format("CommitCreated", &[commit]),
                         );
                         if result.command.outcome == shovel_core::process::Outcome::OutputLimit {
-                            format!("{} {}", summary, text("ActivityOutputLimit"))
+                            strings::format("TwoSentences", &[&summary, &text("ActivityOutputLimit")])
                         } else {
                             summary
                         }

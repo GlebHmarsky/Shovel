@@ -242,8 +242,11 @@ impl View {
                     match result {
                         Ok(list) => {
                             self.list_failed = false;
-                            self.status =
-                                strings::format("StashCount", &[&list.entries.len().to_string()]);
+                            self.status = if list.entries.is_empty() {
+                                String::new()
+                            } else {
+                                strings::format("StashCount", &[&list.entries.len().to_string()])
+                            };
                             self.selected = list
                                 .entries
                                 .iter()
@@ -465,6 +468,9 @@ impl View {
                     .resizable(true)
                     .show(ui, |ui| {
                         if let Some(list) = &self.list {
+                            if list.entries.is_empty() {
+                                crate::workspace_style::empty_state(ui, &text("StashListEmpty"));
+                            }
                             // Rows touch; the selected one is History's inset block.
                             ui.spacing_mut().item_spacing.y = 0.;
                             egui::ScrollArea::vertical().show_rows(
@@ -631,7 +637,7 @@ fn stash_row(ui: &mut egui::Ui, entry: &Entry, selected: bool) -> egui::Response
     // The message leads, as the narrow list cuts it first; the selector and date follow.
     for (text, size, color, y) in [
         (entry.message.clone(), type_scale::BODY, text_color, rect.top() + 13.),
-        (format!("{} · {date}", entry.selector), type_scale::SMALL, date_color, rect.top() + 31.),
+        (strings::format("StashRowDetail", &[&entry.selector, &date]), type_scale::SMALL, date_color, rect.top() + 31.),
     ] {
         let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::proportional(size), color);
         job.wrap.max_width = (rect.right() - left - 10.).max(1.);

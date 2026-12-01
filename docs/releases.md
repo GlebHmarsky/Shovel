@@ -28,11 +28,38 @@ Past Stable versions: 0.50.3, 0.51.8, 0.54.0, 0.66.0.
 
 The update key is an RSA key pair. The public half is built into every installed Shovel (`distribution/update-public.pem`). The private half signs each release feed. It exists only in `~/.shovel-signing/shovel-update.key` on the owner's PC and in the GitHub secret `RUST_UPDATE_PRIVATE_KEY`, which can't be read back.
 
-An installed Shovel accepts an update only if its feed is signed by that exact private key. This keeps a fake update from reaching testers even if someone uploads files to the release page.
+An installed Shovel accepts an update only if its feed is signed by a key built into it. This keeps a fake update from reaching testers even if someone uploads files to the release page.
 
-- **If the key is lost:** you can't sign new feeds, so every installed copy stops receiving updates. Users would have to download and install a new build manually; that build would carry a new public key.
-- **If the key leaks:** someone could sign a malicious update. Rotate it at once and ship a new build manually.
+- **If the key is lost:** you can't sign new feeds, so every installed copy stops receiving updates, unless a shipped `update-public-next.pem` key is ready (see below). Otherwise users must reinstall a new build manually.
+- **If the key leaks:** see [Compromised key](#compromised-key).
 - **Backup:** keep one offline copy (a USB stick or password-manager attachment). Never put it in Git, chat or logs.
+
+### Key rotation
+
+A build trusts every key file in `distribution/` (`rust/core/build.rs` embeds them; any other `update-public*` name fails the build):
+
+| File | Accepts new feeds | Purpose |
+| --- | --- | --- |
+| `update-public.pem` (required) | yes | The established key |
+| `update-public-next.pem` | yes | The incoming key during a rotation |
+| `update-public-retired-<n>.pem` | no | Only re-checks update records saved before retirement, so the downgrade floor survives. A record can only refuse an update, so even a leaked retired key installs nothing. |
+
+A feed signed by any accepting key verifies; product, channel, architecture, package hash and floor checks are unchanged. The verifier records which key signed (`SigningKey` in its output). An empty or unreadable key is left out, fails the `updates::keys` test and shows as **Update keys** in Activity; it never widens what verifies. `Build-Installer.ps1` and `Promote-Stable.ps1` sign only with the current or next key and print which.
+
+Planned rotation (owner holds the keys; agents never create, copy or replace them):
+
+1. Create the new pair with `New-UpdateKey.ps1` at new paths, back it up, and commit its public half as `distribution/update-public-next.pem`. Release **N** ships both keys and is still signed by the old key.
+2. Wait until installs have N: a few weeks on Beta, and a Stable promotion that contains N.
+3. Release **N+1** is signed by the new key: replace the `RUST_UPDATE_PRIVATE_KEY` secret for Beta, and pass the new key's `-PrivateKeyPath` to `Promote-Stable.ps1` only after a Stable with N is out. Copies older than N reject N+1 and need a manual reinstall from `Shovel-Setup.exe`.
+4. Later, retire the old key: rename `update-public-next.pem` to `update-public.pem`, keep the old public key as `update-public-retired-1.pem` (never delete it: older update records would stop verifying and updates would fail), then destroy the old private key.
+
+### Compromised key
+
+A leaked key lets anyone who can serve a feed sign an update that copies trusting it will install. Installed copies cannot be told remotely to stop trusting a key; only a release they accept can change their keys.
+
+- Create a new key and ship release **N**, signed with the leaked key (the only one installs trust), with the new key as `update-public.pem` and the leaked one as `update-public-retired-1.pem`. Sign everything after N with the new key, on both channels, as soon as N is out (Stable needs an owner-approved promotion).
+- Copies on N or later are safe. Copies older than N stay exposed to forged updates until they install N, and once the feeds move on they can only update by a manual reinstall; announce it with the release.
+- Also replace the GitHub secret, review release assets and revoke any tokens that could upload them.
 
 ## Code signing
 

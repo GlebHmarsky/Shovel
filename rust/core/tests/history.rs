@@ -378,13 +378,70 @@ fn unborn_and_detached_metadata_are_distinct() {
     assert!(detached.head.is_some());
 }
 
-/// Memory and time of a whole streamed listing. Run with --ignored --nocapture;
+#[test]
+fn read_ahead_lists_the_commits_the_stream_lists_at_the_same_positions() {
+    // Branches, merges, tags and a remote ref, all with one commit time so
+    // that Git's order depends on the order of the tips.
+    let (temp, git) = fixture();
+    let root = temp.path();
+    let mut stream = String::new();
+    let mut mark = 0;
+    let mut commit = |stream: &mut String, reference: &str, parents: &[usize]| {
+        mark += 1;
+        let time = 1_500_000_000;
+        stream.push_str(&format!(
+            "commit {reference}\nmark :{mark}\ncommitter F <f@example.invalid> {time} +0000\ndata 8\ncommit{:>2}\n",
+            mark % 100
+        ));
+        for (index, parent) in parents.iter().enumerate() {
+            stream.push_str(&format!("{} :{parent}\n", if index == 0 { "from" } else { "merge" }));
+        }
+        stream.push('\n');
+        mark
+    };
+    let mut main = commit(&mut stream, "refs/heads/main", &[]);
+    for branch in 0..8 {
+        let fork = main;
+        for _ in 0..6 {
+            main = commit(&mut stream, "refs/heads/main", &[main]);
+        }
+        let mut tip = fork;
+        for _ in 0..5 {
+            tip = commit(&mut stream, &format!("refs/heads/topic{branch}"), &[tip]);
+        }
+        if branch % 2 == 0 {
+            main = commit(&mut stream, "refs/heads/main", &[main, tip]);
+        }
+        stream.push_str(&format!("reset refs/tags/v{branch}\nfrom :{tip}\n\n"));
+    }
+    stream.push_str(&format!("reset refs/remotes/origin/main\nfrom :{}\n\n", main - 3));
+    command(&git, root, &["fast-import", "--quiet"], stream.as_bytes());
+
+    let cancel = Cancellation::default();
+    let snapshot = git.inspect(root, &cancel).unwrap();
+    let history = git.history(snapshot, &cancel).unwrap();
+    let rows = git.rows(&history, None, &cancel).unwrap();
+    assert_eq!(rows.len(), mark);
+    for skip in [23, mark - 10] {
+        let ahead = git.read_ahead(&history, skip, 30, &cancel).unwrap();
+        assert_eq!(ahead.len(), 30.min(mark - skip));
+        for row in 0..ahead.len() {
+            assert_eq!(ahead.hash(row), rows.hash(skip + row), "row {}", skip + row);
+        }
+    }
+}
+
+/// Memory and time of a whole streamed listing, and of reads ahead to its middle
+/// and end. Run with --ignored --nocapture;
 /// SHOVEL_LARGE_HISTORY_COMMITS sets the size (default 100,000). The history is a
 /// first-parent chain with a side commit merged back every 50 commits.
 #[test]
 #[ignore = "measurement: builds a large disposable repository"]
 fn measure_large_history_memory() {
-    use shovel_core::history_index::{FIRST_ROWS, HistoryIndex};
+    use shovel_core::{
+        history_index::{FIRST_ROWS, HistoryIndex},
+        history_stream::AHEAD_ROWS,
+    };
     let commits = std::env::var("SHOVEL_LARGE_HISTORY_COMMITS")
         .ok()
         .and_then(|n| n.parse::<usize>().ok())
@@ -423,14 +480,18 @@ fn measure_large_history_memory() {
     let cancel = Cancellation::default();
     let identity = shovel_core::identity::read(root).unwrap();
     let started = std::time::Instant::now();
-    let git::HistoryRead::Rows(_, mut rows, stream) = git.read_history(root, &identity, None, None, &cancel).unwrap()
+    let git::HistoryRead::Rows(history, mut rows, stream) = git.read_history(root, &identity, None, None, &cancel).unwrap()
     else {
         panic!("a cold read lists rows");
     };
     let first = started.elapsed();
+    let mut middle = None;
     if let Some(mut stream) = stream {
         while let Some(segment) = stream.next(&cancel).unwrap() {
             rows.append(segment);
+            if middle.is_none() && rows.len() > commits / 2 + AHEAD_ROWS {
+                middle = Some(started.elapsed());
+            }
         }
     }
     rows.set_complete();
@@ -438,7 +499,7 @@ fn measure_large_history_memory() {
     let bytes = rows.bytes();
     let first_screen: HistoryIndex = rows.first_screen(FIRST_ROWS);
     println!(
-        "rows {}: first screen after {first:?}, all after {all:?}; index {:.1} MiB ({:.0} bytes per row); first screen {} KiB",
+        "rows {}: first screen after {first:?}, middle after {middle:?}, all after {all:?}; index {:.1} MiB ({:.0} bytes per row); first screen {} KiB",
         rows.len(),
         bytes as f64 / 1_048_576.,
         bytes as f64 / rows.len() as f64,
@@ -446,4 +507,17 @@ fn measure_large_history_memory() {
     );
     assert!(rows.complete() && rows.len() == commits);
     assert_eq!(rows.entries(commits - 10..commits).len(), 10);
+    // A read ahead to the middle and the end, without and with a commit-graph
+    // file (which lets Git output before it has walked everything).
+    for graph in [false, true] {
+        if graph {
+            command(&git, root, &["commit-graph", "write", "--reachable"], b"");
+        }
+        for skip in [commits / 2, commits - AHEAD_ROWS] {
+            let started = std::time::Instant::now();
+            let ahead = git.read_ahead(&history, skip, AHEAD_ROWS, &cancel).unwrap();
+            println!("read ahead of {skip} (commit-graph {graph}): {:?}", started.elapsed());
+            assert_eq!(ahead.hash(0), rows.hash(skip));
+        }
+    }
 }
