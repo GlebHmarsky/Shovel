@@ -4,12 +4,10 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## History rows and ref labels
 
+- [ ] **P2** In Light, a hovered History row uses almost the same blue as the selection (palette `hover` 70,103,134), so hover over another row reads as a second selection. Make hover a subtle tint.
+
 - [ ] **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
-- [ ] **P1** **Selected row rounded.** The selected History row is a rounded rectangle inset a few px left and right; hover stays full width, edge to edge. Graph and text don't move.
 - [ ] **P2** Same selected-row style for other lists where it fits (Local Changes files, sidebar, Commit file rows, File History, Stashes inspector). Propose, owner reviews.
-- [ ] **P1 Bug** **Incoming graph color.** On incoming commits the graph dot and line are a lighter gray than the text. Use the same darker muted gray as the commit text and author.
-- [ ] **P1** **Incoming ref labels keep their colors.** Tags, local and remote branches and other refs on incoming commits are never grayed out; `origin/master` keeps its bright red outline.
-- [ ] **P1** **Commit hover card.** Replace the History commit tooltip with a small card: author picture and name, subject large, description smaller and muted, friendly date. No hash, UTC offset or ref paths.
 
 ## Toolbar and icons
 
