@@ -3,7 +3,7 @@
 //! the list focused, P, R, E, S, F and D set the selected row's step. Apply
 //! hands a `rebase_plan::Plan` to the Activity queue; Git does the rest.
 use super::*;
-use crate::strings::{format, text};
+use crate::strings::{format, plural, text};
 use shovel_core::{
     git::{Commit, Entry as HistoryEntry, Snapshot},
     rebase_plan::{self, Entry, Plan, Step},
@@ -100,11 +100,7 @@ fn short(hash: &str) -> &str {
 }
 
 fn count(commits: usize) -> String {
-    if commits == 1 {
-        text("RebaseEditorCountOne")
-    } else {
-        format("RebaseEditorCount", &[&commits.to_string()])
-    }
+    plural("RebaseEditorCount", commits as u64, &[&commits.to_string()])
 }
 
 struct Row {
@@ -442,7 +438,7 @@ impl Editor {
         let after = rebase_plan::chains(&self.steps()).len();
         ui.horizontal(|ui| {
             ui.set_min_height(22.);
-            let summary = format("RebaseEditorResult", &[&before.to_string(), &after.to_string()]);
+            let summary = plural("RebaseEditorResult", before as u64, &[&before.to_string(), &after.to_string()]);
             ui.label(count(before)).on_hover_text(&summary);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(20., 14.), egui::Sense::hover());
             workspace_style::paint_icon(ui, rect.center(), workspace_style::icon::ARROW_RIGHT, 16., palette.text);
@@ -523,7 +519,7 @@ impl Editor {
             enabled,
             true,
             |ui| {
-                ui.label(format("RebaseDropAllQuestion", &[&self.rows.len().to_string(), branch, &base]));
+                ui.label(plural("RebaseDropAllQuestion", self.rows.len() as u64, &[&self.rows.len().to_string(), branch, &base]));
                 workspace_style::dialog_footer(ui, |ui| {
                     let drop = ui.add(egui::Button::new(text("RebaseDropAllConfirm")));
                     let cancel = ui.add(egui::Button::new(text("ActionCancel")));

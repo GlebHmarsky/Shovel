@@ -279,7 +279,7 @@ impl Inspector {
                             let author = egui::Rect::from_min_max(rect.min + egui::vec2(24., 0.), egui::pos2(rect.right() - 155., rect.top() + 20.));
                             crate::history_row::text(ui, author, &commit.author, font.clone(), color);
                             let date = egui::Rect::from_min_max(egui::pos2((rect.right() - 153.).max(rect.left()), rect.top()), egui::pos2(rect.right(), rect.top() + 20.));
-                            let stamp = format!("{}  {}", commit.committed.format("%d %b %Y"), &commit.hash[..8]);
+                            let stamp = format!("{}  {}", crate::dates::date(ui.ctx(), &commit.committed), &commit.hash[..8]);
                             crate::history_row::text(ui, date, &stamp, font.clone(), color);
                             let subject = egui::Rect::from_min_size(rect.min + egui::vec2(0., 22.), egui::vec2(rect.width(), 20.));
                             crate::history_row::text(ui, subject, commit.subject(), egui::FontId::proportional(crate::workspace_style::type_scale::BODY), color);

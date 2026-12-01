@@ -237,7 +237,7 @@ pub fn sync_button(
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, workspace_style::TOOLBAR_HEIGHT), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
-        let description = format!("{}. {tooltip}", text(state.name()));
+        let description = strings::format("SyncButtonDescription", &[&text(state.name()), tooltip]);
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_description(description));
         let visuals = ui.style().interact(&response);

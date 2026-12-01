@@ -901,7 +901,7 @@ pub fn action_with_count(
                     egui::WidgetInfo::labeled(
                         egui::Role::Label,
                         ui.is_enabled(),
-                        format!("{}: {value}", crate::strings::text(name)),
+                        crate::strings::format("LabelWithValue", &[&crate::strings::text(name), value]),
                     )
                 });
         }
