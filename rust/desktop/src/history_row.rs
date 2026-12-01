@@ -2,7 +2,7 @@
 //! their page geometry, including when a ref or subject is unusually long.
 use crate::{
     strings,
-    workspace_style::{Palette, radius, type_scale},
+    workspace_style::{Palette, SELECTION_INSET, radius, type_scale},
 };
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Ui};
 use sha2::{Digest, Sha256};
@@ -28,8 +28,6 @@ pub(super) fn text(ui: &Ui, rect: Rect, label: &str, font: FontId, color: Color3
 }
 
 pub(super) const HEIGHT: f32 = 23.;
-/// The selected row is a rounded block this far in from both list edges; hover stays full width.
-const SELECTION_INSET: f32 = 4.;
 
 /// The commit body after the subject, joined into one line; empty when there is none.
 fn body(message: &str) -> String {

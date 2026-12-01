@@ -407,6 +407,9 @@ pub(super) fn form_row(
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_width(label_width);
+                            // Centered on the control's first row, so label and control share a baseline.
+                            let row = ui.text_style_height(&egui::TextStyle::Body);
+                            ui.add_space(((ui.spacing().interact_size.y - row) / 2.).max(0.));
                             ui.label(text(key))
                         },
                     )

@@ -3,6 +3,8 @@ use super::*;
 
 /// Horizontal padding of the header block: its text clears the corner menu on either side.
 const CONTEXT_MARGIN: f32 = 6. + workspace_style::CORNER_MENU_SIZE;
+/// Width of the header block's outline.
+const CONTEXT_STROKE: f32 = 1.;
 
 impl Workspace {
     pub(super) fn show_toolbar(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
@@ -172,8 +174,11 @@ impl Workspace {
                     }
                     caption::controls(ui);
                 });
+                // The row is as tall as the framed header block, so the actions before it and
+                // after it are centered on the same line and their captions share a baseline.
+                let row_height = workspace_style::TOOLBAR_HEIGHT.max(header_status::height(ui) + 2. * CONTEXT_STROKE);
                 ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), workspace_style::TOOLBAR_HEIGHT),
+                    egui::vec2(ui.available_width(), row_height),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = workspace_style::CONTROL_GAP;
@@ -245,7 +250,7 @@ impl Workspace {
                         ui.add_space(2.);
                         let context_response = egui::Frame::new()
                             .fill(palette.raised)
-                            .stroke(egui::Stroke::new(1., palette.border))
+                            .stroke(egui::Stroke::new(CONTEXT_STROKE, palette.border))
                             .corner_radius(crate::workspace_style::radius::MEDIUM)
                             // Room for the corner menu on both sides keeps the text centered.
                             .inner_margin(egui::Margin::symmetric(CONTEXT_MARGIN as i8, 0))

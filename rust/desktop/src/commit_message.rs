@@ -241,7 +241,9 @@ impl Editor {
                 }
             });
             // The content's own extent: the panel's minimum height would inflate `min_rect`.
-            let chrome = footer.response.rect.bottom() - top - box_height + margins;
+            // One item gap under the footer keeps the Commit button off the window's edge.
+            let chrome = footer.response.rect.bottom() - top - box_height + margins
+                + crate::workspace_style::spacing::ITEM.y;
             measured = sizes.map(|sizes| (sizes, chrome));
         });
         self.message_height = message.response.rect.height();
@@ -401,12 +403,14 @@ fn message_field(
         } else {
             palette.text
         };
-        // The count belongs to the label above the edit. Do not move the parent layout cursor.
-        ui.place(
-            count_rect,
-            egui::Label::new(egui::RichText::new(remaining.to_string()).color(color))
-                .halign(egui::Align::Max),
+        // The count belongs to the label above the edit and ends at the field's right edge.
+        // A child UI leaves the parent layout cursor where it was.
+        ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(count_rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         )
+        .label(egui::RichText::new(remaining.to_string()).color(color))
         .on_hover_text(text("CommitCharactersRemaining"));
     }
     (output.response.response.labelled_by(label), measured)
