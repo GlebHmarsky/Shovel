@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.79.0 - 2026-12-01
+
+- Actions start sooner: Shovel checks the repository with fewer Git processes before it runs them. Fetch, Pull and Sync start with 6 instead of 18 or more (no longer more for every remote), Push with 8 instead of 25, and reset, revert, cherry-pick and interactive rebase with about half as many as before. Every safety check stays.
+
 ## Rust 0.78.0 - 2026-12-01
 
 - Checkout, Fetch, Pull, Push, cherry-pick, revert, rebase and stash finish sooner: Shovel checks the result with one Git process instead of four.

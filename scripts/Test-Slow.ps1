@@ -65,7 +65,8 @@ $times | ConvertTo-Json | Set-Content -LiteralPath $timesPath -Encoding utf8NoBO
 $failed = @($results | Where-Object { !$_.Passed })
 foreach ($failure in $failed) {
     Write-Host "---- FAILED $($failure.Key) ($([Math]::Round($failure.Seconds, 1)) s)"
-    $failure.Output -split "`n" | Select-String 'panicked at|assertion|Error|error:' | Select-Object -First 6 | ForEach-Object { Write-Host "  $_" }
+    # Rust prints the panic message on the line after "panicked at"; keep it.
+    $failure.Output -split "`n" | Select-String 'panicked at|assertion|Error|error:' -Context 0,1 | Select-Object -First 6 | ForEach-Object { Write-Host "  $($_.Line)"; $_.Context.PostContext | ForEach-Object { Write-Host "    $_" } }
 }
 $ran = @($results | Where-Object { !$_.Ignored }).Count
 $slowest = $results | Sort-Object Seconds -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Key) $([Math]::Round($_.Seconds, 0)) s" }
