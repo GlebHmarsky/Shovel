@@ -684,7 +684,14 @@ fn show_branch(ui: &mut egui::Ui, rect: egui::Rect, branch: &str, palette: &Pale
         palette.muted,
     );
     let text_rect = egui::Rect::from_min_size(egui::pos2(left + icon + gap, rect.top()), egui::vec2(text_width, rect.height()));
-    ui.put(text_rect, egui::Label::new(RichText::new(branch).size(14.)).truncate());
+    // A child UI: the 14-point line box is a little taller than the row, and allocating it
+    // would grow the header block past its fixed height and off the progress bar.
+    ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
+    )
+    .add(egui::Label::new(RichText::new(branch).size(14.)).truncate());
 }
 
 /// Spinner, the operation's name, then its muted context. Centred while it all fits; otherwise
