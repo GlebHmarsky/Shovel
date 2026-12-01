@@ -94,11 +94,10 @@ fn counter_hides_zero_counts_and_states_have_fixed_readable_colors_and_tooltips(
         assert!(states.iter().all(|state| state.color(&high, dark) == high.text));
     }
 
-    // State from cached data, each with its own tooltip.
+    // State from cached data; the tooltip only says what Sync does.
     let (_temp, _git, snapshot) = tracked();
     let display = |state| crate::divergence::Display {
         state,
-        upstream: "refs/remotes/origin/main".into(),
         ..Default::default()
     };
     let even = display(State::Available { ahead: 0, behind: 0 });
@@ -116,21 +115,6 @@ fn counter_hides_zero_counts_and_states_have_fixed_readable_colors_and_tooltips(
     ];
     for (actual, expected) in cases {
         assert_eq!(actual, expected);
-    }
-    let tips = [
-        SyncState::Running,
-        SyncState::InSync,
-        SyncState::Changes,
-        SyncState::Rejected,
-        SyncState::Conflict,
-    ]
-    .map(|state| state.tooltip(&changes, 2, 1));
-    assert!(tips[2].starts_with(&strings::format("SyncTipChanges", &["2", "1", "origin/main"])));
-    assert!(tips[1].contains("origin/main"));
-    let unknown = display(State::NoUpstream);
-    assert_eq!(SyncState::Unknown.tooltip(&unknown, 0, 0), unknown.help);
-    for (i, tip) in tips.iter().enumerate() {
-        assert!(!tip.is_empty() && tips[i + 1..].iter().all(|other| other != tip));
     }
 }
 
@@ -173,6 +157,10 @@ fn sync_replaces_pull_and_push_and_first_use_opens_the_split_options_dialog() {
     let menu = has(&found, &text("SyncMenu")).is_some();
     assert_eq!(toolbar, [true, false, false]);
     assert!(menu);
+    // Spoken: the state, then the one-line tooltip on what Sync does, with no counts or refs.
+    let spoken = found.iter().find(|(label, ..)| label == "Sync").and_then(|(_, _, d, _)| d.clone());
+    let state = controller.sync_state(Some(path.as_path()), Some(&snapshot));
+    assert_eq!(spoken, Some(format!("{}. {}", text(state.name()), text("SyncTip"))));
 
     // First use per repository opens Sync options; nothing runs.
     let point = sync.center();

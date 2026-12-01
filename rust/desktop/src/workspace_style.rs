@@ -847,14 +847,14 @@ pub fn action_with_count(
                 .rect_stroke(rect, 4., Stroke::new(1., p.focus), egui::StrokeKind::Inside);
         }
         let glyph = match key {
-            "OpenRepository" => Some(icon::FOLDER_OPEN),
-            "Commit" => Some(icon::CHECK),
-            "BranchToolbar" => Some(icon::GIT_BRANCH),
-            "Stashes" => Some(icon::STACK),
+            "OpenRepository" => Some(Glyph::plain(icon::FOLDER_OPEN)),
+            "Commit" => Some(Glyph::plain(icon::CHECK)),
+            "BranchToolbar" => Some(BRANCH_GLYPH),
+            "Stashes" => Some(Glyph::plain(icon::STACK)),
             _ => None,
         };
         if let Some(glyph) = glyph {
-            paint_icon(ui, egui::pos2(rect.center().x, rect.top() + 11.), glyph, 20., color);
+            paint_glyph(ui, egui::pos2(rect.center().x, rect.top() + 11.), glyph, 20., color);
         }
         if matches!(key, "Fetch" | "Pull" | "Push") {
             let origin = egui::pos2(rect.center().x - 10., rect.top() + 1.);
@@ -948,36 +948,20 @@ pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str
     }
     let center = egui::pos2(rect.left() + 9., rect.center().y);
     let fg = if selected { p.selection_text } else { p.text };
-    let stroke = Stroke::new(
-        1.2,
-        // The selection fill takes the row's own colours, so the stash gray yields to it.
-        if kind == "Stashes" && !p.high_contrast && !selected {
-            Color32::from_gray(if ui.visuals().dark_mode { 168 } else { 102 })
-        } else if selected {
-            fg
-        } else {
-            p.muted
-        },
-    );
-    if kind == "Tags" {
-        let points = vec![
-            center + egui::vec2(-5., -4.),
-            center + egui::vec2(1., -4.),
-            center + egui::vec2(5., 0.),
-            center + egui::vec2(1., 4.),
-            center + egui::vec2(-5., 4.),
-        ];
-        ui.painter().add(egui::Shape::closed_line(points, stroke));
+    // The selection fill takes the row's own colours, so the stash gray yields to it.
+    let color = if kind == "Stashes" && !p.high_contrast && !selected {
+        Color32::from_gray(if ui.visuals().dark_mode { 168 } else { 102 })
+    } else if selected {
+        fg
     } else {
-        ui.painter().line_segment(
-            [center + egui::vec2(0., -5.), center + egui::vec2(0., 5.)],
-            stroke,
-        );
-        for dy in [-4., 4.] {
-            ui.painter()
-                .circle_stroke(center + egui::vec2(0., dy), 2., stroke);
-        }
-    }
+        p.muted
+    };
+    let glyph = match kind {
+        "Tags" => Glyph::plain(icon::TAG),
+        "Stashes" => Glyph::plain(icon::STACK),
+        _ => BRANCH_GLYPH,
+    };
+    paint_glyph(ui, center, glyph, 14., color);
     let font = current
         .then(|| avatar_bold_font(ui.ctx(), 13.))
         .flatten()
@@ -1047,6 +1031,23 @@ pub fn corner_menu(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, label: &st
     response.on_hover_text(label)
 }
 
+/// The network arrow's outline in a 20-point box: a curved shaft sweeping in from the upper
+/// right and a head pointing down (flipped end to end, up).
+fn network_arrow_outline(origin: egui::Pos2, scale: f32, upwards: bool) -> Vec<egui::Pos2> {
+    const OUTLINE: [(f32, f32); 12] = [
+        (19., 2.), (13.7, 2.3), (9.2, 3.8), (5.7, 6.7), (4., 11.3), // outer edge of the shaft
+        (1.5, 11.3), (7.3, 18.), (13., 11.3), // head
+        (10.5, 11.3), (11., 9.), (12.5, 6.6), (15., 4.), // inner edge, back to the tail
+    ];
+    OUTLINE
+        .into_iter()
+        .map(|(x, y)| {
+            let (x, y) = if upwards { (20. - x, 20. - y) } else { (x, y) };
+            origin + scale * egui::vec2(x, y)
+        })
+        .collect()
+}
+
 /// Pull and Push draw a filled curved arrow; Fetch draws the same arrow as a hollow outline.
 fn network_arrow(
     painter: &egui::Painter,
@@ -1055,46 +1056,93 @@ fn network_arrow(
     hollow: bool,
     upwards: bool,
 ) {
-    // Two edges of the same curved shaft, closing at the tail, and a shared arrowhead.
-    let outer = [(19., 2.), (13.7, 2.3), (9.2, 3.8), (5.7, 6.7), (4., 11.3)];
-    let inner = [(19., 2.), (15., 4.), (12.5, 6.6), (11., 9.), (10.5, 11.3)];
-    let point = |(x, y)| {
-        origin
-            + if upwards {
-                egui::vec2(20. - x, 20. - y)
-            } else {
-                egui::vec2(x, y)
-            }
-    };
-    let left = (1.5, 11.3);
-    let tip = (7.3, 18.);
-    let right = (13., 11.3);
+    let mut outline = network_arrow_outline(origin, 1., upwards);
     if hollow {
-        let outline = outer
-            .into_iter()
-            .chain([left, tip, right])
-            .chain(inner.into_iter().rev());
-        painter.add(egui::Shape::line(
-            outline.map(point).collect(),
-            Stroke::new(1.1, color),
-        ));
+        outline.push(outline[0]);
+        painter.add(egui::Shape::line(outline, Stroke::new(1.1, color)));
     } else {
-        let mut mesh = egui::Mesh::default();
-        for (a, b) in outer.into_iter().zip(inner) {
-            mesh.colored_vertex(point(a), color);
-            mesh.colored_vertex(point(b), color);
-        }
-        for i in (0..8).step_by(2) {
-            mesh.add_triangle(i, i + 2, i + 3);
-            mesh.add_triangle(i, i + 3, i + 1);
-        }
-        painter.add(egui::Shape::mesh(mesh));
-        painter.add(egui::Shape::convex_polygon(
-            [left, tip, right].map(point).to_vec(),
-            color,
-            Stroke::NONE,
-        ));
+        painter.add(flat_polygons(&[outline], color, painter.pixels_per_point()));
     }
+}
+
+/// The Sync icon, centred on `center`: the Pull arrow and the Push arrow at three quarters size,
+/// one down at the upper left and one up at the lower right, as one flat shape.
+pub fn paint_sync_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let origin = center - egui::vec2(10., 10.);
+    let down = network_arrow_outline(origin, 0.75, false);
+    let up = network_arrow_outline(origin + egui::vec2(5., 5.), 0.75, true);
+    painter.add(flat_polygons(&[down, up], color, painter.pixels_per_point()));
+}
+
+/// Filled simple polygons (concave allowed, not touching each other) as one mesh: an
+/// ear-clipped interior and a one-pixel feathered rim like egui's own fills. No two triangles
+/// overlap, so a translucent color (a disabled control's gray) renders evenly with no seams.
+pub fn flat_polygons(polygons: &[Vec<egui::Pos2>], color: Color32, pixels_per_point: f32) -> egui::Shape {
+    let mut mesh = egui::Mesh::default();
+    let half = 0.5 / pixels_per_point;
+    for points in polygons {
+        let n = points.len();
+        if n < 3 {
+            continue;
+        }
+        let area: f32 = (0..n).map(|i| cross(points[i].to_vec2(), points[(i + 1) % n].to_vec2())).sum();
+        let sign = if area < 0. { -1. } else { 1. };
+        // Outward edge normals, then each corner's bisector, its miter capped at twice the rim.
+        let normal = |i: usize| {
+            let d = (points[(i + 1) % n] - points[i]).normalized();
+            sign * egui::vec2(d.y, -d.x)
+        };
+        let base = mesh.vertices.len() as u32;
+        let mut inner = Vec::with_capacity(n);
+        for (i, &point) in points.iter().enumerate() {
+            let (before, after) = (normal((i + n - 1) % n), normal(i));
+            let sum = before + after;
+            let bisector = if sum.length() < 1e-3 { after } else { sum.normalized() };
+            let offset = bisector * (half / bisector.dot(after).max(0.5));
+            inner.push(point - offset);
+            mesh.colored_vertex(point - offset, color);
+            mesh.colored_vertex(point + offset, Color32::TRANSPARENT);
+        }
+        for i in 0..n as u32 {
+            let j = (i + 1) % n as u32;
+            mesh.add_triangle(base + 2 * i, base + 2 * j, base + 2 * i + 1);
+            mesh.add_triangle(base + 2 * j, base + 2 * j + 1, base + 2 * i + 1);
+        }
+        for [a, b, c] in ear_clip(&inner, sign) {
+            mesh.add_triangle(base + 2 * a, base + 2 * b, base + 2 * c);
+        }
+    }
+    egui::Shape::mesh(mesh)
+}
+
+fn cross(a: egui::Vec2, b: egui::Vec2) -> f32 {
+    a.x * b.y - a.y * b.x
+}
+
+/// Triangles covering a simple polygon whose signed area has `sign`, without overlaps.
+fn ear_clip(points: &[egui::Pos2], sign: f32) -> Vec<[u32; 3]> {
+    let turn = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2| sign * cross(b - a, c - a);
+    let mut left: Vec<usize> = (0..points.len()).collect();
+    let mut triangles = Vec::new();
+    while left.len() > 3 {
+        let m = left.len();
+        let ear = (0..m).find(|&k| {
+            let (a, b, c) = (left[(k + m - 1) % m], left[k], left[(k + 1) % m]);
+            let (pa, pb, pc) = (points[a], points[b], points[c]);
+            turn(pa, pb, pc) >= 0.
+                && !left.iter().any(|&o| {
+                    let q = points[o];
+                    ![a, b, c].contains(&o) && turn(pa, pb, q) > 0. && turn(pb, pc, q) > 0. && turn(pc, pa, q) > 0.
+                })
+        });
+        let Some(k) = ear else { break };
+        triangles.push([left[(k + m - 1) % m] as u32, left[k] as u32, left[(k + 1) % m] as u32]);
+        left.remove(k);
+    }
+    if let [a, b, c] = left[..] {
+        triangles.push([a as u32, b as u32, c as u32]);
+    }
+    triangles
 }
 
 /// The one corner-radius scale (docs/style-guide.md): small for chips, badges and
@@ -1114,7 +1162,7 @@ pub mod icon {
     pub const CARET_DOWN: char = '\u{e136}';
     pub const CHECK: char = '\u{e182}';
     pub const FOLDER_OPEN: char = '\u{e256}';
-    pub const GIT_BRANCH: char = '\u{e278}';
+    pub const GIT_MERGE: char = '\u{e280}';
     pub const LIST: char = '\u{e2f0}';
     pub const STACK: char = '\u{e466}';
     pub const TAG: char = '\u{e478}';
@@ -1146,6 +1194,53 @@ pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, glyph: char, size: f32, col
         return;
     }
     ui.painter().text(center, egui::Align2::CENTER_CENTER, glyph, egui::FontId::new(size, family), color);
+}
+
+/// A Phosphor glyph, drawn as-is or mirrored top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Glyph {
+    pub code: char,
+    pub mirrored: bool,
+}
+
+impl Glyph {
+    pub const fn plain(code: char) -> Self {
+        Self { code, mirrored: false }
+    }
+}
+
+/// The one branch icon: the toolbar Branch button, sidebar branch rows, the header and anywhere
+/// else a branch is shown. Phosphor's `git-merge` mirrored top to bottom: a main line with two
+/// nodes and the branch leaving it up and to the right to a third node, like Fork (Phosphor's
+/// own `git-branch` turns at right angles). Draw it with [`paint_glyph`].
+pub const BRANCH_GLYPH: Glyph = Glyph { code: icon::GIT_MERGE, mirrored: true };
+
+/// Paints a [`Glyph`] centred on `center`, like [`paint_icon`]. Mirroring swaps the glyph's
+/// texture rows in place, so it keeps the plain glyph's single, pixel-aligned quad.
+pub fn paint_glyph(ui: &egui::Ui, center: egui::Pos2, glyph: Glyph, size: f32, color: Color32) {
+    if !glyph.mirrored {
+        return paint_icon(ui, center, glyph.code, size, color);
+    }
+    let family = egui::FontFamily::Name(ICON_FAMILY.into());
+    if !ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
+        return;
+    }
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(glyph.code.to_string(), egui::FontId::new(size, family), color);
+    let mut mirrored = (*galley).clone();
+    for placed in &mut mirrored.rows {
+        let row = std::sync::Arc::make_mut(&mut placed.row);
+        let range = row.visuals.glyph_vertex_range.clone();
+        for quad in row.visuals.mesh.vertices[range].chunks_mut(4) {
+            let (top, bottom) = quad
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(top, bottom), v| (top.min(v.uv.y), bottom.max(v.uv.y)));
+            for vertex in quad {
+                vertex.uv.y = top + bottom - vertex.uv.y;
+            }
+        }
+    }
+    painter.galley(center - galley.size() / 2., std::sync::Arc::new(mirrored), color);
 }
 
 pub fn install_windows_font(ctx: &egui::Context) {
@@ -1503,10 +1598,117 @@ mod icon_tests {
         let font = egui::FontId::new(16., egui::FontFamily::Name(ICON_FAMILY.into()));
         for glyph in [
             icon::ARROW_BEND_UP_RIGHT, icon::CARET_DOWN,
-            icon::CHECK, icon::FOLDER_OPEN, icon::GIT_BRANCH, icon::LIST,
+            icon::CHECK, icon::FOLDER_OPEN, icon::GIT_MERGE, icon::LIST,
             icon::STACK, icon::TAG, icon::TERMINAL_WINDOW,
         ] {
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&font, glyph)), "missing U+{:04X}", glyph as u32);
+        }
+    }
+
+    /// The highest alpha anywhere in `meshes` after blending every triangle over each sample
+    /// (a quarter physical pixel apart), and the highest single vertex alpha. Overlapping
+    /// translucent triangles push the first above the second; that is a visible darker seam.
+    fn blended_alpha(meshes: &[egui::Mesh], pixels_per_point: f32) -> (f32, f32) {
+        const STEP: f32 = 0.25;
+        let points = meshes.iter().flat_map(|m| m.vertices.iter().map(|v| v.pos.to_vec2() * pixels_per_point));
+        let (lo, hi) = points.fold((egui::Vec2::splat(f32::MAX), egui::Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        let (w, h) = (((hi.x - lo.x) / STEP) as usize + 2, ((hi.y - lo.y) / STEP) as usize + 2);
+        let mut clear = vec![1f32; w * h];
+        let mut single = 0f32;
+        for mesh in meshes {
+            for t in mesh.indices.chunks(3) {
+                let v = [t[0], t[1], t[2]].map(|i| &mesh.vertices[i as usize]);
+                let p = v.map(|v| v.pos.to_vec2() * pixels_per_point - lo);
+                let a = v.map(|v| f32::from(v.color.a()) / 255.);
+                single = single.max(a[0]).max(a[1]).max(a[2]);
+                let area = cross(p[1] - p[0], p[2] - p[0]);
+                if area.abs() < 1e-6 {
+                    continue;
+                }
+                let (min, max) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+                for y in (min.y / STEP) as usize..=((max.y / STEP) as usize).min(h - 1) {
+                    for x in (min.x / STEP) as usize..=((max.x / STEP) as usize).min(w - 1) {
+                        // Off the lattice, so a sample never sits exactly on a shared edge.
+                        let s = egui::vec2(x as f32 * STEP + 0.0731, y as f32 * STEP + 0.0417);
+                        let b = [cross(p[1] - s, p[2] - s), cross(p[2] - s, p[0] - s), cross(p[0] - s, p[1] - s)].map(|c| c / area);
+                        if b.iter().all(|&c| c > 1e-5) {
+                            clear[y * w + x] *= 1. - (b[0] * a[0] + b[1] * a[1] + b[2] * a[2]);
+                        }
+                    }
+                }
+            }
+        }
+        (clear.iter().fold(0f32, |m, c| m.max(1. - c)), single)
+    }
+
+    /// Paints with `paint` in one frame at `zoom`, enabled or disabled, and tessellates it.
+    fn icon_meshes(zoom: f32, enabled: bool, paint: &dyn Fn(&mut egui::Ui)) -> (Vec<egui::Mesh>, f32) {
+        let ctx = egui::Context::default();
+        install_icon_font(&ctx);
+        ctx.set_zoom_factor(zoom);
+        ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            ui.add_enabled_ui(enabled, |ui| paint(ui));
+        });
+        let shapes = std::mem::take(&mut output.shapes);
+        let pixels_per_point = output.pixels_per_point;
+        output.drop_without_applying_deltas();
+        let meshes = ctx
+            .tessellate(shapes, pixels_per_point)
+            .into_iter()
+            .filter_map(|clipped| match clipped.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(mesh),
+                egui::epaint::Primitive::Callback(_) => None,
+            })
+            .collect();
+        (meshes, pixels_per_point)
+    }
+
+    #[test]
+    fn sync_and_branch_icons_render_evenly_in_normal_gray_and_accent_at_100_and_150_percent() {
+        // The check itself: two overlapping translucent squares are a seam.
+        let square = |x: f32| vec![egui::pos2(x, 0.), egui::pos2(x + 8., 0.), egui::pos2(x + 8., 8.), egui::pos2(x, 8.)];
+        let gray = Color32::from_gray(120).gamma_multiply(0.5);
+        let seam = [flat_polygons(&[square(0.)], gray, 1.), flat_polygons(&[square(4.)], gray, 1.)]
+            .map(|shape| match shape { egui::Shape::Mesh(mesh) => (*mesh).clone(), _ => unreachable!() });
+        let (blended, single) = blended_alpha(&seam, 1.);
+        assert!(blended > single + 0.1, "the overlap check misses a seam: {blended} vs {single}");
+
+        let center = egui::pos2(40., 30.);
+        type Paint<'a> = &'a dyn Fn(&mut egui::Ui, Color32);
+        let icons: [(&str, Paint); 5] = [
+            ("Sync", &|ui, color| paint_sync_icon(ui.painter(), center, color)),
+            ("Pull", &|ui, color| network_arrow(ui.painter(), center, color, false, false)),
+            ("Push", &|ui, color| network_arrow(ui.painter(), center, color, false, true)),
+            ("Branch toolbar", &|ui, color| paint_glyph(ui, center, BRANCH_GLYPH, 20., color)),
+            ("Branch row", &|ui, color| paint_glyph(ui, center, BRANCH_GLYPH, 14., color)),
+        ];
+        for dark in [false, true] {
+            let p = Palette::for_mode(dark);
+            // Normal (the in-sync green, text), gray in a disabled toolbar, a translucent gray, accent.
+            let colors = [
+                ("normal", true, Palette::change_status('A', dark)),
+                ("text", true, p.text),
+                ("disabled", false, p.disabled),
+                ("translucent gray", true, p.disabled.gamma_multiply(0.6)),
+                ("accent", true, p.accent),
+            ];
+            for zoom in [1., 1.5] {
+                for (name, paint) in icons {
+                    for (variant, enabled, color) in colors {
+                        let (meshes, pixels_per_point) = icon_meshes(zoom, enabled, &|ui| paint(ui, color));
+                        assert!(meshes.iter().any(|m| !m.indices.is_empty()), "{name} drew nothing");
+                        let (blended, single) = blended_alpha(&meshes, pixels_per_point);
+                        if variant == "disabled" || variant == "translucent gray" {
+                            assert!(single < 0.99, "{name} {variant}: expected a translucent color, got {single}");
+                        }
+                        assert!(
+                            blended <= single + 2. / 255.,
+                            "{name} {variant} at {zoom}x (dark {dark}): overlapping triangles reach alpha {blended}, one layer is {single}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
