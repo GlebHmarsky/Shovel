@@ -745,7 +745,7 @@ impl Git {
         }
         args.push("--".into());
         args.extend(paths.iter().map(OsString::from));
-        Ok(self.read(root, args, cancel, 4 * 1024 * 1024)?.stdout)
+        Ok(self.read_while_working(root, args, cancel, 4 * 1024 * 1024)?.stdout)
     }
 
     pub fn has_local_changes(
