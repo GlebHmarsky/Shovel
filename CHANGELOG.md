@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.76.0 - 2026-12-01
+
+- Checking out a branch shows Git's progress in the header and Activity, including Git LFS downloads ("Filtering content: 45% (90/200)").
+- The conflict view's file icon no longer covers the start of the path, and a side's status and size are spaced apart.
+- A release check now refuses builds that need Windows components missing from Windows 10 22H2.
+
 ## Rust 0.75.0 - 2026-12-01
 
 - History opens faster: Shovel starts reading the commit list while it reads the branches, so first rows show sooner, most of all when other work is running.
