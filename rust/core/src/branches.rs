@@ -208,10 +208,13 @@ impl Git {
         if fresh.git_directory.join("info/sparse-checkout").is_file() {
             return Err(Error::Code("ActionWorktreeUnsupported"));
         }
+        // `--progress` reports to a pipe too: while Git LFS downloads the target's files,
+        // "Filtering content: 45% (90/200), 400.00 MiB | 50.00 MiB/s" is the only progress.
         let mut args = [
             "-c",
             "submodule.recurse=false",
             "switch",
+            "--progress",
             "--no-guess",
             "--no-overwrite-ignore",
             "--no-recurse-submodules",
@@ -280,6 +283,17 @@ impl Git {
         context: &Context,
         action: &Action,
         progress: Option<Progress>,
+    ) -> Result<Completed, Error> {
+        self.execute_branch_observed(context, action, progress, None)
+    }
+    /// [`Self::execute_branch`], handing the switch's output to `output` as it arrives, so the
+    /// header and Activity show a checkout's progress, such as Git LFS downloading its files.
+    pub fn execute_branch_observed(
+        &self,
+        context: &Context,
+        action: &Action,
+        progress: Option<Progress>,
+        output: Option<process::OutputCallback>,
     ) -> Result<Completed, Error> {
         let cancel = Cancellation::default();
         let stage = |s| {
@@ -421,7 +435,8 @@ impl Git {
                         }
                     }
                     stage(Stage::Switching);
-                    if !log.write(self, root, command)? {
+                    let request = Transcript::editor_request(self, root, command, "false");
+                    if !log.run_observed(&request, output.clone())? {
                         return Ok(stash.as_ref().map(|_| "CheckoutStashRetained"));
                     }
                     if let Some(stash) = stash {

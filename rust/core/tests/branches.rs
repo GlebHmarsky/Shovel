@@ -95,6 +95,14 @@ impl Fixture {
         target: impl FnOnce(&Snapshot) -> Checkout,
         changes: Changes,
     ) -> shovel_core::operation::Completed {
+        self.checkout_observed(target, changes, None)
+    }
+    fn checkout_observed(
+        &self,
+        target: impl FnOnce(&Snapshot) -> Checkout,
+        changes: Changes,
+        output: Option<process::OutputCallback>,
+    ) -> shovel_core::operation::Completed {
         let review = self
             .git
             .working_copy(&self.root, &Cancellation::default())
@@ -104,7 +112,7 @@ impl Fixture {
             .prepare_local(&review.repository, false, &Cancellation::default())
             .unwrap();
         self.git
-            .execute_branch(
+            .execute_branch_observed(
                 &context,
                 &Action::Checkout {
                     target: target(&review.repository),
@@ -113,6 +121,7 @@ impl Fixture {
                     stash_message: "fixture checkout".into(),
                 },
                 None,
+                output,
             )
             .unwrap()
     }
@@ -224,7 +233,10 @@ fn checkout_stash_restores_exact_index_worktree_untracked_and_drops_only_its_ent
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn keep_rejects_collision_and_discard_preserves_untracked_ignored_files() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
+    // A long checkout (Git LFS downloading files) reports progress after Git's two-second
+    // delay; without the delay this short one reports it too.
+    f.git.environment.insert("GIT_PROGRESS_DELAY".into(), Some("0".into()));
     // target gains a commit that changes `file`; main stays checked out.
     import(
         &f.git,
@@ -239,13 +251,21 @@ fn keep_rejects_collision_and_discard_preserves_untracked_ignored_files() {
     assert!(!kept.succeeded());
     assert_eq!(f.snapshot().branch.as_deref(), Some("main"));
     assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "local\n");
-    let discarded = f.checkout(branch("refs/heads/target"), Changes::DiscardTracked);
+    let observed = Arc::new(std::sync::Mutex::new(String::new()));
+    let sink = observed.clone();
+    let output: process::OutputCallback = Arc::new(move |stderr, bytes: &[u8]| {
+        if stderr {
+            sink.lock().unwrap().push_str(&String::from_utf8_lossy(bytes));
+        }
+    });
+    let discarded = f.checkout_observed(branch("refs/heads/target"), Changes::DiscardTracked, Some(output));
     assert!(
         discarded.succeeded(),
         "{} {:?}",
         discarded.output,
         discarded.message
     );
+    assert!(observed.lock().unwrap().contains("Updating files: 100%"), "{}", discarded.output);
     assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "target\n");
     assert_eq!(
         fs::read_to_string(f.root.join("untracked")).unwrap(),
