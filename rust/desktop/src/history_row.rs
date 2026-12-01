@@ -454,7 +454,7 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
             egui::pos2(rect.left() + 6., rect.center().y - 4.),
             egui::vec2((graph_width - 12.).max(8.), 8.),
         );
-        ui.painter().rect_filled(bar, 4., p.muted.gamma_multiply(0.18));
+        ui.painter().rect_filled(bar, f32::from(radius::SMALL), p.muted.gamma_multiply(0.18));
     } else {
         let graph_line = if incoming && !p.high_contrast {
             stroke_matching(fg, under_graph, ui.ctx().pixels_per_point())
