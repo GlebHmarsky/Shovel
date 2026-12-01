@@ -759,6 +759,7 @@
   "StashUnstaged": "Unstaged changes — saved worktree versus index",
   "StashUntracked": "Saved untracked files",
   "StashRow": "{0} — {1}\n{2}",
+  "StashRowDetail": "{0} · {1}",
   "StashNotLoaded": "Stashes will refresh after this window opens.",
   "StashLoading": "Reading local stashes…",
   "StashRefreshing": "Refreshing stashes; displayed entries may be stale.",

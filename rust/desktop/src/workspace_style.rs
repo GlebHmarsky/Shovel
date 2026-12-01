@@ -943,6 +943,31 @@ pub struct RowState {
     pub joined_above: bool,
     pub joined_below: bool,
 }
+/// How far a selected row's block sits in from the list's left and right edges.
+pub const SELECTION_INSET: f32 = 4.;
+
+/// The selected-row block for a list row: inset [`SELECTION_INSET`] at the sides and
+/// rounded with [`radius::MEDIUM`], except where a selected neighbour touches it
+/// (`joined_above`, `joined_below`), so a multi-selection reads as one block.
+pub fn row_selection_shape(rect: egui::Rect, joined_above: bool, joined_below: bool) -> (egui::Rect, egui::CornerRadius) {
+    let top = if joined_above { 0 } else { radius::MEDIUM };
+    let bottom = if joined_below { 0 } else { radius::MEDIUM };
+    (rect.shrink2(egui::vec2(SELECTION_INSET, 0.)), egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom })
+}
+
+/// Paints a selected row the way History does, in `fill`; hover stays the full-width
+/// [`Palette::row_hover`]. Returns the block's shape, for the row's focus outline.
+pub fn paint_row_selection(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    (joined_above, joined_below): (bool, bool),
+    fill: Color32,
+) -> (egui::Rect, egui::CornerRadius) {
+    let (block, corners) = row_selection_shape(rect, joined_above, joined_below);
+    ui.painter().rect_filled(block, corners, fill);
+    (block, corners)
+}
+
 /// What a branch row shows after its name: Phosphor arrows with the commits ahead of and
 /// behind its upstream, a note such as "Upstream missing", or "…" while that is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -978,15 +1003,10 @@ pub fn tracked_reference_row(
     let p = Palette::current(ui);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::click());
-    if selected || response.hovered() {
-        let (top, bottom) = if selected {
-            (if joined_above { 0 } else { radius::MEDIUM }, if joined_below { 0 } else { radius::MEDIUM })
-        } else {
-            (radius::MEDIUM, radius::MEDIUM)
-        };
-        let corners = egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom };
-        ui.painter()
-            .rect_filled(rect, corners, if selected { p.selected } else { p.row_hover });
+    if selected {
+        paint_row_selection(ui, rect, (joined_above, joined_below), p.selected);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 0., p.row_hover);
     }
     let center = egui::pos2(rect.left() + 9., rect.center().y);
     let fg = if selected { p.selection_text } else { p.text };
@@ -1034,7 +1054,8 @@ pub fn tracked_reference_row(
         + TRACKING_GAP * detail.len().saturating_sub(1) as f32;
     let reserved = if detail.is_empty() { 0. } else { detail_width + 8. };
     let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, fg);
-    job.wrap.max_width = (rect.width() - 23. - reserved).max(1.);
+    // A cut name ends inside the selection block.
+    job.wrap.max_width = (rect.width() - 23. - SELECTION_INSET - reserved).max(1.);
     job.wrap.max_rows = 1;
     let galley = ui.painter().layout_job(job);
     let elided = galley.elided;
@@ -1566,6 +1587,19 @@ mod native_caption_tests {
                     (base.active_selection, base.selection_text)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn selected_rows_are_inset_blocks_square_only_where_a_selected_neighbour_joins() {
+        let row = egui::Rect::from_min_size(egui::pos2(10., 40.), egui::vec2(200., 22.));
+        let m = radius::MEDIUM;
+        for ((above, below), (top, bottom)) in
+            [((false, false), (m, m)), ((false, true), (m, 0)), ((true, true), (0, 0)), ((true, false), (0, m))]
+        {
+            let (block, corners) = row_selection_shape(row, above, below);
+            assert_eq!(block, egui::Rect::from_min_max(egui::pos2(14., 40.), egui::pos2(206., 62.)));
+            assert_eq!(corners, egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom });
         }
     }
 

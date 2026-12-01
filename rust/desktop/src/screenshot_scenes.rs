@@ -40,6 +40,9 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-empty", size: WINDOW, build: local_changes_empty },
     Scene { name: "history-empty-repository", size: WINDOW, build: history_empty_repository },
     Scene { name: "local-changes-tree", size: WINDOW, build: local_changes_tree },
+    Scene { name: "local-changes-multi-select", size: WINDOW, build: local_changes_multi_select },
+    Scene { name: "file-history", size: WINDOW, build: file_history },
+    Scene { name: "stashes-inspector", size: WINDOW, build: stashes_inspector },
     Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
     Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
@@ -509,6 +512,51 @@ A tiny signal tower for small harbours.
 fn local_changes_tree(shot: &mut Shot) {
     let repo = changes_in(shot, "Tree", |_| ());
     shot.keep(repo);
+}
+
+/// The tree with a folder and both its files selected, plus one file apart.
+fn local_changes_multi_select(shot: &mut Shot) {
+    use shovel_core::working::Group;
+    let repo = changes_in(shot, "Tree", |_| ());
+    commit::screenshot_hooks::select(
+        &mut shot.app.editors[0],
+        &[
+            (Group::Untracked, "Content/MLW/Characters/Apparel/Female/boots.json"),
+            (Group::Untracked, "Content/MLW/Characters/Apparel/Female/coat.json"),
+            (Group::Unstaged, "src/beacon.rs"),
+        ],
+    );
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// File History of a changed file, its newest revision selected.
+fn file_history(shot: &mut Shot) {
+    let repo = changes(shot);
+    assert!(commit::screenshot_hooks::open_file_history(
+        &mut shot.app.editors[0],
+        shovel_core::working::Group::Unstaged,
+        "src/config.rs",
+    ));
+    shot.until("the file history page", |app| {
+        app.editors[0].inspector.as_ref().is_some_and(|view| view.page.is_some() && !view.busy)
+    });
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// The Stashes inspector with the middle of three stashes selected.
+fn stashes_inspector(shot: &mut Shot) {
+    let repo = Repo::project();
+    for (n, message) in ["Try a brighter beam", "Half-done retry tweak", "Notes for the dashboard"].into_iter().enumerate() {
+        repo.write("README.md", format!("# Lighthouse\n\nDraft {n}\n"));
+        repo.git(&["stash", "push", "--quiet", "-m", message]);
+    }
+    let middle = repo.git(&["rev-parse", "stash@{1}"]);
+    open(shot, repo);
+    shot.app.open_stashes(Some(middle));
+    shot.until("the stash list", |app| app.stash_views.iter().all(|view| view.settled()));
+    shot.pointer_away();
 }
 
 /// Combined list with one partially staged file.

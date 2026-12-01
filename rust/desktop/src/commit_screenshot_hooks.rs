@@ -34,3 +34,22 @@ pub(crate) fn set_message(editor: &mut Editor, subject: &str, description: &str)
 pub(crate) fn set_filter(editor: &mut Editor, text: &str) {
     editor.file_view.filter = text.to_owned();
 }
+
+/// Selects exactly these rows, as Ctrl+clicking them does.
+pub(crate) fn select(editor: &mut Editor, rows: &[(Group, &str)]) {
+    editor.selection = rows.iter().map(|&(group, path)| (group, path.to_owned())).collect();
+}
+
+/// The file menu's History… on `path`, as choosing it there does.
+pub(crate) fn open_file_history(editor: &mut Editor, group: Group, path: &str) -> bool {
+    let Some(context) = editor.context.clone() else {
+        return false;
+    };
+    let Some(entry) = context.change(group, path).cloned() else {
+        return false;
+    };
+    let inspector = crate::file_history::Inspector::new(context, entry, editor.git.clone(), false)
+        .with_read_workers(editor.read_workers.clone());
+    editor.inspector = Some(inspector);
+    true
+}

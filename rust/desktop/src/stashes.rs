@@ -75,6 +75,12 @@ impl View {
         !self.open && !self.reading && !self.inspecting && self.pending.is_empty()
     }
 
+    /// The list and the selected stash's comparison are read.
+    #[cfg(test)]
+    pub(crate) fn settled(&self) -> bool {
+        self.list.is_some() && !self.reading && !self.inspecting && self.pending.is_empty()
+    }
+
     pub fn new(snapshot: Snapshot, git: Arc<Git>) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
@@ -465,26 +471,16 @@ impl View {
                             if list.entries.is_empty() {
                                 crate::workspace_style::empty_state(ui, &text("StashListEmpty"));
                             }
-                            egui::ScrollArea::both().show_rows(
+                            // Rows touch; the selected one is History's inset block.
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            egui::ScrollArea::vertical().show_rows(
                                 ui,
-                                48.,
+                                STASH_ROW_HEIGHT,
                                 list.entries.len(),
                                 |ui, range| {
                                     for entry in &list.entries[range] {
-                                        if ui
-                                            .selectable_label(
-                                                self.selected.as_ref() == Some(&entry.hash),
-                                                strings::format(
-                                                    "StashRow",
-                                                    &[
-                                                        &entry.selector,
-                                                        &entry.message,
-                                                        &crate::dates::local(ui.ctx(), &entry.date),
-                                                    ],
-                                                ),
-                                            )
-                                            .clicked()
-                                        {
+                                        let selected = self.selected.as_ref() == Some(&entry.hash);
+                                        if stash_row(ui, entry, selected).clicked() {
                                             self.selected = Some(entry.hash.clone());
                                             inspect = true;
                                         }
@@ -608,6 +604,51 @@ impl View {
         }
     }
 }
+
+const STASH_ROW_HEIGHT: f32 = 44.;
+
+/// One stash in the inspector's list: its message, then its selector and date. The
+/// selected row is History's inset block; the full message shows on hover when cut.
+fn stash_row(ui: &mut egui::Ui, entry: &Entry, selected: bool) -> egui::Response {
+    use crate::workspace_style::{Palette, type_scale};
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), STASH_ROW_HEIGHT), egui::Sense::click());
+    let date = crate::dates::local(ui.ctx(), &entry.date);
+    let label = strings::format("StashRow", &[&entry.selector, &entry.message, &date]);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &label));
+    let palette = Palette::current(ui);
+    let mut outline = (rect, egui::CornerRadius::ZERO);
+    let (text_color, date_color) = if selected {
+        let fill = if response.has_focus() { palette.active_selection } else { palette.selected };
+        outline = crate::workspace_style::paint_row_selection(ui, rect, (false, false), fill);
+        (palette.selection_text, palette.selection_text)
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 0., palette.row_hover);
+        (palette.row_hover_text(palette.text), palette.row_hover_text(palette.muted))
+    } else {
+        (palette.text, palette.muted)
+    };
+    if response.has_focus() {
+        ui.painter().rect_stroke(outline.0, outline.1, egui::Stroke::new(1., palette.focus), egui::StrokeKind::Inside);
+    }
+    let left = rect.left() + crate::workspace_style::SELECTION_INSET + 6.;
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let mut elided = false;
+    // The message leads, as the narrow list cuts it first; the selector and date follow.
+    for (text, size, color, y) in [
+        (entry.message.clone(), type_scale::BODY, text_color, rect.top() + 13.),
+        (strings::format("StashRowDetail", &[&entry.selector, &date]), type_scale::SMALL, date_color, rect.top() + 31.),
+    ] {
+        let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::proportional(size), color);
+        job.wrap.max_width = (rect.right() - left - 10.).max(1.);
+        job.wrap.max_rows = 1;
+        let galley = painter.layout_job(job);
+        elided |= galley.elided;
+        painter.galley(egui::pos2(left, y - galley.size().y / 2.), galley, color);
+    }
+    if elided { response.on_hover_text(&entry.message) } else { response }
+}
+
 pub fn title(action: &Action) -> &'static str {
     match action {
         Action::Create { .. } => "ActionTitleStashCreate",

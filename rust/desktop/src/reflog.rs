@@ -685,21 +685,19 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, palette: &Palette) -> e
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let background = if selected {
-        if response.has_focus() { palette.active_selection } else { palette.selected }
+    if selected {
+        let fill = if response.has_focus() { palette.active_selection } else { palette.selected };
+        crate::workspace_style::paint_row_selection(ui, rect, (false, false), fill);
     } else if response.hovered() {
-        palette.row_hover
-    } else {
-        egui::Color32::TRANSPARENT
-    };
+        ui.painter().rect_filled(rect, 0., palette.row_hover);
+    }
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0., background);
     let foreground = if selected { palette.selection_text } else { palette.text };
     let muted = if selected { palette.selection_text } else { palette.muted };
     let body = egui::TextStyle::Body.resolve(ui.style());
     let mono = egui::TextStyle::Monospace.resolve(ui.style());
     let y = rect.center().y;
-    let mut x = rect.left() + 6.;
+    let mut x = rect.left() + crate::workspace_style::SELECTION_INSET + 6.;
     for (value, width, font, color) in [
         (when.as_str(), 150., &body, muted),
         (entry.action(), 130., &body, foreground),

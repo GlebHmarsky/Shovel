@@ -1,6 +1,7 @@
 use super::*;
 use file_rows::{Look, ROW_HEIGHT, Staging};
 use file_tree::{Pane, PaneModel, Row, ViewMode};
+use crate::workspace_style::RowState;
 
 /// A pane's files straight from the snapshot, for Stage All and Unstage All. Conflicts and
 /// unstaged files share the Unstaged pane; untracked files sort into it by path.
@@ -216,46 +217,50 @@ impl Editor {
         (height, snapshot): (f32, bool),
         picked: &mut Picked,
     ) {
-        let pane = model.pane;
-        let empty = model.rows.is_empty() && snapshot;
-        let step = ROW_HEIGHT + ui.spacing().item_spacing.y;
-        let mut area = egui::ScrollArea::vertical()
-            .id_salt(("files", pane as u8))
-            .auto_shrink([false, false])
-            .max_height(height)
-            .min_scrolled_height(height);
-        if let Some((_, target)) = self.file_view.scroll_to.take_if(|(target, _)| *target == pane)
-            && let Some((offset, view)) = self.file_view.viewport(pane)
-        {
-            let top = target as f32 * step;
-            if top < offset {
-                area = area.vertical_scroll_offset(top);
-            } else if top + ROW_HEIGHT > offset + view {
-                area = area.vertical_scroll_offset(top + ROW_HEIGHT - view);
-            }
-        }
-        let output = area.show_rows(ui, ROW_HEIGHT, model.rows.len() + usize::from(empty), |ui, range| {
-            if empty {
-                // Lined up with the header titles; the pane itself has no margin.
-                if model.total > 0 {
-                    ui.horizontal(|ui| {
-                        ui.add_space(6.);
-                        ui.weak(text("CommitNoMatches"));
-                    });
-                } else {
-                    crate::workspace_style::empty_state(ui, &text(match pane {
-                        Pane::Unstaged => "CommitNoUnstaged",
-                        Pane::Staged => "CommitNoStaged",
-                        Pane::Combined => "CommitNoChanges",
-                    }));
+        // Rows touch, so a multi-selection reads as one block.
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let pane = model.pane;
+            let empty = model.rows.is_empty() && snapshot;
+            let step = ROW_HEIGHT + ui.spacing().item_spacing.y;
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt(("files", pane as u8))
+                .auto_shrink([false, false])
+                .max_height(height)
+                .min_scrolled_height(height);
+            if let Some((_, target)) = self.file_view.scroll_to.take_if(|(target, _)| *target == pane)
+                && let Some((offset, view)) = self.file_view.viewport(pane)
+            {
+                let top = target as f32 * step;
+                if top < offset {
+                    area = area.vertical_scroll_offset(top);
+                } else if top + ROW_HEIGHT > offset + view {
+                    area = area.vertical_scroll_offset(top + ROW_HEIGHT - view);
                 }
-                return;
             }
-            for index in range {
-                self.file_row(ui, scope, (rows, model), index, picked);
-            }
+            let output = area.show_rows(ui, ROW_HEIGHT, model.rows.len() + usize::from(empty), |ui, range| {
+                if empty {
+                    // Lined up with the header titles; the pane itself has no margin.
+                    if model.total > 0 {
+                        ui.horizontal(|ui| {
+                            ui.add_space(6.);
+                            ui.weak(text("CommitNoMatches"));
+                        });
+                    } else {
+                        crate::workspace_style::empty_state(ui, &text(match pane {
+                            Pane::Unstaged => "CommitNoUnstaged",
+                            Pane::Staged => "CommitNoStaged",
+                            Pane::Combined => "CommitNoChanges",
+                        }));
+                    }
+                    return;
+                }
+                for index in range {
+                    self.file_row(ui, scope, (rows, model), index, picked);
+                }
+            });
+            self.file_view.set_viewport(pane, output.state.clamped_offset().y, output.inner_rect.height());
         });
-        self.file_view.set_viewport(pane, output.state.clamped_offset().y, output.inner_rect.height());
     }
 
     fn row_id(&self, scope: egui::Id, (rows, model): (&file_filter::Rows, &PaneModel), row: Row) -> egui::Id {
@@ -305,6 +310,15 @@ impl Editor {
         let row = model.rows[index];
         let id = self.row_id(scope, (rows, model), row);
         let selected = self.row_selected((rows, model), row);
+        let neighbour = |index: Option<usize>| {
+            index.and_then(|index| model.rows.get(index)).is_some_and(|&row| self.row_selected((rows, model), row))
+        };
+        let state = RowState {
+            selected,
+            current: false,
+            joined_above: selected && neighbour(index.checked_sub(1)),
+            joined_below: selected && neighbour(Some(index + 1)),
+        };
         let blocked = self.working_blocked();
         let (response, look) = match row {
             Row::Heading(group, count) => {
@@ -323,7 +337,7 @@ impl Editor {
                     if blocked {
                         ui.disable();
                     }
-                    file_rows::file_row(ui, id, &entries[entry], selected, look)
+                    file_rows::file_row(ui, id, &entries[entry], state, look)
                 }).inner;
                 (response, Some(look))
             }
@@ -333,7 +347,7 @@ impl Editor {
                     if blocked {
                         ui.disable();
                     }
-                    file_rows::folder_row(ui, id, &model.folders[folder], (depth, expanded), selected, (model.pane, files))
+                    file_rows::folder_row(ui, id, &model.folders[folder], (depth, expanded), state, (model.pane, files))
                 }).inner;
                 (response, None)
             }
