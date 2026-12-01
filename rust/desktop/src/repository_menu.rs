@@ -639,8 +639,7 @@ impl Dialog {
             |ui| {
                 workspace_style::dialog_body(ui, |ui| {
                     let path = self.snapshot.worktree.to_string_lossy();
-                    ui.add(egui::Label::new(path.as_ref()).truncate())
-                        .on_hover_text(path.as_ref());
+                    ui.add(egui::Label::new(path.as_ref()).truncate());
                     if let Some(commit) = &self.fixed_commit {
                         history_review::commit_card(ui, commit, &self.snapshot);
                     }

@@ -68,7 +68,7 @@ impl Workspace {
                                 None
                             };
                             let open = self.settings.sidebar_section_open(&tab.path, key);
-                            let group = egui::CollapsingHeader::new(
+                            let group = crate::workspace_style::collapsing_header(
                                 RichText::new(format!(
                                     "{}  {}",
                                     strings::text(key),
@@ -96,7 +96,7 @@ impl Workspace {
                                                 for module in &value.submodules {
                                                     let row = format!("submodule:{}", module.path);
                                                     let state = RowState { selected: tab.view.sidebar_selection.as_ref() == Some(&row), ..Default::default() };
-                                                    let response = workspace_style::reference_row(ui, state, &module.path, key).on_hover_text(&module.path);
+                                                    let response = workspace_style::reference_row(ui, state, &module.path, key);
                                                     if response.clicked() || response.secondary_clicked() {
                                                         pick(&mut tab.view, row);
                                                     }
@@ -229,7 +229,7 @@ impl Workspace {
                                                 let prefix = format!("refs/remotes/{name}/");
                                                 let remote_section = format!("Remotes/{name}");
                                                 let remote_open = self.settings.sidebar_section_open(&tab.path, &remote_section);
-                                                let remote = egui::CollapsingHeader::new(name)
+                                                let remote = crate::workspace_style::collapsing_header(name)
                                                     .open(Some(remote_open))
                                                     .id_salt((tab.id, "remote", name))
                                                     .show(ui, |ui| {
@@ -252,8 +252,7 @@ impl Workspace {
                                                                         .strip_prefix(&prefix)
                                                                         .unwrap_or(&reference.name),
                                                                     key,
-                                                                )
-                                                                .on_hover_text(&reference.name);
+                                                                );
                                                             if response.clicked() || response.secondary_clicked() {
                                                                 pick(&mut tab.view, reference.name.clone());
                                                             }
@@ -277,8 +276,7 @@ impl Workspace {
                                                         }
                                                     });
                                                 let clicked = remote.header_response.clicked();
-                                                let header = remote.header_response.on_hover_text(name);
-                                                context_menu::show(&header, |ui| {
+                                                context_menu::show(&remote.header_response, |ui| {
                                                         if history.snapshot.remotes.iter().any(|r| r == name) {
                                                             if context_menu::item(ui, strings::text("ActionTitleFetch"), None, self.git.is_some())
                                                                 .on_disabled_hover_text(strings::text("GitErrorMissingGit"))
@@ -364,12 +362,12 @@ impl Workspace {
                                                 },
                                                 &label,
                                                 key,
-                                            )
-                                            .on_hover_text(if stash {
-                                                strings::text("StashSidebarSelect")
+                                            );
+                                            let response = if stash {
+                                                response.on_hover_text(strings::text("StashSidebarSelect"))
                                             } else {
-                                                reference.name.clone()
-                                            });
+                                                response
+                                            };
                                             let activated = response.double_clicked()
                                                 || response.has_focus()
                                                     && ui.input_mut(|i| {

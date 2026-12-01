@@ -60,8 +60,9 @@ pub fn header(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.add(egui::Label::new(egui::RichText::new(text.into()).weak()).selectable(false));
 }
 
-/// A submenu that opens on hover. Returns the button's response, so a disabled one can
-/// explain itself.
+/// A submenu that opens on hover, with the shared Phosphor caret
+/// ([`crate::workspace_style::submenu`]). Returns the button's response, so a disabled
+/// one can explain itself.
 pub fn submenu(
     ui: &mut egui::Ui,
     label: impl Into<String>,
@@ -69,7 +70,7 @@ pub fn submenu(
     add: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let label = label.into();
-    ui.add_enabled_ui(enabled, |ui| ui.menu_button(label, add).response)
+    ui.add_enabled_ui(enabled, |ui| crate::workspace_style::submenu(ui, label, add).response)
         .inner
 }
 

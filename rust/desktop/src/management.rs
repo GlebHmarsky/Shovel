@@ -79,7 +79,7 @@ fn path_list(ui: &mut egui::Ui, id: &str, paths: &[String], total: usize) {
         .max_height(140.)
         .show(ui, |ui| {
             for path in paths {
-                ui.add(egui::Label::new(path).truncate()).on_hover_text(path);
+                ui.add(egui::Label::new(path).truncate());
             }
             if total > paths.len() {
                 ui.label(strings::format("SubmoduleMore", &[&(total - paths.len()).to_string()]));
@@ -187,8 +187,7 @@ impl Review {
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot) -> (Option<Submission>, bool) {
         let (label, request) = workspace_style::dialog_body(ui, |ui| {
             let path = snapshot.worktree.to_string_lossy();
-            ui.add(egui::Label::new(path.as_ref()).truncate())
-                .on_hover_text(path.as_ref());
+            ui.add(egui::Label::new(path.as_ref()).truncate());
             match self {
                 Self::DeleteTag {
                     tag,
@@ -200,8 +199,7 @@ impl Review {
                     ui.add(egui::Label::new(strings::format(
                         "TagDeleteConfirmation",
                         &[&name, short(&tag.hash)],
-                    )).wrap())
-                    .on_hover_text(&tag.hash);
+                    )).wrap());
                     if let Some(commit) = commit {
                         crate::history_review::commit_card(ui, commit, snapshot);
                     }
@@ -211,7 +209,7 @@ impl Review {
                         if *on_remote {
                             ui.horizontal(|ui| {
                                 let remote_label = ui.label(text("ActionRemote"));
-                                egui::ComboBox::from_id_salt("tag-delete-remote")
+                                egui::ComboBox::from_id_salt("tag-delete-remote").icon(crate::workspace_style::combo_caret)
                                     .width(200.)
                                     .selected_text(remote.as_str())
                                     .show_ui(ui, |ui| {
@@ -259,8 +257,7 @@ impl Review {
                     ui.add(egui::Label::new(strings::format(
                         if worktree.branch.is_some() { "WorktreeRemoveBranch" } else { "WorktreeRemoveDetached" },
                         &[&checkout_text(worktree)],
-                    )).wrap())
-                    .on_hover_text(worktree.head.as_deref().unwrap_or_default());
+                    )).wrap());
                     if let Some(reason) = &worktree.locked {
                         ui.add(egui::Label::new(strings::format("WorktreeRemoveLocked", &[reason])).wrap());
                     }

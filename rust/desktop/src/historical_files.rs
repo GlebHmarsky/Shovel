@@ -635,7 +635,7 @@ fn tree_rows(
         } else {
             let response = ui
                 .selectable_label(entry.path == selected, relative)
-                .on_hover_text(format!("{}\n{}", entry.path, entry.mode));
+                .on_hover_text(&entry.path);
             // Open is what a double click does, so it comes first.
             crate::context_menu::show(&response, |ui| {
                 let file = matches!(entry.mode.as_str(), "100644" | "100755");
@@ -653,7 +653,7 @@ fn tree_rows(
     }
     for (folder, children) in folders {
         let nested = format!("{prefix}{folder}/");
-        egui::CollapsingHeader::new(folder)
+        crate::workspace_style::collapsing_header(folder)
             .id_salt(&nested)
             .default_open(selected.starts_with(&nested))
             .show(ui, |ui| tree_rows(ui, &children, &nested, selected, next));

@@ -37,7 +37,7 @@ impl Workspace {
                             } else if self.initialization.busy {
                                 "RustRepositoryCreationBusy"
                             } else {
-                                "ActionExplainInit"
+                                "NewRepositoryTip"
                             }))
                             .clicked()
                         {
@@ -59,7 +59,7 @@ impl Workspace {
                             } else if self.initialization.busy {
                                 "RustRepositoryCreationBusy"
                             } else {
-                                "CloneReady"
+                                "CloneTip"
                             }))
                             .clicked()
                         {
@@ -77,7 +77,7 @@ impl Workspace {
                         }
                         let recent = self.recent_repositories();
                         ui.add_enabled_ui(!recent.is_empty(), |ui| {
-                            ui.menu_button(strings::text("RecentRepositories"), |ui| {
+                            crate::workspace_style::submenu(ui, strings::text("RecentRepositories"), |ui| {
                                 for path in recent {
                                     let allowed = self.tabs.len() < 20 || self.tabs.iter().any(|tab| tab.matches_path(&path));
                                     if ui.add_enabled(allowed, egui::Button::new(path.to_string_lossy()).truncate())
@@ -106,7 +106,7 @@ impl Workspace {
                             ui.close();
                         }
 
-                        ui.menu_button(strings::text("WorkspaceAppearance"), |ui| {
+                        crate::workspace_style::submenu(ui, strings::text("WorkspaceAppearance"), |ui| {
                             for (value, key) in [(0, "WorkspaceDark"), (1, "WorkspaceLight")] {
                                 let current = self
                                     .settings

@@ -120,8 +120,7 @@ fn commit_list(ui: &mut egui::Ui, palette: &Palette, heading: String, entries: &
     }
     for entry in entries {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(short(&entry.hash)).monospace().color(palette.muted))
-                .on_hover_text(&entry.hash);
+            ui.label(RichText::new(short(&entry.hash)).monospace().color(palette.muted));
             ui.add(egui::Label::new(&entry.subject).truncate())
                 .on_hover_text(&entry.author);
         });

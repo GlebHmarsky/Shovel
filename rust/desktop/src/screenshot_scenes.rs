@@ -10,7 +10,9 @@ use std::{cell::Cell, fs, path::Path};
 
 pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history", size: WINDOW, build: history },
+    Scene { name: "history-hover-card", size: WINDOW, build: history_hover_card },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
+    Scene { name: "menu-submenu", size: WINDOW, build: menu_submenu },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "history-row-menu", size: WINDOW, build: history_row_menu },
     Scene { name: "local-changes-file-menu", size: WINDOW, build: local_changes_file_menu },
@@ -268,6 +270,20 @@ fn local_changes_file_menu(shot: &mut Shot) {
     shot.keep(repo);
 }
 
+/// The commit hover card over a row with a description, the row below it selected.
+fn history_hover_card(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let message = "Tune the beacon interval\n\nFive seconds keeps the beam visible from the harbor\nwithout draining the battery.\n\nMeasured on the night run.";
+    repo.commit(ADA, message, &[("src/beacon.rs", b"pub fn pulse() { retry() }\nfn retry() {}\nconst INTERVAL: u32 = 5;\n")]);
+    open(shot, repo);
+    select(shot, "Bump version to 1.1");
+    shot.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    shot.hover = Some("Tune the beacon interval.".into());
+}
+
 /// History while its stream is still listing: the rows read so far, then
 /// placeholders for the rows Git counted but has not listed yet, scrolled so
 /// both show. The stream is held at its first rows, as a slow Git would.
@@ -302,6 +318,12 @@ fn sidebar_stashes(shot: &mut Shot) {
     let second = references.iter().find(|r| r.name == "stash@{1}").unwrap();
     tab.view.stash_selection.select(second, &references, egui::Modifiers::SHIFT);
     shot.pointer_away();
+}
+
+/// View → Appearance: a menu with its submenu open.
+fn menu_submenu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    menu(shot, "ViewMenu", "WorkspaceAppearance");
 }
 
 /// Repository → Filter, with a message typed.

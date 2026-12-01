@@ -232,8 +232,7 @@ impl Dialogs {
             workspace_style::show_dialog(ctx, dialog.id, &text(title), 465., enabled, true, |ui| {
                 visible = ui.is_visible() && !ui.is_sizing_pass();
                 let path = dialog.snapshot.worktree.to_string_lossy();
-                ui.add(egui::Label::new(path.as_ref()).truncate())
-                    .on_hover_text(path.as_ref());
+                ui.add(egui::Label::new(path.as_ref()).truncate());
                 match &mut dialog.form {
                     Form::Add {
                         names,
@@ -328,7 +327,7 @@ impl Dialogs {
                             }
                             let before = *selected;
                             let label = ui.label(text("RemoteAddName"));
-                            let picker = egui::ComboBox::from_id_salt("remote")
+                            let picker = egui::ComboBox::from_id_salt("remote").icon(crate::workspace_style::combo_caret)
                                 .width(ui.available_width())
                                 .selected_text(&reviewed.remotes[*selected].name)
                                 .show_ui(ui, |ui| {

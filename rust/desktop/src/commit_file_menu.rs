@@ -706,8 +706,7 @@ impl Editor {
                                 let target =
                                     message(path.visual(), old.as_ref().map(|p| p.visual()));
                                 let response = ui
-                                    .add(egui::Label::new(&target).truncate())
-                                    .on_hover_text(&target);
+                                    .add(egui::Label::new(&target).truncate());
                                 if reordered {
                                     ctx.accesskit_node_builder(response.id, |node| {
                                         node.set_value(message(

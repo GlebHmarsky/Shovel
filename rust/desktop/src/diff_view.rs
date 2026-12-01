@@ -234,7 +234,7 @@ impl View {
                 ui.set_height(BAR_HEIGHT);
                 if let Some(title) = title {
                     file_icon(ui, &palette);
-                    ui.add(egui::Label::new(RichText::new(title).strong()).truncate()).on_hover_text(title);
+                    ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // One hunk needs no navigation; keep the bar simple for it.
@@ -251,6 +251,8 @@ impl View {
                                 .add_enabled(actions.enabled && count > 0, egui::Button::new(text(key)).small())
                                 .on_hover_text(&help)
                                 .on_disabled_hover_text(&help);
+                            // The full mouse and keyboard rules, for screen readers.
+                            ui.ctx().accesskit_node_builder(button.id, |node| node.set_description(text("LineActionKeys")));
                             if button.clicked() {
                                 command = Some(choice);
                             }
@@ -629,22 +631,13 @@ fn card(ui: &mut egui::Ui, old: bool, summary: &Summary, extension: Option<&str>
                 palette.muted,
             );
         } else {
-            let origin = tile.center() - egui::vec2(12., 27.);
-            let points = [
-                (0., 0.),
-                (15., 0.),
-                (24., 9.),
-                (24., 30.),
-                (0., 30.),
-                (0., 0.),
-            ];
-            let stroke = egui::Stroke::new(1.5, palette.text);
-            let point = |(x, y)| origin + egui::vec2(x, y);
-            painter.add(egui::Shape::line(points.map(point).to_vec(), stroke));
-            painter.add(egui::Shape::line(
-                [(15., 0.), (15., 9.), (24., 9.)].map(point).to_vec(),
-                stroke,
-            ));
+            crate::workspace_style::paint_icon(
+                ui,
+                tile.center() - egui::vec2(0., 12.),
+                crate::workspace_style::icon::FILE,
+                36.,
+                palette.text,
+            );
             painter.with_clip_rect(tile.intersect(ui.clip_rect())).text(
                 tile.center() + egui::vec2(0., 20.),
                 egui::Align2::CENTER_CENTER,
@@ -669,12 +662,8 @@ fn body_lines(lines: &[Line]) -> &[Line] {
 }
 
 fn file_icon(ui: &mut egui::Ui, palette: &crate::workspace_style::Palette) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(10., 13.), egui::Sense::hover());
-    let o = rect.min;
-    let p = |x: f32, y: f32| o + egui::vec2(x, y);
-    let stroke = egui::Stroke::new(1., palette.muted);
-    ui.painter().add(egui::Shape::line(vec![p(0.5, 0.5), p(6.5, 0.5), p(9.5, 3.5), p(9.5, 12.5), p(0.5, 12.5), p(0.5, 0.5)], stroke));
-    ui.painter().add(egui::Shape::line(vec![p(6.5, 0.5), p(6.5, 3.5), p(9.5, 3.5)], stroke));
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(12., 16.), egui::Sense::hover());
+    crate::workspace_style::paint_icon(ui, rect.center(), crate::workspace_style::icon::FILE, 16., palette.muted);
 }
 
 fn row(ui: &mut egui::Ui, line: &Line, side: Option<bool>, font: f32, width: f32, digits: usize, mark: Option<Mark>) -> egui::Response {
