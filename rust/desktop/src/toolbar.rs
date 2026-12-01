@@ -185,9 +185,9 @@ impl Workspace {
                             .get(self.selected)
                             .map(|t| t.divergence.display())
                             .unwrap_or_default();
-                        self.operations.toolbar(
+                        self.preferences_dirty |= self.operations.toolbar(
                             ui,
-                            &self.settings,
+                            &mut self.settings,
                             self.tabs.get(self.selected).map(|t| &t.path),
                             self.tabs
                                 .get(self.selected)

@@ -357,18 +357,23 @@ pub(super) fn cached_remote_branches<'a>(snapshot: &'a Snapshot, remote: &str) -
 }
 
 impl Controller {
+    /// Fetch with Sync, or Fetch, Pull and Push: the repository's own choice, else Settings →
+    /// Git → Network buttons. A right click on any of them (or the Sync menu) chooses the
+    /// buttons for this repository; returns whether that changed `settings`.
     pub fn toolbar(
         &mut self,
         ui: &mut egui::Ui,
-        settings: &Settings,
+        settings: &mut Settings,
         path: Option<&PathBuf>,
         snapshot: Option<&Snapshot>,
         git: Option<&Arc<Git>>,
         scheduler: &Scheduler,
-    ) {
+    ) -> bool {
         let available = path.is_some() && git.is_some() && !self.active_modal_open();
+        let sync = settings.sync_button_for(path.map(PathBuf::as_path));
+        let mut buttons = None;
         // With the Sync button, Fetch stays and Sync replaces Pull and Push.
-        let kinds: &[Kind] = if settings.sync_button() {
+        let kinds: &[Kind] = if sync {
             &[Kind::Fetch]
         } else {
             &[Kind::Fetch, Kind::Pull, Kind::Push]
@@ -387,6 +392,9 @@ impl Controller {
                 };
                 let button =
                     crate::workspace_style::action_with_count(ui, kind.key(), available, count);
+                if let Some(path) = path {
+                    buttons = buttons.or(super::sync_button::buttons_context_menu(&button, settings, path));
+                }
                 // Screen readers hear the comparison behind the counts; the tooltip only says
                 // what the action does, since the button already shows the counts.
                 if kind != Kind::Fetch {
@@ -418,8 +426,16 @@ impl Controller {
                 }
             });
         }
-        if settings.sync_button() {
-            self.sync_toolbar(ui, settings, path, snapshot, git, scheduler, available);
+        if sync {
+            buttons = buttons.or(self.sync_toolbar(ui, settings, path, snapshot, git, scheduler, available));
+        }
+        match (buttons, path) {
+            (Some(choice), Some(path)) if settings.repository_sync_button(path) != choice => {
+                settings.set_repository_sync_button(path, choice);
+                ui.ctx().request_repaint();
+                true
+            }
+            _ => false,
         }
     }
 

@@ -509,7 +509,7 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
             ui.horizontal(|ui| {
                 controller.toolbar(
                     ui,
-                    &settings,
+                    &mut settings,
                     Some(&snapshot.worktree),
                     Some(&snapshot),
                     Some(&git),
@@ -558,7 +558,7 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
                 ui.horizontal(|ui| {
                     controller.toolbar(
                         ui,
-                        &settings,
+                        &mut settings,
                         Some(&snapshot.worktree),
                         Some(&snapshot),
                         Some(&git),
