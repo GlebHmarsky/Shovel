@@ -387,9 +387,17 @@ impl Controller {
                 };
                 let button =
                     crate::workspace_style::action_with_count(ui, kind.key(), available, count);
+                // Screen readers hear the comparison behind the counts; the tooltip only says
+                // what the action does, since the button already shows the counts.
                 if kind != Kind::Fetch {
-                    button.clone().on_hover_text(&self.divergence.help);
+                    let help = self.divergence.help.clone();
+                    ui.ctx().accesskit_node_builder(button.id, |node| node.set_description(help));
                 }
+                button.clone().on_hover_text(text(match kind {
+                    Kind::Fetch => "FetchTip",
+                    Kind::Pull => "PullTip",
+                    Kind::Push => "PushTip",
+                }));
                 if path.is_none() || git.is_none() {
                     button
                         .clone()

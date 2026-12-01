@@ -121,7 +121,7 @@ impl SyncState {
     }
     /// Fixed status colors, independent of the accent: the file badge green, yellow,
     /// red and gray, which pass contrast on the Light and Dark toolbars. High contrast
-    /// uses the system text color; the tooltip and accessible description carry the state.
+    /// uses the system text color; the accessible description carries the state.
     pub fn color(self, palette: &Palette, dark: bool) -> Color32 {
         if palette.high_contrast {
             return palette.text;
@@ -144,25 +144,6 @@ impl SyncState {
             Self::Unknown => "SyncStateUnknown",
         }
     }
-    pub fn tooltip(self, divergence: &crate::divergence::Display, behind: u64, ahead: u64) -> String {
-        let upstream = divergence
-            .upstream
-            .strip_prefix("refs/remotes/")
-            .unwrap_or(&divergence.upstream);
-        let lead = match self {
-            Self::Running => text("SyncTipRunning"),
-            Self::InSync => strings::format("SyncTipInSync", &[upstream]),
-            Self::Changes => strings::format(
-                "SyncTipChanges",
-                &[&behind.to_string(), &ahead.to_string(), upstream],
-            ),
-            Self::Rejected => text("SyncTipRejected"),
-            Self::Conflict => text("SyncTipConflict"),
-            // The divergence text says why: no upstream, offline, detached, pending.
-            Self::Unknown => return divergence.help.clone(),
-        };
-        format!("{lead}\n{}", divergence.help)
-    }
 }
 
 /// The counter's parts, incoming first: a zero count is left out.
@@ -176,25 +157,24 @@ pub fn counter_parts(behind: u64, ahead: u64) -> Vec<(bool, String)> {
 
 const ARROW_WIDTH: f32 = 6.;
 
-/// A small arrow drawn from geometry: Windows renders some arrow glyphs as color emoji.
+/// A small straight arrow drawn as one flat outline (a font arrow can turn into a color emoji).
 fn small_arrow(painter: &egui::Painter, center: egui::Pos2, down: bool, height: f32, color: Color32) {
     let sign = if down { 1. } else { -1. };
-    let half = height / 2.;
-    let head = height * 0.45;
-    let tip = center + egui::vec2(0., sign * half);
-    painter.line_segment(
-        [center - egui::vec2(0., sign * half), tip - egui::vec2(0., sign * head * 0.6)],
-        Stroke::new((height / 5.).max(1.2), color),
-    );
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            tip,
-            tip + egui::vec2(-head * 0.75, -sign * head),
-            tip + egui::vec2(head * 0.75, -sign * head),
-        ],
-        color,
-        Stroke::NONE,
-    ));
+    let (half, head) = (height / 2., height * 0.45);
+    let shaft = (height / 5.).max(1.2) / 2.;
+    let wing = head * 0.75;
+    let point = |x: f32, y: f32| center + egui::vec2(x, sign * y);
+    let base = half - head;
+    let outline = vec![
+        point(-shaft, -half),
+        point(shaft, -half),
+        point(shaft, base),
+        point(wing, base),
+        point(0., half),
+        point(-wing, base),
+        point(-shaft, base),
+    ];
+    painter.add(workspace_style::flat_polygons(&[outline], color, painter.pixels_per_point()));
 }
 
 fn spinner(ui: &egui::Ui, center: egui::Pos2, radius: f32, color: Color32) {
@@ -275,8 +255,7 @@ pub fn sync_button(
         if state == SyncState::Running {
             spinner(ui, icon, 7., color);
         } else {
-            small_arrow(ui.painter(), icon - egui::vec2(4., 0.), true, 15., color);
-            small_arrow(ui.painter(), icon + egui::vec2(4., 0.), false, 15., color);
+            workspace_style::paint_sync_icon(ui.painter(), icon, color);
         }
         if let Some(counter_width) = counter_width {
             let box_rect = egui::Rect::from_min_size(
@@ -391,7 +370,8 @@ impl Controller {
                     let options = Self::publish_options(settings, s);
                     strings::format("SyncTipPublish", &[&options.source, &options.remote])
                 }
-                None => state.tooltip(&self.divergence, behind, ahead),
+                // What the button does; its color and spoken state say where things stand.
+                None => text("SyncTip"),
             };
             let enabled = available && publish.is_none_or(|s| !s.remotes.is_empty());
             let button = sync_button(
