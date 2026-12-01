@@ -268,10 +268,11 @@ impl Controller {
                             .execute_network_observed(&review, action, Some(&auth), Some(progress), Some(output))
                             .map_err(|e| error_log(&e))?;
                         force_push::after_push(&git, &review, action, &completed, sequence, &sender);
-                        Ok(completed)
+                        let news = crate::activity_record::news(&git, &review.repository, action, &completed);
+                        Ok((completed, news))
                     }
                     Work::ForcePreview(target) => {
-                        force_push::preview(&git, &review, target, &auth, progress, &sender)
+                        force_push::preview(&git, &review, target, &auth, progress, &sender).map(|completed| (completed, None))
                     }
                     Work::Sync(plan) => {
                         let synced = git
@@ -284,23 +285,17 @@ impl Controller {
                         if synced.push_rejected {
                             force_push::after_push(&git, &review, &plan.push, &synced.completed, sequence, &sender);
                         }
-                        let mut completed = synced.completed;
-                        let summary = if synced.steps == [shovel_core::sync::Step::Fetch]
-                            && completed.succeeded()
-                        {
-                            text("SyncSummaryNothing")
-                        } else {
-                            strings::format(
-                                "SyncSummarySteps",
-                                &[&synced.incoming.to_string(), &synced.outgoing.to_string()],
-                            )
-                        };
-                        completed.output = format!("{summary}\n{}", completed.output);
-                        Ok(completed)
+                        let completed = synced.completed;
+                        let news = crate::activity_record::synced(synced.incoming, synced.outgoing);
+                        Ok((completed, Some(news)))
                     }
                 }
             })();
             board.forget(&key);
+            let (result, news) = match result {
+                Ok((completed, news)) => (Ok(completed), news),
+                Err(error) => (Err(error), None),
+            };
             let outcome = match &result {
                 Ok(result) if result.succeeded() => Outcome::Succeeded,
                 Ok(result)
@@ -314,7 +309,7 @@ impl Controller {
                 }
                 _ => Outcome::Failed,
             };
-            let _ = sender.send(Event::completed(sequence, result));
+            let _ = sender.send(Event::completed(sequence, result, news));
             ctx.request_repaint();
             outcome
         });
@@ -600,17 +595,11 @@ impl Controller {
                                 let _ = sender.send(Event::WorktreeRemoved(path.clone()));
                             }
                             if let LocalAction::History(action) = &action {
-                                result.output = format!(
-                                    "{}\n{}",
-                                    strings::format(
-                                        "HistoryActionTarget",
-                                        &[
-                                            action.target(),
-                                            captured.head.as_deref().unwrap_or_default()
-                                        ]
-                                    ),
-                                    result.output
+                                let target = strings::format(
+                                    "HistoryActionTarget",
+                                    &[action.target(), captured.head.as_deref().unwrap_or_default()],
                                 );
+                                crate::activity_record::prepend(&mut result, &target);
                             }
                             result
                         })
@@ -630,7 +619,7 @@ impl Controller {
                     }
                     _ => Outcome::Failed,
                 };
-                let _ = sender.send(Event::completed(sequence, result));
+                let _ = sender.send(Event::completed(sequence, result, None));
                 ctx.request_repaint();
                 outcome
             },
@@ -641,18 +630,9 @@ impl Controller {
         );
         if accepted {
             self.runs.push(Run {
-                background: false,
-                sequence,
-                request,
-                path: snapshot.worktree.clone(),
-                label,
                 target,
                 status: text("OperationWaiting"),
-                output: String::new(),
-                done: false,
-                dialog_open: false,
-                reopen_commit: None,
-                show_failure: false,
+                ..Run::new(sequence, request, snapshot.worktree.clone(), label, false)
             });
         }
         self.trim_finished();

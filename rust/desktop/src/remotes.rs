@@ -185,32 +185,27 @@ impl Dialogs {
         cache: Option<&Cache>,
         name: Option<&str>,
     ) {
-        if ui
-            .add_enabled(
-                snapshot.is_some(),
-                egui::Button::new(text("RemoteAddTitle")),
-            )
+        if crate::context_menu::item(ui, text("RemoteAddTitle"), None, snapshot.is_some())
             .on_disabled_hover_text(text("ActionWaitingShort"))
             .clicked()
         {
             self.add(snapshot.unwrap());
-            ui.close();
         }
         let value = cache.and_then(|c| c.value.as_ref());
-        if ui
-            .add_enabled(
-                snapshot.is_some() && value.is_some(),
-                egui::Button::new(text("RemoteManageMenu")),
-            )
-            .on_disabled_hover_text(
-                cache
-                    .and_then(|c| c.error.clone())
-                    .unwrap_or_else(|| text("RemoteManageLoading")),
-            )
-            .clicked()
+        if crate::context_menu::item(
+            ui,
+            text("RemoteManageMenu"),
+            None,
+            snapshot.is_some() && value.is_some(),
+        )
+        .on_disabled_hover_text(
+            cache
+                .and_then(|c| c.error.clone())
+                .unwrap_or_else(|| text("RemoteManageLoading")),
+        )
+        .clicked()
         {
             self.manage(snapshot.unwrap(), value.unwrap(), name);
-            ui.close();
         }
     }
     pub fn show(
@@ -237,8 +232,7 @@ impl Dialogs {
             workspace_style::show_dialog(ctx, dialog.id, &text(title), 465., enabled, true, |ui| {
                 visible = ui.is_visible() && !ui.is_sizing_pass();
                 let path = dialog.snapshot.worktree.to_string_lossy();
-                ui.add(egui::Label::new(path.as_ref()).truncate())
-                    .on_hover_text(path.as_ref());
+                ui.add(egui::Label::new(path.as_ref()).truncate());
                 match &mut dialog.form {
                     Form::Add {
                         names,
@@ -333,7 +327,7 @@ impl Dialogs {
                             }
                             let before = *selected;
                             let label = ui.label(text("RemoteAddName"));
-                            let picker = egui::ComboBox::from_id_salt("remote")
+                            let picker = egui::ComboBox::from_id_salt("remote").icon(crate::workspace_style::combo_caret)
                                 .width(ui.available_width())
                                 .selected_text(&reviewed.remotes[*selected].name)
                                 .show_ui(ui, |ui| {

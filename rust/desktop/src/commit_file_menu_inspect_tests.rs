@@ -55,6 +55,40 @@ fn file_inspection_menu_opens_real_history_and_blame_and_copy_keeps_the_logical_
     h.editor.inspector.as_mut().unwrap().close();
     h.render(vec![]).drop_without_applying_deltas();
 
+    // The shared menu style: Stage first and Discard last, each naming its key; a submenu
+    // closes when another item is hovered; Escape or a click outside closes the menu.
+    h.menu();
+    let out = released(h.render(vec![]));
+    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    let keyed = |keys: &str| {
+        nodes
+            .iter()
+            .find(|(_, n)| n.keyboard_shortcut() == Some(keys) && n.bounds().is_some())
+            .map(|(_, n)| (n.label().unwrap_or_default().to_owned(), n.bounds().unwrap().y0))
+            .unwrap_or_else(|| panic!("no item for {keys}"))
+    };
+    let order = [text("FileMenuStageKeys"), text("FileMenuOpenKeys"), text("FileMenuCopyKeys"), "Delete".into()]
+        .map(|keys| keyed(&keys));
+    assert_eq!(order[0].0, text("CommitStage"));
+    assert_eq!(order[3].0, text("FileDiscardMenu"));
+    assert!(order.windows(2).all(|pair| pair[0].1 < pair[1].1), "{order:?}");
+    let shown = |h: &mut Harness, label: &str| {
+        let out = released(h.render(vec![]));
+        out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter().any(|(_, n)| n.label() == Some(label))
+    };
+    for (label, open) in [(text("FileLfsMenu"), true), (text("FileMenuCopy"), false)] {
+        let point = h.point(&label);
+        for _ in 0..3 {
+            h.render(vec![egui::Event::PointerMoved(point)]).drop_without_applying_deltas();
+        }
+        assert_eq!(shown(&mut h, &text("FileLfsTrack")), open, "hovering {label}");
+    }
+    h.key(egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(h.editor.file_menu.is_none() && h.editor.file_confirmation.is_none());
+    h.menu();
+    h.click_at(egui::pos2(1390., 990.), egui::PointerButton::Primary);
+    assert!(h.editor.file_menu.is_none() && !shown(&mut h, &text("FileMenuCopy")));
+
     // Native Copy and the full-path shortcut follow the focused file list.
     h.click("Unstaged · Modified · file.txt");
     h.render(vec![egui::Event::Copy])

@@ -95,18 +95,8 @@ impl Controller {
             return None;
         }
         self.runs.push(Run {
-            background: false,
-            sequence,
-            request,
-            path: path.to_path_buf(),
-            label: action.label(),
-            target: None,
             status: text("OperationWaiting"),
-            output: String::new(),
-            done: false,
-            dialog_open: false,
-            reopen_commit: None,
-            show_failure: false,
+            ..Run::new(sequence, request, path.to_path_buf(), action.label(), false)
         });
         self.trim_finished();
         Some((request, sequence))

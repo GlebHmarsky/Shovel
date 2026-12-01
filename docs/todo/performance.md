@@ -17,5 +17,4 @@ Shipped 0.70.0. Left:
 
 Shipped 0.70.0 (`tab_memory.rs`: Recent 5 minutes, background budget 64 MiB). Left:
 
-- [ ] **P2** **Idle snapshot at the tab's own position.** An Idle tab left deep in history shows its first 200 rows until the reload reaches the old position, then jumps back to it.
 - [ ] **P2** **Tune the tiers** on the owner's real repositories using Activity's "Tab memory" entry; count diff and comparison memory too.

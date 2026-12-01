@@ -4,4 +4,4 @@ Owner design, 2026-11-30 ([design doc](https://claude.ai/artifact/4F1gZVkhza8sZi
 
 ## Rows
 
-- [ ] **P2** Per-repository override of the mode (open question, later).
+None open. A repository can override the Sync / Pull-and-Push choice from a right-click on the network buttons or the Sync menu (`settings/network_buttons`).

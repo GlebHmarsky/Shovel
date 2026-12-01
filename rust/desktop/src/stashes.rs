@@ -477,7 +477,6 @@ impl View {
                                                     ],
                                                 ),
                                             )
-                                            .on_hover_text(&entry.hash)
                                             .clicked()
                                         {
                                             self.selected = Some(entry.hash.clone());
@@ -548,8 +547,7 @@ impl View {
                                 let entry = &confirmation.entry;
                                 ui.strong(entry.message.lines().next().unwrap_or_default());
                                 let hash = entry.hash.get(..8).unwrap_or(&entry.hash);
-                                ui.monospace(format!("{} · {hash}", entry.selector))
-                                    .on_hover_text(&entry.hash);
+                                ui.monospace(format!("{} · {hash}", entry.selector));
                                 ui.label(text("StashDropEffect"));
                             });
                             crate::workspace_style::dialog_footer(ui, |ui| {
@@ -722,13 +720,18 @@ pub fn quick_actions(
         ("ActionTitleStashApply", false),
         ("ActionTitleStashPop", true),
     ] {
-        if ui
-            .add_enabled(
-                git.is_some() && target.snapshot.operations.is_empty(),
-                egui::Button::new(text(key)),
-            )
-            .on_disabled_hover_text(text("ActionSequence"))
-            .clicked()
+        let response = crate::context_menu::item(
+            ui,
+            text(key),
+            None,
+            git.is_some() && target.snapshot.operations.is_empty(),
+        );
+        let response = if target.snapshot.operations.is_empty() {
+            response
+        } else {
+            response.on_disabled_hover_text(text("ActionSequence"))
+        };
+        if response.clicked()
             && let Some(git) = git
         {
             operations.submit_stash(
@@ -743,18 +746,11 @@ pub fn quick_actions(
                 scheduler,
                 &ctx,
             );
-            ui.close();
         }
     }
-    if ui
-        .add_enabled(
-            git.is_some(),
-            egui::Button::new(text("ActionTitleStashDrop")),
-        )
-        .clicked()
-    {
+    crate::context_menu::separator(ui);
+    if crate::context_menu::danger_item(ui, text("ActionTitleStashDrop"), None, git.is_some()).clicked() {
         dialogs.confirm_stash_drop(target.snapshot, selected, target.message);
-        ui.close();
     }
 }
 

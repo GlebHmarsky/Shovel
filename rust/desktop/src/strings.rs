@@ -59,6 +59,39 @@ fn format_template(template: &str, values: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A missing key shows its own name on screen, so every literal `text("Key")` in the
+    /// desktop sources must name a catalogue entry.
+    #[test]
+    fn every_literal_text_key_exists_in_the_catalogue() {
+        let catalogue: BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../resources/strings.json")).unwrap();
+        let mut missing = Vec::new();
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for entry in std::fs::read_dir(src).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("strings.rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            // Inline test modules may define their own `text` helper.
+            let source = source.split("mod tests {").next().unwrap_or_default();
+            for (at, _) in source.match_indices("text(\"") {
+                // Only the catalogue function: skip `.text("…")` methods and `rich_text(`.
+                let before = source[..at].chars().next_back();
+                if before.is_some_and(|c| c == '.' || c == '_' || c.is_alphanumeric()) {
+                    continue;
+                }
+                let rest = &source[at + 6..];
+                let Some(end) = rest.find('"') else { continue };
+                let key = &rest[..end];
+                if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric()) && !catalogue.contains_key(key) {
+                    missing.push(format!("{}: {key}", path.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "keys missing from strings.json: {missing:?}");
+    }
     #[test]
     fn only_catalogue_access_key_markers_are_removed_from_display_text() {
         assert_eq!(text("FileMenu"), "File");

@@ -288,7 +288,9 @@ impl Inspector {
                             let path = egui::Rect::from_min_size(rect.min + egui::vec2(22., 44.), egui::vec2((rect.width()-22.).max(0.), 20.));
                             crate::history_row::text(ui, path, &entry.path, font, color);
                             if response.clicked() { chosen = Some(i); }
-                            let response = response.on_hover_text(format!("{}\n{} <{}>\n{}\n{}", commit.hash, commit.author, commit.email, commit.message, entry.path));
+                            // The row shows the subject; the hover adds the rest of the message.
+                            let message = commit.message.trim();
+                            let response = if message != commit.subject() { response.on_hover_text(message) } else { response };
                             let mut file = self.entry.clone(); file.path = entry.path.clone(); file.code = entry.code; file.original = entry.original.clone();
                             self.comparison.actions.menu_response(response, commit, &file, commit.parents.first().map(String::as_str), true);
                         }
@@ -362,15 +364,11 @@ impl Inspector {
                     ui.add_sized(
                         [170., 23.],
                         egui::Label::new(crate::dates::local(ui.ctx(), &line.date)).truncate(),
-                    )
-                    .on_hover_text(line.date.to_rfc3339());
+                    );
                     ui.monospace(line.text.replace('\r', "␍").replace('\t', "    "));
                 })
                 .response
-                .on_hover_text(strings::format(
-                    "FileBlameHelp",
-                    &[&line.hash, &line.author, &line.email, &line.summary],
-                ));
+                .on_hover_text(&line.summary);
             }
         });
     }
@@ -445,7 +443,7 @@ impl Inspector {
                         ui.label(&self.status);
                     });
                     if !self.output.is_empty() {
-                        ui.collapsing(text("ActionOutput"), |ui| {
+                        crate::workspace_style::collapsing_header(text("ActionOutput")).show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .max_height(100.)
                                 .show(ui, |ui| {

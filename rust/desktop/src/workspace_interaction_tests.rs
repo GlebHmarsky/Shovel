@@ -46,6 +46,7 @@ pub(super) fn workspace() -> Workspace {
         retained_tabs: vec![],
         restore_window_layout: false,
         main_geometry: Default::default(),
+        startup_layout: None,
         selected: 1,
         next_id: 4,
         sender,

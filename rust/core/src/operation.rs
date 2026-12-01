@@ -3,11 +3,11 @@
 use crate::{
     authentication,
     git::{self, Git, Snapshot},
-    network::captured_output,
+    network::captured_parts,
     process::{self, Cancellation, Lifetime},
     working,
 };
-use std::{ffi::OsString, path::Path, time::Duration};
+use std::{ffi::OsString, ops::Range, path::Path, time::Duration};
 const LIMIT: usize = 1024 * 1024;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -28,6 +28,13 @@ impl Error {
 #[derive(Debug)]
 pub struct Command {
     pub verb: Option<&'static str>,
+    /// What ran, for Activity: `git`, the command and its arguments, without Shovel's own
+    /// leading `-c` settings. Credentials are redacted and the line is bounded.
+    pub line: String,
+    /// This command's part of the `Completed::output` it belongs to.
+    pub output: Range<usize>,
+    /// How much of that part is standard output; standard error follows it.
+    pub stdout: usize,
     pub outcome: process::Outcome,
     pub exit_code: u32,
     pub elapsed: Duration,
@@ -36,6 +43,9 @@ impl Command {
     pub(crate) fn from_git(request: &process::Request, result: &process::Result) -> Self {
         Self {
             verb: git_verb(&request.arguments),
+            line: command_line(&request.arguments),
+            output: 0..0,
+            stdout: 0,
             outcome: result.outcome,
             exit_code: result.exit_code,
             elapsed: result.elapsed,
@@ -93,6 +103,43 @@ fn git_verb(arguments: &[OsString]) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// The command as Activity shows it ("git fetch --progress -- origin"): global options
+/// before the command are Shovel's own settings and are left out. Each argument is redacted
+/// on its own, so a header or URL credential never shows, and quoted when it has spaces.
+fn command_line(arguments: &[OsString]) -> String {
+    const LIMIT: usize = 2048;
+    let mut args = arguments.iter().map(|arg| arg.to_string_lossy());
+    let mut line = String::from("git");
+    while let Some(arg) = args.next() {
+        match arg.as_ref() {
+            "-c" | "-C" | "--git-dir" | "--work-tree" => {
+                args.next();
+            }
+            "--no-pager" | "--no-lazy-fetch" | "--no-optional-locks" | "--literal-pathspecs" => {}
+            _ => {
+                for arg in std::iter::once(arg).chain(args.by_ref()) {
+                    let arg = crate::network::redact(&arg).replace(['\r', '\n'], " ");
+                    line.push(' ');
+                    if arg.is_empty() || arg.contains([' ', '\t', '"']) {
+                        line.push('"');
+                        line.push_str(&arg.replace('"', "\\\""));
+                        line.push('"');
+                    } else {
+                        line.push_str(&arg);
+                    }
+                    if line.len() > LIMIT {
+                        line.truncate(line.floor_char_boundary(LIMIT));
+                        line.push('…');
+                        return line;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    line
 }
 
 pub struct Completed {
@@ -201,15 +248,18 @@ impl Transcript {
         observer: Option<process::OutputCallback>,
     ) -> Result<process::Result, Error> {
         let result = process::run(request, &Cancellation::default(), observer)?;
-        let output = captured_output(&result);
+        let (output, stdout) = captured_parts(&result);
         let mut available = LIMIT.saturating_sub(self.output.len()).min(output.len());
         while !output.is_char_boundary(available) {
             available -= 1;
         }
+        let start = self.output.len();
         self.output.push_str(&output[..available]);
         self.truncated |=
             available != output.len() || result.outcome == process::Outcome::OutputLimit;
-        let command = Command::from_git(request, &result);
+        let mut command = Command::from_git(request, &result);
+        command.output = start..self.output.len();
+        command.stdout = stdout;
         self.commands.push(command);
         Ok(result)
     }
@@ -266,6 +316,12 @@ mod command_name_tests {
             Some("checkout")
         );
         assert_eq!(name(&["-c", "fetch"]), None);
+        let line = |args: &[&str]| command_line(&args.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(
+            line(&["--no-pager", "-c", "http.extraHeader=Authorization: Bearer secret", "push", "--", "https://ada:secret@host/r.git", "a b"]),
+            "git push -- https://[redacted]@host/r.git \"a b\""
+        );
+        assert_eq!(line(&["stash", "push", "--message=two\nlines"]), "git stash push \"--message=two lines\"");
         assert_eq!(name(&["external-alias", "push"]), None);
         assert_eq!(name(&["--unknown", "push"]), None);
     }

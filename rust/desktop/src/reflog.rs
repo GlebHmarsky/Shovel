@@ -393,7 +393,7 @@ impl View {
                         let shown = |name: &str| {
                             name.strip_prefix("refs/heads/").map_or_else(|| text("ReflogHead"), str::to_owned)
                         };
-                        egui::ComboBox::from_id_salt("reflog-reference")
+                        egui::ComboBox::from_id_salt("reflog-reference").icon(crate::workspace_style::combo_caret)
                             .selected_text(shown(&self.reference))
                             .width(220.)
                             .show_ui(ui, |ui| {
@@ -434,7 +434,7 @@ impl View {
                             .on_disabled_hover_text(&hint);
                         let checkout = ui
                             .add_enabled(problem.is_none(), egui::Button::new(text("ReflogCheckout")))
-                            .on_hover_text(text("CheckoutDetachedHelp"))
+                            .on_hover_text(text("ReflogCheckoutHelp"))
                             .on_disabled_hover_text(&hint);
                         let copy = ui
                             .add_enabled(self.entry().is_some(), egui::Button::new(text("HistoryCopySha")))
@@ -484,18 +484,23 @@ impl View {
                                 if response.clicked() || response.secondary_clicked() {
                                     select = Some(index);
                                 }
-                                response.context_menu(|ui| {
+                                crate::context_menu::show(&response, |ui| {
+                                    let writable = self.snapshot.operations.is_empty();
                                     for (key, request) in [
                                         ("ReflogCreateBranch", Request::Create),
                                         ("ReflogCheckout", Request::Checkout),
                                         ("HistoryCopySha", Request::Copy),
                                     ] {
-                                        let available =
-                                            matches!(request, Request::Copy) || self.snapshot.operations.is_empty();
-                                        if ui.add_enabled(available, egui::Button::new(text(key))).clicked() {
+                                        if matches!(request, Request::Copy) {
+                                            crate::context_menu::separator(ui);
+                                        }
+                                        let available = matches!(request, Request::Copy) || writable;
+                                        if crate::context_menu::item(ui, text(key), None, available)
+                                            .on_disabled_hover_text(text("ActionSequence"))
+                                            .clicked()
+                                        {
                                             select = Some(index);
                                             submission = Some(request);
-                                            ui.close();
                                         }
                                     }
                                 });
@@ -611,7 +616,7 @@ enum Request {
 fn create_form(ui: &mut egui::Ui, form: &mut CreateBranch, snapshot: &Snapshot) -> (Option<String>, bool) {
     let problem = workspace_style::dialog_body(ui, |ui| {
         let path = snapshot.worktree.to_string_lossy();
-        ui.add(egui::Label::new(path.as_ref()).truncate()).on_hover_text(path.as_ref());
+        ui.add(egui::Label::new(path.as_ref()).truncate());
         ui.label(text("ReflogCreateBranchHelp"));
         crate::history_review::commit_card(ui, &form.commit, snapshot);
         let label = ui.label(text("RepositoryBranchName"));
@@ -671,11 +676,12 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, palette: &Palette) -> e
         }
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &description)
     });
-    let mut hover = format!("{}\n{}", entry.message, entry.commit.hash);
+    // What Git recorded, which the action column only abbreviates.
+    let mut hover = entry.message.trim().to_owned();
     if !entry.reachable {
-        hover = format!("{hover}\n{}", text("ReflogLostHelp"));
+        hover = format!("{hover}\n{}", text("ReflogLostHelp")).trim().to_owned();
     }
-    let response = response.on_hover_text(hover);
+    let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -758,14 +764,12 @@ impl crate::Workspace {
                 .tabs
                 .get(self.selected)
                 .is_some_and(|tab| tab.history.is_some() && !tab.view.identity_blocked);
-        if ui
-            .add_enabled(available, egui::Button::new(text("RepositoryReflog")))
+        if crate::context_menu::item(ui, text("RepositoryReflog"), None, available)
             .on_hover_text(text("RepositoryReflogHelp"))
             .on_disabled_hover_text(text("RepositorySelectFirst"))
             .clicked()
         {
             self.open_reflog();
-            ui.close();
         }
     }
 

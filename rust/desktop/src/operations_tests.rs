@@ -509,7 +509,7 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
             ui.horizontal(|ui| {
                 controller.toolbar(
                     ui,
-                    &settings,
+                    &mut settings,
                     Some(&snapshot.worktree),
                     Some(&snapshot),
                     Some(&git),
@@ -558,7 +558,7 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
                 ui.horizontal(|ui| {
                     controller.toolbar(
                         ui,
-                        &settings,
+                        &mut settings,
                         Some(&snapshot.worktree),
                         Some(&snapshot),
                         Some(&git),
@@ -598,7 +598,12 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
         controller.runs[0].output
     );
     assert!(controller.runs[0].output.contains("fixture push succeeded"));
-    assert!(controller.runs[0].output.contains("git push · exit 0"));
+    // The record leads with the transfer summary, then the exact command and Git's output.
+    let record = &controller.runs[0].output;
+    let summary = record.lines().next().unwrap();
+    assert!(summary.starts_with("Pushed ") && summary.ends_with(", succeeded"), "{record}");
+    assert!(record.contains("\n$ git push --porcelain --progress"), "{record}");
+    assert!(!record.contains('\r'), "progress updates fold into one line each: {record}");
     assert!(controller.progress(path, &scheduler).is_none());
     assert!(!controller.runs[0].show_failure);
     assert_eq!(
@@ -624,7 +629,9 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
         controller.runs.len() == 2 && controller.runs[1].done
     });
     assert!(controller.runs[1].show_failure);
-    assert!(controller.runs[1].output.contains("git push · exit 1"));
+    assert!(controller.runs[1].output.contains("\n$ git push --porcelain --progress"));
+    let failed = controller.runs[1].result.as_deref().unwrap();
+    assert!(failed.starts_with("Failed: ") && controller.runs[1].output.starts_with(failed), "{failed}");
     assert!(
         controller.runs[1]
             .output
@@ -751,7 +758,7 @@ fn completed_activity_eviction_preserves_every_refresh_and_every_active_request(
     for id in 1..=6 {
         controller
             .sender
-            .send(Event::Completed(id, Box::new(Err("fixture".into()))))
+            .send(Event::Completed(id, Box::new(Err("fixture".into())), "Failed: fixture".into()))
             .unwrap();
     }
     let changed = controller.poll(&ctx);
@@ -943,14 +950,15 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
     let path = Some(snapshot.worktree.clone());
     let render = |ops: &mut Controller, events| {
         let out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
-            ops.activity(ui, path.as_ref(), &scheduler);
+            ops.activity(ui, path.as_ref(), &scheduler, &Default::default());
         });
         let tree = out.platform_output.accesskit_update.clone().unwrap();
         out.drop_without_applying_deltas();
         tree
     };
     let rows = |tree: &egui::accesskit::TreeUpdate| {
-        tree.nodes.iter().filter_map(|(_, node)| node.value().map(str::to_owned)).collect::<Vec<_>>()
+        // An entry's title is its label; its result, repository and time are its value.
+        tree.nodes.iter().filter_map(|(_, node)| node.label().map(str::to_owned)).collect::<Vec<_>>()
     };
     let remove = |ops: &mut Controller| {
         let tree = render(ops, vec![]);
@@ -966,7 +974,7 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
     render(&mut ops, vec![]);
     let all = rows(&render(&mut ops, vec![]));
     let fetching_all = format!("{} {}", text("Fetch"), text("HeaderAllRemotes"));
-    for shown in [text("RustAutomaticFetch"), "Pull origin/main".into(), fetching_all.clone()] {
+    for shown in [text("RustAutomaticFetch"), "Pull 'origin/main'".into(), fetching_all.clone()] {
         assert!(all.iter().any(|row| row.contains(&shown)), "{shown} in {all:?}");
     }
     // Background shows the waiting automatic fetch first; removing it leaves user work queued.
@@ -984,6 +992,7 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
     assert!(!removed(pull));
     let fetch_run = ops.runs.iter().find(|r| r.request == fetch).unwrap();
     assert_eq!((fetch_run.done, fetch_run.status.as_str()), (true, text("QueuedRequestCancelled").as_str()));
+    assert_eq!((fetch_run.ending, fetch_run.result.as_deref()), (Some(Ending::Cancelled), Some("Cancelled by you")));
     // Accepted, running work offers no removal.
     assert!(!scheduler.remove_waiting(hold));
     assert!(scheduler.remove_waiting(pull));

@@ -397,6 +397,8 @@ fn workspace_menus_refresh_linked_caches_and_retained_owner_after_submission() {
             .iter()
             .any(|t| t.id == owner && t.refresh_again)
     );
+    // Remotes starts collapsed; open it to reach the remote's row.
+    crate::workspace_interaction_tests::expand_sidebar(&mut app);
     let point = accessibility(&ctx, &mut app, vec![])
         .nodes
         .iter()

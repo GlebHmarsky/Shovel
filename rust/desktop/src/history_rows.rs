@@ -31,6 +31,10 @@ pub(crate) struct Rows {
     /// How long the listing took to its first rows. A read ahead walks as many
     /// commits before its output, so it costs about as much.
     pub first_rows: Option<Duration>,
+    /// A first screen kept from a longer listing (an Idle tab): the list keeps
+    /// the size `expected` it had, so the view stays at its own position and
+    /// draws placeholders there until a read lists those rows again.
+    held: bool,
     cancel: Cancellation,
     /// The drawn rows of the last range and the row count they were drawn at.
     drawn: Option<(Range<usize>, usize, Vec<Entry>)>,
@@ -92,6 +96,7 @@ impl Rows {
             failed: None,
             expected: None,
             first_rows: None,
+            held: false,
             cancel,
             drawn: None,
             ahead: None,
@@ -103,6 +108,14 @@ impl Rows {
     pub fn fixed(index: HistoryIndex) -> Self {
         let mut rows = Self::new(index, 0, Cancellation::default());
         rows.streaming = false;
+        rows
+    }
+    /// The first screen of a listing that had `total` rows, with no stream
+    /// behind it: placeholders hold the rest of the list's size.
+    pub fn held(first: HistoryIndex, total: usize) -> Self {
+        let mut rows = Self::fixed(first);
+        rows.expected = Some(total);
+        rows.held = true;
         rows
     }
 
@@ -118,7 +131,7 @@ impl Rows {
     }
     /// Rows the list reserves: every row expected, read or not.
     pub fn total(&self) -> usize {
-        if self.streaming { self.len().max(self.expected.unwrap_or(0)) } else { self.len() }
+        if self.streaming || self.held { self.len().max(self.expected.unwrap_or(0)) } else { self.len() }
     }
     pub fn position(&self, hash: &str) -> Option<usize> {
         self.index.position(hash)
@@ -204,7 +217,8 @@ impl Rows {
     /// the stream, at its speed so far, would take longer to reach them than
     /// its own first rows took. One read runs at a time and is cancelled when
     /// its rows leave the view; a range already read or being read is not read
-    /// again, so repaints never start one.
+    /// again, so repaints never start one. Held rows have no stream and never
+    /// read ahead; the rows of their reload do once its stream runs.
     pub fn read_ahead(&mut self, visible: Range<usize>, now: Instant) -> Option<AheadRead> {
         self.poll_ahead();
         if !self.streaming {

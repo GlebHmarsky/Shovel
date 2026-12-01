@@ -1,7 +1,9 @@
 use crate::{
+    activity_record::Ending,
     path_text::{self, PathText},
     strings::{self, text},
 };
+use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText};
 use sha2::{Digest, Sha256};
 use shovel_core::{
@@ -66,7 +68,8 @@ enum Event {
     BranchStage(u64, shovel_core::branches::Stage),
     Prompt(u64, authentication::Prompt),
     ExternalPrompt(u64, PathBuf, &'static str, authentication::Prompt),
-    Completed(u64, Box<Result<network::Completed, String>>),
+    /// The outcome, with the one-line result Activity lists for it.
+    Completed(u64, Box<Result<network::Completed, String>>, String),
     StashConflict(PathBuf, Option<Arc<shovel_core::stashes::ConflictOrigin>>),
     Removed(u64, Outcome, Option<&'static str>),
     /// The worker resolved the target Git will use (default Push).
@@ -83,12 +86,19 @@ enum Event {
     OptionsClosed(u64),
 }
 impl Event {
-    fn completed(sequence: u64, result: Result<network::Completed, String>) -> Self {
-        let result = result.map(|mut result| {
-            crate::activity_output::prepare_git(&mut result);
-            result
-        });
-        Self::Completed(sequence, Box::new(result))
+    /// Built on the worker: the record and result line come from Git's output and `news`.
+    fn completed(sequence: u64, result: Result<network::Completed, String>, news: Option<String>) -> Self {
+        let (result, line) = match result {
+            Ok(mut result) => {
+                let line = crate::activity_record::prepare_git(&mut result, news);
+                (Ok(result), line)
+            }
+            Err(error) => {
+                let line = crate::activity_record::failed_line(&error);
+                (Err(error), line)
+            }
+        };
+        Self::Completed(sequence, Box::new(result), line)
     }
 }
 
@@ -114,8 +124,47 @@ struct Run {
     dialog_open: bool,
     reopen_commit: Option<Arc<crate::commit::FailedCommit>>,
     show_failure: bool,
+    /// The one-line result under the title once it ended ("3 new commits", "Failed: …");
+    /// without one, Activity shows the status.
+    result: Option<String>,
+    ending: Option<Ending>,
+    started: DateTime<Utc>,
+    ended: Option<DateTime<Utc>>,
 }
 impl Run {
+    fn new(sequence: u64, request: u64, path: PathBuf, label: &'static str, background: bool) -> Self {
+        Self {
+            background,
+            sequence,
+            request,
+            path,
+            label,
+            target: None,
+            status: String::new(),
+            output: String::new(),
+            done: false,
+            dialog_open: false,
+            reopen_commit: None,
+            show_failure: false,
+            result: None,
+            ending: None,
+            started: Utc::now(),
+            ended: None,
+        }
+    }
+    /// Activity's title for the entry: the action and its target, a name quoted
+    /// ("Fetch 'origin'") and a phrase as it is ("Push tag v1 to origin").
+    fn entry_title(&self) -> String {
+        let label = text(self.label);
+        let label = label.trim_end_matches('…').trim_end();
+        match &self.target {
+            Some(target) if !target.contains(char::is_whitespace) => {
+                strings::format("ActivityEntryTitle", &[label, target])
+            }
+            Some(target) => strings::format("ActivityLabelTarget", &[label, target]),
+            None => label.to_owned(),
+        }
+    }
     /// The label with its target, as Activity and the header name it ("Pull origin/master").
     fn title(&self) -> String {
         let label = text(self.label);
@@ -375,9 +424,10 @@ impl Controller {
                         });
                     }
                 }
-                Event::Completed(id, result) => {
+                Event::Completed(id, result, line) => {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
                         run.done = true;
+                        run.result = Some(line);
                         self.refresh_paths.push(run.path.clone());
                         match *result {
                             Ok(result) => {
@@ -394,6 +444,11 @@ impl Controller {
                                     && commands_succeeded;
                                 let succeeded = result.succeeded();
                                 run.show_failure = !succeeded && !awaiting_recovery;
+                                run.ending = Some(match (succeeded, awaiting_recovery) {
+                                    (true, _) => Ending::Succeeded,
+                                    (false, true) => Ending::Other,
+                                    (false, false) => Ending::Failed,
+                                });
                                 run.status = text(if succeeded && result.warning.is_some() {
                                     "RustActionWarning"
                                 } else if succeeded {
@@ -414,6 +469,7 @@ impl Controller {
                             }
                             Err(error) => {
                                 run.show_failure = true;
+                                run.ending = Some(Ending::Failed);
                                 run.status = text("ActionFailedShort");
                                 run.output = error;
                             }
@@ -430,6 +486,7 @@ impl Controller {
                 Event::OptionsClosed(id) => {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
                         run.done = true;
+                        run.ending = Some(Ending::Other);
                         run.status = text("RustOptionsClosed");
                     }
                 }
@@ -452,6 +509,14 @@ impl Controller {
                         }
                         if let Some(reason) = reason {
                             run.output = text(reason);
+                        }
+                        run.ending = Some(match outcome {
+                            Outcome::Removed => Ending::Cancelled,
+                            Outcome::Failed | Outcome::WorkerFailed => Ending::Failed,
+                            _ => Ending::Other,
+                        });
+                        if outcome == Outcome::Removed {
+                            run.result = Some(text("ActivityCancelled"));
                         }
                         run.status = text(match outcome {
                             Outcome::Removed => "QueuedRequestCancelled",
@@ -477,7 +542,13 @@ impl Controller {
         std::mem::take(&mut self.removed_worktrees)
     }
 
+    /// Stamps entries that just ended with their time and ending, then keeps the newest 128.
     fn trim_finished(&mut self) {
+        let now = Utc::now();
+        for run in self.runs.iter_mut().filter(|run| run.done && run.ended.is_none()) {
+            run.ended = Some(now);
+            run.ending.get_or_insert(if run.show_failure { Ending::Failed } else { Ending::Succeeded });
+        }
         while self.runs.len() > 128 {
             if let Some(index) = self.runs.iter().position(|run| run.done) {
                 self.runs.remove(index);
@@ -513,18 +584,12 @@ impl Controller {
             let sequence = self.next;
             self.next += 1;
             self.runs.push(Run {
-                background: false,
-                sequence,
-                request: activity.request,
-                path,
-                label: activity.label,
-                target: None,
                 status: activity.status,
                 output: crate::activity_output::bounded(activity.output),
                 done: activity.done,
-                dialog_open: false,
                 reopen_commit: activity.reopen_commit,
                 show_failure: activity.done && activity.failed,
+                ..Run::new(sequence, activity.request, path, activity.label, false)
             });
         }
         self.trim_finished();
@@ -539,18 +604,11 @@ impl Controller {
         let sequence = self.next;
         self.next += 1;
         self.runs.push(Run {
-            background: false,
-            sequence,
-            request: 0,
-            path,
-            label: failure.unwrap_or("Commit"),
-            target: None,
             status,
             output: crate::activity_output::bounded(network::redact(&output)),
             done: true,
-            dialog_open: false,
-            reopen_commit: None,
             show_failure: failure.is_some(),
+            ..Run::new(sequence, 0, path, failure.unwrap_or("Commit"), false)
         });
         self.trim_finished();
     }
@@ -567,12 +625,6 @@ impl Controller {
         let sequence = self.next;
         self.next += 1;
         self.runs.push(Run {
-            background: false,
-            sequence,
-            request: 0,
-            path,
-            label,
-            target: None,
             status: text(if tracked { "ToolSessionOpen" } else { "ToolSessionHandedOff" }),
             output: crate::activity_output::bounded(format!(
                 "{command}\n{}",
@@ -583,9 +635,7 @@ impl Controller {
                 })
             )),
             done: !tracked,
-            dialog_open: false,
-            reopen_commit: None,
-            show_failure: false,
+            ..Run::new(sequence, 0, path, label, false)
         });
         self.trim_finished();
         sequence
@@ -611,24 +661,17 @@ impl Controller {
                 run.show_failure = session.kind != "Bash";
             }
         }
+        self.trim_finished();
     }
     /// One background entry at start-up naming the renderer, with the default renderer's error after a fallback.
     pub fn record_graphics(&mut self, status: String, output: String) {
         let sequence = self.next;
         self.next += 1;
         self.runs.push(Run {
-            background: true,
-            sequence,
-            request: 0,
-            path: PathBuf::new(),
-            label: "ActivityGraphics",
-            target: None,
             status,
             output: crate::activity_output::bounded(output),
             done: true,
-            dialog_open: false,
-            reopen_commit: None,
-            show_failure: false,
+            ..Run::new(sequence, 0, PathBuf::new(), "ActivityGraphics", true)
         });
         self.trim_finished();
     }
@@ -642,18 +685,10 @@ impl Controller {
         let sequence = self.next;
         self.next += 1;
         self.runs.push(Run {
-            background: true,
-            sequence,
-            request: 0,
-            path: PathBuf::new(),
-            label: "ActivityTabMemory",
-            target: None,
             status,
             output: crate::activity_output::bounded(output),
             done: true,
-            dialog_open: false,
-            reopen_commit: None,
-            show_failure: false,
+            ..Run::new(sequence, 0, PathBuf::new(), "ActivityTabMemory", true)
         });
         self.trim_finished();
     }
@@ -662,18 +697,17 @@ impl Controller {
         self.next += 1;
         let status = result.status;
         self.runs.push(Run {
-            background: true,
-            sequence,
-            request: 0,
-            path: result.path,
-            label: "RustAutomaticFetch",
-            target: None,
+            target: result.remote,
             status: text(status),
             output: crate::activity_output::bounded(network::redact(&result.output)),
             done: true,
-            dialog_open: false,
-            reopen_commit: None,
-            show_failure: false,
+            result: result.result,
+            ending: Some(match (result.succeeded, status) {
+                (true, _) => Ending::Succeeded,
+                (false, "ActionStoppedShort") => Ending::Other,
+                (false, _) => Ending::Failed,
+            }),
+            ..Run::new(sequence, 0, result.path, "RustAutomaticFetch", true)
         });
         self.trim_finished();
     }
@@ -693,6 +727,43 @@ impl Controller {
     #[cfg(test)]
     pub(crate) fn background_count(&self) -> usize {
         self.runs.iter().filter(|run| run.background).count()
+    }
+
+    /// Starts a default Fetch, Pull or Push, as its toolbar button would without options.
+    #[cfg(test)]
+    pub(crate) fn submit_default(
+        &mut self,
+        kind: Kind,
+        snapshot: &Snapshot,
+        git: Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) -> Option<u64> {
+        self.submit(Options::load(&Settings::default(), snapshot, kind), snapshot, git, scheduler, ctx)
+    }
+
+    /// Screenshots: entries get fixed times, `step` seconds apart from `first`, oldest first.
+    #[cfg(test)]
+    pub(crate) fn pin_times(&mut self, first: DateTime<Utc>, step: i64) {
+        for (index, run) in self.runs.iter_mut().enumerate() {
+            let time = first + chrono::Duration::seconds(step * index as i64);
+            run.started = time;
+            run.ended = run.ended.map(|_| time + chrono::Duration::seconds(2));
+        }
+    }
+
+    /// Screenshots: a running entry whose Git progress goes to [`Self::progress`] under its
+    /// [`crate::header_status::Key::Run`], which this returns.
+    #[cfg(test)]
+    pub(crate) fn screenshot_running(&mut self, path: PathBuf, label: &'static str, target: &str) -> u64 {
+        let sequence = self.next;
+        self.next += 1;
+        self.runs.push(Run {
+            target: Some(target.into()),
+            status: text("ActionStagePushing"),
+            ..Run::new(sequence, 0, path, label, false)
+        });
+        sequence
     }
 
 }

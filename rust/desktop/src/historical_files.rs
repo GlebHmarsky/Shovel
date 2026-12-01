@@ -169,7 +169,7 @@ impl Actions {
                 revision,
             });
         }
-        response.context_menu(|ui| {
+        crate::context_menu::show(&response, |ui| {
             if let Some(scope) = self.menu_scope.clone() {
                 let current = self.snapshot.replace(scope.snapshot);
                 self.menu(
@@ -195,89 +195,55 @@ impl Actions {
             return;
         };
         let before = self.target(commit, entry, parent, true).unwrap();
+        use crate::context_menu::{danger_item, item, separator, submenu};
         let mut command = None;
+        let mut choose = |response: egui::Response, chosen: Command| {
+            if response.clicked() {
+                command = Some(chosen);
+            }
+        };
+        // Order: open and inspect, save and copy, then Reset File last as the
+        // destructive action (it replaces the working file after a review).
+        let deleted = entry.code == 'D';
         if revision {
-            if ui.button(text("HistoricalSeparate")).clicked() {
-                command = Some(Command::Separate);
-            }
-            if ui.button(text("HistoricalReveal")).clicked() {
-                command = Some(Command::Reveal);
-            }
-            ui.separator();
+            choose(item(ui, text("HistoricalSeparate"), None, true), Command::Separate);
+            choose(item(ui, text("HistoricalReveal"), None, true), Command::Reveal);
+            separator(ui);
         }
-        if ui
-            .add_enabled(entry.code != 'D', egui::Button::new(text("FileMenuOpen")))
-            .clicked()
-        {
-            command = Some(Command::Open);
-        }
+        choose(
+            item(ui, text("FileMenuOpen"), None, !deleted).on_disabled_hover_text(text("FileMenuDeleted")),
+            Command::Open,
+        );
         if !revision {
-            ui.menu_button(text("FileExternalDiff"), |ui| {
-                if ui.button(text("HistoricalDiffPrevious")).clicked() {
-                    command = Some(Command::Diff(false));
-                }
-                if ui.button(text("HistoricalDiffWorking")).clicked() {
-                    command = Some(Command::Diff(true));
-                }
+            submenu(ui, text("FileExternalDiff"), true, |ui| {
+                choose(item(ui, text("HistoricalDiffPrevious"), None, true), Command::Diff(false));
+                choose(item(ui, text("HistoricalDiffWorking"), None, true), Command::Diff(true));
             });
         }
-        if ui.button(text("FileMenuExplorer")).clicked() {
-            command = Some(Command::Explorer);
+        choose(item(ui, text("FileMenuExplorer"), None, true), Command::Explorer);
+        if !revision {
+            separator(ui);
+            choose(item(ui, text("FileBlameMenu"), None, !deleted), Command::Blame);
+            choose(item(ui, text("FileHistoryMenu"), None, true), Command::History);
+            choose(item(ui, text("HistoricalTree"), None, true), Command::Tree);
         }
-        ui.separator();
+        separator(ui);
+        choose(item(ui, text("HistoricalSave"), None, !deleted), Command::Save);
         if revision {
-            if ui.button(text("HistoricalRestoreAt")).clicked() {
-                command = Some(Command::Restore(false));
-            }
-        } else {
-            ui.menu_button(text("HistoricalRestore"), |ui| {
-                if ui.button(text("HistoricalStateAt")).clicked() {
-                    command = Some(Command::Restore(false));
-                }
-                if ui.button(text("HistoricalStateBefore")).clicked() {
-                    command = Some(Command::Restore(true));
-                }
-            });
-            ui.separator();
-            if ui
-                .add_enabled(entry.code != 'D', egui::Button::new(text("FileBlameMenu")))
-                .clicked()
-            {
-                command = Some(Command::Blame);
-            }
-            if ui.button(text("FileHistoryMenu")).clicked() {
-                command = Some(Command::History);
-            }
-            if ui.button(text("HistoricalTree")).clicked() {
-                command = Some(Command::Tree);
-            }
-        }
-        ui.separator();
-        if ui
-            .add_enabled(entry.code != 'D', egui::Button::new(text("HistoricalSave")))
-            .clicked()
-        {
-            command = Some(Command::Save);
-        }
-        ui.separator();
-        if revision {
-            if ui.button(text("HistoryCopySha")).clicked() {
+            if item(ui, text("HistoryCopySha"), None, true).clicked() {
                 ui.ctx().copy_text(commit.hash.clone());
-                ui.close();
             }
-            if ui.button(text("HistoryCopyInfo")).clicked() {
+            if item(ui, text("HistoryCopyInfo"), None, true).clicked() {
                 ui.ctx().copy_text(format!(
                     "{}\n{} <{}>\n{}\n\n{}",
                     commit.hash, commit.author, commit.email, commit.committed, commit.message
                 ));
-                ui.close();
             }
         } else {
-            if ui.button(text("FileMenuCopy")).clicked() {
+            if item(ui, text("FileMenuCopy"), None, true).clicked() {
                 ui.ctx().copy_text(entry.path.clone());
-                ui.close();
             }
-            if ui.button(text("FileMenuCopyFull")).clicked() {
+            if item(ui, text("FileMenuCopyFull"), None, true).clicked() {
                 ui.ctx().copy_text(
                     target
                         .repository
@@ -286,8 +252,16 @@ impl Actions {
                         .to_string_lossy()
                         .into_owned(),
                 );
-                ui.close();
             }
+        }
+        separator(ui);
+        if revision {
+            choose(danger_item(ui, text("HistoricalRestoreAt"), None, true), Command::Restore(false));
+        } else {
+            submenu(ui, text("HistoricalRestore"), true, |ui| {
+                choose(danger_item(ui, text("HistoricalStateAt"), None, true), Command::Restore(false));
+                choose(danger_item(ui, text("HistoricalStateBefore"), None, true), Command::Restore(true));
+            });
         }
         if let Some(command) = command {
             ui.close();
@@ -661,21 +635,15 @@ fn tree_rows(
         } else {
             let response = ui
                 .selectable_label(entry.path == selected, relative)
-                .on_hover_text(format!("{}\n{}", entry.path, entry.mode));
-            response.context_menu(|ui| {
-                if ui.button(text("FileHistoryMenu")).clicked() {
-                    *next = Some((entry.path.clone(), false));
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(
-                        matches!(entry.mode.as_str(), "100644" | "100755"),
-                        egui::Button::new(text("HistoricalOpen")),
-                    )
-                    .clicked()
-                {
+                .on_hover_text(&entry.path);
+            // Open is what a double click does, so it comes first.
+            crate::context_menu::show(&response, |ui| {
+                let file = matches!(entry.mode.as_str(), "100644" | "100755");
+                if crate::context_menu::item(ui, text("HistoricalOpen"), None, file).clicked() {
                     *next = Some((entry.path.clone(), true));
-                    ui.close();
+                }
+                if crate::context_menu::item(ui, text("FileHistoryMenu"), None, true).clicked() {
+                    *next = Some((entry.path.clone(), false));
                 }
             });
             if response.double_clicked() && matches!(entry.mode.as_str(), "100644" | "100755") {
@@ -685,7 +653,7 @@ fn tree_rows(
     }
     for (folder, children) in folders {
         let nested = format!("{prefix}{folder}/");
-        egui::CollapsingHeader::new(folder)
+        crate::workspace_style::collapsing_header(folder)
             .id_salt(&nested)
             .default_open(selected.starts_with(&nested))
             .show(ui, |ui| tree_rows(ui, &children, &nested, selected, next));
