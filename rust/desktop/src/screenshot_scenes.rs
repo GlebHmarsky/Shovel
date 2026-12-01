@@ -349,10 +349,10 @@ fn fetch_dialog(shot: &mut Shot) {
     shot.pointer_away();
 }
 
-/// The toolbar's Pull on first use in a repository: the Pull form.
+/// Repository → Pull…: the Pull form.
 fn pull_dialog(shot: &mut Shot) {
     open(shot, Repo::tracked());
-    shot.click(&strings::text("Pull"));
+    menu(shot, "RepositoryMenu", "RepositoryPull");
     shot.until("the Pull form", |app| app.operations.modal_open());
     shot.pointer_away();
 }
