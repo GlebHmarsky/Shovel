@@ -22,6 +22,8 @@ use std::{
 };
 /// A revision row: author and date, subject, then the path at that revision.
 const ROW_HEIGHT: f32 = 76.;
+/// The author keeps at least this much room before a row's date gives up its short hash.
+const MIN_AUTHOR_WIDTH: f32 = 72.;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     History,
@@ -295,10 +297,17 @@ impl Inspector {
                             let font = egui::FontId::proportional(crate::workspace_style::type_scale::SMALL);
                             let avatar = egui::Rect::from_min_size(rect.min, egui::vec2(19., 19.));
                             crate::history_row::paint_avatar(ui, avatar, commit, &palette, &self.context.repository.worktree);
-                            let author = egui::Rect::from_min_max(rect.min + egui::vec2(24., 0.), egui::pos2(rect.right() - 155., rect.top() + 20.));
+                            // The date ends at the right edge and the author fills the rest. A narrow
+                            // list drops the short hash first, then cuts both; neither reaches the avatar.
+                            let day = crate::dates::date(ui.ctx(), &commit.committed);
+                            let text_left = rect.left() + 24.;
+                            let measure = |text: &str| ui.painter().layout_no_wrap(text.to_owned(), font.clone(), color).size().x;
+                            let full = format!("{day}  {}", &commit.hash[..8]);
+                            let stamp = if rect.right() - measure(&full) - text_left >= MIN_AUTHOR_WIDTH { full } else { day };
+                            let date_left = (rect.right() - measure(&stamp)).max(text_left + (rect.right() - text_left) / 2.);
+                            let author = egui::Rect::from_min_max(egui::pos2(text_left, rect.top()), egui::pos2(date_left - crate::workspace_style::spacing::ITEM.x, rect.top() + 20.));
                             crate::history_row::text(ui, author, &commit.author, font.clone(), color);
-                            let date = egui::Rect::from_min_max(egui::pos2((rect.right() - 153.).max(rect.left()), rect.top()), egui::pos2(rect.right(), rect.top() + 20.));
-                            let stamp = format!("{}  {}", crate::dates::date(ui.ctx(), &commit.committed), &commit.hash[..8]);
+                            let date = egui::Rect::from_min_max(egui::pos2(date_left, rect.top()), egui::pos2(rect.right(), rect.top() + 20.));
                             crate::history_row::text(ui, date, &stamp, font.clone(), color);
                             let subject = egui::Rect::from_min_size(rect.min + egui::vec2(0., 22.), egui::vec2(rect.width(), 20.));
                             crate::history_row::text(ui, subject, commit.subject(), egui::FontId::proportional(crate::workspace_style::type_scale::BODY), color);
