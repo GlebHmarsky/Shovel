@@ -1,5 +1,9 @@
 //! Activity list, status line, authentication prompt and failure window.
 use super::*;
+use crate::{
+    header_status::{Board, Key},
+    workspace_style::{Palette, radius, type_scale},
+};
 
 impl Controller {
     pub fn summary(&self, path: &std::path::Path) -> Option<String> {
@@ -117,33 +121,76 @@ impl Controller {
 
     /// Automatic fetches the scheduler holds now. Their entries are recorded only when they end,
     /// so these rows show a waiting or running one; a waiting one can be removed.
-    fn live_automatic_fetches(records: &[shovel_core::scheduler::Record]) -> Vec<Run> {
+    fn live_automatic_fetches(records: &[shovel_core::scheduler::Record], automatic: &Board) -> Vec<Run> {
         records
             .iter()
             .filter(|record| record.is_automatic_fetch())
             .filter_map(|record| {
-                let path = record.key.strip_prefix("automatic-fetch:")?;
+                let path = PathBuf::from(record.key.strip_prefix("automatic-fetch:")?);
                 Some(Run {
-                    background: true,
-                    // Stable across frames, apart from recorded entries, so selection holds.
-                    sequence: u64::MAX - record.id,
-                    request: record.id,
-                    path: PathBuf::from(path),
-                    label: "RustAutomaticFetch",
-                    target: None,
+                    target: automatic.automatic(&path).and_then(|reported| reported.remote),
                     status: text(if record.running {
                         "ActionStageFetching"
                     } else {
                         "OperationWaiting"
                     }),
-                    output: String::new(),
-                    done: false,
-                    dialog_open: false,
-                    reopen_commit: None,
-                    show_failure: false,
+                    // Stable across frames, apart from recorded entries, so selection holds.
+                    ..Run::new(u64::MAX - record.id, record.id, path, "RustAutomaticFetch", true)
                 })
             })
             .collect()
+    }
+
+    /// Where a user entry's worker reports Git's progress: by run for work Activity started, by
+    /// request for work another view started (Clone).
+    fn live_key(&self, run: &Run) -> Key {
+        [Key::Run(run.sequence), Key::Request(run.request)]
+            .into_iter()
+            .find(|key| self.progress.get(key).is_some())
+            .unwrap_or(Key::Run(run.sequence))
+    }
+
+    /// A running entry's latest Git progress line ("Writing objects: 60% (9/15)").
+    fn live_line(&self, run: &Run, automatic: &Board) -> Option<String> {
+        match (run.done, run.background) {
+            (true, _) => None,
+            (false, true) => automatic.automatic(&run.path)?.line,
+            (false, false) => self.progress.get(&self.live_key(run))?.line,
+        }
+    }
+
+    /// A running entry's output so far, each progress line updated in place.
+    fn live_console(&self, run: &Run, automatic: &Board) -> Option<String> {
+        match (run.done, run.background) {
+            (true, _) => None,
+            (false, true) => automatic.automatic_console(&run.path),
+            (false, false) => self.progress.console(&self.live_key(run)),
+        }
+    }
+
+    /// The details status line: how it ended and when ("succeeded 30/11/2026 23:34:31"), or since
+    /// when it runs or waits.
+    fn moment(ctx: &egui::Context, run: &Run, running: bool) -> String {
+        let live_automatic = run.background && !run.done;
+        let Some(ended) = run.ended else {
+            if live_automatic {
+                return run.status.clone();
+            }
+            let since = crate::dates::local_seconds(ctx, &run.started);
+            if !running {
+                return strings::format("ActivityStatusWaiting", &[&since]);
+            }
+            // Its current step first: "Pushing · running since …".
+            let running = strings::format("ActivityStatusRunning", &[&since]);
+            return strings::format("ActivityStatusEnded", &[&run.status, &running]);
+        };
+        let when = crate::dates::local_seconds(ctx, &ended);
+        match run.ending {
+            Some(Ending::Succeeded) => strings::format("ActivityStatusSucceeded", &[&when]),
+            Some(Ending::Failed) => strings::format("ActivityStatusFailed", &[&when]),
+            Some(Ending::Cancelled) => strings::format("ActivityStatusCancelled", &[&when]),
+            Some(Ending::Other) | None => strings::format("ActivityStatusEnded", &[&run.status, &when]),
+        }
     }
 
     pub fn activity(
@@ -151,10 +198,11 @@ impl Controller {
         ui: &mut egui::Ui,
         path: Option<&PathBuf>,
         scheduler: &Scheduler,
+        automatic: &Board,
     ) -> Option<(PathBuf, String)> {
         let key = ui.scope_id().with("selected-run");
         let records = scheduler.active_records();
-        let live = Self::live_automatic_fetches(&records);
+        let live = Self::live_automatic_fetches(&records, automatic);
         let runs: Vec<_> = live
             .iter()
             .rev()
@@ -171,54 +219,46 @@ impl Controller {
             ui.label(text("ActivityEmpty"));
             return None;
         };
+        // Running once the scheduler started it, or once Git reports for it.
+        let running = |run: &Run| {
+            records.iter().any(|record| record.id == run.request && record.running)
+                || (!run.done && !run.background && self.progress.get(&self.live_key(run)).is_some())
+        };
         let mut reopen = None;
         let width = ui.available_width();
         egui::Panel::left("activity-list")
-            .exact_size((width * 0.38).clamp(140., 360.))
+            .exact_size((width * 0.4).clamp(160., 360.))
             .resizable(false)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
                         for run in &runs {
-                            let root = run.path.to_string_lossy();
-                            let root = PathText::new(ui.ctx(), &root);
-                            let name = run
-                                .path
-                                .file_name()
-                                .unwrap_or(run.path.as_os_str())
-                                .to_string_lossy();
-                            let name = PathText::new(ui.ctx(), &name);
-                            let label = run.title();
-                            let summary = |target| {
-                                strings::format("ActivityRunSummary", &[target, &label, &run.status])
+                            let entry = Entry {
+                                title: run.entry_title(),
+                                result: run
+                                    .result
+                                    .clone()
+                                    .or_else(|| self.live_line(run, automatic))
+                                    .unwrap_or_else(|| run.status.clone()),
+                                failed: run.ending == Some(Ending::Failed),
+                                time: (!(run.background && !run.done))
+                                    .then(|| crate::dates::clock(ui.ctx(), &run.ended.unwrap_or(run.started))),
+                                // The repository only when the list spans several.
+                                repository: path.is_none().then_some(run.path.as_path()),
                             };
-                            let visual = summary(name.visual());
-                            let response = ui.add_sized(
-                                [ui.available_width(), 24.],
-                                egui::Button::selectable(
-                                    run.sequence == selected.sequence,
-                                    (&visual, egui::Atom::grow()),
-                                )
-                                .truncate(),
-                            );
-                            ui.ctx().accesskit_node_builder(response.id, |node| {
-                                node.set_value(summary(root.spoken()))
-                            });
-                            if response
-                                .on_hover_text(format!("{visual}\n{}", root.visual()))
-                                .clicked()
-                            {
+                            if entry.show(ui, run.sequence == selected.sequence).clicked() {
                                 selected = run;
-                                ui.ctx()
-                                    .data_mut(|data| data.insert_temp(key, run.sequence));
+                                ui.ctx().data_mut(|data| data.insert_temp(key, run.sequence));
                             }
                         }
                     });
             });
         egui::CentralPanel::default().show(ui, |ui| {
+            let palette = Palette::current(ui);
             ui.horizontal(|ui| {
-                ui.strong(selected.title());
+                ui.strong(selected.entry_title());
                 if !selected.done
                     && records
                         .iter()
@@ -236,17 +276,24 @@ impl Controller {
                     }
                 }
             });
+            let moment = Self::moment(ui.ctx(), selected, running(selected));
+            let color = if selected.ending == Some(Ending::Failed) { palette.diff_removed_text } else { palette.muted };
+            ui.add(egui::Label::new(RichText::new(moment).color(color)).selectable(true));
             ui.separator();
+            // While Git runs, its output so far: each progress line updates in place.
+            let console = self.live_console(selected, automatic);
+            let shown = console.as_deref().unwrap_or(&selected.output).trim_end();
             egui::ScrollArea::both()
                 .id_salt(selected.sequence)
                 .auto_shrink([false, false])
+                .stick_to_bottom(!selected.done)
                 .show(ui, |ui| {
-                    ui.label(&selected.status);
-                    if !selected.output.is_empty() {
-                        ui.add(
-                            egui::Label::new(RichText::new(&selected.output).monospace())
-                                .selectable(true),
-                        );
+                    if shown.is_empty() {
+                        if !selected.done {
+                            ui.label(RichText::new(&selected.status).color(palette.muted));
+                        }
+                    } else {
+                        ui.add(egui::Label::new(RichText::new(shown).monospace()).selectable(true));
                     }
                 });
         });
@@ -501,6 +548,90 @@ impl Controller {
         if !self.runs[index].show_failure {
             self.active_failure = None;
             ctx.request_repaint();
+        }
+    }
+}
+
+const ENTRY_HEIGHT: f32 = 40.;
+const ENTRY_PADDING: egui::Vec2 = egui::vec2(8., 4.);
+const ENTRY_GAP: f32 = 8.;
+
+/// One Activity list row, Fork style: the action and its target with the time on the right,
+/// the result below it, and the repository on the right when the list spans several.
+struct Entry<'a> {
+    title: String,
+    result: String,
+    failed: bool,
+    time: Option<String>,
+    repository: Option<&'a Path>,
+}
+
+impl Entry<'_> {
+    fn show(&self, ui: &mut egui::Ui, selected: bool) -> egui::Response {
+        let p = Palette::current(ui);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), ENTRY_HEIGHT), egui::Sense::click());
+        let names = self.repository.map(|path| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            (name.to_string_lossy().into_owned(), path.to_string_lossy().into_owned())
+        });
+        let repository = names
+            .as_ref()
+            .map(|(name, root)| (PathText::new(ui.ctx(), name), PathText::new(ui.ctx(), root)));
+        let describe = |repository: Option<&str>| {
+            [Some(self.result.as_str()), repository, self.time.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        // Screen readers hear the title, then the result, repository and time as its value.
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &self.title));
+        let spoken = describe(repository.as_ref().map(|(_, root)| root.spoken()));
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_value(spoken));
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            if selected || response.hovered() {
+                painter.rect_filled(rect, radius::MEDIUM, if selected { p.selected } else { p.row_hover });
+            }
+            let (strong, muted, result) = if selected {
+                (p.selection_text, p.selection_text.gamma_multiply(0.8), p.selection_text)
+            } else {
+                (p.text, p.muted, if self.failed { p.diff_removed_text } else { p.muted })
+            };
+            let inner = rect.shrink2(ENTRY_PADDING);
+            let line = |text: &str, size: f32, color, width: f32| {
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    text.to_owned(),
+                    egui::FontId::proportional(size),
+                    color,
+                );
+                job.wrap.max_width = width.max(1.);
+                job.wrap.max_rows = 1;
+                ui.painter().layout_job(job)
+            };
+            // The right column first, so the title and result give way to it.
+            let time = self.time.as_deref().map(|time| line(time, type_scale::SMALL, muted, inner.width() / 2.));
+            let name = repository.as_ref().map(|(name, _)| line(name.visual(), type_scale::SMALL, muted, inner.width() * 0.4));
+            let room = |right: Option<&Arc<egui::Galley>>| inner.width() - right.map_or(0., |g| g.size().x + ENTRY_GAP);
+            let title = line(&self.title, type_scale::BODY, strong, room(time.as_ref()));
+            let below = line(&self.result, type_scale::SMALL, result, room(name.as_ref()));
+            let top = inner.top();
+            let bottom = inner.bottom() - below.size().y;
+            if let Some(time) = time {
+                let y = top + (title.size().y - time.size().y) / 2.;
+                painter.galley(egui::pos2(inner.right() - time.size().x, y), time, muted);
+            }
+            if let Some(name) = name {
+                painter.galley(egui::pos2(inner.right() - name.size().x, bottom), name, muted);
+            }
+            painter.galley(egui::pos2(inner.left(), top), title, strong);
+            painter.galley(egui::pos2(inner.left(), bottom), below, result);
+        }
+        match repository {
+            Some((_, root)) => response.on_hover_text(root.visual()),
+            None => response,
         }
     }
 }

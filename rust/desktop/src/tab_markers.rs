@@ -91,7 +91,7 @@ pub(super) fn paint_marker(painter: &egui::Painter, center: egui::Pos2, color: C
 }
 
 pub(super) fn picker(ui: &mut egui::Ui, current: Option<Color>) -> Option<Option<Color>> {
-    ui.separator();
+    crate::context_menu::separator(ui);
     let mut choice = None;
     // The same swatches as the Appearance accent: the current choice, or "no marker", is ringed.
     ui.horizontal(|ui| {

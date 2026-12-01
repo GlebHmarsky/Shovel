@@ -123,13 +123,10 @@ pub(super) fn commit_card(ui: &mut egui::Ui, commit: &Commit, snapshot: &Snapsho
                     ui.allocate_exact_size(egui::Vec2::splat(32.), egui::Sense::hover());
                 history_row::paint_avatar(ui, avatar, commit, &palette, &snapshot.worktree);
                 ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(commit.subject()).strong()).truncate())
-                        .on_hover_text(commit.subject());
+                    ui.add(egui::Label::new(RichText::new(commit.subject()).strong()).truncate());
                     ui.horizontal_wrapped(|ui| {
-                        ui.monospace(short_oid(&commit.hash))
-                            .on_hover_text(&commit.hash);
-                        ui.weak(&commit.author)
-                            .on_hover_text(history_row::author_details(ui.ctx(), commit));
+                        ui.monospace(short_oid(&commit.hash));
+                        ui.weak(&commit.author);
                         ui.weak(crate::dates::local(ui.ctx(), &commit.authored));
                     });
                 });
@@ -139,14 +136,12 @@ pub(super) fn commit_card(ui: &mut egui::Ui, commit: &Commit, snapshot: &Snapsho
 
 fn repository_target(ui: &mut egui::Ui, snapshot: &Snapshot) {
     let path = snapshot.worktree.to_string_lossy();
-    ui.add(egui::Label::new(path.as_ref()).truncate())
-        .on_hover_text(path);
+    ui.add(egui::Label::new(path.as_ref()).truncate());
     if let (Some(branch), Some(head)) = (&snapshot.branch, &snapshot.head) {
         ui.label(strings::format(
             "HistoryResetCurrent",
             &[branch, short_oid(head)],
-        ))
-        .on_hover_text(head);
+        ));
     }
 }
 
@@ -481,8 +476,7 @@ impl UndoLast {
                             if let Some(commit) = &target.commit {
                                 commit_card(ui, commit, snapshot);
                             } else {
-                                ui.monospace(short_oid(&target.hash))
-                                    .on_hover_text(&target.hash);
+                                ui.monospace(short_oid(&target.hash));
                             }
                             ui.label(text("HistoryUndoEffect"));
                             Some(Action::Reset {

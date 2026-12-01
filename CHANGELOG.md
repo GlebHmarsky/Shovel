@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.72.0 - 2026-12-01
+
+- Activity lists each run like Fork: the action and its target ("Fetch 'origin'"), a one-line result such as "3 new commits", "Already up to date" or "Failed: repository not found", and the time. While Git works, its current progress updates in place. A finished run's details start with a summary such as "Pushed 4 of 4 objects, average 395 KB/s, succeeded", then each command and its output.
+- History: the selected row is a rounded block, and hovering a commit shows a card with the author, a friendly date, the subject and the description. Incoming commits keep their branch and tag label colors, and their graph lines match their muted text.
+- Every context menu has one style: the main action first, then navigation and copy, destructive actions last in red, separators between groups and shortcuts on the right. Clicking a disabled item no longer closes the menu.
+- Remaining hand-drawn icons (dialog and window buttons, menu and section arrows, folders, file and drag icons) are now from the same icon set.
+- Tooltips are short and plain: no hashes, ref paths or repeated labels.
+- Opening Explorer or a console for a repository whose folder is gone now says so in a sentence instead of showing an internal name.
+
 ## Rust 0.71.0 - 2026-12-01
 
 - The header rolls only for real Git work (Fetch, Pull, Push, Sync, Clone, Checkout, Rebase and similar), and only its project-name line moves; the branch line below stays, now with a branch icon. The rolled-in line names the action in one word, with Git's progress or Sync's step (fetching, pulling, pushing) in small text, and a thin bar along the bottom shows real progress. Reading history or changes and staging show only a small spinner next to the name.

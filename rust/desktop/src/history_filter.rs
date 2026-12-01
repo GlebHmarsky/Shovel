@@ -222,7 +222,7 @@ fn row(
                 .to_owned()
         };
         let before = state.reference.clone();
-        let branch = egui::ComboBox::from_id_salt(field_id(tab, "branch"))
+        let branch = egui::ComboBox::from_id_salt(field_id(tab, "branch")).icon(crate::workspace_style::combo_caret)
             .selected_text(state.reference.as_deref().map_or(all.clone(), short))
             .width(150.)
             .height(360.)
@@ -312,10 +312,7 @@ fn close_button(ui: &mut egui::Ui, size: f32, palette: &workspace_style::Palette
         painter.rect_stroke(rect, f32::from(workspace_style::radius::SMALL), egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
     }
     let color = if response.hovered() || response.has_focus() { palette.text } else { palette.muted };
-    let center = rect.center();
-    for direction in [egui::vec2(3.5, 3.5), egui::vec2(3.5, -3.5)] {
-        painter.line_segment([center - direction, center + direction], egui::Stroke::new(1.4, color));
-    }
+    workspace_style::paint_icon(ui, rect.center(), workspace_style::icon::X, 13., color);
     response
 }
 

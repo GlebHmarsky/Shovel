@@ -201,6 +201,68 @@ fn sync_replaces_pull_and_push_and_first_use_opens_the_split_options_dialog() {
     assert_eq!(toolbar, [true, true, true, false]);
 }
 
+#[test]
+fn a_repository_can_choose_its_own_network_buttons_from_a_right_click() {
+    let (_temp, git, snapshot) = tracked();
+    let path = snapshot.worktree.clone();
+    let other = path.join("other");
+    let controller = std::cell::RefCell::new(Controller::default());
+    let mut settings = Settings::default();
+    let scheduler = Scheduler::default();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let frame = |settings: &mut Settings, path: &PathBuf, events| {
+        let mut changed = false;
+        let output = ctx.run_ui(
+            egui::RawInput { screen_rect: Some(screen()), events, ..Default::default() },
+            |ui| {
+                ui.horizontal(|ui| {
+                    changed = controller.borrow_mut().toolbar(ui, settings, Some(path), Some(&snapshot), Some(&git), &scheduler);
+                });
+            },
+        );
+        let found = nodes(&output);
+        output.drop_without_applying_deltas();
+        (found, changed)
+    };
+    let shown = |found: &[(String, egui::Rect, Option<String>, bool)]| {
+        ["Pull", "Push", "Sync"].map(|label| found.iter().any(|(l, ..)| l == label))
+    };
+    let center = |found: &[(String, egui::Rect, Option<String>, bool)], label: &str| {
+        found.iter().find(|(l, ..)| l == label).map(|(_, rect, ..)| rect.center()).unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let click = |settings: &mut Settings, pos, button| {
+        let mut changed = frame(settings, &path, vec![egui::Event::PointerMoved(pos)]).1;
+        for pressed in [true, false] {
+            let event = egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE };
+            changed |= frame(settings, &path, vec![event]).1;
+        }
+        let (found, after) = frame(settings, &path, vec![]);
+        (found, changed || after)
+    };
+
+    // Right-click Sync, then choose Pull and Push for this repository only.
+    let (found, _) = frame(&mut settings, &path, vec![]);
+    assert_eq!(shown(&found), [false, false, true]);
+    let (found, _) = click(&mut settings, center(&found, "Sync"), egui::PointerButton::Secondary);
+    assert!(found.iter().any(|(l, ..)| *l == text("NetworkButtonsRepository")));
+    let (found, changed) =
+        click(&mut settings, center(&found, &text("NetworkButtonsUseSeparate")), egui::PointerButton::Primary);
+    assert!(changed && settings.sync_button());
+    assert_eq!(settings.repository_sync_button(&path), Some(false));
+    assert_eq!(shown(&found), [true, true, false]);
+    let (found, _) = frame(&mut settings, &other, vec![]);
+    assert_eq!(shown(&found), [false, false, true], "another repository keeps the default");
+
+    // Right-click Pull, back to the default: Sync again.
+    let (found, _) = frame(&mut settings, &path, vec![]);
+    let (found, _) = click(&mut settings, center(&found, "Pull"), egui::PointerButton::Secondary);
+    let (found, changed) =
+        click(&mut settings, center(&found, &text("NetworkButtonsUseDefault")), egui::PointerButton::Primary);
+    assert!(changed && settings.repository_sync_button(&path).is_none());
+    assert_eq!(shown(&found), [false, false, true]);
+}
+
 fn sync(git: &Git, path: &Path) -> shovel_core::sync::Synced {
     let context = git.prepare_network(path, &Cancellation::default()).unwrap();
     let plan = SyncForms::load(&Settings::default(), &context.repository).plan();
@@ -310,6 +372,7 @@ fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
     assert_eq!(target, strings::format("ActivityLabelTarget", &[&text("Sync"), "origin/main"]));
     assert_eq!(run.status, text("ActionFailedShort"), "{}", run.output);
     assert!(run.output.contains("fixture refuses pushes"), "{}", run.output);
+    assert_eq!(run.result.as_deref(), Some("Failed: the remote refused it"), "{}", run.output);
     assert!(!controller.failures().is_empty());
     assert!(controller.push_rejected(&work));
     let fresh = git.inspect(&work, &Cancellation::default()).unwrap();
@@ -358,6 +421,7 @@ fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
     finish(&mut controller);
     let run = controller.runs.last().unwrap();
     assert_eq!(run.status, text("ActionCompletedShort"), "{}", run.output);
+    assert_eq!(run.result.as_deref(), Some("1 new branch"), "{}", run.output);
     let published = git.inspect(&work, &Cancellation::default()).unwrap();
     assert_eq!(published.upstream.as_deref(), Some("refs/remotes/origin/feature"));
     // Publishing confirmed Push without turning on Set upstream for later pushes.

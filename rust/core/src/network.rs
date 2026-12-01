@@ -223,9 +223,15 @@ pub(crate) fn captured_stream(bytes: &[u8], outcome: process::Outcome) -> String
 }
 
 pub(crate) fn captured_output(result: &process::Result) -> String {
+    captured_parts(result).0
+}
+
+/// Standard output then standard error, and where standard error starts.
+pub(crate) fn captured_parts(result: &process::Result) -> (String, usize) {
     let mut output = captured_stream(&result.stdout, result.outcome);
+    let stdout = output.len();
     output.push_str(&captured_stream(&result.stderr, result.outcome));
-    output
+    (output, stdout)
 }
 fn append(output: &mut String, value: &str, truncated: &mut bool) {
     let mut available = LIMIT.saturating_sub(output.len()).min(value.len());
@@ -734,14 +740,14 @@ impl Git {
                 .extend(args.into_iter().map(OsString::from));
             request.environment.extend(environment.clone());
             let result = process::run(&request, cancel, observer.clone())?;
-            let command = Command::from_git(&request, &result);
+            let mut command = Command::from_git(&request, &result);
             let succeeded = command.succeeded();
             output_truncated |= result.outcome == process::Outcome::OutputLimit;
-            append(
-                &mut output,
-                &captured_output(&result),
-                &mut output_truncated,
-            );
+            let start = output.len();
+            let (captured, stdout) = captured_parts(&result);
+            append(&mut output, &captured, &mut output_truncated);
+            command.output = start..output.len();
+            command.stdout = stdout;
             commands.push(command);
             Ok(succeeded)
         };

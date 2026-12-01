@@ -461,7 +461,7 @@ impl Dialogs {
                         }
                     }
                     ui.separator();
-                    ui.menu_button(text("BranchManageTitleDeleteBranch"), |ui| {
+                    crate::workspace_style::submenu(ui, text("BranchManageTitleDeleteBranch"), |ui| {
                         for reference in snapshot
                             .references
                             .iter()
@@ -497,20 +497,19 @@ impl Dialogs {
         deferred
     }
     pub fn ref_menu(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, reference: &Reference) {
+        use crate::context_menu::{danger_item, item, separator};
         if reference.name.starts_with("refs/heads/") {
-            if ui.button(text("ActionTitleSwitchBranch")).clicked() {
+            if item(ui, text("ActionTitleSwitchBranch"), None, true).clicked() {
                 self.checkout(snapshot, Checkout::Branch(reference.clone()));
-                ui.close();
-            }
-            if ui.button(text("BranchManageTitleDeleteBranch")).clicked() {
-                self.confirm_delete(snapshot, reference);
-                ui.close();
             }
             for action in [Management::SetUpstream, Management::UnsetUpstream] {
-                if ui.button(text(action.title())).clicked() {
+                if item(ui, text(action.title()), None, true).clicked() {
                     self.manage(snapshot, action, Some(reference));
-                    ui.close();
                 }
+            }
+            separator(ui);
+            if danger_item(ui, text("BranchManageTitleDeleteBranch"), None, true).clicked() {
+                self.confirm_delete(snapshot, reference);
             }
         }
     }
@@ -574,8 +573,7 @@ impl Dialogs {
             |ui| {
                 visible = ui.is_visible() && !ui.is_sizing_pass();
                 let (label, request, initial) = crate::workspace_style::dialog_body(ui, |ui| {
-                    ui.add(egui::Label::new(snapshot.worktree.to_string_lossy()).truncate())
-                        .on_hover_text(snapshot.worktree.to_string_lossy());
+                    ui.add(egui::Label::new(snapshot.worktree.to_string_lossy()).truncate());
                     match &mut dialog.form {
                         Form::HistoryReview(_) => unreachable!(),
                         Form::Integrate {
@@ -595,8 +593,7 @@ impl Dialogs {
                             ui.label(strings::format(
                                 prompt,
                                 &[branch, target.get(..8).unwrap_or(target)],
-                            ))
-                            .on_hover_text(target);
+                            ));
                             crate::history_review::commit_card(ui, commit, snapshot);
                             (
                                 text(title),
@@ -626,8 +623,7 @@ impl Dialogs {
                         Form::StashDrop { target, message } => {
                             let hash = target.hash.get(..8).unwrap_or(&target.hash);
                             ui.strong(message.lines().next().unwrap_or_default());
-                            ui.monospace(format!("{} · {hash}", target.selector))
-                                .on_hover_text(&target.hash);
+                            ui.monospace(format!("{} · {hash}", target.selector));
                             ui.label(text("StashDropEffect"));
                             (
                                 text("RustConfirmStashDrop"),
@@ -714,7 +710,7 @@ impl Dialogs {
                                 )
                                 .labelled_by(name_label.id);
                             let start_label = ui.label(text("ActionStart"));
-                            egui::ComboBox::from_id_salt("branch-start")
+                            egui::ComboBox::from_id_salt("branch-start").icon(crate::workspace_style::combo_caret)
                                 .selected_text(start.as_str())
                                 .width(ui.available_width().min(620.))
                                 .show_ui(ui, |ui| {
@@ -761,7 +757,7 @@ impl Dialogs {
                             ui.label(text(action.explanation()));
                             ui.add_space(10.);
                             let branch_label = ui.label(text("BranchManageLocalBranch"));
-                            let picker = egui::ComboBox::from_id_salt("branch")
+                            let picker = egui::ComboBox::from_id_salt("branch").icon(crate::workspace_style::combo_caret)
                                 .selected_text(branch.trim_start_matches("refs/heads/"))
                                 .width(ui.available_width().min(620.))
                                 .show_ui(ui, |ui| {
@@ -795,7 +791,7 @@ impl Dialogs {
                             }
                             if *action == Management::SetUpstream {
                                 let upstream_label = ui.label(text("BranchManageRemoteBranch"));
-                                egui::ComboBox::from_id_salt("upstream")
+                                egui::ComboBox::from_id_salt("upstream").icon(crate::workspace_style::combo_caret)
                                     .selected_text(upstream.trim_start_matches("refs/remotes/"))
                                     .width(ui.available_width().min(620.))
                                     .show_ui(ui, |ui| {

@@ -155,10 +155,14 @@ fn icon(
     glyph: char,
     menu: bool,
 ) {
+    let same = label == caption;
     let label = text(label);
     let enabled = ui.is_enabled();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
-    response.clone().on_hover_text(label);
+    // A tooltip only when it says more than the caption under the icon.
+    if !same {
+        response.clone().on_hover_text(label);
+    }
     let color = if enabled {
         ui.style().interact(response).fg_stroke.color
     } else {

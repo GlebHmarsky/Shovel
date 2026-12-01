@@ -479,7 +479,7 @@ impl Pane {
             self.tool.clone()
         };
         ui.add_enabled_ui(!self.busy, |ui| {
-            egui::ComboBox::from_id_salt(("conflict-tool", &self.path))
+            egui::ComboBox::from_id_salt(("conflict-tool", &self.path)).icon(crate::workspace_style::combo_caret)
                 .width(165.)
                 .selected_text(name)
                 .show_ui(ui, |ui| {
@@ -496,7 +496,7 @@ impl Pane {
                     }
                 })
                 .response
-                .on_hover_text(text("ConflictToolHelp"));
+                .on_hover_text(text("ConflictToolChoose"));
         });
     }
 
@@ -519,11 +519,18 @@ impl Pane {
                     let label = ui
                         .add(
                             egui::Label::new(
-                                egui::RichText::new(format!("▤  {}", path.visual())).monospace(),
+                                // Room for the file icon painted at the start.
+                                egui::RichText::new(format!("   {}", path.visual())).monospace(),
                             )
                             .truncate(),
-                        )
-                        .on_hover_text(path.spoken());
+                        );
+                    crate::workspace_style::paint_icon(
+                        ui,
+                        egui::pos2(label.rect.left() + 8., label.rect.center().y),
+                        crate::workspace_style::icon::FILE,
+                        16.,
+                        ui.visuals().text_color(),
+                    );
                     ui.ctx()
                         .accesskit_node_builder(label.id, |node| node.set_label(path.spoken()));
                     ui.add_space(12.);
@@ -845,13 +852,11 @@ fn source_card(
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width((width - 18.).max(0.));
                 ui.set_min_height(SOURCE_HEIGHT - 18.);
-                ui.add(egui::Label::new(egui::RichText::new(&title).strong()).truncate())
-                    .on_hover_text(title);
+                ui.add(egui::Label::new(egui::RichText::new(&title).strong()).truncate());
                 ui.add(
                     egui::Label::new(egui::RichText::new(&role).small().color(palette.muted))
                         .truncate(),
-                )
-                .on_hover_text(role);
+                );
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(text(status))
@@ -883,11 +888,7 @@ fn source_card(
                         .map_or_else(|| short.to_owned(), |subject| format!("{short}  {subject}"));
                     ui.add(
                         egui::Label::new(egui::RichText::new(&commit_label).monospace()).truncate(),
-                    )
-                    .on_hover_text(subject.map_or_else(
-                        || revision.clone(),
-                        |subject| format!("{revision}\n{subject}"),
-                    ));
+                    );
                 } else {
                     ui.weak(text("ConflictCommitUnavailable"));
                 }
@@ -910,8 +911,7 @@ fn source_card(
                         ui.add(
                             egui::Label::new(egui::RichText::new(author_and_date).small())
                                 .truncate(),
-                        )
-                        .on_hover_text(crate::history_row::author_details(ui.ctx(), commit));
+                        );
                     });
                 }
             });

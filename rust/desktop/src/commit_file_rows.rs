@@ -1,7 +1,7 @@
 //! Painting the Local Changes file rows: files in every view mode, folder rows with a
-//! drawn chevron and folder, and the Conflicted heading.
+//! caret and folder icon, and the Conflicted heading.
 use super::*;
-use crate::workspace_style::Palette;
+use crate::workspace_style::{Palette, icon, paint_icon};
 use file_tree::{Folder, Pane};
 
 pub(super) const ROW_HEIGHT: f32 = 22.;
@@ -210,21 +210,10 @@ pub(super) fn folder_row(
     let p = Palette::current(ui);
     let left = rect.left() + f32::from(depth) * INDENT;
     let y = rect.center().y;
-    // A chevron: pointing right when closed, down when open.
-    let chevron = egui::pos2(left + 8., y);
-    let ink = egui::Stroke::new(1.4, if selected || response.hovered() { fg } else { p.muted });
-    let points = if expanded {
-        [(-3.5, -1.5), (0., 2.), (3.5, -1.5)]
-    } else {
-        [(-1.5, -3.5), (2., 0.), (-1.5, 3.5)]
-    };
-    ui.painter().add(egui::Shape::line(points.map(|(x, y)| chevron + egui::vec2(x, y)).to_vec(), ink));
-    // A folder: a tab above a body.
-    let body = egui::Rect::from_min_size(egui::pos2(left + 17., y - 4.), egui::vec2(14., 10.));
-    let tab = egui::Rect::from_min_size(egui::pos2(left + 17., y - 6.), egui::vec2(6., 3.));
-    let fill = if selected { fg.gamma_multiply(0.85) } else { p.muted };
-    ui.painter().rect_filled(tab, egui::CornerRadius { nw: 1, ne: 1, sw: 0, se: 0 }, fill);
-    ui.painter().rect_filled(body, 1.5, fill);
+    // A caret pointing right when closed and down when open, then a folder.
+    let caret = if expanded { icon::CARET_DOWN } else { icon::CARET_RIGHT };
+    paint_icon(ui, egui::pos2(left + 8., y), caret, 12., if selected || response.hovered() { fg } else { p.muted });
+    paint_icon(ui, egui::pos2(left + 24., y), icon::FOLDER, 18., if selected { fg } else { p.muted });
     paint_text(ui, rect, left + 37., &folder.label, fg);
     let pane = text(match pane {
         Pane::Staged => "ChangesStaged",

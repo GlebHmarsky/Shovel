@@ -95,8 +95,10 @@ impl Workspace {
         }
         tab.loading = true;
         tab.divergence.mark_stale();
-        tab.remotes.invalidate();
-        tab.sidebar.invalidate();
+        // The sidebar and remotes reads in flight keep running: the read's result
+        // restarts the sidebar only when its refs fingerprint changed (`sidebar::Cache::start`)
+        // and brings the remote configuration with it. A watched change or a
+        // finished action still drops them at once.
         tab.view.external_history_change = false;
         let generation = tab.view.begin();
         // Only whole rows, or rows a running stream still fills, can stay when the

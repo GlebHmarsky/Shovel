@@ -4,34 +4,28 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## History rows and ref labels
 
+- [ ] **P2** In Light, a hovered History row uses almost the same blue as the selection (palette `hover` 70,103,134), so hover over another row reads as a second selection. Make hover a subtle tint.
+
 - [ ] **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
-- [ ] **P1** **Selected row rounded.** The selected History row is a rounded rectangle inset a few px left and right; hover stays full width, edge to edge. Graph and text don't move.
 - [ ] **P2** Same selected-row style for other lists where it fits (Local Changes files, sidebar, Commit file rows, File History, Stashes inspector). Propose, owner reviews.
-- [ ] **P1 Bug** **Incoming graph color.** On incoming commits the graph dot and line are a lighter gray than the text. Use the same darker muted gray as the commit text and author.
-- [ ] **P1** **Incoming ref labels keep their colors.** Tags, local and remote branches and other refs on incoming commits are never grayed out; `origin/master` keeps its bright red outline.
-- [ ] **P1** **Commit hover card.** Replace the History commit tooltip with a small card: author picture and name, subject large, description smaller and muted, friendly date. No hash, UTC offset or ref paths.
 
 ## Toolbar and icons
 
+- [ ] **P2** Last hand-drawn marks: the History description hook (`history_row.rs`), Activity's Output expander (use `collapsing_header`) and the sidebar's ↑/↓ ahead-behind text.
+
 - [ ] **P1** Owner review: the Branch icon is Phosphor `git-merge` flipped top to bottom (`BRANCH_GLYPH`), because Phosphor's `git-branch` turns at right angles, not 45°. Plain `git-branch` is a one-line change.
 - [ ] **P1** Owner review: Sync, Pull and Push tooltips now say only what the action does, so the Sync state ("no upstream", "push rejected") shows only as the icon color and in the screen-reader name. Decide whether the state needs a visible line.
-- [ ] **P1** **Icon audit.** List every icon in the UI and replace remaining hand-drawn ones with Phosphor icons used as-is, so the UI shares one style. Add a headless check that renders each icon normal, disabled/gray and accent at 100% and 150% to catch overlap artifacts.
 
 ## Details pane
 
 - [ ] **P1** Owner review: Commit / Changed files tabs shipped without a background bar; a variant with a subtle bar is in the overnight screenshots (`artifacts/overnight-screens/batch3/details/tabs-with-bar`).
 
-## Activity
-
-- [ ] **P1** **Fork-style entries.** Each row: a short title of action and target (e.g. `Fetch 'origin'`), a one-line human result below ("Already up to date", "3 new commits", "Failed: authentication required") and the time on the right. Drop "completed" and the repository name. The All / User / Background tabs still separate background work.
-- [ ] **P1** **Detail pane** keeps the title, the status with full date and time ("succeeded 30 Nov 2026 23:34:31"), the exact command (`$ git fetch --prune origin`) and its output.
-- [ ] **P1** **Live progress.** While an operation runs, the detail pane shows Git's current phase, counts and speed, updating the progress line in place instead of piling up repeated lines.
-- [ ] **P1** **Readable record.** When it ends, keep a final summary line plus the command and its meaningful output, e.g. "Pushed 15 of 15 objects, average 2.3 MB/s, succeeded", "Pushed 10 of 15 objects, average 1.1 MB/s, cancelled by you" or "…, failed: <reason>". Git Extensions' logs are the reference.
-
 ## Menus and tooltips
 
-- [ ] **P1** **Context menu audit:** one style for item order logic, separators, disabled states, shortcut hints on the right, and open/close behavior. Headless tests for open, hover-switch and close.
-- [ ] **P1** **Tooltip review.** Check every tooltip against the style-guide rule; delete ones that only repeat the visible label. Technical detail stays available elsewhere (details pane, Activity).
+- [ ] **P2** The Local Changes file menu header ("Selected files: 1. This menu keeps these targets even if the list changes.") is long and sets the menu's width. Shorten it.
+
+- [ ] **P1** Owner review: the tooltip review removed every hash tooltip, including in destructive reviews (reset, undo, tag delete, force push). The style guide's target rule asks for the exact SHA on demand; it is still available through Copy SHA and the details pane. Decide whether reviews need it back (as text, not a tooltip).
+
 
 ## Density and type
 
@@ -43,5 +37,4 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## Window and settings
 
-- [ ] **P2** **No jump at startup.** The window restores its saved position after settings load, so it can flash at the default spot for a moment first. Keep it hidden until settings load, or read the placement before the first frame.
 - [ ] **P1** Owner review: the restored muted Orange is the old History lane orange (#DBA24A dark, #855812 light). Confirm it is the one remembered.

@@ -24,12 +24,13 @@ fn activity_and_failure_show_bidi_paths_and_copy_the_exact_target() {
             matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label)
         })
     };
-    assert!(painted("םולש · Commit · fixture"));
+    // With no repository selected the list spans all of them, so each row names its own.
+    assert!(painted("םולש") && painted("Commit") && painted("fixture"));
     let nodes = &tree.unwrap().nodes;
     for path in [root, second] {
-        let expected = format!("\u{2066}{path}\u{2069} · Commit · fixture");
+        let expected = format!("fixture · \u{2066}{path}\u{2069}");
         assert!(
-            nodes.iter().any(|(_, node)| node.value() == Some(expected.as_str()))
+            nodes.iter().any(|(_, node)| node.value().is_some_and(|value| value.starts_with(&expected)))
         );
     }
 
@@ -75,6 +76,8 @@ fn activity_filters_user_background_and_repository_independently() {
                 succeeded: false,
                 status: "RustAutoFetchFailed",
                 output: "fixture fetch https://user:private@work.example/repo".into(),
+                remote: Some(format!("{path}-remote")),
+                ..Default::default()
             });
     }
     assert_eq!(app.operations.background_count(), 2);
@@ -147,22 +150,23 @@ fn activity_filters_user_background_and_repository_independently() {
     };
     let visible =
         |rows: &[String], prefix: &str| rows.iter().any(|line| line.starts_with(prefix));
+    // Each entry is its title over its result; the remote names an automatic fetch.
+    let (alpha_fetch, bravo_fetch) = ("Automatic fetch 'Alpha-remote'", "Automatic fetch 'brAVo-remote'");
     let selected = rows(&mut app);
-    assert!(visible(&selected, "Bravo · Commit · bravo run"));
-    assert!(visible(&selected, "brAVo · Automatic fetch"));
-    assert!(!visible(&selected, "Alpha · Automatic fetch"));
+    assert!(visible(&selected, "bravo run") && visible(&selected, bravo_fetch));
+    assert!(!visible(&selected, alpha_fetch) && !visible(&selected, "alpha run"));
     click(&mut app, &text("ActivityBackground"));
     let background = rows(&mut app);
-    assert!(visible(&background, "brAVo · Automatic fetch"));
-    assert!(!visible(&background, "Bravo · Commit · bravo run"));
+    assert!(visible(&background, bravo_fetch));
+    assert!(!visible(&background, "bravo run"));
     click(&mut app, &text("ActivityAllRepositories"));
     let all_repos = rows(&mut app);
-    assert!(visible(&all_repos, "Alpha · Automatic fetch"));
+    assert!(visible(&all_repos, alpha_fetch));
     click(&mut app, &text("ActivityUser"));
     let user = rows(&mut app);
-    assert!(visible(&user, "Alpha · Commit · alpha run"));
-    assert!(visible(&user, "Bravo · Commit · bravo run"));
-    assert!(!visible(&user, "Alpha · Automatic fetch"));
+    assert!(visible(&user, "alpha run"));
+    assert!(visible(&user, "bravo run"));
+    assert!(!visible(&user, alpha_fetch));
     for _ in 0..130 {
         app.operations
             .record_background(crate::auto_fetch::Finished {
@@ -170,6 +174,7 @@ fn activity_filters_user_background_and_repository_independently() {
                 succeeded: true,
                 status: "RustAutoFetchDone",
                 output: String::new(),
+                ..Default::default()
             });
     }
     assert_eq!(app.operations.runs.len(), 128);
@@ -279,6 +284,7 @@ fn activity_keeps_its_size_across_tabs_and_an_empty_list() {
         succeeded: true,
         status: "RustAutoFetchDone",
         output: String::new(),
+        ..Default::default()
     });
     let render = |app: &mut crate::Workspace, events| {
         frame(&ctx, app, events).drop_without_applying_deltas();
@@ -346,18 +352,10 @@ fn retained_operation_output_does_not_push_down_repository_tabs() {
     app.tabs[app.selected].loading = false;
     for seq in 1..=8 {
         app.operations.runs.push(Run {
-            target: None,
-            background: false,
-            sequence: seq,
-            request: seq,
-            path: "Bravo".into(),
-            label: "Fetch",
             status: "complete".into(),
             output: "command output\n".repeat(20),
             done: true,
-            dialog_open: false,
-            reopen_commit: None,
-            show_failure: false,
+            ..Run::new(seq, seq, "Bravo".into(), "Fetch", false)
         });
     }
     let after = tab_y(&mut app);

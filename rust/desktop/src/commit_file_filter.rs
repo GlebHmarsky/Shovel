@@ -1,7 +1,7 @@
 //! The bar above the Local Changes file panes: a path filter at the left and the view
 //! mode menu at the right, plus the cached rows they produce (see `file_tree`).
 use super::*;
-use crate::workspace_style::{Palette, paint_icon};
+use crate::workspace_style::{Palette, icon, paint_icon};
 use file_tree::{Pane, PaneModel, ViewMode};
 use std::collections::HashSet;
 
@@ -219,11 +219,7 @@ impl Editor {
         }
         let painter = ui.painter().with_clip_rect(field.intersect(ui.clip_rect()));
         painter.rect(field, f32::from(crate::workspace_style::radius::SMALL), p.input, egui::Stroke::new(1., if focused { p.focus } else { p.border }), egui::StrokeKind::Inside);
-        // A drawn magnifier: a ring and its handle.
-        let lens = egui::pos2(field.left() + 11., field.center().y - 1.);
-        let ink = egui::Stroke::new(1.4, p.muted);
-        painter.circle_stroke(lens, 4., ink);
-        painter.line_segment([lens + egui::vec2(2.9, 2.9), lens + egui::vec2(6., 6.)], ink);
+        paint_icon(ui, egui::pos2(field.left() + 11., field.center().y), icon::MAGNIFYING_GLASS, 13., p.muted);
         let clear = egui::Rect::from_center_size(egui::pos2(field.right() - 11., field.center().y), egui::vec2(18., 18.));
         let text_rect = egui::Rect::from_min_max(egui::pos2(field.left() + 20., field.top() + 1.), egui::pos2(clear.left() - 2., field.bottom() - 1.));
         let hint = text("CommitFilterHint");
@@ -256,11 +252,8 @@ impl Editor {
         if clear.has_focus() {
             ui.painter().rect_stroke(clear.rect.shrink(1.), f32::from(crate::workspace_style::radius::SMALL), egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
         }
-        let center = clear.rect.center();
         let color = if clear.hovered() { p.text } else { p.muted };
-        for direction in [egui::vec2(3.5, 3.5), egui::vec2(3.5, -3.5)] {
-            ui.painter().line_segment([center - direction, center + direction], egui::Stroke::new(1.4, color));
-        }
+        paint_icon(ui, clear.rect.center(), icon::X, 13., color);
         if clear.on_hover_text(name).clicked() {
             self.file_view.filter.clear();
             ui.memory_mut(|memory| memory.request_focus(id));
@@ -281,8 +274,8 @@ impl Editor {
             ui.painter().rect_stroke(rect, f32::from(crate::workspace_style::radius::SMALL), egui::Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
         }
         let color = if ui.is_enabled() { p.text } else { p.disabled };
-        mode_glyph(ui, egui::pos2(rect.left() + 11., rect.center().y), current, color);
-        paint_icon(ui, egui::pos2(rect.right() - 8., rect.center().y + 1.), crate::workspace_style::icon::CARET_DOWN, 9., color);
+        paint_icon(ui, egui::pos2(rect.left() + 11., rect.center().y), mode_glyph(current), 16., color);
+        paint_icon(ui, egui::pos2(rect.right() - 8., rect.center().y + 1.), icon::CARET_DOWN, 9., color);
         let response = response.on_hover_text(&label);
         let mut chosen = None;
         egui::Popup::menu(&response).show(|ui| {
@@ -300,35 +293,11 @@ impl Editor {
     }
 }
 
-/// Each mode's picture, drawn as lines: a list, an indented tree, or check boxes.
-fn mode_glyph(ui: &egui::Ui, center: egui::Pos2, mode: ViewMode, color: egui::Color32) {
-    let painter = ui.painter();
-    let stroke = egui::Stroke::new(1.4, color);
-    let line = |x0: f32, x1: f32, y: f32| {
-        painter.line_segment([center + egui::vec2(x0, y), center + egui::vec2(x1, y)], stroke);
-    };
+/// Each mode's icon: a list, a tree, or a list with check marks.
+fn mode_glyph(mode: ViewMode) -> char {
     match mode {
-        ViewMode::List => {
-            for y in [-4., 0., 4.] {
-                line(-6., 6., y);
-            }
-        }
-        ViewMode::Tree => {
-            line(-6., 6., -4.);
-            line(-2., 6., 0.);
-            line(-2., 6., 4.);
-            painter.line_segment([center + egui::vec2(-5., -3.), center + egui::vec2(-5., 4.)], egui::Stroke::new(1., color));
-        }
-        ViewMode::Combined => {
-            for y in [-3., 3.] {
-                painter.rect_stroke(
-                    egui::Rect::from_center_size(center + egui::vec2(-4., y), egui::Vec2::splat(4.)),
-                    1.,
-                    egui::Stroke::new(1., color),
-                    egui::StrokeKind::Middle,
-                );
-                line(0., 6., y);
-            }
-        }
+        ViewMode::List => icon::LIST,
+        ViewMode::Tree => icon::TREE_VIEW,
+        ViewMode::Combined => icon::LIST_CHECKS,
     }
 }

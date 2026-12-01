@@ -28,6 +28,8 @@ pub(super) fn text(ui: &Ui, rect: Rect, label: &str, font: FontId, color: Color3
 }
 
 pub(super) const HEIGHT: f32 = 23.;
+/// The selected row is a rounded block this far in from both list edges; hover stays full width.
+const SELECTION_INSET: f32 = 4.;
 
 /// The commit body after the subject, joined into one line; empty when there is none.
 fn body(message: &str) -> String {
@@ -233,7 +235,23 @@ pub(super) struct Style<'a> {
     pub refs_right: bool,
 }
 
-fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, style: &Style<'_>) {
+/// Width of the graph's lane lines, in points.
+const LINE_WIDTH: f32 = 1.7;
+
+/// A lane-line color that renders like `text` on `background`. A line under two pixels
+/// wide never covers a pixel fully, so antialiasing blends it toward the background and
+/// it reads lighter than text of the same color; this pushes it as far the other way.
+fn stroke_matching(text: Color32, background: Color32, pixels_per_point: f32) -> Color32 {
+    let coverage = (LINE_WIDTH * pixels_per_point / 2.).min(1.);
+    let reach = |text: u8, background: u8| {
+        (f32::from(background) + (f32::from(text) - f32::from(background)) / coverage).round().clamp(0., 255.) as u8
+    };
+    Color32::from_rgb(reach(text.r(), background.r()), reach(text.g(), background.g()), reach(text.b(), background.b()))
+}
+
+/// `foreground` is the row's text color. `line` replaces it for this commit's own lane
+/// lines on a muted (incoming) row, so they read as the same gray as its text.
+fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, line: Color32, style: &Style<'_>) {
     let colors = if ui.visuals().dark_mode {
         [0xdba24a, 0xd78279, 0x82b787, 0x7eabe0, 0xb398d5]
     } else {
@@ -293,11 +311,12 @@ fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, s
         }
         None => {}
     }
-    for line in &entry.graph.lines {
+    for segment in &entry.graph.lines {
+        let muted = style.incoming && !p.high_contrast && segment.color == entry.graph.color;
         curve(
-            point(line.from, line.from_y),
-            point(line.to, line.to_y),
-            Stroke::new(1.7, lane_color(line.color)),
+            point(segment.from, segment.from_y),
+            point(segment.to, segment.to_y),
+            Stroke::new(LINE_WIDTH, if muted { line } else { lane_color(segment.color) }),
         );
     }
     let color = lane_color(entry.graph.color);
@@ -327,9 +346,9 @@ pub fn placeholder(ui: &mut Ui, lanes: usize, p: &Palette) {
         Rect::from_min_size(egui::pos2(left, rect.center().y - 4.), egui::vec2(width.max(0.), 8.))
     };
     let author = rect.right() - 76. - 154. - 134.;
-    painter.rect_filled(block(rect.left() + graph_width + 6., (author - rect.left() - graph_width - 12.) * 0.45), 4., bar);
-    painter.rect_filled(block(author + 25., 80.), 4., bar);
-    painter.rect_filled(block(rect.right() - 76. - 154., 96.), 4., bar);
+    painter.rect_filled(block(rect.left() + graph_width + 6., (author - rect.left() - graph_width - 12.) * 0.45), f32::from(radius::SMALL), bar);
+    painter.rect_filled(block(author + 25., 80.), f32::from(radius::SMALL), bar);
+    painter.rect_filled(block(rect.right() - 76. - 154., 96.), f32::from(radius::SMALL), bar);
 }
 
 pub fn show(
@@ -384,11 +403,7 @@ pub fn show(
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &description)
     });
     let background = if selected {
-        if response.has_focus() || list_focused {
-            p.active_selection
-        } else {
-            p.selected
-        }
+        p.canvas
     } else if response.hovered() {
         p.row_hover
     } else if peer {
@@ -410,10 +425,18 @@ pub fn show(
         p.history_text
     };
     ui.painter().rect_filled(rect, 0., background);
+    let selection = rect.shrink2(egui::vec2(SELECTION_INSET, 0.));
+    let corner = crate::workspace_style::radius::MEDIUM;
+    let mut under_graph = background;
+    if selected {
+        under_graph = if response.has_focus() || list_focused { p.active_selection } else { p.selected };
+        ui.painter().rect_filled(selection, corner, under_graph);
+    }
     if response.has_focus() {
+        let (outline, corner) = if selected { (selection, corner) } else { (rect, 0) };
         ui.painter().rect_stroke(
-            rect,
-            0.,
+            outline,
+            corner,
             Stroke::new(1., if p.high_contrast { fg } else { p.focus }),
             egui::StrokeKind::Inside,
         );
@@ -421,7 +444,12 @@ pub fn show(
     let column = |x: f32, w: f32| {
         Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()))
     };
-    graph(ui, entry, column(rect.left(), graph_width), p, fg, &style);
+    let graph_line = if incoming && !p.high_contrast {
+        stroke_matching(fg, under_graph, ui.ctx().pixels_per_point())
+    } else {
+        fg
+    };
+    graph(ui, entry, column(rect.left(), graph_width), p, fg, graph_line, &style);
     let hash = column(rect.right() - 76., 72.);
     let date = column(hash.left() - 154., 150.);
     let author = column(date.left() - 134., 130.);
@@ -497,7 +525,8 @@ pub fn show(
         subject.left()
     };
     for (label, width) in shown {
-        let (badge_fg, badge_bg) = if p.high_contrast || incoming || entry.graph.is_stash() {
+        // Incoming commits keep their label colors; only their text and graph are muted.
+        let (badge_fg, badge_bg) = if p.high_contrast || entry.graph.is_stash() {
             (fg, None)
         } else {
             match label.kind {
@@ -554,22 +583,66 @@ pub fn show(
         subject.min.x += used;
     }
     subject_line(ui, subject, subject_text, body(&c.message), inline_description, body_font, fg, p);
-    response.on_hover_ui(|ui| {
-        ui.label(if c.message.is_empty() {
-            subject_text
-        } else {
-            &c.message
+    response.on_hover_ui(|ui| hover_card(ui, c, subject_text, incoming, worktree, p))
+}
+
+/// Width of the commit hover card; the subject and description wrap inside it.
+const CARD_WIDTH: f32 = 340.;
+/// At most this many description lines in the card; the details pane has the rest.
+const CARD_LINES: usize = 8;
+
+/// The description under the subject with its paragraphs, cut to [`CARD_LINES`] lines.
+fn card_description(message: &str) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in message.lines().skip(1).map(str::trim_end) {
+        let blank = line.trim().is_empty();
+        if blank && lines.last().is_none_or(|last| last.is_empty()) {
+            continue;
+        }
+        lines.push(if blank { "" } else { line });
+    }
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let mut cut = lines.len() > CARD_LINES;
+    lines.truncate(CARD_LINES);
+    let mut text = lines.join("\n");
+    if text.chars().count() > 600 {
+        text = text.chars().take(600).collect();
+        cut = true;
+    }
+    if cut {
+        text.push('\u{2026}');
+    }
+    text
+}
+
+/// The History commit hover card: author picture and name, friendly date, the subject
+/// large and the description smaller and muted. It reads only the row's loaded commit,
+/// never Git; rows past the newest `FULL_MESSAGES` hold just their subject, so their
+/// card has no description. No hash, UTC offset or ref paths (docs/style-guide.md).
+fn hover_card(ui: &mut Ui, c: &Commit, subject: &str, incoming: bool, worktree: &std::path::Path, p: &Palette) {
+    ui.set_max_width(CARD_WIDTH);
+    ui.spacing_mut().item_spacing.y = 2.;
+    ui.horizontal(|ui| {
+        let (avatar, _) = ui.allocate_exact_size(egui::vec2(32., 32.), egui::Sense::hover());
+        paint_avatar(ui, avatar, c, p, worktree);
+        ui.vertical(|ui| {
+            ui.label(egui::RichText::new(&c.author).size(type_scale::BODY).color(p.text));
+            ui.label(egui::RichText::new(crate::dates::friendly(ui.ctx(), &c.committed)).size(type_scale::SMALL).color(p.muted));
         });
-        ui.label(author_details(ui.ctx(), c));
-        ui.label(committer_details(ui.ctx(), c));
-        ui.monospace(&c.hash);
-        if !refs.is_empty() {
-            ui.label(refs);
-        }
-        if incoming {
-            ui.label(strings::text("HistoryIncoming"));
-        }
-    })
+    });
+    ui.add_space(6.);
+    ui.label(egui::RichText::new(subject).size(type_scale::SECTION).color(p.text));
+    let description = card_description(&c.message);
+    if !description.is_empty() {
+        ui.add_space(2.);
+        ui.label(egui::RichText::new(description).size(type_scale::BODY).color(p.muted));
+    }
+    if incoming {
+        ui.add_space(4.);
+        ui.label(egui::RichText::new(strings::text("HistoryIncoming")).size(type_scale::SMALL).color(p.muted));
+    }
 }
 
 pub fn paint_avatar(
@@ -1015,6 +1088,92 @@ mod tests {
                     && text.galley.job.sections.iter().any(|section| section.format.color == muted))
             }));
             out.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn incoming_rows_mute_text_and_graph_alike_but_keep_ref_label_colors() {
+        let mut entry = entry();
+        let hash = entry.references[0].hash.clone();
+        for name in ["refs/remotes/origin/master", "refs/tags/v2"] {
+            entry.references.push(shovel_core::git::Reference { name: name.into(), hash: hash.clone(), upstream: None, date: 0 });
+        }
+        entry.graph.lines = vec![shovel_core::graph::Line { from: 0, from_y: 0.5, to: 0, to_y: 1., color: 0 }];
+        for dark in [false, true] {
+            let ctx = egui::Context::default();
+            ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+            let palette = Palette::for_mode(dark);
+            let out = ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(900.);
+                show(ui, &entry, 1, Style {
+                    list_focused: false,
+                    worktree: std::path::Path::new(""),
+                    selected: false,
+                    peer: false,
+                    incoming: true,
+                    current_ref: None,
+                    inline_description: false,
+                    current_lane_color: None,
+                    refs_right: false,
+                }, &palette);
+            });
+            let author = out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "First" => Some(text.galley.job.sections[0].format.color),
+                _ => None,
+            }).expect("author text");
+            let dot = out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(node) if (node.radius - 3.3).abs() < 0.01 => Some(node.fill),
+                _ => None,
+            }).expect("graph dot");
+            let line = out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
+                _ => None,
+            }).expect("graph line");
+            // A label is its fill, then its outline over the same rectangle.
+            let chip = |fill: Color32| {
+                let rects: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.rect.height() == 17. => Some(rect),
+                    _ => None,
+                }).collect();
+                let filled = rects.iter().find(|rect| rect.fill == fill)?;
+                rects.iter().find(|rect| rect.rect == filled.rect && rect.stroke.width > 0.).map(|rect| rect.stroke.color)
+            };
+            let (local, remote, tag) = (chip(palette.diff_added_background), chip(palette.diff_removed_background), chip(tag_colors(dark).1));
+            out.drop_without_applying_deltas();
+            assert_eq!(dot, author, "the incoming dot matches the commit text");
+            assert_eq!(line, stroke_matching(author, palette.canvas, 1.), "thin incoming lines read as the text gray");
+            assert_eq!(stroke_matching(author, palette.canvas, 1.5), author, "wide enough lines take the text color as is");
+            assert_ne!(author, palette.history_text, "incoming text stays muted");
+            assert!(local.is_some() && tag.is_some(), "local and tag labels keep their fills");
+            assert_eq!(remote, Some(palette.diff_removed_text), "origin/master keeps its red outline");
+        }
+    }
+
+    #[test]
+    fn hover_card_shows_who_when_and_what_without_hash_offset_or_ref_paths() {
+        let mut commit = entry().commit;
+        commit.message = "Tune the beacon\n\nFive seconds keeps the beam visible.\n\n\nMeasured at night.\n".into();
+        let ctx = egui::Context::default();
+        for (message, description) in [(commit.message.clone(), true), ("Tune the beacon".to_owned(), false)] {
+            // A deep row holds only its subject: the card shows no description and reads nothing.
+            let commit = Commit { message, ..commit.clone() };
+            let out = ctx.run_ui(Default::default(), |ui| {
+                hover_card(ui, &commit, commit.subject(), true, std::path::Path::new(""), &Palette::for_mode(true));
+            });
+            let texts: Vec<String> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            }).collect();
+            out.drop_without_applying_deltas();
+            let friendly = crate::dates::friendly(&ctx, &commit.committed);
+            for expected in ["First", "Tune the beacon", friendly.as_str(), "Waiting to pull"] {
+                assert!(texts.iter().any(|text| text == expected), "{expected:?} in {texts:?}");
+            }
+            let body = "Five seconds keeps the beam visible.\n\nMeasured at night.";
+            assert_eq!(texts.iter().any(|text| text == body), description, "{texts:?}");
+            for hidden in [&commit.hash[..7], "+14:00", "UTC", "refs/", "Second"] {
+                assert!(!texts.iter().any(|text| text.contains(hidden)), "{hidden:?} in {texts:?}");
+            }
         }
     }
 

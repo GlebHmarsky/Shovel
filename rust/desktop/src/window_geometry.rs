@@ -4,6 +4,7 @@
 use eframe::egui;
 
 pub mod placement;
+pub mod startup;
 
 pub fn points(ctx: &egui::Context, native: egui::Vec2) -> egui::Vec2 {
     native / ctx.zoom_factor()
@@ -214,49 +215,38 @@ impl crate::Workspace {
             editor.additional_inspectors.retain(|inspector| inspector.open || inspector.busy);
         }
     }
+    /// Move the root window to its saved place while eframe still keeps it hidden (the app
+    /// creator runs before the first frame), so it never shows at the OS default spot.
+    pub(crate) fn place_main_window_before_show(&mut self, layout: startup::MainLayout) {
+        if startup::place_hidden(crate::caption::root(), &layout) {
+            self.startup_layout = Some(layout);
+        }
+    }
     pub(super) fn restore_main_window_layout(&mut self, ctx: &egui::Context) {
         if !self.restore_window_layout {
+            return;
+        }
+        let layout = startup::MainLayout::from_settings(&self.settings);
+        // Startup already placed the window from the same settings before showing it.
+        if self.startup_layout.take() == Some(layout) {
+            self.restore_window_layout = false;
             return;
         }
         if (ctx.zoom_factor() - self.settings.ui_scale() as f32).abs() > 0.001 {
             ctx.request_repaint();
             return;
         }
-        let layout = saved_layout(&self.settings, "MainWindow");
-        let dimension = |key, legacy, default, min| {
-            layout
-                .and_then(|v| v.get(key))
-                .or_else(|| self.settings.get(legacy))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(default)
-                .clamp(min, 8192.) as f32
-        };
-        let native = egui::vec2(
-            dimension("Width", "WindowWidth", 1200., 900.),
-            dimension("Height", "WindowHeight", 800., 620.),
-        );
         // Without a saved position Windows places the window itself and cascades it to
         // a new spot on every launch. Older profiles start centered on the primary monitor.
         let window = crate::caption::root();
         let bounds = (!window.is_null())
-            .then(|| {
-                let (saved, monitor) = layout
-                    .and_then(placement::saved)
-                    .or_else(|| Some((placement::sized(window, native)?, None)))?;
-                placement::restore(saved, monitor, &placement::monitors())
-            })
+            .then(|| layout.target(|size| placement::sized(window, size), &placement::monitors()))
             .flatten();
         match bounds {
             Some(bounds) => placement::apply(window, bounds),
-            None => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(points(ctx, native))),
+            None => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(points(ctx, layout.size))),
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
-            layout
-                .and_then(|v| v.get("Maximized"))
-                .or_else(|| self.settings.get("IsMaximized"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-        ));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(layout.maximized));
         self.main_geometry = Geometry::default();
         self.restore_window_layout = false;
     }

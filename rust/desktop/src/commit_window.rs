@@ -185,7 +185,7 @@ impl Editor {
                     "CommitStatusUnavailable"
                 };
                 let title = egui::RichText::new(text(message)).color(ui.visuals().error_fg_color);
-                egui::CollapsingHeader::new(title).show(ui, |ui| {
+                crate::workspace_style::collapsing_header(title).show(ui, |ui| {
                     egui::ScrollArea::vertical().max_height(100.).show(ui, |ui| {
                         ui.add(egui::Label::new(error).selectable(true).wrap());
                     });
@@ -195,7 +195,7 @@ impl Editor {
         self.show_message_panel(ui, commit_shortcut);
         if !self.operation_output.is_empty() {
             egui::Panel::bottom("commit-output").show(ui, |ui| {
-                egui::CollapsingHeader::new(text("ActionOutput")).show(ui, |ui| {
+                crate::workspace_style::collapsing_header(text("ActionOutput")).show(ui, |ui| {
                     egui::ScrollArea::both().max_height(150.).show(ui, |ui| {
                         ui.add(
                             egui::Label::new(

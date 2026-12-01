@@ -221,7 +221,7 @@ impl Workspace {
                                 },
                             });
                         }
-                        response.context_menu(|ui| {
+                        context_menu::show(&response, |ui| {
                             if let Some(menu) = &self.history_menu
                                 && menu.owner == tab.id
                                 && menu.commit.hash == entry.commit.hash

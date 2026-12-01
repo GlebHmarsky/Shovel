@@ -205,14 +205,16 @@ impl Workspace {
 
     fn repository_row(&mut self, ui: &mut egui::Ui, item: Item) {
         let unavailable = self.repository_menu_unavailable(item);
-        let mut button = egui::Button::new(strings::text(item.label()));
-        if let Some(&(_, modifiers, key)) = SHORTCUTS
+        let shortcut = SHORTCUTS
             .iter()
             .find(|(candidate, _, _)| candidate.label() == item.label())
-        {
-            button = button.shortcut_text(shortcut_text(ui.ctx(), modifiers, key));
-        }
-        let response = ui.add_enabled(unavailable.is_none(), button);
+            .map(|&(_, modifiers, key)| shortcut_text(ui.ctx(), modifiers, key));
+        let response = context_menu::item(
+            ui,
+            strings::text(item.label()),
+            shortcut.as_deref(),
+            unavailable.is_none(),
+        );
         let response = if let Some(hint) = unavailable {
             response.on_disabled_hover_text(strings::text(hint))
         } else {
@@ -220,34 +222,34 @@ impl Workspace {
         };
         if response.clicked() {
             self.invoke_repository_item(item, ui.ctx());
-            ui.close();
         }
     }
 
+    /// Order: view, network, stashes and recovery, create, tools, settings, then Undo Last
+    /// Commit last because it rewrites history.
     pub(super) fn repository_menu(&mut self, ui: &mut egui::Ui) {
         use operations::Kind;
         self.repository_row_filter(ui);
-        for group in [
-            &[Item::Refresh, Item::UndoLastCommit][..],
-            &[
-                Item::Network(Kind::Fetch),
-                Item::Network(Kind::Pull),
-                Item::Network(Kind::Push),
-            ],
-            &[Item::Stash],
-            &[Item::Branch, Item::Tag, Item::Worktree, Item::PruneWorktrees],
-        ] {
-            for &item in group {
-                self.repository_row(ui, item);
-            }
-            ui.separator();
+        self.repository_row(ui, Item::Refresh);
+        context_menu::separator(ui);
+        for item in [Kind::Fetch, Kind::Pull, Kind::Push] {
+            self.repository_row(ui, Item::Network(item));
         }
-        ui.menu_button(strings::text("RepositoryGitFlow"), |ui| {
+        context_menu::separator(ui);
+        self.repository_row(ui, Item::Stash);
+        self.repository_row_stashes(ui);
+        self.repository_row_reflog(ui);
+        context_menu::separator(ui);
+        for item in [Item::Branch, Item::Tag, Item::Worktree, Item::PruneWorktrees] {
+            self.repository_row(ui, item);
+        }
+        context_menu::separator(ui);
+        context_menu::submenu(ui, strings::text("RepositoryGitFlow"), true, |ui| {
             for item in [Item::FlowInit, Item::Feature(false), Item::Feature(true)] {
                 self.repository_row(ui, item);
             }
         });
-        ui.menu_button(strings::text("RepositoryGitLfs"), |ui| {
+        context_menu::submenu(ui, strings::text("RepositoryGitLfs"), true, |ui| {
             for item in [
                 Item::LfsInstall,
                 Item::LfsFetch,
@@ -258,17 +260,12 @@ impl Workspace {
                 self.repository_row(ui, item);
             }
         });
-        for group in [
-            &[Item::Patch][..],
-            &[Item::Bisect],
-            &[Item::Tool("Explorer"), Item::Tool("Bash")],
-        ] {
-            ui.separator();
-            for &item in group {
-                self.repository_row(ui, item);
-            }
-        }
-        ui.separator();
+        self.repository_row(ui, Item::Patch);
+        self.repository_row(ui, Item::Bisect);
+        context_menu::separator(ui);
+        self.repository_row(ui, Item::Tool("Explorer"));
+        self.repository_row(ui, Item::Tool("Bash"));
+        context_menu::separator(ui);
         let tab = self.tabs.get(self.selected);
         self.remotes.menu(
             ui,
@@ -277,32 +274,29 @@ impl Workspace {
             tab.map(|tab| &tab.remotes),
             None,
         );
-        if ui
-            .add_enabled(
-                self.can_choose_git(),
-                egui::Button::new(strings::text("ChooseGit")),
-            )
+        if context_menu::item(ui, strings::text("ChooseGit"), None, self.can_choose_git())
             .on_disabled_hover_text(strings::text("RustGitSelectionBusy"))
             .clicked()
         {
             self.choose_git(ui.ctx());
-            ui.close();
         }
-        self.repository_row_stashes(ui);
-        self.repository_row_reflog(ui);
+        context_menu::separator(ui);
+        self.repository_row(ui, Item::UndoLastCommit);
     }
 
     /// Filter opens the History filter bar; Ctrl+F does the same from History.
     fn repository_row_filter(&mut self, ui: &mut egui::Ui) {
-        let button = egui::Button::new(strings::text("RepositoryFilter"))
-            .shortcut_text(shortcut_text(ui.ctx(), egui::Modifiers::CTRL, egui::Key::F));
-        if ui
-            .add_enabled(self.tabs.get(self.selected).is_some(), button)
-            .on_disabled_hover_text(strings::text("RepositorySelectFirst"))
-            .clicked()
+        let keys = shortcut_text(ui.ctx(), egui::Modifiers::CTRL, egui::Key::F);
+        if context_menu::item(
+            ui,
+            strings::text("RepositoryFilter"),
+            Some(&keys),
+            self.tabs.get(self.selected).is_some(),
+        )
+        .on_disabled_hover_text(strings::text("RepositorySelectFirst"))
+        .clicked()
         {
             self.open_history_filter();
-            ui.close();
         }
     }
 
@@ -312,13 +306,11 @@ impl Workspace {
                 .tabs
                 .get(self.selected)
                 .is_some_and(|tab| tab.history.is_some() && !tab.view.identity_blocked);
-        if ui
-            .add_enabled(available, egui::Button::new(strings::text("Stashes")))
+        if context_menu::item(ui, strings::text("Stashes"), None, available)
             .on_disabled_hover_text(strings::text("RepositorySelectFirst"))
             .clicked()
         {
             self.open_stashes(None);
-            ui.close();
         }
     }
 
@@ -647,8 +639,7 @@ impl Dialog {
             |ui| {
                 workspace_style::dialog_body(ui, |ui| {
                     let path = self.snapshot.worktree.to_string_lossy();
-                    ui.add(egui::Label::new(path.as_ref()).truncate())
-                        .on_hover_text(path.as_ref());
+                    ui.add(egui::Label::new(path.as_ref()).truncate());
                     if let Some(commit) = &self.fixed_commit {
                         history_review::commit_card(ui, commit, &self.snapshot);
                     }

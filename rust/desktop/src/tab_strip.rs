@@ -128,28 +128,46 @@ impl Workspace {
                         if response.clicked_by(egui::PointerButton::Middle) {
                             action = Some(workspace_tabs::TabAction::Close(tab.id));
                         }
-                        response.context_menu(|ui| {
+                        context_menu::show(&response, |ui| {
                             use workspace_tabs::TabAction;
-                            for (key, command, enabled) in [
-                                ("RepositoryOpenExplorer", TabAction::OpenTool(tab.id, "Explorer"), true),
-                                ("RepositoryOpenConsole", TabAction::OpenTool(tab.id, "Bash"), true),
-                                ("RefreshRepository", TabAction::Refresh(tab.id), true),
-                                ("MoveLeft", TabAction::Move(tab.id, -1), index > 0),
-                                ("MoveRight", TabAction::Move(tab.id, 1), index + 1 < count),
-                                ("CloseTab", TabAction::Close(tab.id), true),
-                                ("CloseOtherTabs", TabAction::CloseOthers(tab.id), count > 1),
-                            ] {
-                                if ui
-                                    .add_enabled(enabled, egui::Button::new(strings::text(key)))
-                                    .clicked()
-                                {
-                                    action = Some(command);
-                                    ui.close();
+                            use egui::{Key, Modifiers};
+                            // Shortcuts act on the selected tab, so only its menu shows them.
+                            let ctx = ui.ctx().clone();
+                            let keys = |modifiers, key| active.then(|| context_menu::keys(&ctx, modifiers, key));
+                            let close = keys(Modifiers::CTRL, Key::W);
+                            let groups = [
+                                vec![
+                                    ("RefreshRepository", TabAction::Refresh(tab.id), true, keys(Modifiers::NONE, Key::F5)),
+                                    ("RepositoryOpenExplorer", TabAction::OpenTool(tab.id, "Explorer"), true,
+                                        keys(Modifiers::CTRL | Modifiers::ALT, Key::O)),
+                                    ("RepositoryOpenConsole", TabAction::OpenTool(tab.id, "Bash"), true,
+                                        keys(Modifiers::CTRL | Modifiers::ALT, Key::T)),
+                                ],
+                                vec![
+                                    ("MoveLeft", TabAction::Move(tab.id, -1), index > 0, None),
+                                    ("MoveRight", TabAction::Move(tab.id, 1), index + 1 < count, None),
+                                ],
+                            ];
+                            for (n, group) in groups.into_iter().enumerate() {
+                                if n > 0 {
+                                    context_menu::separator(ui);
+                                }
+                                for (key, command, enabled, shortcut) in group {
+                                    if context_menu::item(ui, strings::text(key), shortcut.as_deref(), enabled).clicked() {
+                                        action = Some(command);
+                                    }
                                 }
                             }
                             if let Some(color) = tab_markers::picker(ui, marker) {
                                 action = Some(TabAction::Marker(tab.id, color));
                                 ui.close();
+                            }
+                            context_menu::separator(ui);
+                            if context_menu::item(ui, strings::text("CloseTab"), close.as_deref(), true).clicked() {
+                                action = Some(TabAction::Close(tab.id));
+                            }
+                            if context_menu::item(ui, strings::text("CloseOtherTabs"), None, count > 1).clicked() {
+                                action = Some(TabAction::CloseOthers(tab.id));
                             }
                         });
                         if marker.is_some() {
