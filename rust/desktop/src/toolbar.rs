@@ -22,7 +22,7 @@ impl Workspace {
                     ui.disable();
                 }
                 egui::MenuBar::new().ui(ui, |ui| {
-                    ui.menu_button(strings::text("FileMenu"), |ui| {
+                    let file = ui.menu_button(strings::text("FileMenu"), |ui| {
                         if ui
                             .add_enabled(
                                 self.git.is_some()
@@ -99,8 +99,8 @@ impl Workspace {
                             self.close_tab(self.tabs[self.selected].id, &ctx);
                             ui.close();
                         }
-                    });
-                    ui.menu_button(strings::text("ViewMenu"), |ui| {
+                    }).response;
+                    let view = ui.menu_button(strings::text("ViewMenu"), |ui| {
                         if ui.button(strings::text("ActivityTitle")).clicked() {
                             self.activity_open = true;
                             ui.close();
@@ -133,9 +133,10 @@ impl Workspace {
                             ui.separator();
                             ui.label(tab.history_notice(&ctx));
                         }
-                    });
-                    ui.menu_button(strings::text("RepositoryMenu"), |ui| self.repository_menu(ui));
-                    ui.menu_button(strings::text("WindowMenu"), |ui| {
+                    }).response;
+                    let repository =
+                        ui.menu_button(strings::text("RepositoryMenu"), |ui| self.repository_menu(ui)).response;
+                    let window = ui.menu_button(strings::text("WindowMenu"), |ui| {
                         if ui.button(strings::text("WindowMinimize")).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                             ui.close();
@@ -149,8 +150,8 @@ impl Workspace {
                             self.close(&ctx);
                             ui.close();
                         }
-                    });
-                    ui.menu_button(strings::text("HelpMenu"), |ui| {
+                    }).response;
+                    let help = ui.menu_button(strings::text("HelpMenu"), |ui| {
                         for key in ["HelpReleaseNotes", "HelpShortcuts"] {
                             if ui.button(strings::text(key)).clicked() {
                                 repository_menu::open_help(&ctx, key);
@@ -161,7 +162,14 @@ impl Workspace {
                             self.updater.open_window(&ctx);
                             ui.close();
                         }
-                    });
+                    }).response;
+                    // Like a Windows menu, an open menu closes when a click elsewhere takes focus from Shovel.
+                    // Before the caption controls, so the drag strip comes back in the same frame.
+                    if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(false))) {
+                        for title in [file, view, repository, window, help] {
+                            egui::Popup::close_id(&ctx, egui::Popup::default_response_id(&title));
+                        }
+                    }
                     caption::controls(ui);
                 });
                 ui.allocate_ui_with_layout(

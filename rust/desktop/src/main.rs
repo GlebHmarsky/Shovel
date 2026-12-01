@@ -156,6 +156,8 @@ mod workspace_tabs_tests;
 #[cfg(test)]
 mod workspace_layout_tests;
 #[cfg(test)]
+mod menu_bar_tests;
+#[cfg(test)]
 mod workspace_sidebar_tests;
 #[cfg(test)]
 mod workspace_history_actions_tests;
