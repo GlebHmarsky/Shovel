@@ -405,7 +405,8 @@ pub fn show_light_dismiss_window(
 
 /// The shared tab: flat text that turns the Appearance accent, with an accent underline, when
 /// selected. Hover, press and keyboard focus show their own feedback; the width never changes
-/// with selection. Use it for view switches such as Activity's All / User / Background.
+/// with selection; inactive tabs are muted. Use it for view switches such as Activity's
+/// All / User / Background and the details pane's Commit / Changed Files.
 pub fn accent_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
     let p = Palette::current(ui);
     let font = egui::TextStyle::Button.resolve(ui.style());
@@ -414,7 +415,7 @@ pub fn accent_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Respo
     } else if selected {
         p.accent
     } else {
-        p.text
+        p.muted
     };
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
     let size = egui::vec2(galley.size().x + 20., 26.);
@@ -756,24 +757,6 @@ pub fn pane(fill: Color32, horizontal: i8, vertical: i8) -> egui::Frame {
     egui::Frame::new()
         .fill(fill)
         .inner_margin(egui::Margin::symmetric(horizontal, vertical))
-}
-
-pub fn lower_tab(ui: &mut egui::Ui, active: bool, label: String) -> egui::Response {
-    let p = Palette::current(ui);
-    let label = egui::RichText::new(label).color(if active { p.accent } else { p.text });
-    let response = ui.add(
-        egui::Button::new(label)
-            .selected(active)
-            .fill(p.sidebar)
-            .min_size(egui::vec2(0., 26.)),
-    );
-    if active {
-        ui.painter().line_segment(
-            [response.rect.left_bottom(), response.rect.right_bottom()],
-            Stroke::new(2., p.accent),
-        );
-    }
-    response
 }
 
 pub const TOOLBAR_HEIGHT: f32 = 38.;
