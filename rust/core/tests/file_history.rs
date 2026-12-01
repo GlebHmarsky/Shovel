@@ -56,7 +56,7 @@ fn selected(context: &Context, path: &str) -> Change {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn rename_history_pages_keep_captured_tip_and_per_commit_paths_with_committed_blame() {
+fn rename_history_streams_one_list_at_the_captured_tip_with_per_commit_paths_and_committed_blame() {
     let f = Fixture::new();
     let mut stream = String::new();
     for i in 1..=205 {
@@ -81,49 +81,49 @@ fn rename_history_pages_keep_captured_tip_and_per_commit_paths_with_committed_bl
     let entry = selected(&c, "new.txt");
     let cancel = Cancellation::default();
     let index = fs::read(f.root.join(".git/index")).unwrap();
-    let first = f.git.file_history(&c, &entry, None, &cancel).unwrap();
-    let next = f
+    // One listing, handed out in batches while Git lists.
+    let mut batches = vec![];
+    let end = f
         .git
-        .file_history(&c, &entry, first.next.as_ref(), &cancel)
+        .file_history(&c, &entry, &cancel, |rows| batches.push(rows))
         .unwrap();
-    assert_eq!(first.entries.len(), 200);
-    assert_eq!(next.entries.len(), 6);
-    assert!(next.next.is_none());
-    assert_eq!(first.entries[0].path, "new.txt");
-    assert!(
-        first.entries[1..]
-            .iter()
-            .chain(&next.entries)
-            .all(|e| e.path == "old.txt")
-    );
-    assert_eq!(first.next.as_ref().unwrap().path, "old.txt");
-    assert_eq!(first.next.as_ref().unwrap().offset, 200);
+    assert_eq!(end, file_history::End::Complete);
+    assert!(batches.iter().all(|batch| !batch.is_empty()));
+    let rows = batches.concat();
+    assert_eq!(rows.len(), 206);
+    assert_eq!(&*rows[0].path, "new.txt");
+    assert_eq!(rows[0].code, 'R');
+    assert_eq!(rows[0].original.as_deref(), Some("old.txt"));
+    assert!(rows[1..].iter().all(|e| &*e.path == "old.txt"));
     assert_eq!(
-        first
-            .entries
-            .iter()
-            .chain(&next.entries)
+        rows.iter()
             .map(|e| &e.commit.hash)
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
         206
     );
-    assert!(next.entries[0].commit.message.contains("full body שלום"));
+    assert!(rows[200].commit.message.contains("full body שלום"));
     let blame = f.git.file_blame(&c, &entry, &cancel).unwrap();
     assert_eq!(blame[0].text, "line 205");
     assert_eq!(blame[0].email, "a@example.invalid");
     assert_eq!(blame[0].number, 1);
     assert_eq!(fs::read(f.root.join(".git/index")).unwrap(), index);
     f.cmd(&["commit", "-am", "later tip"], &[]);
-    let pinned = f.git.file_history(&c, &entry, None, &cancel).unwrap();
-    assert_eq!(pinned.entries[0].commit.hash, first.entries[0].commit.hash);
+    assert_eq!(history(&f, &c, &entry, &cancel).unwrap()[0].commit.hash, rows[0].commit.hash);
     assert_eq!(f.git.file_blame(&c, &entry, &cancel).unwrap(), blame);
-    let mut bad = first.next.unwrap();
-    bad.offset = 199;
-    assert!(f.git.file_history(&c, &entry, Some(&bad), &cancel).is_err());
-    bad.offset = 200;
-    bad.path = "../outside".into();
-    assert!(f.git.file_history(&c, &entry, Some(&bad), &cancel).is_err());
+    let message = f.git.file_history_message(&c, &rows[200].commit.hash, &cancel).unwrap();
+    assert!(message.contains("full body שלום"));
+}
+
+fn history(
+    f: &Fixture,
+    c: &Context,
+    entry: &Change,
+    cancel: &Cancellation,
+) -> Result<Vec<file_history::Entry>, shovel_core::operation::Error> {
+    let mut rows = vec![];
+    f.git.file_history(c, entry, cancel, |batch| rows.extend(batch))?;
+    Ok(rows)
 }
 
 #[test]
@@ -146,16 +146,11 @@ fn first_parent_merge_scope_and_staged_rename_blame_exclude_working_changes() {
     let entry = selected(&c, "-literal[1] שלום.txt");
     assert_eq!(entry.group, Group::Staged);
     assert_eq!(entry.code, 'R');
-    let page = f
-        .git
-        .file_history(&c, &entry, None, &Cancellation::default())
-        .unwrap();
-    assert_eq!(page.entries.len(), 2);
-    assert_eq!(page.entries[0].commit.parents.len(), 2);
+    let page = history(&f, &c, &entry, &Cancellation::default()).unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(page[0].commit.parents.len(), 2);
     assert!(
-        !page
-            .entries
-            .iter()
+        !page.iter()
             .any(|e| e.commit.subject() == "side change")
     );
     let lines = f
@@ -167,9 +162,7 @@ fn first_parent_merge_scope_and_staged_rename_blame_exclude_working_changes() {
     let cancelled = Cancellation::default();
     cancelled.cancel();
     assert_eq!(
-        f.git
-            .file_history(&c, &entry, None, &cancelled)
-            .unwrap_err()
+        history(&f, &c, &entry, &cancelled).unwrap_err()
             .code(),
         "ActionResultCancelled"
     );
@@ -183,11 +176,7 @@ fn empty_untracked_unborn_and_binary_blame_states_are_explicit() {
     let c = f.context();
     let entry = selected(&c, "new.txt");
     assert!(
-        f.git
-            .file_history(&c, &entry, None, &Cancellation::default())
-            .unwrap()
-            .entries
-            .is_empty()
+        history(&f, &c, &entry, &Cancellation::default()).unwrap().is_empty()
     );
     assert_eq!(
         f.git
@@ -225,11 +214,7 @@ fn empty_untracked_unborn_and_binary_blame_states_are_explicit() {
     let c = f.context();
     let entry = selected(&c, "never.txt");
     assert!(
-        f.git
-            .file_history(&c, &entry, None, &Cancellation::default())
-            .unwrap()
-            .entries
-            .is_empty()
+        history(&f, &c, &entry, &Cancellation::default()).unwrap().is_empty()
     );
     assert!(
         f.git

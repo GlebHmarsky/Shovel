@@ -141,6 +141,12 @@ impl Pane {
             self.selected_file = Some(path.to_owned());
         }
     }
+    /// The shown commit's whole message, read after it was selected with only its subject.
+    pub(super) fn set_message(&mut self, hash: &str, message: String) {
+        if let Some(commit) = self.selected.as_mut().filter(|commit| commit.hash == hash) {
+            commit.message = message;
+        }
+    }
     pub fn cancel(&mut self) {
         self.cancel.cancel();
         self.prefetch.cancel();

@@ -135,7 +135,7 @@ impl Harness {
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn revision_menu_opens_independent_history_and_restores_only_the_reviewed_working_file() {
     let mut h = Harness::new();
-    h.until(|v| v.page.is_some() && !v.busy && !v.comparison.is_loading());
+    h.until(|v| v.end.is_some() && !v.busy && !v.comparison.is_loading());
     let labels = h.revision_menu("change both files");
     for key in ["HistoricalSeparate", "HistoricalReveal", "FileMenuOpen", "FileMenuExplorer", "HistoricalRestoreAt", "HistoricalSave", "HistoryCopySha", "HistoryCopyInfo"] {
         assert!(labels.contains(&text(key)), "missing {key}: {labels:?}");
@@ -299,9 +299,9 @@ fn inspector_windows_restore_independent_sizes_and_keep_normal_bounds() {
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn file_history_opens_after_layout_and_compares_the_requested_file_then_shows_committed_blame() {
     let mut h = Harness::new();
-    assert!(!h.view.initialized && !h.view.busy && h.view.page.is_none());
-    h.until(|v| v.page.is_some() && !v.busy && !v.comparison.is_loading());
-    assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 2);
+    assert!(!h.view.initialized && !h.view.busy && h.view.end.is_none());
+    h.until(|v| v.end.is_some() && !v.busy && !v.comparison.is_loading());
+    assert_eq!(h.view.rows.len(), 2);
     assert!(
         h.tree()
             .nodes
@@ -318,21 +318,15 @@ fn file_history_opens_after_layout_and_compares_the_requested_file_then_shows_co
         .drop_without_applying_deltas();
     h.click(&text("FileHistoryTab"));
     h.until(|v| !v.busy);
-    assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 2);
+    assert_eq!(h.view.rows.len(), 2);
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn file_history_failed_refresh_retains_rows_and_cancelled_or_closed_generations_cannot_replace_them()
  {
     let mut h = Harness::new();
-    h.until(|v| v.page.is_some() && !v.busy && !v.comparison.is_loading());
-    let hashes = h
-        .view
-        .page
-        .as_ref()
-        .unwrap()
-        .entries
-        .iter()
+    h.until(|v| v.end.is_some() && !v.busy && !v.comparison.is_loading());
+    let hashes = h.view.rows.iter()
         .map(|e| e.commit.hash.clone())
         .collect::<Vec<_>>();
     let original = h.view.git.clone();
@@ -343,12 +337,7 @@ fn file_history_failed_refresh_retains_rows_and_cancelled_or_closed_generations_
     h.until(|v| !v.busy);
     assert_eq!(h.view.status, text("ActionReadFailed"));
     assert_eq!(
-        h.view
-            .page
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
+        h.view.rows.iter()
             .map(|e| e.commit.hash.clone())
             .collect::<Vec<_>>(),
         hashes
@@ -359,54 +348,41 @@ fn file_history_failed_refresh_retains_rows_and_cancelled_or_closed_generations_
     let late = || Event {
         generation: obsolete,
         mode: Mode::History,
-        result: Ok(ResultData::History(Page {
-            entries: vec![],
-            next: None,
-            offset: 0,
-        })),
+        result: Ok(ResultData::Listed(End::Complete)),
     };
     h.view.sender.send(late()).unwrap();
     h.view.poll(&h.ctx);
-    assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 2);
+    assert_eq!(h.view.rows.len(), 2);
     assert_eq!(h.view.status, text("ActionResultCancelled"));
     h.view.close();
     h.view.sender.send(late()).unwrap();
     h.view.poll(&h.ctx);
     assert!(!h.view.open);
-    assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 2);
+    assert_eq!(h.view.rows.len(), 2);
 }
 
+/// A long file history is one list: every revision streams in without pages, only
+/// the visible rows are painted, End reaches the oldest, and closing cancels the read.
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn file_history_older_newer_buttons_page_real_commits_without_advancing_on_failure() {
+fn long_file_history_is_one_list_without_pages_and_closing_cancels_its_read() {
     let mut h = Harness::new();
     let root = h.view.context.repository.worktree.clone();
+    let head = h.view.context.repository.head.clone().unwrap();
     let mut stream = String::new();
-    for i in 1..=203 {
-        let message = format!("revision {i}\n");
-        let content = format!("line {i}\n");
-        stream.push_str(&format!("commit refs/heads/main\nmark :{i}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata {}\n{message}",1700000000+i,message.len()));
+    for i in 1..=600 {
+        let (message, content) = (format!("revision {i}\n"), format!("line {i}\n"));
+        let from = if i == 1 { head.clone() } else { format!(":{}", i - 1) };
         stream.push_str(&format!(
-            "from {}\n",
-            if i == 1 {
-                h.view.context.repository.head.clone().unwrap()
-            } else {
-                format!(":{}", i - 1)
-            }
-        ));
-        stream.push_str(&format!(
-            "M 100644 inline tracked.txt\ndata {}\n{content}\n",
+            "commit refs/heads/main\nmark :{i}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata {}\n{message}from {from}\nM 100644 inline tracked.txt\ndata {}\n{content}\n",
+            1700000000 + i,
+            message.len(),
             content.len()
         ));
     }
     stream.push_str("done\n");
     let command = |args: &[&str], input: &[u8]| {
-        let mut request = h.view.git.request(
-            &root,
-            args.iter().copied(),
-            Lifetime::AcceptedCommand,
-            65536,
-        );
+        let mut request = h.view.git.request(&root, args.iter().copied(), Lifetime::AcceptedCommand, 65536);
         request.input = input.to_vec();
         let r = process::run(&request, &Cancellation::default(), None).unwrap();
         assert!(r.success(), "{r:?}");
@@ -414,35 +390,46 @@ fn file_history_older_newer_buttons_page_real_commits_without_advancing_on_failu
     command(&["fast-import", "--quiet"], stream.as_bytes());
     command(&["reset", "--hard", "HEAD"], &[]);
     fs::write(root.join("tracked.txt"), "working\n").unwrap();
-    let context = Arc::new(
-        h.view
-            .git
-            .working_copy(&root, &Cancellation::default())
-            .unwrap(),
-    );
-    let entry = context
-        .entries
-        .iter()
-        .find(|e| e.path == "tracked.txt")
-        .unwrap()
-        .clone();
-    h.view = Inspector::new(context, entry, h.view.git.clone(), false);
-    h.until(|v| v.page.is_some() && !v.busy);
-    assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 200);
-    let first = h.view.page.as_ref().unwrap().entries[0].commit.hash.clone();
-    h.click(&text("FileHistoryOlder"));
-    h.until(|v| !v.busy && v.offset() == 200);
-    assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 5);
-    assert!(h.view.page.as_ref().unwrap().next.is_none());
-    h.click(&text("FileHistoryNewer"));
-    h.until(|v| !v.busy && v.offset() == 0);
-    assert_eq!(h.view.page.as_ref().unwrap().entries[0].commit.hash, first);
-    let mut missing = (*h.view.git).clone();
-    missing.executable = h.temp.path().join("missing-git.exe");
-    h.view.git = Arc::new(missing);
-    h.click(&text("FileHistoryOlder"));
-    h.until(|v| !v.busy);
-    assert_eq!(h.view.offset(), 0);
-    assert_eq!(h.view.page.as_ref().unwrap().entries.len(), 200);
-    assert_eq!(h.view.status, text("ActionReadFailed"));
+    let git = h.view.git.clone();
+    let context = Arc::new(git.working_copy(&root, &Cancellation::default()).unwrap());
+    let entry = context.entries.iter().find(|e| e.path == "tracked.txt").unwrap().clone();
+    h.view = Inspector::new(context.clone(), entry.clone(), git.clone(), false);
+    h.until(|v| v.end.is_some() && !v.busy);
+    assert_eq!(h.view.end, Some(End::Complete));
+    assert_eq!(h.view.rows.len(), 602);
+    assert_eq!(h.view.status, strings::plural("FileHistoryListed", 602, &["602"]));
+    assert_eq!(h.view.rows[0].commit.subject(), "revision 600");
+    assert_eq!(h.view.selected_index, Some(0));
+    let labels = |h: &mut Harness| h.tree().nodes.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect::<Vec<_>>();
+    let shown = labels(&mut h);
+    assert!(shown.contains(&"revision 600".to_owned()) && !shown.contains(&"root".to_owned()));
+    assert!(!shown.iter().any(|label| label.contains("revision 300")), "only visible rows are painted");
+    let mut render = |events| h.render(events, egui::vec2(1400., 1000.));
+    crate::dialog_keyboard_tests::tap(&mut render, egui::Key::End, egui::Modifiers::NONE);
+    crate::dialog_keyboard_tests::tap(&mut render, egui::Key::ArrowUp, egui::Modifiers::NONE);
+    drop(render);
+    assert_eq!(h.view.selected_index, Some(600));
+    assert_eq!(h.view.selected.as_deref(), Some(h.view.rows[600].commit.hash.as_str()));
+    let shown = labels(&mut h);
+    assert!(shown.contains(&"root".to_owned()) && !shown.contains(&"revision 600".to_owned()), "{shown:?}");
+
+    // Closing while the listing runs cancels it; nothing it read arrives afterwards.
+    h.view = Inspector::new(context, entry, git, false);
+    for _ in 0..5 {
+        if !h.view.initialized {
+            h.render(vec![], egui::vec2(1400., 1000.)).drop_without_applying_deltas();
+        }
+    }
+    assert!(h.view.busy);
+    let cancel = h.view.cancel.clone();
+    h.view.close();
+    assert!(cancel.is_cancelled() && !h.view.busy);
+    let start = Instant::now();
+    while !h.view.read_workers.idle() {
+        assert!(start.elapsed() < Duration::from_secs(20), "the read kept running after close");
+        thread::sleep(Duration::from_millis(5));
+    }
+    h.view.poll(&h.ctx);
+    assert!(h.view.rows.is_empty() && h.view.end.is_none());
+    assert_eq!(h.view.status, text("ActionResultCancelled"));
 }

@@ -538,8 +538,8 @@ fn file_history(shot: &mut Shot) {
         shovel_core::working::Group::Unstaged,
         "src/config.rs",
     ));
-    shot.until("the file history page", |app| {
-        app.editors[0].inspector.as_ref().is_some_and(|view| view.page.is_some() && !view.busy)
+    shot.until("the file history", |app| {
+        app.editors[0].inspector.as_ref().is_some_and(|view| view.end.is_some() && !view.busy)
     });
     shot.settle();
     shot.keep(repo);
