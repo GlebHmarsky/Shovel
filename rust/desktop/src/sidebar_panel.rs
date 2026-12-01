@@ -68,14 +68,14 @@ impl Workspace {
                                 None
                             };
                             let open = self.settings.sidebar_section_open(&tab.path, key);
+                            let count = if key == "Submodules" { tab.sidebar.value.as_ref().map_or(0,|v|v.submodules.len()) }
+                                else if key == "Worktrees" { tab.sidebar.value.as_ref().map_or(0,|v|v.worktrees.len()) }
+                                else { history.snapshot.references.iter().filter(|r|r.name.starts_with(prefix)).count() };
+                            // The guide line beside an open section marks its rows; with none it
+                            // would be a stray stub under the header.
+                            ui.visuals_mut().indent_has_left_vline = count > 0;
                             let group = crate::workspace_style::collapsing_header(
-                                RichText::new(format!(
-                                    "{}  {}",
-                                    strings::text(key),
-                                    if key == "Submodules" { tab.sidebar.value.as_ref().map_or(0,|v|v.submodules.len()) }
-                                    else if key == "Worktrees" { tab.sidebar.value.as_ref().map_or(0,|v|v.worktrees.len()) }
-                                    else { history.snapshot.references.iter().filter(|r|r.name.starts_with(prefix)).count() }
-                                ))
+                                RichText::new(format!("{}  {}", strings::text(key), count))
                                 .strong()
                                 .color(palette.muted),
                             )
