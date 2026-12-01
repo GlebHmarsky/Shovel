@@ -11,17 +11,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 - [ ] **P1** **Incoming ref labels keep their colors.** Tags, local and remote branches and other refs on incoming commits are never grayed out; `origin/master` keeps its bright red outline.
 - [ ] **P1** **Commit hover card.** Replace the History commit tooltip with a small card: author picture and name, subject large, description smaller and muted, friendly date. No hash, UTC offset or ref paths.
 
-## Header
-
-Owner decision 2026-11-29: staging, unstaging, history loading, locating a commit and "Reading changes" never roll the header.
-
-- [ ] **P1** **Two levels.** Quick housekeeping (history refresh, status scans, cache reads) never rolls the header; it shows only a small spinner next to the project name. Real Git operations (Fetch, Pull, Push, Sync, Checkout, Rebase, Clone and similar) roll.
-- [ ] **P1** **Only the project-name line rolls.** The name slides up and the operation text with its spinner slides in on that line; the branch line below stays fixed and visible.
-- [ ] **P1** **Branch icon in the header,** before the branch name, the same icon as the toolbar Branch button.
-- [ ] **P1** **Readable names.** The rolled-in line leads with the operation's one-word button name (Fetch, Pull, Push, Sync), then small muted context as width allows (e.g. "background, origin", or Git's current progress line for Pull and Push). Never "Automatic fetch …". Stays at least ~1.5 s (tunable) even if the operation finished sooner.
-- [ ] **P1** **Sync shows its step:** "Sync" with muted context "fetching" → "pulling" → "pushing", switching in place without re-rolling.
-- [ ] **P1 Regression** **Progress bar.** A thin bar along the bottom edge inside the header block's fixed frame. Real progress where Git reports it (counting and receiving objects for fetch, pull and clone; writing objects for push; LFS counts and bytes), otherwise an indeterminate sliding bar. Shown for Pull, Push, Sync, Clone and LFS; for Fetch only after about 1 s.
-
 ## Toolbar and icons
 
 - [ ] **P1** Owner review: the Branch icon is Phosphor `git-merge` flipped top to bottom (`BRANCH_GLYPH`), because Phosphor's `git-branch` turns at right angles, not 45°. Plain `git-branch` is a one-line change.

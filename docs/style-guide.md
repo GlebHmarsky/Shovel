@@ -28,7 +28,7 @@ Use the Fetch, Pull and Push dialogs as the reference for new Shovel forms. Reus
 ## Layout stability and messages
 
 - Messages never shift or resize the layout: no layout jumps, and no animation. Show something new that needs attention in a modal (`show_dialog` with the close button, Escape and OK), never as inline text that pushes other controls.
-- Two animations are allowed. The header's idle/busy roll stays inside its fixed, clipped block, so nothing else moves. The History filter bar, opened only on request (Ctrl+F, Repository → Filter), slides down and pushes the list. Both honor Windows "reduce animations".
+- Two animations are allowed. The header's idle/busy roll stays inside its fixed, clipped block and moves only the project-name line; the branch line stays. Housekeeping (history, status and sidebar reads, staging, locating) never rolls; it shows a small spinner after the name. A thin progress bar on the block's bottom edge shows Git's real progress, or slides when Git reports none. The History filter bar, opened only on request (Ctrl+F, Repository → Filter), slides down and pushes the list. Both honor Windows "reduce animations".
 
 ## Tabs, type, radius, spacing, tooltips and icons
 

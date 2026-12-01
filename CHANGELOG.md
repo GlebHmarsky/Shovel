@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.71.0 - 2026-12-01
+
+- The header rolls only for real Git work (Fetch, Pull, Push, Sync, Clone, Checkout, Rebase and similar), and only its project-name line moves; the branch line below stays, now with a branch icon. The rolled-in line names the action in one word, with Git's progress or Sync's step (fetching, pulling, pushing) in small text, and a thin bar along the bottom shows real progress. Reading history or changes and staging show only a small spinner next to the name.
+- Repository tabs sit directly on the workspace: no gap or divider lines, a thinner strip, and only the selected tab is rounded and shares the workspace color. The tab's color picker rings the current marker color.
+- The sidebar opens with Tags, Remotes, Submodules and Worktrees collapsed and remembers your choice per repository. Nothing in it is selected until you click it; the current branch and worktree are bold. Rows touch, so several selected stashes read as one block.
+- The details pane's Commit and Changed files are plain tabs in the accent color. The commit message starts at the same spot for every commit, inset under the author with a thin line above it.
+- A new Sync icon (two solid arrows) and a branch icon with its branch leaving at an angle; gray icons no longer show darker seams. Toolbar tooltips say in one line what Fetch, Pull, Push and Sync do.
+- A click next to the menu titles now always closes an open menu, and a menu closes when Shovel loses focus.
+
 ## Rust 0.70.0 - 2026-12-01
 
 - History is one continuous list instead of 200-commit pages. Shovel reads the whole history in the background and the scrollbar covers every commit from the start, so you can drag straight to the first commit; rows not read yet show as faint bars until they arrive. Home, arrows, sidebar "find in history" and filters work across the whole history. Older/Newer/First page and "Showing 1–200" are gone.
