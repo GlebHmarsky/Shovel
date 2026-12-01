@@ -76,6 +76,8 @@ pub(crate) struct Workspace {
     pub(crate) retained_tabs: Vec<Tab>,
     pub(crate) restore_window_layout: bool,
     pub(crate) main_geometry: window_geometry::Geometry,
+    /// The layout startup applied to the still-hidden window, until settings load.
+    pub(crate) startup_layout: Option<window_geometry::startup::MainLayout>,
     pub(crate) selected: usize,
     pub(crate) next_id: u64,
     pub(crate) sender: Sender<Event>,
@@ -116,6 +118,15 @@ pub(crate) struct Workspace {
     pub(crate) deferred_history: std::collections::VecDeque<Event>,
     pub(crate) tab_markers: tab_markers::Controller,
 }
+/// The profile folder: an explicit `--data-directory`, or the per-user default.
+pub(crate) fn profile_directory(profile: Option<PathBuf>) -> PathBuf {
+    profile.unwrap_or_else(|| {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("ShovelRust/Foundation")
+    })
+}
 impl Workspace {
     pub(crate) fn new(context: &eframe::CreationContext<'_>, profile: Option<PathBuf>) -> Self {
         caption::install(context);
@@ -134,11 +145,7 @@ impl Workspace {
         let startup_lease = read_workers.start_required();
         thread::spawn(move || {
             let _lease = startup_lease;
-            let local = std::env::var_os("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            let directory = profile.unwrap_or_else(|| local.join("ShovelRust/Foundation"));
-            let mut store = SettingsStore::new(directory);
+            let mut store = SettingsStore::new(profile_directory(profile));
             let (settings, notice) = match store.load() {
                 Ok(settings) => (settings, None),
                 Err(_) => (Settings::default(), Some(strings::text("SettingsInvalid"))),
@@ -162,6 +169,7 @@ impl Workspace {
             retained_tabs: vec![],
             restore_window_layout: false,
             main_geometry: Default::default(),
+            startup_layout: None,
             selected: 0,
             next_id: 1,
             sender,

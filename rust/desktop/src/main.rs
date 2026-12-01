@@ -87,14 +87,23 @@ fn main() -> eframe::Result {
         .find(|a| a[0] == "--data-directory")
         .map(|a| PathBuf::from(&a[1]))
         .filter(|p| p.is_absolute());
+    // Before the event loop exists: a size- and time-bounded read of just the main
+    // window's layout, so the window is placed while hidden instead of jumping later.
+    let layout = window_geometry::startup::MainLayout::read(
+        workspace::profile_directory(profile.clone()),
+        window_geometry::startup::READ_DEADLINE,
+    );
     renderer::run(|attempt| {
         let (profile, attempt) = (profile.clone(), attempt.clone());
+        let mut options = native_options(&attempt);
+        options.viewport = options.viewport.with_inner_size(layout.size);
         eframe::run_native(
             &strings::text("AppTitle"),
-            native_options(&attempt),
+            options,
             Box::new(move |context| {
                 renderer::created();
                 let mut app = Workspace::new(context, profile);
+                app.place_main_window_before_show(layout);
                 let (status, output) = renderer::describe(context.wgpu_render_state.as_ref(), &attempt);
                 app.operations.record_graphics(status, output);
                 Ok(Box::new(app))
