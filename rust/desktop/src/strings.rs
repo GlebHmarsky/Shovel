@@ -74,6 +74,8 @@ mod tests {
                 continue;
             }
             let source = std::fs::read_to_string(&path).unwrap();
+            // Inline test modules may define their own `text` helper.
+            let source = source.split("mod tests {").next().unwrap_or_default();
             for (at, _) in source.match_indices("text(\"") {
                 // Only the catalogue function: skip `.text("…")` methods and `rich_text(`.
                 let before = source[..at].chars().next_back();
