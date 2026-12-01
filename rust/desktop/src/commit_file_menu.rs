@@ -217,14 +217,8 @@ impl Editor {
         .open_bool(&mut open)
         .show(|ui| {
             let single = menu.selected.entries.len() == 1;
-            header(
-                ui,
-                if single {
-                    text("FileMenuSelectionOne")
-                } else {
-                    strings::format("FileMenuSelection", &[&menu.selected.entries.len().to_string()])
-                },
-            );
+            let count = menu.selected.entries.len();
+            header(ui, strings::plural("FileMenuSelection", count as u64, &[&count.to_string()]));
             let deleted = menu.entry.code == 'D';
             let supported = files::supported(&menu.selected.entries);
             let stage_keys = text("FileMenuStageKeys");
