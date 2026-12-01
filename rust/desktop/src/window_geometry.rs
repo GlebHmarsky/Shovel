@@ -80,6 +80,9 @@ pub struct Geometry {
     pub native_size: Option<egui::Vec2>,
     /// The last normal (not maximized or minimized) outer rectangle.
     pub outer: Option<placement::Placement>,
+    /// While maximized, the maximized outer rectangle: it tells which monitor the window
+    /// is maximized on, which can differ from `outer`'s (Win+Shift+Arrow).
+    pub maximized_on: Option<placement::Placement>,
 }
 impl Geometry {
     pub fn observe(&mut self, ctx: &egui::Context) {
@@ -92,18 +95,25 @@ impl Geometry {
         }
         ctx.input(|input| {
             let viewport = input.viewport();
-            if viewport.maximized.unwrap_or(false) || viewport.minimized.unwrap_or(false) {
+            let outer = viewport
+                .outer_rect
+                .zip(viewport.native_pixels_per_point)
+                .and_then(|(rect, scale)| placement::Placement::from_viewport(rect, input.pixels_per_point(), scale));
+            if viewport.minimized.unwrap_or(false) {
                 return;
             }
+            if viewport.maximized.unwrap_or(false) {
+                self.maximized_on = outer.or(self.maximized_on);
+                return;
+            }
+            self.maximized_on = None;
             if let Some(rect) = viewport.inner_rect {
                 let size = rect.size() * zoom;
                 if size.is_finite() && size.x > 0. && size.y > 0. {
                     self.native_size = Some(size);
                 }
             }
-            if let (Some(rect), Some(scale)) = (viewport.outer_rect, viewport.native_pixels_per_point)
-                && let Some(outer) = placement::Placement::from_viewport(rect, input.pixels_per_point(), scale)
-            {
+            if let Some(outer) = outer {
                 self.outer = Some(outer);
             }
         });

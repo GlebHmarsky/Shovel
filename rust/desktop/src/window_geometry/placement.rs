@@ -172,6 +172,28 @@ pub fn restore(saved: Placement, monitor: Option<Bounds>, monitors: &[Monitor]) 
     ))
 }
 
+/// The normal rectangle to save for a window that is `maximized` (its maximized outer
+/// rectangle) or not (`None`). Maximized on another monitor than its last normal rectangle
+/// (Win+Shift+Arrow moves a maximized window without restoring it), it moves there as
+/// Windows moves its restore position: the same offset from the work area's corner and
+/// the same logical size at that monitor's scale, inside its work area. Reopened, it is
+/// maximized on the monitor it was closed on, and restoring it stays there.
+pub fn follow_maximized(normal: Placement, maximized: Option<Placement>, monitors: &[Monitor]) -> Placement {
+    let Some(maximized) = maximized else { return normal };
+    let (Some(from), Some(to)) = (monitor_of(normal.bounds, monitors), monitor_of(maximized.bounds, monitors)) else {
+        return normal;
+    };
+    if from.area == to.area {
+        return normal;
+    }
+    let factor = to.scale / normal.scale;
+    let pixels = |value: i32| (value as f32 * factor).round() as i32;
+    let (width, height) = (pixels(normal.bounds.width()).min(to.work.width()), pixels(normal.bounds.height()).min(to.work.height()));
+    let left = (to.work.left + pixels(normal.bounds.left - from.work.left)).clamp(to.work.left, to.work.right - width);
+    let top = (to.work.top + pixels(normal.bounds.top - from.work.top)).clamp(to.work.top, to.work.bottom - height);
+    Placement { bounds: Bounds::new(left, top, width, height), scale: to.scale }
+}
+
 /// The caption strip must stay on the work area: its top edge inside it (with slack
 /// for the invisible resize border) and enough of its width to grab.
 fn reachable(bounds: Bounds, monitor: &Monitor) -> bool {
@@ -371,6 +393,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_window_maximized_onto_another_scale_monitor_reopens_there() {
+        let left = monitor(Bounds::new(0, 0, 1920, 1080), 48, 1., true);
+        let right = monitor(Bounds::new(1920, -200, 2880, 1620), 72, 1.5, false);
+        let monitors = [left, right];
+        let normal = Bounds::new(100, 80, 1200, 800);
+        let ctx = egui::Context::default();
+        let mut geometry = crate::window_geometry::Geometry::default();
+        for _ in 0..2 {
+            frame(&ctx, &mut geometry, normal, 1., false);
+        }
+        // Win+Shift+Right: still maximized, now on the 150 % monitor.
+        frame(&ctx, &mut geometry, right.work, 1.5, true);
+        assert_eq!(geometry.outer.unwrap().bounds, normal, "a maximized frame keeps the normal rectangle");
+        let closed = follow_maximized(geometry.outer.unwrap(), geometry.maximized_on, &monitors);
+        // The same offset from the work area's corner and the same logical size, in 150 % pixels.
+        let moved = Bounds::new(1920 + 150, -200 + 120, 1800, 1200);
+        assert_eq!((closed.bounds, closed.scale), (moved, 1.5));
+        let area = monitor_of(closed.bounds, &monitors).map(|m| m.area);
+        assert_eq!(area, Some(right.area));
+        let mut layout = serde_json::Map::new();
+        layout.extend(fields(closed, area).map(|(k, v)| (k.to_owned(), v)));
+        let (placement, area) = saved(&serde_json::Value::Object(layout)).unwrap();
+        assert_eq!(restore(placement, area, &monitors), Some(moved));
+        // Maximized on its own monitor, or restored, the normal rectangle stays.
+        frame(&ctx, &mut geometry, left.work, 1., true);
+        assert_eq!(follow_maximized(geometry.outer.unwrap(), geometry.maximized_on, &monitors).bounds, normal);
+        frame(&ctx, &mut geometry, normal, 1., false);
+        assert_eq!(geometry.maximized_on, None);
+        // A normal rectangle that would hang off the smaller work area is pulled inside it.
+        let edge = Placement { bounds: Bounds::new(4000, 300, 1600, 1000), scale: 1.5 };
+        let back = follow_maximized(edge, Some(Placement { bounds: left.work, scale: 1. }), &monitors);
+        assert_eq!((back.bounds, back.scale), (Bounds::new(1920 - 1067, 333, 1067, 667), 1.));
     }
 
     #[test]
