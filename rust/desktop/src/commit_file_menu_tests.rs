@@ -105,8 +105,10 @@ impl Harness {
             if ready(&self.editor) {
                 return;
             }
+            // A hang guard, not a speed check: a stash or discard starts many Git
+            // processes and takes over 25 s on a loaded machine (testing.md).
             assert!(
-                start.elapsed() < Duration::from_secs(25),
+                start.elapsed() < Duration::from_secs(60),
                 "{:?}",
                 self.editor.status
             );
