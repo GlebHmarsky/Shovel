@@ -185,8 +185,12 @@ impl Git {
             }
         };
         let capped = parser.capped;
-        // A capped list stops Git: the one extra record is not needed.
-        drop(stop);
+        // A capped list stops Git: the one extra record is not needed. A list
+        // whose output closed must not: Git closes its output before its
+        // process ends, so a stop now could still turn its exit into Cancelled.
+        if !ended {
+            stop.0.cancel();
+        }
         drop(receiver);
         let result = process.join().map_err(|_| std::io::Error::other("file history worker stopped"));
         if ended {
