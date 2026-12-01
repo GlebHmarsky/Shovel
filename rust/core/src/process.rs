@@ -15,6 +15,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -137,6 +138,11 @@ pub struct Request {
     /// read slot only until its first output: the slot pays for the start and
     /// the first rows, and a long stream must not starve the other reads.
     pub(crate) stream: bool,
+    /// Standard input that arrives after the start, instead of `input`, so the
+    /// start overlaps the work that produces it. Dropping the sender unsent
+    /// stops the process with standard input still open: a `log --stdin` that
+    /// saw end of input without revisions would list HEAD instead. Reads only.
+    pub(crate) later_input: Option<Mutex<Option<mpsc::Receiver<Vec<u8>>>>>,
 }
 impl Request {
     pub fn new(
@@ -155,6 +161,7 @@ impl Request {
             lifetime: Lifetime::Read,
             foreground_read: false,
             stream: false,
+            later_input: None,
         }
     }
 }
@@ -425,6 +432,17 @@ pub fn run(
     run_before_launch(request, cancel, callback, || {})
 }
 
+/// [`run`] that calls `admitted` once the request holds its slot, just before
+/// the process starts. It is not called when the request is cancelled first.
+pub(crate) fn run_admitted(
+    request: &Request,
+    cancel: &Cancellation,
+    callback: Option<OutputCallback>,
+    admitted: impl FnOnce(),
+) -> std::io::Result<Result> {
+    run_before_launch(request, cancel, callback, admitted)
+}
+
 fn run_before_launch(
     request: &Request,
     cancel: &Cancellation,
@@ -437,9 +455,15 @@ fn run_before_launch(
         || request.capture_limit == 0
         || request.capture_limit > 64 * 1024 * 1024
         || request.input.len() > 64 * 1024 * 1024
+        || (request.later_input.is_some()
+            && (request.lifetime == Lifetime::AcceptedCommand || !request.input.is_empty()))
     {
         return Err(invalid());
     }
+    let later_input = match &request.later_input {
+        Some(later) => Some(later.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or_else(invalid)?),
+        None => None,
+    };
     let (lane, foreground) = match request.lifetime {
         Lifetime::AcceptedCommand => (&COMMANDS, false),
         Lifetime::AutomaticFetch => (&READS, false),
@@ -519,12 +543,28 @@ fn run_before_launch(
         true,
         None,
     )?;
-    let writer = if request.input.is_empty() {
+    // Set when later input was abandoned: the process is stopped like a cancelled one.
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let writer = if let Some(later) = later_input {
+        let abandoned = abandoned.clone();
+        Some(thread::Builder::new().spawn(move || {
+            let stdin = File::from(stdin_write);
+            match later.recv() {
+                Ok(input) => (&stdin).write_all(&input).map(|()| None),
+                // Returned, not dropped: standard input stays open until the join,
+                // after the process has been stopped.
+                Err(_) => {
+                    abandoned.store(true, Ordering::Release);
+                    Ok(Some(stdin))
+                }
+            }
+        })?)
+    } else if request.input.is_empty() {
         drop(stdin_write);
         None
     } else {
         let input = request.input.clone();
-        Some(thread::Builder::new().spawn(move || File::from(stdin_write).write_all(&input))?)
+        Some(thread::Builder::new().spawn(move || File::from(stdin_write).write_all(&input).map(|()| None))?)
     };
     let mut process: PROCESS_INFORMATION = unsafe { zeroed() };
     before_launch();
@@ -577,7 +617,7 @@ fn run_before_launch(
             return Err(std::io::Error::last_os_error());
         }
         if cancellable {
-            outcome = if cancel.is_cancelled() {
+            outcome = if cancel.is_cancelled() || abandoned.load(Ordering::Acquire) {
                 Outcome::Cancelled
             } else if overflow.load(Ordering::Acquire) {
                 Outcome::OutputLimit
@@ -608,6 +648,9 @@ fn run_before_launch(
         let input_result = writer.join().map_err(|_| join_error())?;
         if outcome == Outcome::Exited && exit_code == 0 {
             input_result?;
+        }
+        if abandoned.load(Ordering::Acquire) {
+            outcome = Outcome::Cancelled;
         }
     }
     if overflow.load(Ordering::Acquire) && outcome == Outcome::Exited {
