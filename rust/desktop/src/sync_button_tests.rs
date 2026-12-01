@@ -310,6 +310,7 @@ fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
     assert_eq!(target, strings::format("ActivityLabelTarget", &[&text("Sync"), "origin/main"]));
     assert_eq!(run.status, text("ActionFailedShort"), "{}", run.output);
     assert!(run.output.contains("fixture refuses pushes"), "{}", run.output);
+    assert_eq!(run.result.as_deref(), Some("Failed: the remote refused it"), "{}", run.output);
     assert!(!controller.failures().is_empty());
     assert!(controller.push_rejected(&work));
     let fresh = git.inspect(&work, &Cancellation::default()).unwrap();
@@ -358,6 +359,7 @@ fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
     finish(&mut controller);
     let run = controller.runs.last().unwrap();
     assert_eq!(run.status, text("ActionCompletedShort"), "{}", run.output);
+    assert_eq!(run.result.as_deref(), Some("1 new branch"), "{}", run.output);
     let published = git.inspect(&work, &Cancellation::default()).unwrap();
     assert_eq!(published.upstream.as_deref(), Some("refs/remotes/origin/feature"));
     // Publishing confirmed Push without turning on Set upstream for later pushes.

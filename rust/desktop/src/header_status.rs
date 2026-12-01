@@ -8,6 +8,7 @@
 //! block's bottom edge shows Git's progress where Git counts it, and slides where it does not.
 //! With Windows client-area animations off the roll is instant and the bar does not slide.
 use crate::{
+    git_progress::Console,
     strings::{self, text},
     workspace_style::{self, Palette},
 };
@@ -55,47 +56,7 @@ pub struct Reported {
     pub remote: Option<String>,
 }
 
-/// Where each Git progress phase sits in the whole bar, so phases that each count to 100 %
-/// move one bar forward.
-fn phase(title: &str) -> Option<(f32, f32)> {
-    Some(match title.to_ascii_lowercase().as_str() {
-        "enumerating objects" => (0., 0.05),
-        "counting objects" => (0.05, 0.1),
-        "compressing objects" => (0.1, 0.2),
-        "receiving objects" => (0.2, 0.85),
-        "writing objects" => (0.2, 0.95),
-        "resolving deltas" => (0.85, 0.95),
-        "updating files" | "checking out files" => (0.95, 1.),
-        "downloading lfs objects" | "uploading lfs objects" => (0., 1.),
-        _ => return None,
-    })
-}
-
-/// One line of Git's progress output: the text to show and where the bar stands, when Git
-/// counts that phase. Lines that are not Git's own progress (remote messages, errors) are `None`.
-pub fn parse_progress(line: &str) -> Option<(String, Option<f32>)> {
-    let line = line.trim();
-    let line = line.strip_prefix("remote:").map_or(line, str::trim_start);
-    let (title, rest) = line.split_once(": ")?;
-    let rest = rest.trim_start();
-    // Git's shapes: "45% (9/20)…", a running count "1234", or "5, done.".
-    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-    if title.is_empty()
-        || title.len() > 40
-        || !title.chars().all(|c| c.is_ascii_alphabetic() || c == ' ')
-        || after.len() == rest.len()
-        || !(after.is_empty() || after.starts_with('%') || after.starts_with(", done"))
-    {
-        return None;
-    }
-    let percent = rest
-        .split_once('%')
-        .and_then(|(number, _)| number.parse::<f32>().ok())
-        .filter(|percent| (0. ..=100.).contains(percent));
-    let fraction = percent.zip(phase(title)).map(|(percent, (start, end))| start + (end - start) * percent / 100.);
-    let shown = format!("{title}: {}", rest.split_whitespace().collect::<Vec<_>>().join(" "));
-    Some((shown, fraction))
-}
+pub use crate::git_progress::parse_progress;
 
 /// Which operation a report belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -108,26 +69,45 @@ pub enum Key {
     Automatic(PathBuf),
 }
 
+#[derive(Default)]
+struct Entry {
+    reported: Reported,
+    /// Git's redacted output so far, progress lines rewritten in place, for Activity.
+    console: Console,
+}
+
 /// Git's latest progress per running operation. Workers write it from Git's pipes; the header
-/// reads it each frame. The lock is held only to copy a few fields.
+/// and Activity read it each frame. The lock is held only to copy a few fields.
 #[derive(Clone, Default)]
-pub struct Board(Arc<Mutex<HashMap<Key, Reported>>>);
+pub struct Board(Arc<Mutex<HashMap<Key, Entry>>>);
 
 impl Board {
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Entry>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     fn with<T>(&self, key: &Key, change: impl FnOnce(&mut Reported) -> T) -> T {
-        let mut reports = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        change(reports.entry(key.clone()).or_default())
+        change(&mut self.entries().entry(key.clone()).or_default().reported)
     }
     pub fn get(&self, key: &Key) -> Option<Reported> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).cloned()
+        self.entries().get(key).map(|entry| entry.reported.clone())
+    }
+    /// The output so far of the running operation under `key`, for Activity's detail pane.
+    pub fn console(&self, key: &Key) -> Option<String> {
+        self.entries().get(key).map(|entry| entry.console.text().to_owned())
+    }
+    fn automatic_entry<T>(&self, path: &Path, read: impl Fn(&Entry) -> T) -> Option<T> {
+        self.entries().iter().find_map(|(key, entry)| match key {
+            Key::Automatic(fetched) if crate::Workspace::same_path(fetched, path) => Some(read(entry)),
+            _ => None,
+        })
     }
     /// The automatic fetch report for `path`, compared as Shovel compares worktree paths.
     pub fn automatic(&self, path: &Path) -> Option<Reported> {
-        let reports = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        reports.iter().find_map(|(key, reported)| match key {
-            Key::Automatic(fetched) if crate::Workspace::same_path(fetched, path) => Some(reported.clone()),
-            _ => None,
-        })
+        self.automatic_entry(path, |entry| entry.reported.clone())
+    }
+    /// The automatic fetch output for `path`.
+    pub fn automatic_console(&self, path: &Path) -> Option<String> {
+        self.automatic_entry(path, |entry| entry.console.text().to_owned())
     }
     /// The operation reached `stage`: a new Git step starts its line and bar afresh.
     pub fn stage(&self, key: &Key, stage: Stage) {
@@ -146,36 +126,34 @@ impl Board {
     }
     /// The operation ended; the header keeps what it last showed for its minimum time.
     pub fn forget(&self, key: &Key) {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+        self.entries().remove(key);
     }
     /// Records one parsed line; the bar never moves back within a step.
-    fn report(&self, key: &Key, line: String, fraction: Option<f32>) -> bool {
+    fn report(&self, key: &Key, line: String, fraction: Option<f32>) {
         self.with(key, |reported| {
             let fraction = match (reported.fraction, fraction) {
                 (Some(old), Some(new)) => Some(old.max(new)),
                 (old, new) => new.or(old),
             };
-            let changed = reported.line.as_deref() != Some(line.as_str()) || reported.fraction != fraction;
             reported.line = Some(line);
             reported.fraction = fraction;
-            changed
-        })
+        });
     }
-    /// A pipe callback that reads Git's progress from stderr into this board under `key`, then
-    /// hands every chunk on to `forward`. Git separates progress updates with carriage returns.
+    /// A pipe callback that reads Git's progress from stderr into this board under `key`, keeps
+    /// both pipes' complete lines, redacted, as the operation's console, then hands every chunk on
+    /// to `forward`. Git separates progress updates with carriage returns. A partial line waits
+    /// for its end, so a credential split across chunks is redacted whole.
     pub fn observe(&self, key: Key, ctx: &egui::Context, forward: Option<OutputCallback>) -> OutputCallback {
         let board = self.clone();
         let ctx = ctx.clone();
-        let pending = Mutex::new(Vec::<u8>::new());
+        let pending = Mutex::new([Vec::<u8>::new(), Vec::new()]);
         Arc::new(move |stderr, bytes| {
             if let Some(forward) = &forward {
                 forward(stderr, bytes);
             }
-            if !stderr {
-                return;
-            }
             let complete = {
                 let mut pending = pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let pending = &mut pending[usize::from(stderr)];
                 pending.extend_from_slice(bytes);
                 match pending.iter().rposition(|b| matches!(b, b'\r' | b'\n')) {
                     Some(end) => pending.drain(..=end).collect::<Vec<_>>(),
@@ -187,13 +165,13 @@ impl Board {
                     }
                 }
             };
-            let text = String::from_utf8_lossy(&complete);
-            let latest = text.split(['\r', '\n']).filter_map(parse_progress).next_back();
-            if let Some((line, fraction)) = latest
-                && board.report(&key, line, fraction)
-            {
-                ctx.request_repaint();
+            let text = shovel_core::network::redact(&String::from_utf8_lossy(&complete));
+            board.entries().entry(key.clone()).or_default().console.push(&text);
+            let latest = if stderr { text.split(['\r', '\n']).filter_map(parse_progress).next_back() } else { None };
+            if let Some((line, fraction)) = latest {
+                board.report(&key, line, fraction);
             }
+            ctx.request_repaint();
         })
     }
 }

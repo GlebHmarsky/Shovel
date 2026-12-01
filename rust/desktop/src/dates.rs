@@ -20,6 +20,17 @@ enum Stamp {
     Original(NaiveDateTime, FixedOffset),
     /// The instant and the local day it is shown on, so "Today" turns stale at midnight.
     Friendly(DateTime<Utc>, NaiveDate),
+    /// With seconds, for one moment in Activity's details.
+    Seconds(DateTime<Utc>),
+    /// Today's time, or the date of an earlier day, for a list.
+    Clock(DateTime<Utc>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Both,
+    Date,
+    Time,
 }
 
 #[derive(Default)]
@@ -28,6 +39,12 @@ impl ComputerMut<Stamp, String> for Formatter {
     fn compute(&mut self, stamp: Stamp) -> String {
         match stamp {
             Stamp::Local(utc) => display(utc.with_timezone(&Local).naive_local(), false, None),
+            Stamp::Seconds(utc) => display(utc.with_timezone(&Local).naive_local(), true, None),
+            Stamp::Clock(utc) => {
+                let wall = utc.with_timezone(&Local).naive_local();
+                let today = wall.date() == Local::now().date_naive();
+                display_part(wall, false, None, if today { Part::Time } else { Part::Date })
+            }
             Stamp::Original(wall, offset) => crate::strings::format(
                 "RustDateWithOffset",
                 &[&display(wall, true, None), &offset.to_string()],
@@ -59,6 +76,16 @@ pub fn friendly<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> String {
     cached(ctx, Stamp::Friendly(timestamp.to_utc(), Local::now().date_naive()))
 }
 
+/// The local date and time with seconds, in the user's format.
+pub fn local_seconds<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> String {
+    cached(ctx, Stamp::Seconds(timestamp.to_utc()))
+}
+
+/// The local time for today, the date for an earlier day.
+pub fn clock<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> String {
+    cached(ctx, Stamp::Clock(timestamp.to_utc()))
+}
+
 pub fn original(ctx: &Context, timestamp: &DateTime<FixedOffset>) -> String {
     cached(
         ctx,
@@ -67,16 +94,27 @@ pub fn original(ctx: &Context, timestamp: &DateTime<FixedOffset>) -> String {
 }
 
 fn display(wall: NaiveDateTime, seconds: bool, locale: Option<&str>) -> String {
+    display_part(wall, seconds, locale, Part::Both)
+}
+
+fn display_part(wall: NaiveDateTime, seconds: bool, locale: Option<&str>, part: Part) -> String {
     let formatted = || -> Option<String> {
-        let date = native_date(wall, DATE_SHORTDATE, locale)?;
-        let clock = native_time(wall, seconds, locale)?;
-        Some(crate::strings::format("RustDateAndTime", &[&date, &clock]))
+        match part {
+            Part::Both => {
+                let date = native_date(wall, DATE_SHORTDATE, locale)?;
+                let clock = native_time(wall, seconds, locale)?;
+                Some(crate::strings::format("RustDateAndTime", &[&date, &clock]))
+            }
+            Part::Date => native_date(wall, DATE_SHORTDATE, locale),
+            Part::Time => native_time(wall, seconds, locale),
+        }
     };
     formatted().unwrap_or_else(|| {
-        wall.format(if seconds {
-            "%Y-%m-%d %H:%M:%S"
-        } else {
-            "%Y-%m-%d %H:%M"
+        wall.format(match (part, seconds) {
+            (Part::Date, _) => "%Y-%m-%d",
+            (Part::Time, _) => "%H:%M",
+            (Part::Both, true) => "%Y-%m-%d %H:%M:%S",
+            (Part::Both, false) => "%Y-%m-%d %H:%M",
         })
         .to_string()
     })
