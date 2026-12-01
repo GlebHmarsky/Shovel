@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace_interaction_tests::{frame, sidebar_click};
+use crate::workspace_interaction_tests::{expand_sidebar, frame, sidebar_click};
 
 fn submodule_fixture(
     ctx: &egui::Context,
@@ -43,6 +43,7 @@ fn submodule_fixture(
         crate::test_askpass(),
     );
     settle_submodule(&mut app, ctx);
+    expand_sidebar(&mut app);
     let child = f.root.join("modules/child");
     (f, app, child, tip)
 }

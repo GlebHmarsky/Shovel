@@ -4,6 +4,61 @@ use crate::workspace_interaction_tests::{RepositoryFixture, frame, record, sideb
 use eframe::App;
 
 #[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn sidebar_opens_with_nothing_selected_and_saves_section_choices_per_repository() {
+    // `main`, `origin/main` and tag `v1` all point at the commit History selects on open.
+    let f = RepositoryFixture::from("workspace-sidebar-sections", |fixture, dir| {
+        let remote = dir.join("remote.git");
+        fixture.command(&["clone", "--quiet", "--bare", ".", remote.to_str().unwrap()]);
+        fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        fixture.command(&["fetch", "--quiet", "origin"]);
+        fixture.command(&["tag", "v1"]);
+    });
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.set_embed_viewports(true);
+    let mut app = f.workspace();
+    app.open(f.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| {
+        let tab = &app.tabs[0];
+        !tab.loading && tab.page.is_some() && tab.sidebar.value.is_some()
+    });
+    let header = |app: &mut Workspace, key: &str| {
+        let name = strings::text(key);
+        visible_label(&ctx, app, |_, label| label.starts_with(&format!("{name}  "))).unwrap()
+    };
+    let worktree = format!("repo  main · {}", strings::text("WorktreeMain"));
+    let rows = ["main", worktree.as_str(), "v1"];
+    // Rows present in one frame, and whether any of them reads as selected.
+    let shown = |app: &mut Workspace| {
+        let tree = crate::workspace_interaction_tests::accessibility(&ctx, app, vec![]);
+        let shown: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.label().is_some_and(|l| rows.contains(&l))).collect();
+        // A selected row reports itself as toggled on.
+        let selected = shown.iter().any(|(_, n)| n.toggled() == Some(egui::accesskit::Toggled::True));
+        let mut labels: Vec<_> = shown.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect();
+        labels.sort();
+        labels.dedup();
+        (labels, selected)
+    };
+
+    assert!(app.tabs[0].selected.is_some(), "History highlights HEAD");
+    // Only Branches (and Stashes) start open, and nothing in them is selected.
+    assert_eq!(shown(&mut app), (vec!["main".to_owned()], false));
+    for key in ["Tags", "Remotes", "Worktrees"] {
+        let label = header(&mut app, key);
+        sidebar_click(&ctx, &mut app, &label, egui::PointerButton::Primary);
+    }
+    // The current branch, its remote branch, the tag on HEAD and this worktree stay unselected.
+    assert_eq!(shown(&mut app), (rows.map(str::to_owned).to_vec(), false));
+    // The choice is saved for this repository only.
+    assert!(app.preferences_dirty && app.settings.sidebar_section_open(&f.root, "Tags"));
+    assert!(!app.settings.sidebar_section_open(&f.root.join("other"), "Tags"));
+    sidebar_click(&ctx, &mut app, "v1", egui::PointerButton::Primary);
+    assert_eq!(app.tabs[0].view.sidebar_selection.as_deref(), Some("refs/tags/v1"));
+    assert!(shown(&mut app).1);
+}
+
+#[test]
 fn reference_navigation_finds_old_tags_and_inspects_stashes_from_the_sidebar() {
     // `old-tag` and a stash sit at the base commit, 220 commits below `main`.
     let temp = tempfile::tempdir().unwrap();
@@ -198,6 +253,7 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
     app.operations.set_authentication_helper(
         crate::test_askpass(),
     );
+    crate::workspace_interaction_tests::expand_sidebar(&mut app);
     let snapshot = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
     let prefs = serde_json::json!([{"Path":snapshot.worktree.to_string_lossy(),"Action":2,"Branch":"main",
         "SourceBranch":"main","Remote":"other","RemoteBranch":"main","Strategy":0,"AllRemotes":true,"AllTags":false,

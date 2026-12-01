@@ -1,7 +1,9 @@
 //! Compatible settings with independent Rust storage. Unknown baseline fields
 //! are retained so importing settings cannot silently discard existing choices.
 mod avatars;
+mod sidebar_sections;
 pub use avatars::{AvatarPreferences, AvatarProvider, avatar_website};
+pub use sidebar_sections::SIDEBAR_SECTIONS;
 use crate::updates::{Channel, PRODUCT};
 use serde_json::{Map, Value, json};
 use std::{
@@ -196,7 +198,6 @@ impl Settings {
         for (name, max) in [
             ("NetworkActions", 60),
             ("WindowLayouts", 32),
-            ("CollapsedSidebarGroups", 256),
             ("RepositoryIdentities", 20),
             ("RepositoryPreferences", 20),
         ] {
@@ -207,6 +208,7 @@ impl Settings {
                 .unwrap_or_default();
             self.set(name, json!(items));
         }
+        self.normalize_sidebar_sections();
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, SettingsError> {
@@ -512,5 +514,47 @@ mod tests {
         reloaded.set(COMMIT_FILE_VIEW, json!("Sideways"));
         reloaded.normalize();
         assert_eq!(reloaded.commit_file_view(), "List");
+    }
+    #[test]
+    fn sidebar_sections_start_collapsed_and_keep_each_repository_choice() {
+        let (one, two) = (Path::new(r"C:\repos\one"), Path::new(r"C:\repos\two"));
+        let open = |s: &Settings, repo, section| s.sidebar_section_open(repo, section);
+        let mut settings = Settings::default();
+        for (section, expected) in [
+            ("Branches", true),
+            ("Stashes", true),
+            ("Remotes/origin", true),
+            ("Remotes", false),
+            ("Tags", false),
+            ("Submodules", false),
+            ("Worktrees", false),
+        ] {
+            assert_eq!(open(&settings, one, section), expected, "{section}");
+        }
+        settings.set_sidebar_section_open(one, "Tags", true);
+        settings.set_sidebar_section_open(one, "Branches", false);
+        // Older profiles listed collapsed sections; they move into the new entries once.
+        settings.set("CollapsedSidebarGroups", json!([r"C:\repos\two|Stashes"]));
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::new(temp.path().into());
+        store.load().unwrap();
+        store.save(&settings).unwrap();
+        let mut reloaded = SettingsStore::new(temp.path().into()).load().unwrap();
+        assert!(reloaded.get("CollapsedSidebarGroups").is_none());
+        // Keyed by repository, ignoring path case.
+        assert!(open(&reloaded, Path::new(r"c:\REPOS\one"), "Tags"));
+        assert!(!open(&reloaded, one, "Branches"));
+        assert!(!open(&reloaded, two, "Stashes"));
+        assert!(!open(&reloaded, two, "Tags") && open(&reloaded, two, "Branches"));
+        // Bounded: the oldest repositories and sections give way.
+        for n in 0..40 {
+            reloaded.set_sidebar_section_open(two, &format!("Remotes/r{n:02}"), false);
+            reloaded.set_sidebar_section_open(&PathBuf::from(format!(r"C:\r{n}")), "Tags", true);
+        }
+        reloaded.normalize();
+        let entries = reloaded.get(SIDEBAR_SECTIONS).and_then(Value::as_array).unwrap();
+        assert_eq!(entries.len(), 20);
+        assert!(!open(&reloaded, one, "Tags") && open(&reloaded, Path::new(r"C:\r39"), "Tags"));
+        assert!(entries.iter().all(|e| e["Sections"].as_object().unwrap().len() <= 16));
     }
 }
