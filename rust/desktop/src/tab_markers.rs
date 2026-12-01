@@ -74,12 +74,6 @@ impl Status {
     }
 }
 
-pub(super) fn marker<'a>(color: Color, status: Status) -> egui::Atom<'a> {
-    egui::Atom::paint((14., 14.), move |ui, args| {
-        paint_marker(ui.painter(), args.rect.center(), color, status);
-    })
-}
-
 pub(super) fn paint_marker(painter: &egui::Painter, center: egui::Pos2, color: Color, status: Status) {
     let (_, _, color) = color.properties();
         if status == Status::Changed {
@@ -99,44 +93,18 @@ pub(super) fn paint_marker(painter: &egui::Painter, center: egui::Pos2, color: C
 pub(super) fn picker(ui: &mut egui::Ui, current: Option<Color>) -> Option<Option<Color>> {
     ui.separator();
     let mut choice = None;
+    // The same swatches as the Appearance accent: the current choice, or "no marker", is ringed.
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.;
-        for color in Color::ALL {
-            let label = strings::text(color.properties().1);
-            let response = ui.add_sized(
-                [20., 20.],
-                egui::Button::new(marker(color, Status::Changed))
-                    .selected(current == Some(color))
-                    .frame_when_inactive(false),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label)
-            });
-            if response.on_hover_text(label).clicked() {
-                choice = Some(Some(color));
+        ui.spacing_mut().item_spacing.x = 0.;
+        for color in Color::ALL.map(Some).into_iter().chain([None]) {
+            let (label, fill) = match color {
+                Some(color) => (color.properties().1, Some(color.properties().2)),
+                None => ("TabMarkerClear", None),
+            };
+            let label = strings::text(label);
+            if workspace_style::swatch(ui, fill, current == color, &label).clicked() {
+                choice = Some(color);
             }
-        }
-        let label = strings::text("TabMarkerClear");
-        let clear = egui::Atom::paint((14., 14.), |ui, args| {
-            let c = args.rect.center();
-            let stroke = egui::Stroke::new(1., workspace_style::Palette::current(ui).muted);
-            ui.painter().circle_stroke(c, 5., stroke);
-            for dy in [-2., 2.] {
-                ui.painter()
-                    .line_segment([c + egui::vec2(-2., dy), c + egui::vec2(2., -dy)], stroke);
-            }
-        });
-        let response = ui.add_enabled(
-            current.is_some(),
-            egui::Button::new(clear)
-                .min_size(egui::vec2(20., 20.))
-                .frame_when_inactive(false),
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), &label)
-        });
-        if response.on_hover_text(label).clicked() {
-            choice = Some(None);
         }
     });
     choice
@@ -444,6 +412,30 @@ mod tests {
         history_view::tests::Fixture,
         workspace_interaction_tests::{frame, sidebar_click, sidebar_point},
     };
+
+    #[test]
+    fn picker_rings_the_current_marker_or_no_marker() {
+        for (current, ringed) in [(Some(Color::Green), "TabMarkerGreen"), (None, "TabMarkerClear")] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(picker(ui, current).is_none());
+            });
+            output.textures_delta.clear();
+            let tree = output.platform_output.accesskit_update.take().unwrap();
+            let swatches: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == egui::accesskit::Role::RadioButton)
+                .map(|(_, node)| (node.label().unwrap().to_owned(), node.toggled()))
+                .collect();
+            assert_eq!(swatches.len(), Color::ALL.len() + 1);
+            for (label, toggled) in swatches {
+                let on = label == strings::text(ringed);
+                assert_eq!(toggled, Some(on.into()), "{label}");
+            }
+        }
+    }
 
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]

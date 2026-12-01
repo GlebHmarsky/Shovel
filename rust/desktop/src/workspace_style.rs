@@ -96,7 +96,8 @@ impl Palette {
             Self {
                 high_contrast: false,
                 chrome: Color32::from_rgb(27, 27, 27),
-                tab_strip: Color32::from_rgb(23, 23, 23),
+                // The repository tab strip is near-black in both themes.
+                tab_strip: Color32::from_rgb(16, 16, 16),
                 canvas: Color32::from_rgb(34, 34, 34),
                 sidebar: Color32::from_rgb(43, 43, 43),
                 panel: Color32::from_rgb(50, 50, 50),
@@ -124,7 +125,7 @@ impl Palette {
             Self {
                 high_contrast: false,
                 chrome: Color32::from_rgb(243, 243, 243),
-                tab_strip: Color32::from_rgb(232, 232, 232),
+                tab_strip: Color32::from_rgb(16, 16, 16),
                 canvas: Color32::from_rgb(255, 255, 255),
                 sidebar: Color32::from_rgb(236, 236, 236),
                 panel: Color32::from_rgb(247, 247, 247),
@@ -441,6 +442,42 @@ pub fn accent_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Respo
             painter.rect_stroke(rect, 4., Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
         }
         painter.galley(rect.center() - galley.size() / 2., galley, color);
+    }
+    response
+}
+
+/// The shared color swatch for a row of color choices (Settings → Appearance accent, a
+/// repository tab's marker): a disc of `color`, or a slashed empty disc for "none", with a
+/// ring around the chosen one, a thin ring on hover, a focus outline, and `name` for screen
+/// readers and the tooltip.
+pub fn swatch(ui: &mut egui::Ui, color: Option<Color32>, selected: bool, name: &str) -> egui::Response {
+    const SIZE: f32 = 26.;
+    let p = Palette::current(ui);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(SIZE, SIZE), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name)
+    });
+    let response = response.on_hover_text(name);
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let center = rect.center();
+        if selected {
+            painter.circle_stroke(center, 12., Stroke::new(2., p.text));
+        } else if response.hovered() {
+            painter.circle_stroke(center, 12., Stroke::new(1., p.muted));
+        }
+        let disc = 8.5;
+        if let Some(color) = color {
+            painter.circle(center, disc, color, Stroke::new(1., p.border));
+        } else {
+            let stroke = Stroke::new(1.5, p.muted);
+            painter.circle_stroke(center, disc - 0.5, stroke);
+            let slash = egui::vec2(1., -1.) * (disc - 0.5) * std::f32::consts::FRAC_1_SQRT_2;
+            painter.line_segment([center - slash, center + slash], stroke);
+        }
+        if response.has_focus() {
+            painter.rect_stroke(rect, radius::SMALL, Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+        }
     }
     response
 }
