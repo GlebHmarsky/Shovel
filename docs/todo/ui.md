@@ -28,8 +28,9 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## Menus and tooltips
 
+- [ ] **P1** Owner review: the tooltip review removed every hash tooltip, including in destructive reviews (reset, undo, tag delete, force push). The style guide's target rule asks for the exact SHA on demand; it is still available through Copy SHA and the details pane. Decide whether reviews need it back (as text, not a tooltip).
+
 - [ ] **P1** **Context menu audit:** one style for item order logic, separators, disabled states, shortcut hints on the right, and open/close behavior. Headless tests for open, hover-switch and close.
-- [ ] **P1** **Tooltip review.** Check every tooltip against the style-guide rule; delete ones that only repeat the visible label. Technical detail stays available elsewhere (details pane, Activity).
 
 ## Density and type
 
