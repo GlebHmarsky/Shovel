@@ -8,4 +8,4 @@ None open.
 
 ## Gaps
 
-- [ ] **P2** Localization readiness: all text is in `strings.json`; check plural forms, date formats and right-to-left handling before adding a second language.
+- [ ] **P2** Second language, when one is wanted: a catalogue per language with English fallback chosen from the Windows UI language, its CLDR plural rule in `strings::plural_category`, digit grouping for plain `{0}` counts, longer-text checks on fixed widths, and RTL (label reordering, isolates for inserted paths and names, mirrored layout, fonts). Plural forms, regional dates and single templates are in place (0.74.0).
