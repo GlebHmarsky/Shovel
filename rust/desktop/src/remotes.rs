@@ -185,32 +185,27 @@ impl Dialogs {
         cache: Option<&Cache>,
         name: Option<&str>,
     ) {
-        if ui
-            .add_enabled(
-                snapshot.is_some(),
-                egui::Button::new(text("RemoteAddTitle")),
-            )
+        if crate::context_menu::item(ui, text("RemoteAddTitle"), None, snapshot.is_some())
             .on_disabled_hover_text(text("ActionWaitingShort"))
             .clicked()
         {
             self.add(snapshot.unwrap());
-            ui.close();
         }
         let value = cache.and_then(|c| c.value.as_ref());
-        if ui
-            .add_enabled(
-                snapshot.is_some() && value.is_some(),
-                egui::Button::new(text("RemoteManageMenu")),
-            )
-            .on_disabled_hover_text(
-                cache
-                    .and_then(|c| c.error.clone())
-                    .unwrap_or_else(|| text("RemoteManageLoading")),
-            )
-            .clicked()
+        if crate::context_menu::item(
+            ui,
+            text("RemoteManageMenu"),
+            None,
+            snapshot.is_some() && value.is_some(),
+        )
+        .on_disabled_hover_text(
+            cache
+                .and_then(|c| c.error.clone())
+                .unwrap_or_else(|| text("RemoteManageLoading")),
+        )
+        .clicked()
         {
             self.manage(snapshot.unwrap(), value.unwrap(), name);
-            ui.close();
         }
     }
     pub fn show(

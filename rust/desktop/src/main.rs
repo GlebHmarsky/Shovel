@@ -7,6 +7,7 @@ mod branches;
 mod caption;
 mod commit;
 mod comparison;
+mod context_menu;
 mod conflict;
 mod dates;
 mod diff_view;

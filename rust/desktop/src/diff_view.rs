@@ -481,11 +481,17 @@ impl View {
             ui.memory_mut(|memory| memory.request_focus(focus));
         }
         let mut command = None;
-        response.context_menu(|ui| {
+        crate::context_menu::show(response, |ui| {
             for (choice, key) in actions.commands() {
-                if ui.add_enabled(actions.enabled, egui::Button::new(text(key))).clicked() {
+                // Discard is the destructive one and always comes last.
+                let item = if matches!(choice, LineCommand::Discard) {
+                    crate::context_menu::separator(ui);
+                    crate::context_menu::danger_item(ui, text(key), None, actions.enabled)
+                } else {
+                    crate::context_menu::item(ui, text(key), None, actions.enabled)
+                };
+                if item.clicked() {
                     command = Some(choice);
-                    ui.close();
                 }
             }
         });

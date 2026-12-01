@@ -1,0 +1,277 @@
+//! The one style for right-click menus.
+//!
+//! Order every menu the same way: the primary action first, then navigation and copy,
+//! destructive actions last in red, with a separator between groups. Shortcut hints sit
+//! right-aligned in muted text and are spoken as the item's keyboard shortcut, not as
+//! part of its name. A disabled item explains itself on hover only when the reason is
+//! not obvious; callers add that with `on_disabled_hover_text`.
+//!
+//! Escape or a click outside closes a menu. A click on a disabled item, a separator or
+//! the header keeps it open, as in Windows menus; choosing an item closes it. Opening a
+//! menu closes any other, because egui keeps one context menu open per viewport and a
+//! right click elsewhere is a click outside the open one.
+use eframe::egui::{self, PopupCloseBehavior};
+
+/// Shows `add` as the context menu of `response` (opened by a right click on it).
+pub fn show<R>(response: &egui::Response, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    popup(egui::Popup::context_menu(response))
+        .show(add)
+        .map(|inner| inner.inner)
+}
+
+/// Gives a menu popup anchored elsewhere (such as the Local Changes file menu, which
+/// opens from cached selection state) the same look and close behavior as [`show`].
+pub fn popup(popup: egui::Popup<'_>) -> egui::Popup<'_> {
+    popup
+        .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .style(egui::containers::menu::menu_style)
+        .gap(0.)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+}
+
+/// The formatted text of a shortcut, for an item's hint.
+pub fn keys(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> String {
+    ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key))
+}
+
+/// A menu item. Choosing it closes the menu.
+pub fn item(ui: &mut egui::Ui, label: impl Into<String>, shortcut: Option<&str>, enabled: bool) -> egui::Response {
+    add(ui, label.into(), shortcut, enabled, false)
+}
+
+/// A destructive item, painted in the error color; place it last, after a separator.
+pub fn danger_item(
+    ui: &mut egui::Ui,
+    label: impl Into<String>,
+    shortcut: Option<&str>,
+    enabled: bool,
+) -> egui::Response {
+    add(ui, label.into(), shortcut, enabled, true)
+}
+
+/// A line between groups.
+pub fn separator(ui: &mut egui::Ui) {
+    ui.separator();
+}
+
+/// A muted, non-interactive line above the items, such as the selection count.
+pub fn header(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.add(egui::Label::new(egui::RichText::new(text.into()).weak()).selectable(false));
+}
+
+/// A submenu that opens on hover. Returns the button's response, so a disabled one can
+/// explain itself.
+pub fn submenu(
+    ui: &mut egui::Ui,
+    label: impl Into<String>,
+    enabled: bool,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let label = label.into();
+    ui.add_enabled_ui(enabled, |ui| ui.menu_button(label, add).response)
+        .inner
+}
+
+fn add(ui: &mut egui::Ui, label: String, shortcut: Option<&str>, enabled: bool, danger: bool) -> egui::Response {
+    let text = if danger && enabled {
+        egui::RichText::new(&label).color(ui.visuals().error_fg_color)
+    } else {
+        egui::RichText::new(&label)
+    };
+    let mut button = egui::Button::new(text);
+    if let Some(shortcut) = shortcut {
+        // Pushed after a growing gap, so it ends at the item's right edge in weak text.
+        button = button.shortcut_text(shortcut);
+    }
+    let response = ui.add_enabled(enabled, button);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(label.as_str());
+        if let Some(shortcut) = shortcut {
+            node.set_keyboard_shortcut(shortcut);
+        }
+    });
+    if response.clicked() {
+        ui.close();
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Two rows, each with its own context menu; the first has two submenus.
+    struct Harness {
+        ctx: egui::Context,
+        chosen: RefCell<Vec<&'static str>>,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            Self { ctx, chosen: RefCell::default() }
+        }
+        fn frame(&self, events: Vec<egui::Event>) -> egui::FullOutput {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 400.))),
+                events,
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    for row in ["Row A", "Row B"] {
+                        let response = ui.add(egui::Button::new(row).sense(egui::Sense::click()));
+                        show(&response, |ui| {
+                            if item(ui, format!("{row} open"), None, true).clicked() {
+                                self.chosen.borrow_mut().push(row);
+                            }
+                            item(ui, "Copy", Some("Ctrl+C"), true);
+                            item(ui, "Unavailable", None, false);
+                            if row == "Row A" {
+                                separator(ui);
+                                submenu(ui, "One", true, |ui| {
+                                    item(ui, "One child", None, true);
+                                });
+                                submenu(ui, "Two", true, |ui| {
+                                    item(ui, "Two child", None, true);
+                                });
+                            }
+                            separator(ui);
+                            danger_item(ui, "Remove", Some("Delete"), true);
+                        });
+                    }
+                });
+            });
+            out.textures_delta.clear();
+            out
+        }
+        /// Center of the first node named `label`, if painted.
+        fn find(&self, label: &str) -> Option<egui::Pos2> {
+            let out = self.frame(vec![]);
+            let found = out.platform_output.accesskit_update.as_ref().and_then(|update| {
+                update.nodes.iter().find_map(|(_, node)| {
+                    (node.label() == Some(label)).then(|| node.bounds()).flatten()
+                })
+            });
+            out.drop_without_applying_deltas();
+            found.map(|r| egui::pos2((r.x0 + r.x1) as f32 / 2., (r.y0 + r.y1) as f32 / 2.))
+        }
+        fn shown(&self, label: &str) -> bool {
+            self.find(label).is_some()
+        }
+        fn click(&self, pos: egui::Pos2, button: egui::PointerButton) {
+            self.frame(vec![egui::Event::PointerMoved(pos)]).drop_without_applying_deltas();
+            for pressed in [true, false] {
+                let event = egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+                self.frame(vec![event]).drop_without_applying_deltas();
+            }
+            self.frame(vec![]).drop_without_applying_deltas();
+        }
+        fn open(&self, row: &str) {
+            let pos = self.find(row).unwrap();
+            self.click(pos, egui::PointerButton::Secondary);
+            assert!(self.shown(&format!("{row} open")), "{row}'s menu did not open");
+        }
+        fn hover(&self, label: &str) {
+            let pos = self.find(label).unwrap();
+            for _ in 0..3 {
+                self.frame(vec![egui::Event::PointerMoved(pos)]).drop_without_applying_deltas();
+            }
+        }
+        fn escape(&self) {
+            for pressed in [true, false] {
+                let event = egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                };
+                self.frame(vec![event]).drop_without_applying_deltas();
+            }
+            self.frame(vec![]).drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn menu_opens_switches_and_closes_on_escape_outside_click_or_choice_only() {
+        let h = Harness::new();
+        h.open("Row A");
+        // Opening another row's menu closes the first.
+        h.open("Row B");
+        assert!(!h.shown("Row A open"));
+        // Hovering one submenu then the other switches between them.
+        h.open("Row A");
+        h.hover("One");
+        assert!(h.shown("One child"));
+        h.hover("Two");
+        assert!(h.shown("Two child") && !h.shown("One child"));
+        // A disabled item does not close the menu; Escape does.
+        let disabled = h.find("Unavailable").unwrap();
+        h.click(disabled, egui::PointerButton::Primary);
+        assert!(h.shown("Row A open"), "a click on a disabled item closed the menu");
+        h.escape();
+        assert!(!h.shown("Row A open") && !egui::Popup::is_any_open(&h.ctx));
+        // A click outside closes it without choosing anything.
+        h.open("Row A");
+        h.click(egui::pos2(500., 350.), egui::PointerButton::Primary);
+        assert!(!h.shown("Row A open") && !egui::Popup::is_any_open(&h.ctx));
+        // Choosing an item runs it once and closes the menu.
+        h.open("Row B");
+        let choice = h.find("Row B open").unwrap();
+        h.click(choice, egui::PointerButton::Primary);
+        assert_eq!(*h.chosen.borrow(), ["Row B"]);
+        assert!(!h.shown("Row B open"));
+    }
+
+    #[test]
+    fn shortcut_hint_is_right_aligned_and_muted_and_not_part_of_the_name() {
+        let h = Harness::new();
+        h.open("Row A");
+        let out = h.frame(vec![]);
+        let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        let node = |label: &str| {
+            nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label))
+                .map(|(_, node)| (node.bounds().unwrap(), node.keyboard_shortcut().map(str::to_owned)))
+                .unwrap()
+        };
+        let (copy, copy_keys) = node("Copy");
+        let (delete, delete_keys) = node("Remove");
+        assert_eq!(copy_keys.as_deref(), Some("Ctrl+C"));
+        assert_eq!(delete_keys.as_deref(), Some("Delete"));
+        let texts: Vec<(String, egui::Rect, egui::Color32)> = out
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.galley.text().to_owned(), text.visual_bounding_rect(), text.galley.job.sections[0].format.color))
+                }
+                _ => None,
+            })
+            .collect();
+        let text = |wanted: &str, row: egui::accesskit::Rect| {
+            texts
+                .iter()
+                .find(|(text, rect, _)| text == wanted && rect.center().y > row.y0 as f32 && rect.center().y < row.y1 as f32)
+                .cloned()
+                .unwrap_or_else(|| panic!("missing {wanted}: {texts:?}"))
+        };
+        let (_, hint, hint_color) = text("Ctrl+C", copy);
+        let (_, label, label_color) = text("Copy", copy);
+        let (_, delete_hint, _) = text("Delete", delete);
+        let style = h.ctx.global_style();
+        let padding = style.spacing.button_padding.x;
+        // The hint ends at the item's inner right edge, level with the other hints.
+        let inset = copy.x1 as f32 - hint.right();
+        assert!((-0.5..=padding + 1.).contains(&inset), "{hint:?} in {copy:?}");
+        assert!((hint.right() - delete_hint.right()).abs() <= 1.);
+        assert!(hint.left() > label.right() + padding);
+        assert_ne!(hint_color, label_color, "the hint is not muted");
+        out.drop_without_applying_deltas();
+    }
+}

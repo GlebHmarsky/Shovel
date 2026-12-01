@@ -204,27 +204,55 @@ impl Editor {
         };
         let mut open = true;
         let mut action = None;
-        egui::Popup::new(
+        // Order: stage, open and inspect, copy, rules and patches, then Stash and
+        // Discard last; hints name the file list's own shortcuts.
+        use crate::context_menu::{danger_item, header, item, keys, separator, submenu};
+        use egui::{Key, Modifiers};
+        crate::context_menu::popup(egui::Popup::new(
             egui::Id::unique("change-file-menu"),
             ctx.clone(),
             menu.position,
             menu.layer,
-        )
-        .kind(egui::PopupKind::Menu)
+        ))
         .open_bool(&mut open)
-        .layout(egui::Layout::top_down_justified(egui::Align::Min))
         .show(|ui| {
-            ui.label(strings::format(
-                "FileMenuSelection",
-                &[&menu.selected.entries.len().to_string()],
-            ));
+            header(
+                ui,
+                strings::format("FileMenuSelection", &[&menu.selected.entries.len().to_string()]),
+            );
             let single = menu.selected.entries.len() == 1;
             let deleted = menu.entry.code == 'D';
-            if ui
-                .add_enabled(
-                    enabled && single && !deleted,
-                    egui::Button::new(text("FileMenuOpen")).shortcut_text(text("FileMenuOpenKeys")),
-                )
+            let supported = files::supported(&menu.selected.entries);
+            let stage_keys = text("FileMenuStageKeys");
+            let all_keys = keys(ui.ctx(), Modifiers::SHIFT, Key::Enter);
+            let discard_keys = keys(ui.ctx(), Modifiers::NONE, Key::Delete);
+            if item(
+                ui,
+                text(if staged { "CommitUnstage" } else { "CommitStage" }),
+                Some(&stage_keys),
+                self.working_ready() && menu.selected.entries.iter().any(can_stage),
+            )
+            .on_disabled_hover_text(&reason)
+            .clicked()
+            {
+                action = Some(0);
+            }
+            if item(
+                ui,
+                text(if staged { "CommitUnstageAll" } else { "CommitStageAll" }),
+                Some(&all_keys),
+                self.working_ready()
+                    && super::file_list::FileList::new(Some(&menu.selected.context), staged)
+                        .stageable(staged)
+                        .any(|entry| self.file_view.shows(&entry.path)),
+            )
+            .on_disabled_hover_text(&reason)
+            .clicked()
+            {
+                action = Some(1);
+            }
+            separator(ui);
+            if item(ui, text("FileMenuOpen"), Some(&text("FileMenuOpenKeys")), enabled && single && !deleted)
                 .on_hover_text(text("FileMenuOpenHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
@@ -237,11 +265,7 @@ impl Editor {
             {
                 action = Some(12);
             }
-            if ui
-                .add_enabled(
-                    enabled && single,
-                    egui::Button::new(text("FileMenuExplorer")),
-                )
+            if item(ui, text("FileMenuExplorer"), None, enabled && single)
                 .on_hover_text(text("FileMenuExplorerHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
@@ -252,110 +276,11 @@ impl Editor {
             {
                 action = Some(13);
             }
-            ui.separator();
-            if ui
-                .add_enabled(
-                    self.working_ready() && menu.selected.entries.iter().any(can_stage),
-                    egui::Button::new(text(if staged {
-                        "CommitUnstage"
-                    } else {
-                        "CommitStage"
-                    })),
-                )
-                .on_disabled_hover_text(&reason)
-                .clicked()
-            {
-                action = Some(0);
-            }
-            if ui
-                .add_enabled(
-                    self.working_ready()
-                        && super::file_list::FileList::new(Some(&menu.selected.context), staged)
-                            .stageable(staged)
-                            .any(|entry| self.file_view.shows(&entry.path)),
-                    egui::Button::new(text(if staged {
-                        "CommitUnstageAll"
-                    } else {
-                        "CommitStageAll"
-                    })),
-                )
-                .on_disabled_hover_text(&reason)
-                .clicked()
-            {
-                action = Some(1);
-            }
-            ui.separator();
-            if ui
-                .add_enabled(
-                    !menu.selected.entries.is_empty(),
-                    egui::Button::new(text("FileMenuCopy")),
-                )
-                .clicked()
-            {
-                action = Some(2);
-            }
-            if ui
-                .add_enabled(
-                    !menu.selected.entries.is_empty(),
-                    egui::Button::new(text("FileMenuCopyFull")),
-                )
-                .clicked()
-            {
-                action = Some(3);
-            }
-            ui.separator();
-            if ui
-                .add_enabled(
-                    enabled && files::supported(&menu.selected.entries),
-                    egui::Button::new(text("FileDiscardMenu")),
-                )
-                .on_disabled_hover_text(if enabled {
-                    text("FileActionUnsupported")
-                } else {
-                    reason.clone()
-                })
-                .clicked()
-            {
-                action = Some(4);
-            }
-            let stash_reason = if !files::supported(&menu.selected.entries) {
-                "FileActionUnsupported"
-            } else if menu.selected.context.repository.head.is_none() {
-                "StashNeedsCommit"
-            } else {
-                "ActionSequence"
-            };
-            if ui
-                .add_enabled(
-                    enabled
-                        && files::supported(&menu.selected.entries)
-                        && menu.selected.context.repository.head.is_some()
-                        && menu.selected.context.repository.operations.is_empty(),
-                    egui::Button::new(strings::format(
-                        "FileStashLabel",
-                        &[&menu.selected.entries.len().to_string()],
-                    )),
-                )
-                .on_disabled_hover_text(if enabled {
-                    text(stash_reason)
-                } else {
-                    reason.clone()
-                })
-                .clicked()
-            {
-                action = Some(5);
-            }
-            if ui
-                .add_enabled(
-                    enabled
-                        && menu.selected.entries.len() == 1
-                        && files::supported(&menu.selected.entries),
-                    egui::Button::new(text("FileExternalDiff")),
-                )
+            if item(ui, text("FileExternalDiff"), None, enabled && single && supported)
                 .on_hover_text(text("FileDiffToolHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
-                } else if menu.selected.entries.len() != 1 {
+                } else if !single {
                     text("FileMenuSingle")
                 } else {
                     text("FileActionUnsupported")
@@ -364,8 +289,7 @@ impl Editor {
             {
                 action = Some(6);
             }
-            ui.separator();
-            let supported = files::supported(&menu.selected.entries);
+            separator(ui);
             for (id, key, available) in [
                 (14, "FileHistoryMenu", true),
                 (
@@ -374,8 +298,7 @@ impl Editor {
                     menu.selected.context.repository.head.is_some(),
                 ),
             ] {
-                if ui
-                    .add_enabled(enabled && single && available, egui::Button::new(text(key)))
+                if item(ui, text(key), None, enabled && single && available)
                     .on_hover_text(text("FileHistoryHelp"))
                     .on_disabled_hover_text(if !enabled {
                         reason.clone()
@@ -389,11 +312,16 @@ impl Editor {
                     action = Some(id);
                 }
             }
-            if ui
-                .add_enabled(
-                    enabled && supported,
-                    egui::Button::new(text("FilePatchMenu")),
-                )
+            separator(ui);
+            let any = !menu.selected.entries.is_empty();
+            if item(ui, text("FileMenuCopy"), Some(&text("FileMenuCopyKeys")), any).clicked() {
+                action = Some(2);
+            }
+            if item(ui, text("FileMenuCopyFull"), Some(&text("FileMenuCopyFullKeys")), any).clicked() {
+                action = Some(3);
+            }
+            separator(ui);
+            if item(ui, text("FilePatchMenu"), None, enabled && supported)
                 .on_hover_text(text("FilePatchHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
@@ -409,31 +337,26 @@ impl Editor {
                 .entries
                 .iter()
                 .all(|e| e.group == Group::Untracked);
-            ui.add_enabled_ui(enabled && supported && untracked, |ui| {
-                ui.menu_button(text("FileIgnoreMenu"), |ui| {
-                    if ui
-                        .button(text("FileIgnorePaths"))
-                        .on_hover_text(text("FileIgnoreHelp"))
-                        .clicked()
-                    {
-                        action = Some(7);
-                    }
-                    let extensions = menu
-                        .selected
-                        .entries
-                        .iter()
-                        .all(|e| file_rules::extension(&e.path).is_some());
-                    if ui
-                        .add_enabled(extensions, egui::Button::new(text("FileIgnoreExtensions")))
-                        .on_hover_text(text("FileIgnoreExtensionHelp"))
-                        .on_disabled_hover_text(text("FileIgnoreNoExtension"))
-                        .clicked()
-                    {
-                        action = Some(8);
-                    }
-                });
+            submenu(ui, text("FileIgnoreMenu"), enabled && supported && untracked, |ui| {
+                if item(ui, text("FileIgnorePaths"), None, true)
+                    .on_hover_text(text("FileIgnoreHelp"))
+                    .clicked()
+                {
+                    action = Some(7);
+                }
+                let extensions = menu
+                    .selected
+                    .entries
+                    .iter()
+                    .all(|e| file_rules::extension(&e.path).is_some());
+                if item(ui, text("FileIgnoreExtensions"), None, extensions)
+                    .on_hover_text(text("FileIgnoreExtensionHelp"))
+                    .on_disabled_hover_text(text("FileIgnoreNoExtension"))
+                    .clicked()
+                {
+                    action = Some(8);
+                }
             })
-            .response
             .on_disabled_hover_text(if !enabled {
                 reason.clone()
             } else if !supported {
@@ -441,30 +364,66 @@ impl Editor {
             } else {
                 text("FileIgnoreTracked")
             });
-            ui.add_enabled_ui(enabled && supported, |ui| {
-                ui.menu_button(text("FileLfsMenu"), |ui| {
-                    if ui
-                        .button(text("FileLfsTrack"))
-                        .on_hover_text(text("FileLfsHelp"))
-                        .clicked()
-                    {
-                        action = Some(9);
-                    }
-                    if ui
-                        .button(text("FileLfsUntrack"))
-                        .on_hover_text(text("FileLfsHelp"))
-                        .clicked()
-                    {
-                        action = Some(10);
-                    }
-                });
+            submenu(ui, text("FileLfsMenu"), enabled && supported, |ui| {
+                if item(ui, text("FileLfsTrack"), None, true)
+                    .on_hover_text(text("FileLfsHelp"))
+                    .clicked()
+                {
+                    action = Some(9);
+                }
+                if item(ui, text("FileLfsUntrack"), None, true)
+                    .on_hover_text(text("FileLfsHelp"))
+                    .clicked()
+                {
+                    action = Some(10);
+                }
             })
-            .response
             .on_disabled_hover_text(if !enabled {
                 reason.clone()
             } else {
                 text("FileActionUnsupported")
             });
+            separator(ui);
+            let stash_reason = if !supported {
+                "FileActionUnsupported"
+            } else if menu.selected.context.repository.head.is_none() {
+                "StashNeedsCommit"
+            } else {
+                "ActionSequence"
+            };
+            if item(
+                ui,
+                strings::format("FileStashLabel", &[&menu.selected.entries.len().to_string()]),
+                None,
+                enabled
+                    && supported
+                    && menu.selected.context.repository.head.is_some()
+                    && menu.selected.context.repository.operations.is_empty(),
+            )
+            .on_disabled_hover_text(if enabled {
+                text(stash_reason)
+            } else {
+                reason.clone()
+            })
+            .clicked()
+            {
+                action = Some(5);
+            }
+            if danger_item(
+                ui,
+                text("FileDiscardMenu"),
+                Some(&discard_keys),
+                enabled && supported,
+            )
+            .on_disabled_hover_text(if enabled {
+                text("FileActionUnsupported")
+            } else {
+                reason.clone()
+            })
+            .clicked()
+            {
+                action = Some(4);
+            }
         });
         if let Some(action) = action {
             match action {

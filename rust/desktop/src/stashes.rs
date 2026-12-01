@@ -722,13 +722,18 @@ pub fn quick_actions(
         ("ActionTitleStashApply", false),
         ("ActionTitleStashPop", true),
     ] {
-        if ui
-            .add_enabled(
-                git.is_some() && target.snapshot.operations.is_empty(),
-                egui::Button::new(text(key)),
-            )
-            .on_disabled_hover_text(text("ActionSequence"))
-            .clicked()
+        let response = crate::context_menu::item(
+            ui,
+            text(key),
+            None,
+            git.is_some() && target.snapshot.operations.is_empty(),
+        );
+        let response = if target.snapshot.operations.is_empty() {
+            response
+        } else {
+            response.on_disabled_hover_text(text("ActionSequence"))
+        };
+        if response.clicked()
             && let Some(git) = git
         {
             operations.submit_stash(
@@ -743,18 +748,11 @@ pub fn quick_actions(
                 scheduler,
                 &ctx,
             );
-            ui.close();
         }
     }
-    if ui
-        .add_enabled(
-            git.is_some(),
-            egui::Button::new(text("ActionTitleStashDrop")),
-        )
-        .clicked()
-    {
+    crate::context_menu::separator(ui);
+    if crate::context_menu::danger_item(ui, text("ActionTitleStashDrop"), None, git.is_some()).clicked() {
         dialogs.confirm_stash_drop(target.snapshot, selected, target.message);
-        ui.close();
     }
 }
 

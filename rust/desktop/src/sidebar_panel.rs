@@ -103,26 +103,26 @@ impl Workspace {
                                                     if response.clicked() || response.has_focus() && ui.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Enter)) {
                                                         submodule_open = Some((tab.id, history.snapshot.clone(), module.clone()));
                                                     }
-                                                    response.context_menu(|ui| {
-                                                        if ui.button(strings::text("SidebarOpenSubmodule")).clicked() {
-                                                            submodule_open=Some((tab.id,history.snapshot.clone(),module.clone())); ui.close();
+                                                    context_menu::show(&response, |ui| {
+                                                        if context_menu::item(ui, strings::text("SidebarOpenSubmodule"), None, true).clicked() {
+                                                            submodule_open = Some((tab.id, history.snapshot.clone(), module.clone()));
                                                         }
+                                                        context_menu::separator(ui);
                                                         use shovel_core::submodules::Operation;
                                                         for (operation,label) in [(Operation::Update,"ActionTitleSubmoduleUpdate"),
                                                             (Operation::UpdateRecursive,"ActionTitleSubmoduleUpdateRecursive"),
                                                             (Operation::Sync,"ActionTitleSubmoduleSync")] {
-                                                            if ui.add_enabled(blocked.is_none(),egui::Button::new(strings::text(label)))
+                                                            if context_menu::item(ui, strings::text(label), None, blocked.is_none())
                                                                 .on_disabled_hover_text(strings::text(blocked.unwrap_or_default())).clicked()
                                                                 && let Some(git)=&self.git {
                                                                 self.operations.submit_submodule(shovel_core::submodules::Action{target:module.clone(),operation},
                                                                     &history.snapshot,git.clone(),&self.scheduler,&ctx);
-                                                                ui.close();
                                                             }
                                                         }
-                                                        ui.separator();
+                                                        context_menu::separator(ui);
                                                         // Both open a review that reads the actual targets first.
                                                         for (remove, label) in [(false, "SubmoduleDeinitMenu"), (true, "SubmoduleRemoveMenu")] {
-                                                            if ui.add_enabled(blocked.is_none(), egui::Button::new(strings::text(label)))
+                                                            if context_menu::danger_item(ui, strings::text(label), None, blocked.is_none())
                                                                 .on_disabled_hover_text(strings::text(blocked.unwrap_or_default()))
                                                                 .clicked()
                                                             {
@@ -131,7 +131,6 @@ impl Workspace {
                                                                     module: module.clone(),
                                                                     remove,
                                                                 });
-                                                                ui.close();
                                                             }
                                                         }
                                                     });
@@ -170,33 +169,16 @@ impl Workspace {
                                                     {
                                                         management = Some(management::Request::OpenWorktree(worktree.path.clone()));
                                                     }
-                                                    response.context_menu(|ui| {
-                                                        if ui.add_enabled(openable, egui::Button::new(strings::text("WorktreeOpen")))
+                                                    context_menu::show(&response, |ui| {
+                                                        if context_menu::item(ui, strings::text("WorktreeOpen"), None, openable)
                                                             .on_disabled_hover_text(strings::text(if current { "WorktreeIsCurrent" } else { "WorktreeUnavailable" }))
                                                             .clicked()
                                                         {
                                                             management = Some(management::Request::OpenWorktree(worktree.path.clone()));
-                                                            ui.close();
                                                         }
-                                                        let refusal = if worktree.main || current {
-                                                            Some("WorktreeRemoveCurrent")
-                                                        } else if worktree.prunable.is_some() {
-                                                            Some("WorktreeRemovePrunable")
-                                                        } else {
-                                                            blocked
-                                                        };
-                                                        if ui.add_enabled(refusal.is_none(), egui::Button::new(strings::text("WorktreeRemoveMenu")))
-                                                            .on_disabled_hover_text(strings::text(refusal.unwrap_or_default()))
-                                                            .clicked()
-                                                        {
-                                                            management = Some(management::Request::RemoveWorktree {
-                                                                snapshot: snapshot.clone(),
-                                                                worktree: worktree.clone(),
-                                                            });
-                                                            ui.close();
-                                                        }
+                                                        context_menu::separator(ui);
                                                         let prune = blocked.or(prunable.is_empty().then_some("WorktreePruneNothing"));
-                                                        if ui.add_enabled(prune.is_none(), egui::Button::new(strings::text("RepositoryPruneWorktrees")))
+                                                        if context_menu::item(ui, strings::text("RepositoryPruneWorktrees"), None, prune.is_none())
                                                             .on_disabled_hover_text(strings::text(prune.unwrap_or_default()))
                                                             .clicked()
                                                         {
@@ -204,7 +186,23 @@ impl Workspace {
                                                                 snapshot: snapshot.clone(),
                                                                 targets: prunable.clone(),
                                                             });
-                                                            ui.close();
+                                                        }
+                                                        context_menu::separator(ui);
+                                                        let refusal = if worktree.main || current {
+                                                            Some("WorktreeRemoveCurrent")
+                                                        } else if worktree.prunable.is_some() {
+                                                            Some("WorktreeRemovePrunable")
+                                                        } else {
+                                                            blocked
+                                                        };
+                                                        if context_menu::danger_item(ui, strings::text("WorktreeRemoveMenu"), None, refusal.is_none())
+                                                            .on_disabled_hover_text(strings::text(refusal.unwrap_or_default()))
+                                                            .clicked()
+                                                        {
+                                                            management = Some(management::Request::RemoveWorktree {
+                                                                snapshot: snapshot.clone(),
+                                                                worktree: worktree.clone(),
+                                                            });
                                                         }
                                                     });
                                                 }
@@ -271,56 +269,31 @@ impl Workspace {
                                                                 locate_request =
                                                                     Some(reference.hash.clone());
                                                             }
-                                                            response.context_menu(|ui| {
-                                                                if ui
-                                                                    .button(strings::text(
-                                                                        "SidebarLocate",
-                                                                    ))
-                                                                    .clicked()
-                                                                {
-                                                                    locate_request = Some(
-                                                                        reference.hash.clone(),
-                                                                    );
-                                                                    ui.close();
+                                                            context_menu::show(&response, |ui| {
+                                                                if context_menu::item(ui, strings::text("SidebarLocate"), None, true).clicked() {
+                                                                    locate_request = Some(reference.hash.clone());
                                                                 }
                                                             });
                                                         }
                                                     });
                                                 let clicked = remote.header_response.clicked();
-                                                remote
-                                                    .header_response
-                                                    .on_hover_text(name)
-                                                    .context_menu(|ui| {
-                                                        if history
-                                                            .snapshot
-                                                            .remotes
-                                                            .iter()
-                                                            .any(|r| r == name)
-                                                            && ui
-                                                                .add_enabled(
-                                                                    self.git.is_some(),
-                                                                    egui::Button::new(
-                                                                        strings::text(
-                                                                            "ActionTitleFetch",
-                                                                        ),
-                                                                    ),
-                                                                )
-                                                                .on_disabled_hover_text(
-                                                                    strings::text(
-                                                                        "GitErrorMissingGit",
-                                                                    ),
-                                                                )
+                                                let header = remote.header_response.on_hover_text(name);
+                                                context_menu::show(&header, |ui| {
+                                                        if history.snapshot.remotes.iter().any(|r| r == name) {
+                                                            if context_menu::item(ui, strings::text("ActionTitleFetch"), None, self.git.is_some())
+                                                                .on_disabled_hover_text(strings::text("GitErrorMissingGit"))
                                                                 .clicked()
-                                                            && let Some(git) = &self.git
-                                                        {
-                                                            self.operations.fetch_remote(
-                                                                name,
-                                                                &history.snapshot,
-                                                                git.clone(),
-                                                                &self.scheduler,
-                                                                &ctx,
-                                                            );
-                                                            ui.close();
+                                                                && let Some(git) = &self.git
+                                                            {
+                                                                self.operations.fetch_remote(
+                                                                    name,
+                                                                    &history.snapshot,
+                                                                    git.clone(),
+                                                                    &self.scheduler,
+                                                                    &ctx,
+                                                                );
+                                                            }
+                                                            context_menu::separator(ui);
                                                         }
                                                         self.remotes.menu(
                                                             ui,
@@ -444,7 +417,7 @@ impl Workspace {
                                             }
                                             if let Some(name) = reference.name.strip_prefix("refs/tags/") {
                                                 let snapshot = &history.snapshot;
-                                                response.context_menu(|ui| {
+                                                context_menu::show(&response, |ui| {
                                                     let blocked = if self.git.is_none() {
                                                         Some("GitErrorMissingGit")
                                                     } else if !snapshot.operations.is_empty() {
@@ -453,23 +426,20 @@ impl Workspace {
                                                         None
                                                     };
                                                     let push = blocked.or(snapshot.remotes.is_empty().then_some("RepositoryNeedRemote"));
-                                                    ui.add_enabled_ui(push.is_none(), |ui| {
-                                                        ui.menu_button(strings::text("TagPushTo"), |ui| {
-                                                            for remote in &snapshot.remotes {
-                                                                if ui.button(remote).clicked() {
-                                                                    management = Some(management::Request::PushTag {
-                                                                        snapshot: snapshot.clone(),
-                                                                        tag: name.to_owned(),
-                                                                        remote: remote.clone(),
-                                                                    });
-                                                                    ui.close();
-                                                                }
+                                                    context_menu::submenu(ui, strings::text("TagPushTo"), push.is_none(), |ui| {
+                                                        for remote in &snapshot.remotes {
+                                                            if context_menu::item(ui, remote, None, true).clicked() {
+                                                                management = Some(management::Request::PushTag {
+                                                                    snapshot: snapshot.clone(),
+                                                                    tag: name.to_owned(),
+                                                                    remote: remote.clone(),
+                                                                });
                                                             }
-                                                        });
+                                                        }
                                                     })
-                                                    .response
                                                     .on_disabled_hover_text(strings::text(push.unwrap_or_default()));
-                                                    if ui.add_enabled(blocked.is_none(), egui::Button::new(strings::text("TagDeleteMenu")))
+                                                    context_menu::separator(ui);
+                                                    if context_menu::danger_item(ui, strings::text("TagDeleteMenu"), None, blocked.is_none())
                                                         .on_disabled_hover_text(strings::text(blocked.unwrap_or_default()))
                                                         .clicked()
                                                     {
@@ -477,7 +447,6 @@ impl Workspace {
                                                             snapshot: snapshot.clone(),
                                                             tag: reference.clone(),
                                                         });
-                                                        ui.close();
                                                     }
                                                 });
                                             }
@@ -496,18 +465,15 @@ impl Workspace {
                                                         },
                                                     });
                                                 }
-                                                response.context_menu(|ui| {
+                                                context_menu::show(&response, |ui| {
                                                     if let Some(menu) = &self.reference_menu
                                                         && menu.owner == tab.id
                                                     {
                                                         if menu.stash_targets.len() > 1 {
                                                             let count = menu.stash_targets.len().to_string();
-                                                            if ui.add_enabled(
-                                                                self.git.is_some(),
-                                                                egui::Button::new(strings::format("StashDropManyMenu", &[&count])),
-                                                            ).clicked() {
+                                                            let label = strings::format("StashDropManyMenu", &[&count]);
+                                                            if context_menu::danger_item(ui, label, None, self.git.is_some()).clicked() {
                                                                 self.branches.confirm_stashes_drop(&menu.snapshot, menu.stash_targets.clone());
-                                                                ui.close();
                                                             }
                                                         } else if menu
                                                             .reference
@@ -548,10 +514,9 @@ impl Workspace {
                                     });
                             });
                             if key == "Worktrees" {
-                                group.header_response.context_menu(|ui| {
-                                    if ui.button(strings::text("RepositoryNewWorktree")).clicked() {
+                                context_menu::show(&group.header_response, |ui| {
+                                    if context_menu::item(ui, strings::text("RepositoryNewWorktree"), None, true).clicked() {
                                         management = Some(management::Request::NewWorktree);
-                                        ui.close();
                                     }
                                     let prunable: Vec<_> = tab.sidebar.value.iter()
                                         .flat_map(|value| value.worktrees.iter().filter(|w| w.prunable.is_some()).cloned())
@@ -565,7 +530,7 @@ impl Workspace {
                                     } else {
                                         None
                                     };
-                                    if ui.add_enabled(prune.is_none(), egui::Button::new(strings::text("RepositoryPruneWorktrees")))
+                                    if context_menu::item(ui, strings::text("RepositoryPruneWorktrees"), None, prune.is_none())
                                         .on_disabled_hover_text(strings::text(prune.unwrap_or_default()))
                                         .clicked()
                                     {
@@ -573,26 +538,24 @@ impl Workspace {
                                             snapshot: history.snapshot.clone(),
                                             targets: prunable,
                                         });
-                                        ui.close();
                                     }
                                 });
                             }
                             if key == "Submodules" {
                                 let snapshot = &history.snapshot;
-                                group.header_response.context_menu(|ui| {
-                                    if ui.add_enabled(submodule_blocked.is_none(), egui::Button::new(strings::text("SubmoduleAddMenu")))
+                                context_menu::show(&group.header_response, |ui| {
+                                    if context_menu::item(ui, strings::text("SubmoduleAddMenu"), None, submodule_blocked.is_none())
                                         .on_disabled_hover_text(strings::text(submodule_blocked.unwrap_or_default()))
                                         .clicked()
                                     {
                                         management = Some(management::Request::AddSubmodule(snapshot.clone()));
-                                        ui.close();
                                     }
                                     let update = submodule_blocked.or(match &tab.sidebar.value {
                                         None => Some("SidebarLoading"),
                                         Some(value) if value.submodules.is_empty() => Some("SubmoduleNone"),
                                         Some(_) => None,
                                     });
-                                    if ui.add_enabled(update.is_none(), egui::Button::new(strings::text("ActionTitleSubmoduleUpdateAll")))
+                                    if context_menu::item(ui, strings::text("ActionTitleSubmoduleUpdateAll"), None, update.is_none())
                                         .on_disabled_hover_text(strings::text(update.unwrap_or_default()))
                                         .clicked()
                                         && let Some(git) = &self.git
@@ -604,12 +567,11 @@ impl Workspace {
                                             &self.scheduler,
                                             &ctx,
                                         );
-                                        ui.close();
                                     }
                                 });
                             }
                             if key == "Remotes" {
-                                group.header_response.context_menu(|ui| {
+                                context_menu::show(&group.header_response, |ui| {
                                     self.remotes.menu(
                                         ui,
                                         Some(&history.snapshot),

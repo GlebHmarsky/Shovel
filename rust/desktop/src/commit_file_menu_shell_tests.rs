@@ -106,7 +106,7 @@ fn shell_open_hands_off_current_working_bytes_and_explorer_fallback_keeps_the_re
     let index = fs::read(h.editor.path.join(".git/index")).unwrap();
     h.menu();
     assert!(!h.editor.scheduler.has_accepted_work());
-    h.click(&format!("{} {}", text("FileMenuOpen"), text("FileMenuOpenKeys")));
+    h.click(&text("FileMenuOpen"));
     h.until(|_| !captured.lock().unwrap().is_empty());
     assert!(h.editor.busy && h.editor.scheduler.has_accepted_work());
     assert!(matches!(
@@ -167,7 +167,7 @@ fn shell_open_hands_off_current_working_bytes_and_explorer_fallback_keeps_the_re
             .unwrap()
             .nodes
             .iter()
-            .any(|(_, n)| n.label() == Some(format!("{} {}", text("FileMenuOpen"), text("FileMenuOpenKeys")).as_str()) && n.is_disabled())
+            .any(|(_, n)| n.label() == Some(text("FileMenuOpen").as_str()) && n.is_disabled())
     );
     let captured = Arc::new(std::sync::Mutex::new(None));
     let target = captured.clone();
