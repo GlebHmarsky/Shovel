@@ -831,12 +831,27 @@ impl Editor {
         // A discard reports Git LFS downloads to the header and Activity under its request.
         let progress = self.progress.clone().filter(|_| action == FileAction::Discard);
         let key = crate::header_status::Key::Request(request);
+        // Git LFS may download while a discard writes files; its server's sign-in reaches
+        // the same prompt as network actions, under this request's Activity entry.
+        let authentication = self
+            .authentication
+            .clone()
+            .filter(|_| action == FileAction::Discard && context.lfs_filter());
         self.scheduler.activate(request, move || {
             let _ = tx.send(Event::FileStarted(action));
             ctx.request_repaint();
             let observer = progress.as_ref().map(|board| board.observe(key.clone(), &ctx, None));
             let result = match action {
-                FileAction::Discard => git.discard_files_observed(&context, &entries, observer),
+                FileAction::Discard => (|| {
+                    let root = context.repository.worktree.clone();
+                    let Some(authentication) = authentication else {
+                        return git.discard_files_observed(&context, &entries, observer);
+                    };
+                    // The session lives until the discard returns.
+                    let auth = authentication.start(request, root.clone(), action.phase(), &ctx)?;
+                    git.authenticated_commands(&root, &auth, &Cancellation::default())?
+                        .discard_files_observed(&context, &entries, observer)
+                })(),
                 FileAction::Stash => git.stash_files(&context, &entries, &message),
                 FileAction::ExternalDiff => git.external_file_diff(&context, &entries),
                 FileAction::Rules(action) => git.edit_file_rules(&context, &entries, action),
