@@ -569,7 +569,10 @@ impl Controller {
                             .map_err(|e| error_log(&e))?;
                         match &action {
                             LocalAction::Branch(action) => {
-                                git.execute_branch(&prepared, action, Some(progress))
+                                // A checkout's Git LFS downloads report files and bytes for the header.
+                                let output = matches!(action, shovel_core::branches::Action::Checkout { .. })
+                                    .then(|| board.observe(key.clone(), &ctx, None));
+                                git.execute_branch_observed(&prepared, action, Some(progress), output)
                             }
                             LocalAction::History(action) => {
                                 git.execute_history(&prepared, action, Some(progress))
