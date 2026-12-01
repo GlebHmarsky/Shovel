@@ -484,18 +484,23 @@ impl View {
                                 if response.clicked() || response.secondary_clicked() {
                                     select = Some(index);
                                 }
-                                response.context_menu(|ui| {
+                                crate::context_menu::show(&response, |ui| {
+                                    let writable = self.snapshot.operations.is_empty();
                                     for (key, request) in [
                                         ("ReflogCreateBranch", Request::Create),
                                         ("ReflogCheckout", Request::Checkout),
                                         ("HistoryCopySha", Request::Copy),
                                     ] {
-                                        let available =
-                                            matches!(request, Request::Copy) || self.snapshot.operations.is_empty();
-                                        if ui.add_enabled(available, egui::Button::new(text(key))).clicked() {
+                                        if matches!(request, Request::Copy) {
+                                            crate::context_menu::separator(ui);
+                                        }
+                                        let available = matches!(request, Request::Copy) || writable;
+                                        if crate::context_menu::item(ui, text(key), None, available)
+                                            .on_disabled_hover_text(text("ActionSequence"))
+                                            .clicked()
+                                        {
                                             select = Some(index);
                                             submission = Some(request);
-                                            ui.close();
                                         }
                                     }
                                 });
@@ -759,14 +764,12 @@ impl crate::Workspace {
                 .tabs
                 .get(self.selected)
                 .is_some_and(|tab| tab.history.is_some() && !tab.view.identity_blocked);
-        if ui
-            .add_enabled(available, egui::Button::new(text("RepositoryReflog")))
+        if crate::context_menu::item(ui, text("RepositoryReflog"), None, available)
             .on_hover_text(text("RepositoryReflogHelp"))
             .on_disabled_hover_text(text("RepositorySelectFirst"))
             .clicked()
         {
             self.open_reflog();
-            ui.close();
         }
     }
 

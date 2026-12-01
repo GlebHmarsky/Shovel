@@ -14,6 +14,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
     Scene { name: "menu-submenu", size: WINDOW, build: menu_submenu },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
+    Scene { name: "history-row-menu", size: WINDOW, build: history_row_menu },
+    Scene { name: "local-changes-file-menu", size: WINDOW, build: local_changes_file_menu },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
@@ -246,6 +248,26 @@ fn repository_tab_marker_picker(shot: &mut Shot) {
 fn history(shot: &mut Shot) {
     open(shot, Repo::tracked());
     select(shot, "Merge branch 'feature/beacon'");
+}
+
+/// The newest commit's context menu: its branch, then the actions down to Reset.
+fn history_row_menu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    let subject = entries(shot)[0].commit.subject().to_owned();
+    select(shot, &subject);
+    let row = shot
+        .find(|node| node.label().or(node.description()).is_some_and(|text| text.starts_with(&subject)))
+        .unwrap_or_else(|| panic!("no History row for {subject:?}"));
+    shot.click_at(row.center(), egui::PointerButton::Secondary);
+    shot.pointer_away();
+}
+
+/// The Local Changes file menu on an unstaged file, with its shortcut hints.
+fn local_changes_file_menu(shot: &mut Shot) {
+    let repo = changes(shot);
+    shot.right_click("Unstaged · Modified · src/config.rs");
+    shot.pointer_away();
+    shot.keep(repo);
 }
 
 /// The commit hover card over a row with a description, the row below it selected.

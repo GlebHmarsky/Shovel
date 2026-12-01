@@ -497,20 +497,19 @@ impl Dialogs {
         deferred
     }
     pub fn ref_menu(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, reference: &Reference) {
+        use crate::context_menu::{danger_item, item, separator};
         if reference.name.starts_with("refs/heads/") {
-            if ui.button(text("ActionTitleSwitchBranch")).clicked() {
+            if item(ui, text("ActionTitleSwitchBranch"), None, true).clicked() {
                 self.checkout(snapshot, Checkout::Branch(reference.clone()));
-                ui.close();
-            }
-            if ui.button(text("BranchManageTitleDeleteBranch")).clicked() {
-                self.confirm_delete(snapshot, reference);
-                ui.close();
             }
             for action in [Management::SetUpstream, Management::UnsetUpstream] {
-                if ui.button(text(action.title())).clicked() {
+                if item(ui, text(action.title()), None, true).clicked() {
                     self.manage(snapshot, action, Some(reference));
-                    ui.close();
                 }
+            }
+            separator(ui);
+            if danger_item(ui, text("BranchManageTitleDeleteBranch"), None, true).clicked() {
+                self.confirm_delete(snapshot, reference);
             }
         }
     }

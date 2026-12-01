@@ -32,10 +32,10 @@ pub(super) enum Command {
 }
 
 fn button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
-    ui.add_enabled(enabled, egui::Button::new(text(label)))
-        .clicked()
+    context_menu::item(ui, text(label), None, enabled).clicked()
 }
 
+/// An item that, on a merge commit, becomes a submenu choosing the parent to apply against.
 fn relative_to_parent(
     ui: &mut egui::Ui,
     label: &str,
@@ -46,38 +46,56 @@ fn relative_to_parent(
         return button(ui, label, enabled).then_some(0);
     }
     let mut mainline = None;
-    ui.add_enabled_ui(enabled, |ui| {
-        crate::workspace_style::submenu(ui, text(label), |ui| {
-            for (index, parent) in commit.parents.iter().enumerate() {
-                if ui
-                    .button(format(
-                        "HistoryRevertParent",
-                        &[&(index + 1).to_string(), parent],
-                    ))
-                    .clicked()
-                {
-                    mainline = Some(index + 1);
-                }
+    context_menu::submenu(ui, text(label), enabled, |ui| {
+        for (index, parent) in commit.parents.iter().enumerate() {
+            let label = format("HistoryRevertParent", &[&(index + 1).to_string(), parent]);
+            if context_menu::item(ui, label, None, true).clicked() {
+                mainline = Some(index + 1);
             }
-        });
+        }
     });
     mainline
 }
 
 impl HistoryMenu {
+    /// Order: checkout and create, the branches at this commit, integrate, compare and
+    /// export, copy, then Reset last as the destructive action.
     pub(super) fn show(&self, ui: &mut egui::Ui, ready: bool) -> Option<Command> {
         let snapshot = &self.snapshot;
         let target = &self.commit.hash;
         let writable = ready && snapshot.operations.is_empty();
+        // A paused sequence is the one reason that is not obvious from the menu itself.
+        let blocked = |response: egui::Response| {
+            if snapshot.operations.is_empty() {
+                response
+            } else {
+                response.on_disabled_hover_text(text("ActionSequence"))
+            }
+        };
         let attached = snapshot.head.is_some() && snapshot.branch.is_some();
         let other = snapshot.head.as_ref() != Some(target);
         let mut choice = None;
-        for reference in snapshot.references.iter().filter(|r| &r.hash == target) {
-            let Some(branch) = reference.name.strip_prefix("refs/heads/") else {
-                continue;
-            };
+        if blocked(context_menu::item(ui, text("HistoryMenuCheckoutCommit"), None, writable)).clicked() {
+            choice = Some(Command::Checkout);
+        }
+        if blocked(context_menu::item(ui, text("RepositoryNewBranch"), None, writable)).clicked() {
+            choice = Some(Command::Create(true));
+        }
+        if blocked(context_menu::item(ui, text("RepositoryNewTag"), None, writable)).clicked() {
+            choice = Some(Command::Create(false));
+        }
+        let mut branches = snapshot
+            .references
+            .iter()
+            .filter(|r| &r.hash == target)
+            .filter_map(|r| Some((r, r.name.strip_prefix("refs/heads/")?)))
+            .peekable();
+        if branches.peek().is_some() {
+            context_menu::separator(ui);
+        }
+        for (reference, branch) in branches {
             let active = snapshot.branch.as_deref() == Some(branch);
-            crate::workspace_style::submenu(ui, branch, |ui| {
+            context_menu::submenu(ui, branch, true, |ui| {
                 if active {
                     if let Some(upstream) = reference.upstream.as_ref().and_then(|name| {
                         snapshot
@@ -89,13 +107,7 @@ impl HistoryMenu {
                             .name
                             .strip_prefix("refs/remotes/")
                             .unwrap_or(&upstream.name);
-                        if ui
-                            .add_enabled(
-                                writable,
-                                egui::Button::new(format("HistoryFastForwardTo", &[name])),
-                            )
-                            .clicked()
-                        {
+                        if context_menu::item(ui, format("HistoryFastForwardTo", &[name]), None, writable).clicked() {
                             choice = Some(Command::Integrate(
                                 Action::Merge {
                                     target: upstream.hash.clone(),
@@ -123,21 +135,14 @@ impl HistoryMenu {
                 if button(ui, "HistoryRenameBranch", writable) {
                     choice = Some(Command::Rename(reference.clone()));
                 }
+                context_menu::separator(ui);
                 if button(ui, "HistoryCopyBranchName", true) {
                     ui.ctx().copy_text(branch.to_owned());
-                    ui.close();
                 }
             });
         }
-        ui.separator();
-        if button(ui, "RepositoryNewBranch", writable) {
-            choice = Some(Command::Create(true));
-        }
-        if button(ui, "RepositoryNewTag", writable) {
-            choice = Some(Command::Create(false));
-        }
-        ui.separator();
-        if button(ui, "HistoryMergeIntoCurrent", writable && attached && other) {
+        context_menu::separator(ui);
+        if blocked(context_menu::item(ui, text("HistoryMergeIntoCurrent"), None, writable && attached && other)).clicked() {
             choice = Some(Command::Integrate(
                 Action::Merge {
                     target: target.clone(),
@@ -146,7 +151,7 @@ impl HistoryMenu {
                 "HistoryMerge",
             ));
         }
-        if button(ui, "HistoryRebaseCurrent", writable && attached && other) {
+        if blocked(context_menu::item(ui, text("HistoryRebaseCurrent"), None, writable && attached && other)).clicked() {
             choice = Some(Command::Integrate(
                 Action::Rebase {
                     target: target.clone(),
@@ -154,9 +159,11 @@ impl HistoryMenu {
                 "HistoryRebase",
             ));
         }
-        let interactive = ui.add_enabled(
+        let interactive = context_menu::item(
+            ui,
+            text("HistoryRebaseInteractive"),
+            None,
             ready && self.interactive.is_ok(),
-            egui::Button::new(text("HistoryRebaseInteractive")),
         );
         if let Err(reason) = &self.interactive {
             interactive.on_disabled_hover_text(text(reason));
@@ -164,12 +171,6 @@ impl HistoryMenu {
             && let Ok(commits) = &self.interactive
         {
             choice = Some(Command::Interactive(commits.clone()));
-        }
-        if button(ui, "HistoryResetMenu", writable && attached) {
-            choice = Some(Command::Reset);
-        }
-        if button(ui, "HistoryMenuCheckoutCommit", writable) {
-            choice = Some(Command::Checkout);
         }
         if let Some(mainline) = relative_to_parent(
             ui,
@@ -193,25 +194,33 @@ impl HistoryMenu {
                 "ActionTitleRevertCommit",
             ));
         }
-        ui.separator();
+        context_menu::separator(ui);
+        if button(ui, "HistoryCompareWorktree", writable) {
+            choice = Some(Command::Compare);
+        }
         if let Some(parent) = relative_to_parent(ui, "HistoryExportPatch", &self.commit, ready) {
             choice = Some(Command::ExportPatch(
                 self.commit.parents.get(parent.saturating_sub(1)).cloned(),
             ));
         }
-        if button(ui, "HistoryCompareWorktree", writable) {
-            choice = Some(Command::Compare);
-        }
-        ui.separator();
+        context_menu::separator(ui);
         if button(ui, "HistoryCopySha", true) {
             ui.ctx().copy_text(target.clone());
-            ui.close();
         }
         if button(ui, "HistoryCopyInfo", true) {
             let author = history_row::author_details(ui.ctx(), &self.commit);
             let info = format!("{}\n{}\n\n{}", target, author, self.commit.message);
             ui.ctx().copy_text(info);
-            ui.close();
+        }
+        context_menu::separator(ui);
+        let reset = context_menu::danger_item(ui, text("HistoryResetMenu"), None, writable && attached);
+        let reset = if writable && !attached {
+            reset.on_disabled_hover_text(text("HistoryResetNeedsBranch"))
+        } else {
+            blocked(reset)
+        };
+        if reset.clicked() {
+            choice = Some(Command::Reset);
         }
         if choice.is_some() {
             ui.close();
