@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.78.0 - 2026-12-01
+
+- Checkout, Fetch, Pull, Push, cherry-pick, revert, rebase and stash finish sooner: Shovel checks the result with one Git process instead of four.
+- Commit and Stage All refresh Local Changes with one Git process fewer.
+
 ## Rust 0.77.0 - 2026-12-01
 
 - Discarding changes to Git LFS files whose content is not on this computer downloads it all at once: 100 large files take seconds instead of a minute, with progress in the header and Activity. Discard also does fewer checks twice, so even with local content it finishes about twice as fast.
