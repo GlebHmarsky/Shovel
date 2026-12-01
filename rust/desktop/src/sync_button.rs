@@ -299,6 +299,36 @@ pub fn sync_button(
     })
 }
 
+/// The three choices of toolbar buttons for `path`, the current one selected: `Some(true)`
+/// for Sync, `Some(false)` for Pull and Push, `None` for the Settings default.
+fn repository_buttons(ui: &mut egui::Ui, settings: &Settings, path: &Path) -> Option<Option<bool>> {
+    let current = settings.repository_sync_button(path);
+    let mut chosen = None;
+    for (key, value) in [
+        ("NetworkButtonsUseSync", Some(true)),
+        ("NetworkButtonsUseSeparate", Some(false)),
+        ("NetworkButtonsUseDefault", None),
+    ] {
+        if crate::context_menu::choice(ui, text(key), current == value).clicked() {
+            chosen = Some(value);
+        }
+    }
+    chosen
+}
+
+/// A right click on a toolbar network button: the buttons for this repository.
+pub(super) fn buttons_context_menu(
+    response: &egui::Response,
+    settings: &Settings,
+    path: &Path,
+) -> Option<Option<bool>> {
+    crate::context_menu::show(response, |ui| {
+        crate::context_menu::header(ui, text("NetworkButtonsRepository"));
+        repository_buttons(ui, settings, path)
+    })
+    .flatten()
+}
+
 #[derive(Clone)]
 enum MenuChoice {
     Pull,
@@ -344,6 +374,7 @@ impl Controller {
         )
     }
 
+    /// The Sync button and its menu; returns a choice of buttons for this repository.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sync_toolbar(
         &mut self,
@@ -354,7 +385,8 @@ impl Controller {
         git: Option<&Arc<Git>>,
         scheduler: &Scheduler,
         available: bool,
-    ) {
+    ) -> Option<Option<bool>> {
+        let mut buttons = None;
         ui.push_id("sync", |ui| {
             ui.spacing_mut().item_spacing.x = 0.;
             let state = self.sync_state(path.map(PathBuf::as_path), snapshot);
@@ -383,6 +415,9 @@ impl Controller {
                 enabled,
                 &tooltip,
             );
+            if let Some(path) = path {
+                buttons = buttons_context_menu(&button, settings, path);
+            }
             let button = if path.is_none() || git.is_none() {
                 button.on_disabled_hover_text(text("ActionInspectionNeeded"))
             } else {
@@ -412,6 +447,14 @@ impl Controller {
                     {
                         choice = Some(MenuChoice::ForcePush(target));
                         ui.close();
+                    }
+                    if let Some(path) = path {
+                        ui.separator();
+                        crate::context_menu::submenu(ui, text("NetworkButtonsRepository"), true, |ui| {
+                            if let Some(chosen) = repository_buttons(ui, settings, path) {
+                                buttons = Some(chosen);
+                            }
+                        });
                     }
                 });
             });
@@ -443,6 +486,7 @@ impl Controller {
                 None => {}
             }
         });
+        buttons
     }
 
     fn sync_clicked(

@@ -1,8 +1,10 @@
 //! Compatible settings with independent Rust storage. Unknown baseline fields
 //! are retained so importing settings cannot silently discard existing choices.
 mod avatars;
+mod network_buttons;
 mod sidebar_sections;
 pub use avatars::{AvatarPreferences, AvatarProvider, avatar_website};
+pub use network_buttons::REPOSITORY_NETWORK_BUTTONS;
 pub use sidebar_sections::SIDEBAR_SECTIONS;
 use crate::updates::{Channel, PRODUCT};
 use serde_json::{Map, Value, json};
@@ -209,6 +211,7 @@ impl Settings {
             self.set(name, json!(items));
         }
         self.normalize_sidebar_sections();
+        self.normalize_repository_network_buttons();
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, SettingsError> {
@@ -500,6 +503,42 @@ mod tests {
         settings.set(NETWORK_BUTTONS, json!("Unknown"));
         settings.normalize();
         assert!(settings.sync_button());
+    }
+    #[test]
+    fn repository_network_buttons_override_the_default_survive_a_reload_and_stay_bounded() {
+        let (one, two) = (Path::new(r"C:\repos\one"), Path::new(r"C:\repos\two"));
+        let mut settings = Settings::default();
+        assert_eq!(settings.repository_sync_button(one), None);
+        assert!(settings.sync_button_for(Some(one)) && settings.sync_button_for(None));
+        settings.set_repository_sync_button(one, Some(false));
+        settings.set_repository_sync_button(two, Some(true));
+        settings.set(NETWORK_BUTTONS, json!(SEPARATE_BUTTONS));
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::new(temp.path().into());
+        store.load().unwrap();
+        store.save(&settings).unwrap();
+        let mut reloaded = SettingsStore::new(temp.path().into()).load().unwrap();
+        // Keyed by repository, ignoring path case; others follow the Settings default.
+        assert_eq!(reloaded.repository_sync_button(Path::new(r"c:\REPOS\ONE")), Some(false));
+        assert!(reloaded.sync_button_for(Some(two)));
+        assert!(!reloaded.sync_button_for(Some(Path::new(r"C:\repos\three"))));
+        // Back to the default: the entry goes.
+        reloaded.set_repository_sync_button(two, None);
+        assert_eq!(reloaded.repository_sync_button(two), None);
+        assert!(!reloaded.sync_button_for(Some(two)));
+        // Bounded and well-formed: the oldest repositories give way, bad entries are dropped.
+        for n in 0..30 {
+            reloaded.set_repository_sync_button(&PathBuf::from(format!(r"C:\r{n}")), Some(n % 2 == 0));
+        }
+        let mut entries = reloaded.get(REPOSITORY_NETWORK_BUTTONS).and_then(Value::as_array).cloned().unwrap();
+        entries.push(json!({"Repository": r"C:\bad", "Buttons": "Sideways"}));
+        reloaded.set(REPOSITORY_NETWORK_BUTTONS, json!(entries));
+        reloaded.normalize();
+        let entries = reloaded.get(REPOSITORY_NETWORK_BUTTONS).and_then(Value::as_array).unwrap();
+        assert_eq!(entries.len(), 20);
+        assert_eq!(reloaded.repository_sync_button(one), None);
+        assert_eq!(reloaded.repository_sync_button(Path::new(r"C:\r28")), Some(true));
+        assert_eq!(reloaded.repository_sync_button(Path::new(r"C:\bad")), None);
     }
     #[test]
     fn commit_file_view_defaults_to_the_list_and_survives_a_reload() {

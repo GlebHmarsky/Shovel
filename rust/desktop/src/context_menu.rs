@@ -50,6 +50,18 @@ pub fn danger_item(
     add(ui, label.into(), shortcut, enabled, true)
 }
 
+/// One of several exclusive options, highlighted and spoken as selected when it is the
+/// current one. Choosing it closes the menu.
+pub fn choice(ui: &mut egui::Ui, label: impl Into<String>, selected: bool) -> egui::Response {
+    let label = label.into();
+    let response = ui.add(egui::Button::selectable(selected, label.as_str()));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, &label));
+    if response.clicked() {
+        ui.close();
+    }
+    response
+}
+
 /// A line between groups.
 pub fn separator(ui: &mut egui::Ui) {
     ui.separator();

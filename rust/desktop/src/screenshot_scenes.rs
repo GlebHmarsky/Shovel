@@ -20,6 +20,9 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
     Scene { name: "sync-no-upstream", size: WINDOW, build: sync_no_upstream },
+    Scene { name: "sync-buttons-menu", size: WINDOW, build: sync_buttons_menu },
+    Scene { name: "sync-buttons-override", size: WINDOW, build: sync_buttons_override },
+    Scene { name: "sync-buttons-context-menu", size: WINDOW, build: sync_buttons_context_menu },
     Scene { name: "rebase-editor", size: WINDOW, build: rebase_editor },
     Scene { name: "force-push-review", size: WINDOW, build: force_push_review },
     Scene { name: "image-diff", size: WINDOW, build: image_diff },
@@ -344,6 +347,26 @@ fn sync_ahead_behind(shot: &mut Shot) {
 
 fn sync_no_upstream(shot: &mut Shot) {
     open(shot, Repo::project());
+}
+
+/// Sync menu → Buttons for this repository, following the Settings default.
+fn sync_buttons_menu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    menu(shot, "SyncMenu", "NetworkButtonsRepository");
+}
+
+/// This repository chose Pull and Push from a right click on Sync.
+fn sync_buttons_override(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    shot.right_click("Sync");
+    shot.click(&strings::text("NetworkButtonsUseSeparate"));
+    shot.pointer_away();
+}
+
+/// Then a right click on Pull: its choice selected.
+fn sync_buttons_context_menu(shot: &mut Shot) {
+    sync_buttons_override(shot);
+    shot.right_click("Pull");
 }
 
 /// The interactive rebase of the four commits on `feature/dashboard`, as History's
