@@ -261,7 +261,7 @@ fn history_row(shot: &mut Shot, subject: &str) -> egui::Rect {
 fn history_hover(shot: &mut Shot) {
     history(shot);
     let row = history_row(shot, "Draft the beacon protocol");
-    shot.paint(vec![egui::Event::PointerMoved(row.center())]);
+    shot.hover = Some(row.center());
 }
 
 /// A History row's context menu, opened by right-clicking it.
