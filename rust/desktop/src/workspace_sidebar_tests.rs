@@ -21,7 +21,7 @@ fn sidebar_opens_with_nothing_selected_and_saves_section_choices_per_repository(
     app.open(f.root.clone(), &ctx);
     until(&mut app, &ctx, |app| {
         let tab = &app.tabs[0];
-        !tab.loading && tab.page.is_some() && tab.sidebar.value.is_some()
+        !tab.loading && tab.rows.is_some() && tab.sidebar.value.is_some()
     });
     let header = |app: &mut Workspace, key: &str| {
         let name = strings::text(key);
