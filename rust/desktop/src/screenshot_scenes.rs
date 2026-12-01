@@ -11,6 +11,7 @@ use std::{cell::Cell, fs, path::Path};
 pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history", size: WINDOW, build: history },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
+    Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
     Scene { name: "sync-no-upstream", size: WINDOW, build: sync_no_upstream },
@@ -217,6 +218,27 @@ fn history(shot: &mut Shot) {
     select(shot, "Merge branch 'feature/beacon'");
 }
 
+/// Tags and Worktrees opened and two of three stashes picked: the rows touch, so the
+/// selection reads as one block; the current branch and worktree are bold.
+fn sidebar_stashes(shot: &mut Shot) {
+    let repo = Repo::project();
+    for (n, message) in ["Try a brighter beam", "Half-done retry tweak", "Notes for the dashboard"].into_iter().enumerate() {
+        repo.write("README.md", format!("# Lighthouse\n\nDraft {n}\n"));
+        repo.git(&["stash", "push", "--quiet", "-m", message]);
+    }
+    open(shot, repo);
+    for section in ["Tags", "Worktrees"] {
+        shot.click(&format!("{}  1", strings::text(section)));
+    }
+    shot.click("stash@{0}  On main: Notes for the dashboard");
+    shot.settle();
+    let tab = &mut shot.app.tabs[shot.app.selected];
+    let references = tab.history.as_ref().unwrap().snapshot.references.clone();
+    let second = references.iter().find(|r| r.name == "stash@{1}").unwrap();
+    tab.view.stash_selection.select(second, &references, egui::Modifiers::SHIFT);
+    shot.pointer_away();
+}
+
 /// Repository → Filter, with a message typed.
 fn history_filter(shot: &mut Shot) {
     open(shot, Repo::tracked());
@@ -393,6 +415,7 @@ fn submodule_add(shot: &mut Shot) {
 /// The submodule's menu → Remove…: the review of what it removes.
 fn submodule_remove(shot: &mut Shot) {
     open(shot, Repo::with_submodule());
+    shot.click(&format!("{}  1", strings::text("Submodules")));
     shot.right_click("vendor/beacon-kit");
     shot.click(&strings::text("SubmoduleRemoveMenu"));
 }

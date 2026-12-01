@@ -90,6 +90,9 @@ pub(super) struct State {
     pub watch: Option<repository_watch::Watch>,
     pub external_history_change: bool,
     pub stash_selection: stashes::SidebarSelection,
+    /// The branch, tag, worktree or submodule row the user last picked in the sidebar
+    /// (`sidebar_panel::row_key`); `None` until they pick one, whatever History selects.
+    pub sidebar_selection: Option<String>,
     pub pending_stash_reveal: Option<String>,
     pub pending_file_reveal: Option<String>,
     pub offset: egui::Vec2,

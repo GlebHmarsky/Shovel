@@ -900,19 +900,38 @@ pub fn options_button(ui: &mut egui::Ui, label: String, enabled: bool) -> egui::
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
     response.on_hover_text(label)
 }
-pub fn reference_row(ui: &mut egui::Ui, selected: bool, label: &str, kind: &str) -> egui::Response {
+/// How a sidebar row draws. Rows touch, so a selected neighbour shares the edge
+/// (`joined_above`, `joined_below`) and a multi-selection reads as one block.
+#[derive(Clone, Copy, Default)]
+pub struct RowState {
+    /// Picked by the user in the sidebar; nothing is selected when it opens.
+    pub selected: bool,
+    /// The checked-out branch or this worktree, shown in bold rather than selected.
+    pub current: bool,
+    pub joined_above: bool,
+    pub joined_below: bool,
+}
+pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str) -> egui::Response {
+    let RowState { selected, current, joined_above, joined_below } = state;
     let p = Palette::current(ui);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::click());
     if selected || response.hovered() {
+        let (top, bottom) = if selected {
+            (if joined_above { 0 } else { 3 }, if joined_below { 0 } else { 3 })
+        } else {
+            (3, 3)
+        };
+        let corners = egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom };
         ui.painter()
-            .rect_filled(rect, 3., if selected { p.selected } else { p.hover });
+            .rect_filled(rect, corners, if selected { p.selected } else { p.hover });
     }
     let center = egui::pos2(rect.left() + 9., rect.center().y);
     let fg = if selected { p.selection_text } else { p.text };
     let stroke = Stroke::new(
         1.2,
-        if kind == "Stashes" && !p.high_contrast {
+        // The selection fill takes the row's own colours, so the stash gray yields to it.
+        if kind == "Stashes" && !p.high_contrast && !selected {
             Color32::from_gray(if ui.visuals().dark_mode { 168 } else { 102 })
         } else if selected {
             fg
@@ -939,11 +958,11 @@ pub fn reference_row(ui: &mut egui::Ui, selected: bool, label: &str, kind: &str)
                 .circle_stroke(center + egui::vec2(0., dy), 2., stroke);
         }
     }
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        label.to_owned(),
-        egui::FontId::proportional(13.),
-        fg,
-    );
+    let font = current
+        .then(|| avatar_bold_font(ui.ctx(), 13.))
+        .flatten()
+        .unwrap_or(egui::FontId::proportional(13.));
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, fg);
     job.wrap.max_width = (rect.width() - 23.).max(1.);
     job.wrap.max_rows = 1;
     let galley = ui.painter().layout_job(job);

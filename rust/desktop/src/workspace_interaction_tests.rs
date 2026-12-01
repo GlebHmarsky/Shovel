@@ -229,6 +229,15 @@ impl RepositoryFixture {
 pub(super) fn record(directory: &std::path::Path, name: &str, output: &[u8]) {
     std::fs::write(directory.join(name), output).unwrap();
 }
+/// Opens the sidebar sections that start collapsed in every open tab, as clicking their
+/// headers does, for tests that use their rows.
+pub(super) fn expand_sidebar(app: &mut Workspace) {
+    for tab in &app.tabs {
+        for section in ["Remotes", "Tags", "Submodules", "Worktrees"] {
+            app.settings.set_sidebar_section_open(&tab.path, section, true);
+        }
+    }
+}
 pub(super) fn until(app: &mut Workspace, ctx: &egui::Context, ready: impl Fn(&Workspace) -> bool) {
     let start = std::time::Instant::now();
     while !ready(app) {

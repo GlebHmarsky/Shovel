@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     dialog_keyboard_tests::{assert_keyboard_path, focused, tap},
-    workspace_interaction_tests::{RepositoryFixture, accessibility, frame, sidebar_click, until, workspace},
+    workspace_interaction_tests::{RepositoryFixture, accessibility, expand_sidebar, frame, sidebar_click, until, workspace},
 };
 use eframe::egui::{Key, Modifiers, PointerButton};
 use std::time::{Duration, Instant};
@@ -138,6 +138,7 @@ fn opened(f: &RepositoryFixture, ctx: &egui::Context) -> Workspace {
         crate::test_askpass(),
     );
     app.open(f.root.clone(), ctx);
+    expand_sidebar(&mut app);
     settle(&mut app, ctx);
     app
 }

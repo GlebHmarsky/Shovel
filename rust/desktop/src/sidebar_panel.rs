@@ -1,6 +1,7 @@
 //! Repository sidebar: branches, remotes, tags, stashes, submodules and worktrees.
 use super::*;
 use workspace_split::Divider;
+use workspace_style::RowState;
 
 impl Workspace {
     pub(super) fn show_sidebar(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags, width: f32) {
@@ -55,7 +56,6 @@ impl Workspace {
                             ("Submodules", ""),
                             ("Worktrees", ""),
                         ] {
-                            let group_id = format!("{}|{}", tab.path.display(), key);
                             // Submodule commands need Git, no paused sequence and no other
                             // accepted work here; the menus read only cached state.
                             let submodule_blocked = if self.git.is_none() {
@@ -67,11 +67,7 @@ impl Workspace {
                             } else {
                                 None
                             };
-                            let mut collapsed: Vec<String> = self
-                                .settings
-                                .get("CollapsedSidebarGroups")
-                                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                                .unwrap_or_default();
+                            let open = self.settings.sidebar_section_open(&tab.path, key);
                             let group = egui::CollapsingHeader::new(
                                 RichText::new(format!(
                                     "{}  {}",
@@ -83,7 +79,7 @@ impl Workspace {
                                 .strong()
                                 .color(palette.muted),
                             )
-                            .default_open(!collapsed.iter().any(|g| g == &group_id))
+                            .open(Some(open))
                             .id_salt((tab.id, key))
                             .show(ui, |ui| {
                                 let group_height = ((ui.clip_rect().height() - 112.) / 4.).max(48.);
@@ -92,11 +88,18 @@ impl Workspace {
                                     .max_height(group_height)
                                     .auto_shrink([false, true])
                                     .show(ui, |ui| {
+                                        // Rows touch so a multi-selection reads as one block.
+                                        ui.spacing_mut().item_spacing.y = 0.;
                                         if key == "Submodules" {
                                             if let Some(value) = &tab.sidebar.value {
                                                 let blocked = submodule_blocked;
                                                 for module in &value.submodules {
-                                                    let response = workspace_style::reference_row(ui, false, &module.path, key).on_hover_text(&module.path);
+                                                    let row = format!("submodule:{}", module.path);
+                                                    let state = RowState { selected: tab.view.sidebar_selection.as_ref() == Some(&row), ..Default::default() };
+                                                    let response = workspace_style::reference_row(ui, state, &module.path, key).on_hover_text(&module.path);
+                                                    if response.clicked() || response.secondary_clicked() {
+                                                        pick(&mut tab.view, row);
+                                                    }
                                                     if response.clicked() || response.has_focus() && ui.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Enter)) {
                                                         submodule_open = Some((tab.id, history.snapshot.clone(), module.clone()));
                                                     }
@@ -151,8 +154,17 @@ impl Workspace {
                                                 for worktree in &value.worktrees {
                                                     let current = worktree.same_path(&snapshot.worktree);
                                                     let openable = !current && !worktree.bare && worktree.prunable.is_none();
-                                                    let response = workspace_style::reference_row(ui, current, &management::row_label(worktree), key)
+                                                    let row = format!("worktree:{}", worktree.path.display());
+                                                    let state = RowState {
+                                                        selected: tab.view.sidebar_selection.as_ref() == Some(&row),
+                                                        current,
+                                                        ..Default::default()
+                                                    };
+                                                    let response = workspace_style::reference_row(ui, state, &management::row_label(worktree), key)
                                                         .on_hover_text(management::row_hover(worktree));
+                                                    if response.clicked() || response.secondary_clicked() {
+                                                        pick(&mut tab.view, row);
+                                                    }
                                                     if openable && (response.double_clicked() || response.has_focus()
                                                         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)))
                                                     {
@@ -217,13 +229,10 @@ impl Workspace {
                                                 .collect();
                                             for name in names {
                                                 let prefix = format!("refs/remotes/{name}/");
-                                                let remote_id = format!(
-                                                    "{}|Remotes/{}",
-                                                    tab.path.display(),
-                                                    name
-                                                );
+                                                let remote_section = format!("Remotes/{name}");
+                                                let remote_open = self.settings.sidebar_section_open(&tab.path, &remote_section);
                                                 let remote = egui::CollapsingHeader::new(name)
-                                                    .default_open(!collapsed.contains(&remote_id))
+                                                    .open(Some(remote_open))
                                                     .id_salt((tab.id, "remote", name))
                                                     .show(ui, |ui| {
                                                         let default = history.snapshot.remote_defaults.iter().find(|r| r.starts_with(&prefix)).map(String::as_str);
@@ -236,8 +245,10 @@ impl Workspace {
                                                             let response =
                                                                 workspace_style::reference_row(
                                                                     ui,
-                                                                    tab.selected.as_deref()
-                                                                        == Some(&reference.hash),
+                                                                    RowState {
+                                                                        selected: tab.view.sidebar_selection.as_ref() == Some(&reference.name),
+                                                                        ..Default::default()
+                                                                    },
                                                                     reference
                                                                         .name
                                                                         .strip_prefix(&prefix)
@@ -245,6 +256,9 @@ impl Workspace {
                                                                     key,
                                                                 )
                                                                 .on_hover_text(&reference.name);
+                                                            if response.clicked() || response.secondary_clicked() {
+                                                                pick(&mut tab.view, reference.name.clone());
+                                                            }
                                                             if response.clicked()
                                                                 || response.has_focus()
                                                                     && ui.input_mut(|i| {
@@ -316,18 +330,7 @@ impl Workspace {
                                                         );
                                                     });
                                                 if clicked {
-                                                    if collapsed.contains(&remote_id) {
-                                                        collapsed.retain(|id| id != &remote_id);
-                                                    } else {
-                                                        if collapsed.len() >= 256 {
-                                                            collapsed.remove(0);
-                                                        }
-                                                        collapsed.push(remote_id);
-                                                    }
-                                                    self.settings.set(
-                                                        "CollapsedSidebarGroups",
-                                                        serde_json::json!(&collapsed),
-                                                    );
+                                                    self.settings.set_sidebar_section_open(&tab.path, &remote_section, !remote_open);
                                                     self.preferences_dirty = true;
                                                 }
                                             }
@@ -344,7 +347,16 @@ impl Workspace {
                                             "Tags" => recent_first(section, None),
                                             _ => section.collect(),
                                         };
-                                        for reference in section
+                                        let current = history.snapshot.branch.as_ref().map(|b| format!("refs/heads/{b}"));
+                                        let selected: Vec<bool> = section
+                                            .iter()
+                                            .map(|r| if key == "Stashes" {
+                                                tab.view.stash_selection.contains(r)
+                                            } else {
+                                                tab.view.sidebar_selection.as_ref() == Some(&r.name)
+                                            })
+                                            .collect();
+                                        for (index, reference) in section.into_iter().enumerate()
                                         {
                                             let short = if key == "Stashes" {
                                                 history
@@ -371,10 +383,11 @@ impl Workspace {
                                             let stash = key == "Stashes";
                                             let response = workspace_style::reference_row(
                                                 ui,
-                                                if stash {
-                                                    tab.view.stash_selection.contains(reference)
-                                                } else {
-                                                    tab.selected.as_deref() == Some(&reference.hash)
+                                                RowState {
+                                                    selected: selected[index],
+                                                    current: current.as_ref() == Some(&reference.name),
+                                                    joined_above: selected[index] && index > 0 && selected[index - 1],
+                                                    joined_below: selected[index] && selected.get(index + 1) == Some(&true),
                                                 },
                                                 &label,
                                                 key,
@@ -395,6 +408,13 @@ impl Workspace {
                                             let modifiers = ui.input(|i| i.modifiers);
                                             if stash && response.clicked() {
                                                 tab.view.stash_selection.select(reference, &history.snapshot.references, modifiers);
+                                            }
+                                            if response.clicked() || response.secondary_clicked() {
+                                                if stash {
+                                                    tab.view.sidebar_selection = None;
+                                                } else {
+                                                    pick(&mut tab.view, reference.name.clone());
+                                                }
                                             }
                                             let multiselect = stash && (modifiers.ctrl || modifiers.shift);
                                             if activated
@@ -599,16 +619,7 @@ impl Workspace {
                                 });
                             }
                             if group.header_response.clicked() {
-                                if collapsed.iter().any(|g| g == &group_id) {
-                                    collapsed.retain(|g| g != &group_id);
-                                } else {
-                                    if collapsed.len() >= 256 {
-                                        collapsed.remove(0);
-                                    }
-                                    collapsed.push(group_id);
-                                }
-                                self.settings
-                                    .set("CollapsedSidebarGroups", serde_json::json!(collapsed));
+                                self.settings.set_sidebar_section_open(&tab.path, key, !open);
                                 self.preferences_dirty = true;
                             }
                         }
@@ -652,6 +663,13 @@ impl Workspace {
         self.preferences_dirty |=
             Divider::Sidebar.handle(ui, sidebar.response.rect, width, &mut self.settings);
     }
+}
+
+/// Selects one sidebar row (a ref name, `worktree:<path>` or `submodule:<path>`); a stash
+/// multi-selection gives way to it.
+fn pick(view: &mut history_view::State, row: String) {
+    view.stash_selection = Default::default();
+    view.sidebar_selection = Some(row);
 }
 
 /// The default branch first, then the most recently updated, then by name.
