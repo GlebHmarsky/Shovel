@@ -62,6 +62,8 @@ pub struct Pane {
     error: Option<String>,
     pub details_index: usize,
     pub view: diff_view::View,
+    /// The commit the Commit tab last showed; another one starts its message at the top.
+    summary_commit: String,
 }
 impl Pane {
     pub fn with_read_workers(mut self, workers: crate::read_workers::Workers) -> Self {
@@ -96,6 +98,7 @@ impl Pane {
             error: None,
             details_index: 0,
             view: Default::default(),
+            summary_commit: String::new(),
         }
     }
     pub fn select(&mut self, commit: &Commit, ctx: &egui::Context) {
@@ -383,7 +386,7 @@ impl Pane {
         self.view.images.bind(&self.git, &self.read_workers);
         ui.horizontal(|ui| {
             for (index, key) in [(0, "Commit"), (1, "ChangedFiles")] {
-                if crate::workspace_style::lower_tab(ui, self.details_index == index, text(key))
+                if crate::workspace_style::accent_tab(ui, self.details_index == index, &text(key))
                     .clicked()
                 {
                     self.details_index = index;
@@ -558,11 +561,19 @@ impl Pane {
     }
 
     fn show_summary(&mut self, ui: &mut egui::Ui, commit: &Commit) {
-        egui::ScrollArea::vertical()
+        // The header stays put and a new commit's message starts at the top, so arrowing
+        // through History keeps the message in one place.
+        metadata_header(ui, commit, &self.path);
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt("commit_summary")
-            .auto_shrink([false, false])
+            .auto_shrink([false, false]);
+        if self.summary_commit != commit.hash {
+            self.summary_commit.clone_from(&commit.hash);
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll
             .show(ui, |ui| {
-                metadata(ui, commit, &self.path);
+                message(ui, commit);
                 let Some(comparison) = self.comparison.clone().filter(|c| c.commit == commit.hash)
                 else {
                     return;
@@ -680,28 +691,70 @@ fn error_text(error: working::Error) -> String {
     crate::operations::error_log(&error.into())
 }
 
+/// The Commit tab's author row is always this tall, whatever the commit.
+const HEADER_HEIGHT: f32 = 34.;
+const AVATAR_SIZE: f32 = 28.;
+/// The message's left inset: it lines up with the author name, clear of the avatar.
+const MESSAGE_INSET: f32 = AVATAR_SIZE + 10.;
+
 pub(super) fn metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Path) {
+    metadata_header(ui, commit, worktree);
+    message(ui, commit);
+}
+
+/// The author row, then a thin separator. Its height never depends on the avatar, the name's
+/// length or anything else about the commit, so the message below always starts at one place.
+fn metadata_header(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Path) {
     let palette = Palette::current(ui);
-    ui.horizontal(|ui| {
-        let (avatar, response) = ui.allocate_exact_size(egui::vec2(28., 28.), egui::Sense::hover());
-        crate::history_row::paint_avatar(ui, avatar, commit, &palette, worktree);
-        response.on_hover_text(crate::history_row::author_details(ui.ctx(), commit));
-        ui.strong(&commit.author)
+    let (row, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), HEADER_HEIGHT),
+        egui::Sense::hover(),
+    );
+    let mut header = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(row)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    header.set_clip_rect(header.clip_rect().intersect(row));
+    let (avatar, response) =
+        header.allocate_exact_size(egui::vec2(AVATAR_SIZE, AVATAR_SIZE), egui::Sense::hover());
+    crate::history_row::paint_avatar(&header, avatar, commit, &palette, worktree);
+    response.on_hover_text(crate::history_row::author_details(header.ctx(), commit));
+    let gap = header.spacing().item_spacing.x;
+    header.add_space(MESSAGE_INSET - AVATAR_SIZE - gap);
+    let date = RichText::new(crate::dates::local(header.ctx(), &commit.committed)).color(palette.muted);
+    // A long name is truncated before the date is.
+    let date_width = egui::WidgetText::from(date.clone())
+        .into_galley(&header, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+        .size()
+        .x;
+    let name_width = (header.available_width() - date_width - gap).max(0.);
+    header.scope(|ui| {
+        ui.set_max_width(name_width);
+        ui.add(egui::Label::new(RichText::new(&commit.author).strong()).truncate())
             .on_hover_text(crate::history_row::author_details(ui.ctx(), commit));
-        ui.label(
-            RichText::new(crate::dates::local(ui.ctx(), &commit.committed)).color(palette.muted),
-        )
-        .on_hover_text(crate::history_row::committer_details(ui.ctx(), commit));
     });
-    let (subject, body) = commit
-        .message
-        .split_once('\n')
-        .unwrap_or((&commit.message, ""));
-    ui.add(egui::Label::new(RichText::new(subject).strong()).selectable(true));
-    let body = body.trim_start_matches(['\r', '\n']).trim_end();
-    if !body.is_empty() {
-        ui.add(egui::Label::new(body).selectable(true));
-    }
+    header
+        .add(egui::Label::new(date).truncate())
+        .on_hover_text(crate::history_row::committer_details(header.ctx(), commit));
+    ui.separator();
+}
+
+/// The commit message, inset from the pane's edge.
+fn message(ui: &mut egui::Ui, commit: &Commit) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin { left: MESSAGE_INSET as i8, right: 8, top: 2, bottom: 4 })
+        .show(ui, |ui| {
+            let (subject, body) = commit
+                .message
+                .split_once('\n')
+                .unwrap_or((&commit.message, ""));
+            ui.add(egui::Label::new(RichText::new(subject).strong()).selectable(true));
+            let body = body.trim_start_matches(['\r', '\n']).trim_end();
+            if !body.is_empty() {
+                ui.add(egui::Label::new(body).selectable(true));
+            }
+        });
 }
 
 fn inspector_metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Path) {
@@ -771,6 +824,49 @@ mod tests {
             assert_eq!(detail.chars().count(), 32768);
         }
     }
+    /// Arrowing through History keeps the eye in one place: the message's first line starts at
+    /// the same point whatever the author, date or header content of the commit.
+    #[test]
+    fn commit_message_starts_at_one_place_for_every_commit() {
+        let commit = |author: &str, at: &str, message: &str| Commit {
+            hash: "b".repeat(40),
+            parents: vec![],
+            author: author.into(),
+            email: String::new(),
+            authored: at.parse().unwrap(),
+            committer: author.into(),
+            committer_email: String::new(),
+            committed: at.parse().unwrap(),
+            message: message.into(),
+        };
+        let subject_at = |commit: &Commit, subject: &str| {
+            let output = egui::Context::default().run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 300.))),
+                    ..Default::default()
+                },
+                |ui| metadata(ui, commit, std::path::Path::new("repo")),
+            );
+            let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == subject => Some(text.pos),
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            pos.unwrap_or_else(|| panic!("{subject} not painted"))
+        };
+        let short = subject_at(&commit("Ada", "2026-11-05T12:00:00+02:00", "Short\n\nbody"), "Short");
+        let long = subject_at(
+            &commit(
+                &"Grace Brewster Murray Hopper of the Harvard Mark I team ".repeat(4),
+                "2025-01-30T23:59:59-11:00",
+                "Merge branch 'feature/a-much-longer-name'",
+            ),
+            "Merge branch 'feature/a-much-longer-name'",
+        );
+        assert_eq!(short, long);
+        assert!(short.x >= MESSAGE_INSET, "{short:?}");
+    }
+
     /// Commit details target: an expanded file shows its diff within 150 ms. Git starts cost
     /// about 150 ms each on Windows, so this holds only because the diffs are prefetched.
     #[test]
