@@ -53,7 +53,8 @@ pub fn valid(name: &str, location: &str) -> bool {
     }
     true
 }
-type Values = BTreeMap<String, (Vec<String>, Vec<String>)>;
+/// Each remote's `url` and `pushurl` values, in configuration order.
+pub(crate) type Values = BTreeMap<String, (Vec<String>, Vec<String>)>;
 const MAX_REMOTE_VALUES: usize = 1024 * 1024;
 
 fn parse<'a>(records: impl IntoIterator<Item = &'a [u8]>) -> Result<Values, Error> {
@@ -152,6 +153,11 @@ pub(crate) fn names(listing: &[u8]) -> Vec<String> {
     names
 }
 
+/// The effective `url` and `pushurl` values of every remote in a config listing.
+pub(crate) fn locations(listing: &[u8]) -> Result<Values, Error> {
+    parse(config_values(listing)?.filter(|record| remote_location_record(record)))
+}
+
 /// The remote configuration of one config listing, consistent by construction:
 /// effective values, local values and the stamp all come from `listing`.
 pub(crate) fn configuration(
@@ -162,7 +168,7 @@ pub(crate) fn configuration(
 ) -> Result<Configuration, Error> {
     let config = listing;
     let local = parse(local_records(config, worktree, common_directory)?)?;
-    let effective = parse(config_values(config)?.filter(|record| remote_location_record(record)))?;
+    let effective = locations(config)?;
     if local.len() > 32 {
         return Err(Error::Code("ActionUnsupportedRemote"));
     }

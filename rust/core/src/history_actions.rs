@@ -103,7 +103,9 @@ impl Git {
         if expected.branch.is_none() {
             return Err(Error::Code("HistoryResetNeedsBranch"));
         }
-        let context = self.prepare_local(expected, false, cancel)?;
+        if crate::identity::read(&expected.worktree)? != expected.identity {
+            return Err(Error::Code("ActionIdentityChanged"));
+        }
         let parent = self
             .local_read(
                 &expected.worktree,
@@ -115,7 +117,8 @@ impl Git {
         if !oid(parent) {
             return Err(Error::Code("HistoryUndoNoParent"));
         }
-        self.validate_local(&context, false, cancel)?;
+        // After the read: the repository is still the reviewed one, at the same HEAD.
+        self.prepare_local(expected, false, cancel)?;
         Ok(parent.to_owned())
     }
 
@@ -264,8 +267,11 @@ impl Git {
         };
         let _gate = MutationGate::acquire(&context.repository.common_directory, false)?;
         stage(Stage::Validating);
-        let fresh = self.validate_local(context, true, &cancel)?;
-        let root = &fresh.worktree;
+        // The reads below only look; the one validation after them, right before the
+        // command, confirms that `context` (and so what they saw) still holds.
+        self.validate_on_disk(context)?;
+        let expected = &context.repository;
+        let root = &expected.worktree;
         let target = action.target();
         if !oid(target) {
             return Err(Error::Code("HistoryTargetUnavailable"));
@@ -288,10 +294,10 @@ impl Git {
         let mut args = vec!["-c".to_owned(), "submodule.recurse=false".into()];
         match action {
             Action::Reset { mode, .. } => {
-                if fresh.head.is_none() {
+                if expected.head.is_none() {
                     return Err(Error::Code("HistoryResetNeedsBranch"));
                 }
-                let branch = fresh
+                let branch = expected
                     .branch
                     .as_ref()
                     .ok_or(Error::Code("HistoryResetNeedsBranch"))?;
@@ -353,7 +359,7 @@ impl Git {
                 args.push(target.into());
             }
             Action::Merge { fast_forward, .. } => {
-                if fresh.branch.is_none() || fresh.head.is_none() {
+                if expected.branch.is_none() || expected.head.is_none() {
                     return Err(Error::Code("HistoryIntegrationNeedsBranch"));
                 }
                 args.extend(["merge", "--no-edit", "--no-autostash"].map(str::to_owned));
@@ -363,7 +369,7 @@ impl Git {
                 args.extend(["--".into(), target.into()]);
             }
             Action::Rebase { .. } => {
-                if fresh.branch.is_none() || fresh.head.is_none() {
+                if expected.branch.is_none() || expected.head.is_none() {
                     return Err(Error::Code("HistoryIntegrationNeedsBranch"));
                 }
                 args.extend(
@@ -379,7 +385,8 @@ impl Git {
                 );
             }
         }
-        self.validate_local(context, true, &cancel)?;
+        // Same HEAD and branch as `expected`, so the checks above hold for it too.
+        let fresh = self.validate_local(context, true, &cancel)?;
         stage(match action {
             Action::Reset { .. } => Stage::Resetting,
             Action::Revert { .. } => Stage::Reverting,
@@ -387,9 +394,67 @@ impl Git {
                 Stage::RepositoryCommand
             }
         });
+        let root = &fresh.worktree;
         let mut log = Transcript::default();
         let result = log.write(self, root, args).map(|_| None);
         stage(Stage::Reconciling);
         log.finish(self, root, Some(&fresh), result)
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+    use crate::process::started_on_this_thread;
+    use std::{path::Path, sync::{Arc, Mutex}};
+
+    /// A reset starts eight Git processes before `git reset` (it took seventeen):
+    /// preparation (`config`, `rev-parse`, then `config` beside `for-each-ref`), the
+    /// target's parents, `worktree list`, and one validation under the gate (`config`
+    /// beside `for-each-ref`).
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn reset_starts_eight_git_processes_before_resetting() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repository");
+        let config = temp.path().join("isolated.gitconfig");
+        std::fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n[core]\nautocrlf = false\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let run = |directory: &Path, args: &[&str], input: &str| {
+            let mut request = git.request(directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
+            request.input = input.as_bytes().to_vec();
+            let result = process::run(&request, &Cancellation::default(), None).unwrap();
+            assert!(result.success(), "{result:?}");
+            String::from_utf8(result.stdout).unwrap().trim_end().to_owned()
+        };
+        run(temp.path(), &["init", "--quiet", "--initial-branch=main", root.to_str().unwrap()], "");
+        let commit = |mark: u32, parent: Option<u32>| {
+            let from = parent.map(|parent| format!("from :{parent}\n")).unwrap_or_default();
+            format!("commit refs/heads/main\nmark :{mark}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata 1\n.\n{from}M 100644 inline file\ndata 2\n{mark}\n", 1_600_000_000 + mark)
+        };
+        run(&root, &["fast-import", "--quiet", "--done"], &(commit(1, None) + &commit(2, Some(1)) + "done\n"));
+        run(&root, &["reset", "--hard", "--quiet"], "");
+        run(&root, &["remote", "add", "origin", "https://example.invalid/repository.git"], "");
+        let base = run(&root, &["rev-parse", "HEAD~1"], "");
+        let captured = git.inspect(&root, &Cancellation::default()).unwrap();
+
+        let before = started_on_this_thread();
+        let context = git.prepare_local(&captured, true, &Cancellation::default()).unwrap();
+        let at_reset = Arc::new(Mutex::new(None));
+        let seen = at_reset.clone();
+        let progress: Progress = Arc::new(move |stage| {
+            if stage == Stage::Resetting {
+                *seen.lock().unwrap() = Some(started_on_this_thread());
+            }
+        });
+        let action = Action::Reset { target: base.clone(), mode: Reset::Mixed };
+        let reset = git.execute_history(&context, &action, Some(progress)).unwrap();
+        assert!(reset.succeeded(), "{}", reset.output);
+        assert_eq!(at_reset.lock().unwrap().map(|started| started - before), Some(8));
+        assert_eq!(run(&root, &["rev-parse", "HEAD"], ""), base);
+        let updated = reset.updated.unwrap();
+        assert_eq!((updated.head.as_deref(), updated.remotes), (Some(base.as_str()), vec!["origin".to_owned()]));
     }
 }

@@ -260,13 +260,16 @@ impl Git {
         }
         let _gate = MutationGate::acquire(&context.repository.common_directory, false)?;
         stage(Stage::Validating);
-        let fresh = self.validate_local(context, true, &cancel)?;
-        if fresh.branch.as_deref() != Some(plan.branch.as_str())
-            || fresh.head.as_deref() != Some(plan.head.as_str())
+        // The reads below only look; the one validation after them, right before the
+        // rebase, confirms that `context` (and so what they saw) still holds.
+        self.validate_on_disk(context)?;
+        let expected = &context.repository;
+        if expected.branch.as_deref() != Some(plan.branch.as_str())
+            || expected.head.as_deref() != Some(plan.head.as_str())
         {
             return Err(Error::Code("RebasePlanChanged"));
         }
-        let root = &fresh.worktree;
+        let root = &expected.worktree;
         self.verify_range(root, plan, &cancel)?;
         if !plan.autostash
             && !self
@@ -287,7 +290,9 @@ impl Git {
         }
         let todo_path = files.path().join("todo");
         fs::write(&todo_path, todo)?;
-        self.validate_local(context, true, &cancel)?;
+        // Same HEAD and branch as `expected`, so they are still the plan's.
+        let fresh = self.validate_local(context, true, &cancel)?;
+        let root = &fresh.worktree;
         stage(Stage::RepositoryCommand);
         let mut request = self.request(
             root,

@@ -71,8 +71,8 @@ impl Git {
         target: &PushTarget,
         cancel: &Cancellation,
     ) -> Result<Preview, Error> {
-        self.network_branch(root, &target.source, cancel)?;
-        self.network_branch(root, &target.destination.branch, cancel)?;
+        crate::network::branch_name(&target.source)?;
+        crate::network::branch_name(&target.destination.branch)?;
         let resolve = |reference: String, missing: &'static str| -> Result<String, Error> {
             let hash = self
                 .network_read(root, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{reference}^{{commit}}")], cancel)

@@ -59,6 +59,31 @@ pub(crate) fn started_on_this_thread() -> usize {
     STARTED_HERE.get()
 }
 
+/// `beside` on a scoped thread while `here` runs on this one, for two reads that need
+/// not wait for each other. A panic in `beside` comes back as its `Err`. In tests the
+/// helper thread's starts count for this thread too ([`started_on_this_thread`]).
+pub(crate) fn side_by_side<A: Send, B>(
+    beside: impl FnOnce() -> A + Send,
+    here: impl FnOnce() -> B,
+) -> (thread::Result<A>, B) {
+    thread::scope(|scope| {
+        let helper = scope.spawn(|| {
+            let value = beside();
+            #[cfg(test)]
+            let value = (value, STARTED_HERE.get());
+            value
+        });
+        let value = here();
+        let joined = helper.join();
+        #[cfg(test)]
+        let joined = joined.map(|(value, started)| {
+            STARTED_HERE.set(STARTED_HERE.get() + started);
+            value
+        });
+        (joined, value)
+    })
+}
+
 /// Start a configured external tool on a worker while keeping Git's pipes private.
 pub fn spawn_external(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     let _creation = PROCESS_CREATION.lock().unwrap_or_else(|e| e.into_inner());
