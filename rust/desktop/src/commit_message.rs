@@ -229,22 +229,15 @@ impl Editor {
                     .push_target()
                     .map(|t| strings::format("CommitPushTarget", &[&t.remote, &t.branch]));
                 let reason = self.commit_reason(push);
-                if ui
-                    .add_enabled(reason.is_none(), egui::Button::new(text(label)))
-                    .on_hover_text(if push {
-                        target.clone().unwrap_or_else(|| text("CommitNoUpstream"))
-                    } else {
-                        text("CommitReady")
-                    })
-                    .on_disabled_hover_text(text(reason.unwrap_or(label)))
-                    .clicked()
-                {
+                let button = ui.add_enabled(reason.is_none(), egui::Button::new(text(label)));
+                // With Shift held the push target is written beside the button.
+                let button = if push { button } else { button.on_hover_text(text("CommitReady")) };
+                if button.on_disabled_hover_text(text(reason.unwrap_or(label))).clicked() {
                     self.request_commit(push, &ctx);
                 }
                 if push {
                     let target = target.unwrap_or_else(|| text("CommitNoUpstream"));
-                    ui.add(egui::Label::new(egui::RichText::new(&target).small()).truncate())
-                        .on_hover_text(target);
+                    ui.add(egui::Label::new(egui::RichText::new(target).small()).truncate());
                 }
             });
             // The content's own extent: the panel's minimum height would inflate `min_rect`.
@@ -280,8 +273,7 @@ impl Editor {
                     crate::workspace_style::dialog_body(ui, |ui| {
                         let branch = review.context.repository.branch.as_deref().unwrap_or("HEAD");
                         let hash = review.context.repository.head.as_deref().unwrap_or("");
-                        ui.label(strings::format("CommitConfirmAmend", &[branch, hash.get(..8).unwrap_or(hash)]))
-                            .on_hover_text(hash);
+                        ui.label(strings::format("CommitConfirmAmend", &[branch, hash.get(..8).unwrap_or(hash)]));
                         if let Some(target) = &review.push {
                             ui.label(strings::format("CommitPushTarget", &[&target.remote, &target.branch]));
                         }

@@ -83,6 +83,18 @@ fn step_label(step: Step) -> String {
     })
 }
 
+/// What a step does, in a few words: the choice's tooltip.
+fn step_help(step: Step) -> &'static str {
+    match step {
+        Step::Pick => "RebaseStepPickHelp",
+        Step::Reword => "RebaseStepRewordHelp",
+        Step::Edit => "RebaseStepEditHelp",
+        Step::Squash => "RebaseStepSquashHelp",
+        Step::Fixup => "RebaseStepFixupHelp",
+        Step::Drop => "RebaseStepDropHelp",
+    }
+}
+
 fn short(hash: &str) -> &str {
     &hash[..hash.len().min(8)]
 }
@@ -326,13 +338,14 @@ impl Editor {
             .selected_text(step_label(row.step))
             .show_ui(&mut child, |ui| {
                 for step in Step::ALL {
-                    ui.selectable_value(&mut row.step, step, step_label(step));
+                    ui.selectable_value(&mut row.step, step, step_label(step))
+                        .on_hover_text(text(step_help(step)));
                 }
             })
             .response;
         let name = format("RebaseEditorStepFor", &[&step_label(row.step), &sha]);
         step.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
-        step.on_hover_text(text("RebaseStepHelp"));
+        step.on_hover_text(text(step_help(row.step)));
         child.label(RichText::new(&sha).monospace().color(palette.muted));
         let mut subject = RichText::new(row.commit.subject()).color(foreground);
         if row.step == Step::Drop {

@@ -661,7 +661,7 @@ fn tree_rows(
         } else {
             let response = ui
                 .selectable_label(entry.path == selected, relative)
-                .on_hover_text(format!("{}\n{}", entry.path, entry.mode));
+                .on_hover_text(&entry.path);
             response.context_menu(|ui| {
                 if ui.button(text("FileHistoryMenu")).clicked() {
                     *next = Some((entry.path.clone(), false));

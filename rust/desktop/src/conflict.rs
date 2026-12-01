@@ -496,7 +496,7 @@ impl Pane {
                     }
                 })
                 .response
-                .on_hover_text(text("ConflictToolHelp"));
+                .on_hover_text(text("ConflictToolChoose"));
         });
     }
 
@@ -522,8 +522,7 @@ impl Pane {
                                 egui::RichText::new(format!("▤  {}", path.visual())).monospace(),
                             )
                             .truncate(),
-                        )
-                        .on_hover_text(path.spoken());
+                        );
                     ui.ctx()
                         .accesskit_node_builder(label.id, |node| node.set_label(path.spoken()));
                     ui.add_space(12.);
@@ -845,13 +844,11 @@ fn source_card(
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width((width - 18.).max(0.));
                 ui.set_min_height(SOURCE_HEIGHT - 18.);
-                ui.add(egui::Label::new(egui::RichText::new(&title).strong()).truncate())
-                    .on_hover_text(title);
+                ui.add(egui::Label::new(egui::RichText::new(&title).strong()).truncate());
                 ui.add(
                     egui::Label::new(egui::RichText::new(&role).small().color(palette.muted))
                         .truncate(),
-                )
-                .on_hover_text(role);
+                );
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(text(status))
@@ -883,11 +880,7 @@ fn source_card(
                         .map_or_else(|| short.to_owned(), |subject| format!("{short}  {subject}"));
                     ui.add(
                         egui::Label::new(egui::RichText::new(&commit_label).monospace()).truncate(),
-                    )
-                    .on_hover_text(subject.map_or_else(
-                        || revision.clone(),
-                        |subject| format!("{revision}\n{subject}"),
-                    ));
+                    );
                 } else {
                     ui.weak(text("ConflictCommitUnavailable"));
                 }
@@ -910,8 +903,7 @@ fn source_card(
                         ui.add(
                             egui::Label::new(egui::RichText::new(author_and_date).small())
                                 .truncate(),
-                        )
-                        .on_hover_text(crate::history_row::author_details(ui.ctx(), commit));
+                        );
                     });
                 }
             });

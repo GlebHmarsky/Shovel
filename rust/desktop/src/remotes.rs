@@ -237,8 +237,7 @@ impl Dialogs {
             workspace_style::show_dialog(ctx, dialog.id, &text(title), 465., enabled, true, |ui| {
                 visible = ui.is_visible() && !ui.is_sizing_pass();
                 let path = dialog.snapshot.worktree.to_string_lossy();
-                ui.add(egui::Label::new(path.as_ref()).truncate())
-                    .on_hover_text(path.as_ref());
+                ui.add(egui::Label::new(path.as_ref()).truncate());
                 match &mut dialog.form {
                     Form::Add {
                         names,

@@ -434,7 +434,7 @@ impl View {
                             .on_disabled_hover_text(&hint);
                         let checkout = ui
                             .add_enabled(problem.is_none(), egui::Button::new(text("ReflogCheckout")))
-                            .on_hover_text(text("CheckoutDetachedHelp"))
+                            .on_hover_text(text("ReflogCheckoutHelp"))
                             .on_disabled_hover_text(&hint);
                         let copy = ui
                             .add_enabled(self.entry().is_some(), egui::Button::new(text("HistoryCopySha")))
@@ -611,7 +611,7 @@ enum Request {
 fn create_form(ui: &mut egui::Ui, form: &mut CreateBranch, snapshot: &Snapshot) -> (Option<String>, bool) {
     let problem = workspace_style::dialog_body(ui, |ui| {
         let path = snapshot.worktree.to_string_lossy();
-        ui.add(egui::Label::new(path.as_ref()).truncate()).on_hover_text(path.as_ref());
+        ui.add(egui::Label::new(path.as_ref()).truncate());
         ui.label(text("ReflogCreateBranchHelp"));
         crate::history_review::commit_card(ui, &form.commit, snapshot);
         let label = ui.label(text("RepositoryBranchName"));
@@ -671,11 +671,12 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, palette: &Palette) -> e
         }
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &description)
     });
-    let mut hover = format!("{}\n{}", entry.message, entry.commit.hash);
+    // What Git recorded, which the action column only abbreviates.
+    let mut hover = entry.message.trim().to_owned();
     if !entry.reachable {
-        hover = format!("{hover}\n{}", text("ReflogLostHelp"));
+        hover = format!("{hover}\n{}", text("ReflogLostHelp")).trim().to_owned();
     }
-    let response = response.on_hover_text(hover);
+    let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
     if !ui.is_rect_visible(rect) {
         return response;
     }

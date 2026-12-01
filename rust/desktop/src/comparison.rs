@@ -403,8 +403,7 @@ impl Pane {
                 ui.add(
                     egui::Label::new(RichText::new(error).color(ui.visuals().error_fg_color))
                         .truncate(),
-                )
-                .on_hover_text(error);
+                );
             } else if self.loading {
                 ui.add(
                     egui::Label::new(text(if self.diff.is_some() {
@@ -546,8 +545,7 @@ impl Pane {
                         ui.add(
                             egui::Label::new(RichText::new(&self.displayed_file).strong())
                                 .truncate(),
-                        )
-                        .on_hover_text(&self.displayed_file);
+                        );
                         ui.monospace(&self.displayed_commit[..self.displayed_commit.len().min(8)]);
                     });
                     self.view.show(ui, diff);
@@ -719,7 +717,10 @@ fn metadata_header(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Pat
     let (avatar, response) =
         header.allocate_exact_size(egui::vec2(AVATAR_SIZE, AVATAR_SIZE), egui::Sense::hover());
     crate::history_row::paint_avatar(&header, avatar, commit, &palette, worktree);
-    response.on_hover_text(crate::history_row::author_details(header.ctx(), commit));
+    // The name is shown; the hover adds the address, and the committer when someone else.
+    if !commit.email.is_empty() {
+        response.on_hover_text(&commit.email);
+    }
     let gap = header.spacing().item_spacing.x;
     header.add_space(MESSAGE_INSET - AVATAR_SIZE - gap);
     let date = RichText::new(crate::dates::local(header.ctx(), &commit.committed)).color(palette.muted);
@@ -731,12 +732,15 @@ fn metadata_header(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Pat
     let name_width = (header.available_width() - date_width - gap).max(0.);
     header.scope(|ui| {
         ui.set_max_width(name_width);
-        ui.add(egui::Label::new(RichText::new(&commit.author).strong()).truncate())
-            .on_hover_text(crate::history_row::author_details(ui.ctx(), commit));
+        let name = ui.add(egui::Label::new(RichText::new(&commit.author).strong()).truncate());
+        if !commit.email.is_empty() {
+            name.on_hover_text(&commit.email);
+        }
     });
-    header
-        .add(egui::Label::new(date).truncate())
-        .on_hover_text(crate::history_row::committer_details(header.ctx(), commit));
+    let date = header.add(egui::Label::new(date).truncate());
+    if commit.committer != commit.author {
+        date.on_hover_text(strings::format("CommitCommittedBy", &[&commit.committer]));
+    }
     ui.separator();
 }
 
@@ -764,14 +768,15 @@ fn inspector_metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::
         let (avatar, avatar_response) =
             ui.allocate_exact_size(egui::vec2(44., 44.), egui::Sense::hover());
         crate::history_row::paint_avatar(ui, avatar, commit, &p, worktree);
-        avatar_response.on_hover_text(format!("{} <{}>", commit.author, commit.email));
+        if !commit.email.is_empty() {
+            avatar_response.on_hover_text(&commit.email);
+        }
         ui.vertical(|ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(&commit.author);
                 ui.label(
                     RichText::new(crate::dates::local(ui.ctx(), &commit.committed)).color(p.muted),
-                )
-                .on_hover_text(commit.committed.to_rfc3339());
+                );
             });
             ui.horizontal_wrapped(|ui| {
                 ui.monospace(&commit.hash);
@@ -781,10 +786,8 @@ fn inspector_metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::
             });
             ui.add(egui::Label::new(RichText::new(&commit.message).strong()).selectable(true));
             egui::CollapsingHeader::new(text("CommitMetadata")).show(ui, |ui| {
-                ui.label(crate::history_row::author_details(ui.ctx(), commit))
-                    .on_hover_text(commit.authored.to_rfc3339());
-                ui.label(crate::history_row::committer_details(ui.ctx(), commit))
-                    .on_hover_text(commit.committed.to_rfc3339());
+                ui.label(crate::history_row::author_details(ui.ctx(), commit));
+                ui.label(crate::history_row::committer_details(ui.ctx(), commit));
                 let parents = if commit.parents.is_empty() {
                     text("RootCommit")
                 } else {

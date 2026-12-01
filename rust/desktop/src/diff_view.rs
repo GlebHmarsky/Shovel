@@ -234,7 +234,7 @@ impl View {
                 ui.set_height(BAR_HEIGHT);
                 if let Some(title) = title {
                     file_icon(ui, &palette);
-                    ui.add(egui::Label::new(RichText::new(title).strong()).truncate()).on_hover_text(title);
+                    ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // One hunk needs no navigation; keep the bar simple for it.
@@ -251,6 +251,8 @@ impl View {
                                 .add_enabled(actions.enabled && count > 0, egui::Button::new(text(key)).small())
                                 .on_hover_text(&help)
                                 .on_disabled_hover_text(&help);
+                            // The full mouse and keyboard rules, for screen readers.
+                            ui.ctx().accesskit_node_builder(button.id, |node| node.set_description(text("LineActionKeys")));
                             if button.clicked() {
                                 command = Some(choice);
                             }

@@ -574,8 +574,7 @@ impl Dialogs {
             |ui| {
                 visible = ui.is_visible() && !ui.is_sizing_pass();
                 let (label, request, initial) = crate::workspace_style::dialog_body(ui, |ui| {
-                    ui.add(egui::Label::new(snapshot.worktree.to_string_lossy()).truncate())
-                        .on_hover_text(snapshot.worktree.to_string_lossy());
+                    ui.add(egui::Label::new(snapshot.worktree.to_string_lossy()).truncate());
                     match &mut dialog.form {
                         Form::HistoryReview(_) => unreachable!(),
                         Form::Integrate {
@@ -595,8 +594,7 @@ impl Dialogs {
                             ui.label(strings::format(
                                 prompt,
                                 &[branch, target.get(..8).unwrap_or(target)],
-                            ))
-                            .on_hover_text(target);
+                            ));
                             crate::history_review::commit_card(ui, commit, snapshot);
                             (
                                 text(title),
@@ -626,8 +624,7 @@ impl Dialogs {
                         Form::StashDrop { target, message } => {
                             let hash = target.hash.get(..8).unwrap_or(&target.hash);
                             ui.strong(message.lines().next().unwrap_or_default());
-                            ui.monospace(format!("{} · {hash}", target.selector))
-                                .on_hover_text(&target.hash);
+                            ui.monospace(format!("{} · {hash}", target.selector));
                             ui.label(text("StashDropEffect"));
                             (
                                 text("RustConfirmStashDrop"),

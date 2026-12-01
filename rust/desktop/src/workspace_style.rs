@@ -970,6 +970,7 @@ pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str
     job.wrap.max_width = (rect.width() - 23.).max(1.);
     job.wrap.max_rows = 1;
     let galley = ui.painter().layout_job(job);
+    let elided = galley.elided;
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))
         .galley(
@@ -983,7 +984,8 @@ pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
-    response
+    // Like a truncated label: the full name only when it does not fit.
+    if elided { response.on_hover_text(label) } else { response }
 }
 
 pub fn options_menu(
