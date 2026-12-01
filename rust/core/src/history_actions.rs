@@ -390,6 +390,6 @@ impl Git {
         let mut log = Transcript::default();
         let result = log.write(self, root, args).map(|_| None);
         stage(Stage::Reconciling);
-        log.finish(self, root, result)
+        log.finish(self, root, Some(&fresh), result)
     }
 }

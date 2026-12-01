@@ -232,7 +232,7 @@ impl Git {
         let root = &fresh.worktree;
         if let Action::DropMany(targets) = action {
             return self
-                .drop_reviewed_stashes(expected, current, targets, &cancel, stage)
+                .drop_reviewed_stashes((expected, &fresh), current, targets, &cancel, stage)
                 .map(|completed| (completed, None));
         }
         if !matches!(action, Action::Drop(_)) {
@@ -368,14 +368,15 @@ impl Git {
             Ok(None)
         })();
         stage(Stage::Reconciling);
-        let mut completed = log.finish(self, root, result)?;
+        let mut completed = log.finish(self, root, Some(&fresh), result)?;
         completed.preserves_worktree = matches!(action, Action::Drop(_));
         Ok((completed, conflict))
     }
 
+    /// `expected` is the reviewed snapshot; `fresh`, this action's read of it, verifies the finish.
     fn drop_reviewed_stashes(
         &self,
-        expected: &Snapshot,
+        (expected, fresh): (&Snapshot, &Snapshot),
         current: List,
         targets: &[Target],
         cancel: &Cancellation,
@@ -436,7 +437,7 @@ impl Git {
             Ok(None)
         })();
         stage(Stage::Reconciling);
-        let mut completed = log.finish(self, root, result)?;
+        let mut completed = log.finish(self, root, Some(fresh), result)?;
         completed.preserves_worktree = true;
         Ok(completed)
     }

@@ -286,7 +286,7 @@ impl Git {
         }
         let result = log.run(&request).map(|_| None);
         stage(Stage::Reconciling);
-        log.finish(self, &expected.worktree, result)
+        log.finish(self, &expected.worktree, Some(expected), result)
     }
 }
 

@@ -767,7 +767,8 @@ impl Git {
             }
             Ok(None)
         })();
-        let mut operation = log.finish(self, root, result)?;
+        // The validation confirmed the context's configuration stamp, so its remote names hold.
+        let mut operation = log.finish(self, root, Some(&context.repository), result)?;
         let unresolved = self.local_read(
             root,
             &[

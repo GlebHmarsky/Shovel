@@ -428,6 +428,33 @@ fn conflicted_revert_keeps_sequence_index_and_original_head() {
     assert!(!f.cmd(&["ls-files", "--unmerged"]).is_empty());
 }
 
+/// The finish reads conflicts from the index file (here a version 4 index) and keeps the
+/// verified remote names: a conflicting cherry-pick still reports its unmerged state.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn conflicted_cherry_pick_reports_unmerged_paths_and_its_sequence() {
+    let (f, marks) = Fixture::build(&later(), "main", 3);
+    f.cmd(&["config", "index.version", "4"]);
+    f.cmd(&["remote", "add", "origin", "https://example.invalid/history.git"]);
+    let result = f
+        .run(Action::CherryPick {
+            target: f.tip.clone(),
+            mainline: 0,
+            commit: true,
+            append_origin: false,
+        })
+        .unwrap();
+    assert!(!result.succeeded());
+    assert!(result.has_conflicts, "{} {:?}", result.output, result.message);
+    assert_eq!(result.message, None);
+    let updated = result.updated.unwrap();
+    assert_eq!(updated.operations, ["cherry-pick"]);
+    assert!(updated.recovery.is_some());
+    assert_eq!(updated.remotes, ["origin"]);
+    assert_eq!(updated.head.as_deref(), Some(marks[2].as_str()));
+    assert_eq!(f.cmd(&["ls-files", "--unmerged", "--format=%(path)"]).lines().collect::<Vec<_>>(), ["file"; 3]);
+}
+
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn changed_head_refs_configuration_and_invalid_targets_do_not_mutate() {

@@ -324,7 +324,7 @@ impl Git {
         if let Some(progress) = &progress {
             progress(Stage::Reconciling);
         }
-        let mut completed = transcript.finish(self, path, result)?;
+        let mut completed = transcript.finish(self, path, None, result)?;
         completed.preserves_worktree = true;
         completed.unchanged = unchanged;
         Ok(completed)
