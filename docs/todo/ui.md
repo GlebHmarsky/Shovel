@@ -4,9 +4,11 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## History rows and ref labels
 
+- [ ] **P1** Owner review: Local Changes, Commit file rows, File History, the Stashes inspector, Reflog and the sidebar now use History's inset rounded selection, with joined blocks for adjacent selected rows (`artifacts/overnight-screens/batch6/selected-rows/{before,after}`). The Stashes inspector rows show the message first, then "stash@{n} · date".
+- [ ] **P2** File History at its narrow list width: the author and date text overlaps the avatar.
+
 
 - [ ] **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
-- [ ] **P2** Same selected-row style for other lists where it fits (Local Changes files, sidebar, Commit file rows, File History, Stashes inspector). Propose, owner reviews.
 
 ## Toolbar and icons
 

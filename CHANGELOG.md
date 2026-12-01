@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.74.0 - 2026-12-01
+
+- Local Changes, the commit file list, File History, the Stashes window, Reflog and the sidebar use History's rounded selection. Rows touch, and several selected rows read as one block.
+- Empty panes show only their background, without filler text such as "Select a file to view its diff".
+- The sidebar shows ahead and behind counts with arrow icons, and the file menu header reads "3 files selected".
+- Counts read correctly in the singular ("1 commit is listed", "Delete 1 stash"), File History dates follow your regional format, and transfer speeds use your number format.
+- Shovel can trust a next update key alongside the current one, so the update key can be changed in the future without reinstalling.
+- The Stashes window lists each stash's message first, with its name and date below.
+
 ## Rust 0.73.0 - 2026-12-01
 
 - Text, buttons and corners follow one scale: body text 13, small text 11, titles 15; buttons are more compact. History subjects are now the same size as the author and date.
