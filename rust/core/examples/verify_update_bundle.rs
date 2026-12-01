@@ -38,7 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     release.verify_package(File::open(&args[5])?)?;
     println!(
         "{}",
-        serde_json::json!({"Verified":true,"Product":"ShovelRust","Channel":channel.id(),"Version":release.version(),"SourceCommit":release.source_commit(),"Package":release.file_name(),"Size":release.size(),"PackageUrl":release.package_url()})
+        serde_json::json!({"Verified":true,"Product":"ShovelRust","Channel":channel.id(),"Version":release.version(),"SourceCommit":release.source_commit(),"Package":release.file_name(),"Size":release.size(),"PackageUrl":release.package_url(),"SigningKey":release.verified_by().name,"SigningKeySHA256":release.verified_by().sha256})
     );
     Ok(())
 }
