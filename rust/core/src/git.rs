@@ -3,7 +3,7 @@
 use crate::graph;
 use crate::history_filter::{Filter, Graph};
 use crate::history_index::{Builder, HistoryIndex, Layout};
-use crate::history_stream::Stream;
+use crate::history_stream::{Listing, Stream};
 use crate::process::{self, Cancellation, Lifetime, Request};
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
@@ -386,7 +386,8 @@ impl Git {
     }
     /// With `superproject`, the same `rev-parse` also reports the superproject's
     /// worktree (Git asks the parent directory with one `ls-files` of its own), so
-    /// the sidebar needs no separate Git start. Only the history read asks for it.
+    /// the sidebar needs no separate Git start. Only the history read asks for it,
+    /// and Git is asked only inside a parent repository ([`nested_in_repository`]).
     /// First rows wait for this answer; asking separately after the rows was measured
     /// (2026-11-30) and rejected: one more Git start made contended loads slower.
     fn inspect_directories_with(
@@ -396,6 +397,9 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<Snapshot, Error> {
         let identity = crate::identity::read(root)?;
+        let report = superproject;
+        // Outside any parent repository the answer is known: no second Git start.
+        let superproject = superproject && nested_in_repository(&identity.root);
         let mut args = vec![
             "rev-parse",
             "--path-format=absolute",
@@ -435,7 +439,7 @@ impl Git {
             dirs[2].clone().into(),
             dirs[3].clone().into(),
         );
-        if superproject {
+        if report {
             snapshot.superproject = Some(parent);
         }
         Ok(snapshot)
@@ -520,14 +524,30 @@ impl Git {
             identity.git.clone(),
             identity.common.clone(),
         );
+        // A fresh listing (All Commits, or a filter without a reference) starts its
+        // `git log --stdin` once the refs read holds a read slot and gets the
+        // snapshot's tips when they arrive, so the log's start overlaps that read.
+        // With both read slots taken, the `rev-parse` runs after the refs: it ends
+        // about when the log shows its first rows. Interleaved A/B (2026-12-01,
+        // `Measure-Performance.ps1` with and without -Load): first rows 10–125 ms
+        // sooner (medians), most beside competing reads. In a nested repository
+        // that `rev-parse` also runs Git's superproject check (a second Git start),
+        // so it keeps its place beside the refs and the log starts after them.
+        let early = previous_fingerprint.is_none()
+            && filter.is_none_or(|filter| filter.reference.is_none())
+            && !nested_in_repository(root);
         std::thread::scope(|scope| {
             let (confirmed, directory_ready) = std::sync::mpsc::channel();
             // The config listing is not needed for the first rows: on a first open it
             // waits until the first page's log has run, so it never takes a read slot
             // ahead of it. The sender drops when the rows end early.
             let (page_done, first_page) = std::sync::mpsc::channel::<()>();
+            let (refs_done, refs_read) = std::sync::mpsc::channel::<()>();
             let show_initial = initial_page.is_some();
             let directories = std::thread::Builder::new().spawn_scoped(scope, move || {
+                if early {
+                    let _ = refs_read.recv();
+                }
                 let mut native = self.inspect_directories_with(root, true, cancel)?;
                 if native.identity != *identity {
                     return Err(Error::Changed);
@@ -547,7 +567,30 @@ impl Git {
                 Ok((native, configuration))
             })?;
             let rows = (|| {
-                self.refresh_refs(&mut snapshot, cancel)?;
+                let listing = std::cell::RefCell::new(None::<Listing>);
+                let mut tips = Vec::new();
+                let refs = self.refresh_refs_listing(
+                    &mut snapshot,
+                    cancel,
+                    || {
+                        if early {
+                            // If it cannot start now, it starts after the refs.
+                            *listing.borrow_mut() = Listing::start(self, root.to_path_buf(), listing_arguments(filter)).ok();
+                        }
+                    },
+                    |revisions| {
+                        // Unfed with no tips: an empty repository lists nothing.
+                        if let Some(listing) = listing.borrow_mut().as_mut()
+                            && !revisions.is_empty()
+                        {
+                            listing.feed(revisions.clone());
+                        }
+                        tips = revisions;
+                    },
+                );
+                drop(refs_done);
+                refs?;
+                let listing = listing.into_inner();
                 if previous_fingerprint == Some(snapshot.fingerprint.as_str()) {
                     return Ok(HistoryRead::Unchanged(Box::new(snapshot)));
                 }
@@ -568,6 +611,7 @@ impl Git {
                     history.snapshot.clone(),
                     Some(&verify_worktree),
                     filter,
+                    (listing, tips),
                     cancel,
                 )?;
                 Ok::<_, Error>(HistoryRead::Rows(Box::new(history), Box::new(rows), stream))
@@ -657,20 +701,36 @@ impl Git {
         Ok(matches && crate::identity::read(root)? == expected.identity)
     }
     fn refresh_refs(&self, snapshot: &mut Snapshot, cancel: &Cancellation) -> Result<(), Error> {
+        self.refresh_refs_listing(snapshot, cancel, || {}, |_| {})
+    }
+
+    /// [`Self::refresh_refs`] for a History listing: `admitted` runs once the
+    /// refs read holds its read slot, and `tips` gets the listing's revisions
+    /// (see [`listing_tips`]) as soon as the refs arrive, before any other Git
+    /// starts. They come from the very text the snapshot's fingerprint covers.
+    fn refresh_refs_listing(
+        &self,
+        snapshot: &mut Snapshot,
+        cancel: &Cancellation,
+        admitted: impl FnOnce(),
+        tips: impl FnOnce(Vec<u8>),
+    ) -> Result<(), Error> {
         if crate::identity::read(&snapshot.worktree)? != snapshot.identity {
             return Err(Error::Changed);
         }
-        let raw = self.read(
+        let request = self.request(
             &snapshot.worktree,
             [
                 "for-each-ref", "--include-root-refs", "--sort=refname",
                 "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(creatordate:unix)",
                 "HEAD", "refs/heads/", "refs/remotes/", "refs/tags/", "refs/replace/", "refs/stash",
             ],
-            cancel,
+            Lifetime::Read,
             MAX_HISTORY,
-        )?;
+        );
+        let raw = require(process::run_admitted(&request, cancel, None, admitted)?)?;
         let mut refs = text(&raw.stdout);
+        tips(listing_tips(&refs));
         if refs.lines().any(|l| l.starts_with("refs/stash\0")) {
             let stashes = lines(
                 &self
@@ -894,35 +954,42 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<(HistoryIndex, Option<Stream>), Error> {
         let mut current = history.snapshot.clone();
-        self.refresh_refs(&mut current, cancel)?;
+        let mut tips = Vec::new();
+        self.refresh_refs_listing(&mut current, cancel, || {}, |revisions| tips = revisions)?;
         if current.fingerprint != history.snapshot.fingerprint {
             return Err(Error::Changed);
         }
-        self.rows_from_observed_refs(history, current, None, filter, cancel)
+        self.rows_from_observed_refs(history, current, None, filter, (None, tips), cancel)
     }
 
     /// Commits in All Commits, plus the stashes listed beside them: the rows a
     /// whole listing will have, to size the list before the stream ends. Git
     /// counts without formatting commits, much faster than the listing itself.
     pub fn count_history(&self, history: &History, cancel: &Cancellation) -> Result<usize, Error> {
-        let mut args = ["rev-list", "--count", "--branches", "--remotes", "--tags"].map(str::to_owned).to_vec();
-        args.extend(history.snapshot.head.iter().cloned());
-        args.push("--".into());
-        let output = self.read(&history.snapshot.worktree, args, cancel, 4096)?;
+        let tips = snapshot_tips(&history.snapshot);
+        if tips.is_empty() {
+            return Ok(0);
+        }
+        let mut request = self.request(&history.snapshot.worktree, ["rev-list", "--count", "--stdin", "--"], Lifetime::Read, 4096);
+        request.input = tips;
+        let output = require(process::run(&request, cancel, None)?)?;
         let count = text(&output.stdout).trim().parse::<usize>().map_err(|_| Error::Invalid)?;
         Ok(count + history.stashes.iter().filter(|stash| (2..=3).contains(&stash.parents.len())).count())
     }
 
-    /// Start the listing. The first screen is published (unverified) through
-    /// `initial`; then the refs are read again so that a listing of moved refs
-    /// is refused. Git resolved its refs before the first rows, so the check
-    /// covers the rows still streaming.
+    /// Start the listing, or take over `listing` started early, and feed it
+    /// `tips`: [`listing_tips`] of the refs text behind `history`'s fingerprint.
+    /// The first screen is published (unverified) through `initial`; then the
+    /// refs are read again so that a listing of moved refs is refused. Git
+    /// resolved its revisions before the first rows, so the check covers the
+    /// rows still streaming.
     fn rows_from_observed_refs(
         &self,
         history: &History,
         mut current: Snapshot,
         initial: Option<&dyn Fn(&HistoryIndex)>,
         filter: Option<&Filter>,
+        (listing, tips): (Option<Listing>, Vec<u8>),
         cancel: &Cancellation,
     ) -> Result<(HistoryIndex, Option<Stream>), Error> {
         let filter = filter.filter(|filter| !filter.is_empty());
@@ -933,26 +1000,18 @@ impl Git {
         };
         let stashes = if filter.is_none() { history.stashes.as_slice() } else { &[] };
         let mut builder = Builder::new(layout, &history.snapshot.references, stashes);
-        let mut args = vec!["log".into(), "--topo-order".into()];
-        args.extend(log_options());
-        args.extend(filter.map(Filter::options).unwrap_or_default());
-        if let Some(reference) = filter.and_then(|filter| filter.reference.clone()) {
-            args.push(reference);
-        } else {
-            args.extend(["--branches", "--remotes", "--tags"].map(str::to_owned));
-            args.extend(history.snapshot.head.iter().cloned());
-        }
-        args.push("--".into());
-        args.extend(filter.map(Filter::pathspecs).unwrap_or_default());
-        let have_roots = filter.is_some_and(|filter| filter.reference.is_some())
-            || history.snapshot.head.is_some()
-            || history.snapshot.references.iter().any(|reference| {
-                ["refs/heads/", "refs/remotes/", "refs/tags/"]
-                    .iter()
-                    .any(|prefix| reference.name.starts_with(prefix))
-            });
-        let (mut rows, stream) = if have_roots {
-            let mut stream = Stream::start(self, history.snapshot.worktree.clone(), args, builder, layout)?;
+        let reference = filter.is_some_and(|filter| filter.reference.is_some());
+        // Unused, an early listing is dropped here, which stops its Git.
+        let listing = listing.filter(|_| !reference && !tips.is_empty());
+        let (mut rows, stream) = if reference || !tips.is_empty() {
+            let mut listing = match listing {
+                Some(listing) => listing,
+                None => Listing::start(self, history.snapshot.worktree.clone(), listing_arguments(filter))?,
+            };
+            if !reference {
+                listing.feed(tips);
+            }
+            let mut stream = listing.stream(builder, layout);
             let rows = stream.first(cancel)?;
             (rows, Some(stream).filter(|stream| !stream.is_done()))
         } else {
@@ -970,6 +1029,84 @@ impl Git {
         }
         Ok((rows, stream))
     }
+}
+
+/// The revisions of an All Commits listing, one per line, from a refs read's
+/// text: branches, remote branches and tags in name order, then HEAD, as
+/// `--branches --remotes --tags HEAD` would walk them. Remote aliases such as
+/// origin/HEAD are left out like in the snapshot's references; a tag of a tag
+/// is passed as itself, and Git peels it to the commit the snapshot names.
+pub(crate) fn listing_tips(refs: &str) -> Vec<u8> {
+    let mut tips = Vec::new();
+    let mut head = None;
+    for line in refs.lines() {
+        let fields = line.split('\0').collect::<Vec<_>>();
+        if fields.len() != 10 {
+            continue;
+        }
+        let hash = match (fields[2], fields[4]) {
+            ("commit", _) => fields[1],
+            (_, "commit") => fields[3],
+            (_, "tag") => fields[1],
+            _ => continue,
+        };
+        let listed = fields[0].starts_with("refs/heads/")
+            || fields[0].starts_with("refs/tags/")
+            || (fields[0].starts_with("refs/remotes/") && fields[5].is_empty());
+        if fields[0] == "HEAD" && fields[2] == "commit" {
+            head = Some(hash);
+        } else if listed && oid(hash) {
+            tips.extend_from_slice(hash.as_bytes());
+            tips.push(b'\n');
+        }
+    }
+    if let Some(head) = head.filter(|head| oid(head)) {
+        tips.extend_from_slice(head.as_bytes());
+        tips.push(b'\n');
+    }
+    tips
+}
+
+/// [`listing_tips`] from a snapshot's references, for reads that start after it
+/// (read-ahead rows, the commit count); the same commits, with a tag of a tag
+/// already peeled.
+pub(crate) fn snapshot_tips(snapshot: &Snapshot) -> Vec<u8> {
+    let mut tips = Vec::new();
+    for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+        for reference in snapshot.references.iter().filter(|reference| reference.name.starts_with(prefix)) {
+            tips.extend_from_slice(reference.hash.as_bytes());
+            tips.push(b'\n');
+        }
+    }
+    if let Some(head) = &snapshot.head {
+        tips.extend_from_slice(head.as_bytes());
+        tips.push(b'\n');
+    }
+    tips
+}
+
+/// `git log` arguments for History. Without a filter's reference the listing
+/// reads its revisions from standard input: the snapshot's [`listing_tips`].
+fn listing_arguments(filter: Option<&Filter>) -> Vec<String> {
+    let filter = filter.filter(|filter| !filter.is_empty());
+    let mut args = vec!["log".into(), "--topo-order".into()];
+    args.extend(log_options());
+    args.extend(filter.map(Filter::options).unwrap_or_default());
+    args.push(filter.and_then(|filter| filter.reference.clone()).unwrap_or_else(|| "--stdin".into()));
+    args.push("--".into());
+    args.extend(filter.map(Filter::pathspecs).unwrap_or_default());
+    args
+}
+
+/// Whether a folder above `root` could hold a superproject: Git's own check
+/// (`rev-parse --show-superproject-working-tree`) starts a second Git process
+/// (`ls-files` in the parent folder), which finds nothing unless some parent
+/// folder has a `.git` or is a Git directory itself.
+fn nested_in_repository(root: &Path) -> bool {
+    root.ancestors().skip(1).any(|folder| {
+        fs::symlink_metadata(folder.join(".git")).is_ok()
+            || (folder.join("HEAD").is_file() && folder.join("objects").is_dir())
+    })
 }
 
 pub fn require(result: process::Result) -> Result<process::Result, Error> {
@@ -1127,6 +1264,104 @@ pub fn parse_commits(bytes: &[u8], maximum: usize) -> Result<Vec<Commit>, Error>
         .iter()
         .map(|record| parse_record(*record, true))
         .collect()
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+
+    /// The early `git log --stdin` lists exactly the snapshot's tips, even when a
+    /// branch moves right after the refs read, and stops unfed when that read fails.
+    #[test]
+    fn early_listing_walks_the_snapshot_tips_and_stops_when_the_refs_read_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repository");
+        let config = temp.path().join("isolated.gitconfig");
+        fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let run = |args: &[&str], input: &str| {
+            let mut request = git.request(temp.path(), args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
+            request.input = input.as_bytes().to_vec();
+            let result = process::run(&request, &Cancellation::default(), None).unwrap();
+            assert!(result.success(), "{result:?}");
+            text(&result.stdout)
+        };
+        run(&["init", "--quiet", "--initial-branch=main", root.to_str().unwrap()], "");
+        let root_text = root.to_str().unwrap();
+        // main: 1-2-3; side: 4 on 2; origin/main: 5 on 3 (and origin/HEAD naming it);
+        // v1: an annotated tag of 1; 6 on 3 sits outside the refs History reads.
+        let mut stream = String::new();
+        let commit = |stream: &mut String, mark: u32, reference: &str, parent: Option<u32>| {
+            let message = format!("Commit {mark}");
+            stream.push_str(&format!(
+                "commit {reference}\nmark :{mark}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata {}\n{message}\n",
+                1_600_000_000 + mark,
+                message.len()
+            ));
+            if let Some(parent) = parent {
+                stream.push_str(&format!("from :{parent}\n"));
+            }
+        };
+        commit(&mut stream, 1, "refs/heads/main", None);
+        commit(&mut stream, 2, "refs/heads/main", Some(1));
+        commit(&mut stream, 3, "refs/heads/main", Some(2));
+        commit(&mut stream, 4, "refs/heads/side", Some(2));
+        commit(&mut stream, 5, "refs/remotes/origin/main", Some(3));
+        commit(&mut stream, 6, "refs/later/moved", Some(3));
+        stream.push_str("tag v1\nfrom :1\ntagger Fixture <fixture@example.invalid> 1600000000 +0000\ndata 2\nv1\ndone\n");
+        run(&["-C", root_text, "fast-import", "--quiet", "--done"], &stream);
+        run(&["-C", root_text, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], "");
+        let moved = run(&["-C", root_text, "rev-parse", "refs/later/moved"], "").trim().to_owned();
+
+        let identity = crate::identity::read(&root).unwrap();
+        let fresh = || Snapshot::with_directories(identity.clone(), identity.root.clone(), identity.git.clone(), identity.common.clone());
+        let mut snapshot = fresh();
+        let listing = std::cell::RefCell::new(None::<Listing>);
+        let fed = std::cell::RefCell::new(Vec::new());
+        let cancel = Cancellation::default();
+        git.refresh_refs_listing(
+            &mut snapshot,
+            &cancel,
+            || *listing.borrow_mut() = Some(Listing::start(&git, root.clone(), listing_arguments(None)).unwrap()),
+            |tips| {
+                listing.borrow_mut().as_mut().unwrap().feed(tips.clone());
+                *fed.borrow_mut() = tips;
+            },
+        )
+        .unwrap();
+        run(&["-C", root_text, "update-ref", "refs/heads/side", &moved], "");
+        let expected = text(&snapshot_tips(&snapshot));
+        assert_eq!(text(&fed.borrow()), expected);
+        assert_eq!(expected.lines().count(), 5, "main, side, origin/main, v1 and HEAD; origin/HEAD is an alias");
+
+        let builder = Builder::new(Layout::Lanes, &snapshot.references, &[]);
+        let mut stream = listing.into_inner().unwrap().stream(builder, Layout::Lanes);
+        let mut rows = stream.first(&cancel).unwrap();
+        while let Some(segment) = stream.next(&cancel).unwrap() {
+            rows.append(segment);
+        }
+        // Commit 6, which side moved to after the refs read, is not listed.
+        let mut listed = rows.entries(0..usize::MAX).iter().map(|row| row.commit.subject().to_owned()).collect::<Vec<_>>();
+        listed.sort();
+        assert_eq!(listed, ["Commit 1", "Commit 2", "Commit 3", "Commit 4", "Commit 5"]);
+
+        // A refs read that fails once it holds its slot: the listing started beside it stops unfed.
+        let failing = Cancellation::default();
+        let listing = std::cell::RefCell::new(None::<Listing>);
+        let result = git.refresh_refs_listing(
+            &mut fresh(),
+            &failing,
+            || {
+                *listing.borrow_mut() = Some(Listing::start(&git, root.clone(), listing_arguments(None)).unwrap());
+                failing.cancel();
+            },
+            |_| panic!("a failed refs read feeds no tips"),
+        );
+        assert!(result.is_err());
+        assert_eq!(listing.into_inner().unwrap().stop(), Some(process::Outcome::Cancelled));
+    }
 }
 
 #[cfg(test)]
