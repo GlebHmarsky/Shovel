@@ -310,6 +310,7 @@ impl Workspace {
                 editor.seed_preview(rows);
             }
             editor.authentication = Some(self.operations.external_authentication());
+            editor.progress = Some(self.operations.progress.clone());
             editor.restore_layout(&self.settings);
             editor.apply_preferences(&self.settings);
             self.editors.push(editor);

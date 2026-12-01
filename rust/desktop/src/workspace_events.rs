@@ -676,7 +676,7 @@ impl Workspace {
                 editor.external_changed();
             }
             let was_busy = editor.busy;
-            let owned_work = editor.has_working_queue();
+            let owned_work = editor.has_working_queue() || editor.owns_file_activity();
             if editor.poll(ctx) {
                 changed.push(editor.path.clone());
             }

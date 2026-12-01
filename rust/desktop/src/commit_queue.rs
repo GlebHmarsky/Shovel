@@ -219,14 +219,37 @@ impl Editor {
         self.current_context().is_some() && !self.working_blocked()
     }
     pub fn take_activity(&mut self) -> Vec<OwnedActivity> {
-        let result = self
+        let mut result: Vec<_> = self
             .queue
             .entries
             .values_mut()
             .filter_map(|e| std::mem::take(&mut e.dirty).then(|| e.activity.clone()))
             .collect();
         self.queue.entries.retain(|_, e| !e.activity.done);
+        if let Some((activity, dirty)) = &mut self.file_activity
+            && std::mem::take(dirty)
+        {
+            result.push(activity.clone());
+        }
+        if self.file_activity.as_ref().is_some_and(|(activity, _)| activity.done) {
+            self.file_activity = None;
+        }
         result
+    }
+    /// A discard owns an Activity entry, which records its outcome instead of a local record.
+    pub fn owns_file_activity(&self) -> bool {
+        self.file_activity.is_some()
+    }
+    pub(super) fn start_file_activity(&mut self, activity: OwnedActivity) {
+        self.file_activity = Some((activity, true));
+    }
+    pub(super) fn update_file_activity(&mut self, change: impl FnOnce(&mut OwnedActivity)) {
+        if let Some((activity, dirty)) = &mut self.file_activity
+            && !activity.done
+        {
+            change(activity);
+            *dirty = true;
+        }
     }
     pub(super) fn submit(&mut self, action: Action, ctx: &egui::Context) {
         let Some(context) = self.context.clone() else {

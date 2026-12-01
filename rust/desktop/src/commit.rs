@@ -111,6 +111,10 @@ pub struct Editor {
     amend: bool,
     confirm_amend: Option<message::CommitReview>,
     pub(crate) authentication: Option<crate::operations::ExternalAuthentication>,
+    /// The header and Activity's board, which reads a discard's Git LFS download progress.
+    pub(crate) progress: Option<crate::header_status::Board>,
+    /// A discard's Activity entry, and whether it changed since Activity last took it.
+    file_activity: Option<(OwnedActivity, bool)>,
     refresh_history: bool,
     conflict: Option<crate::conflict::Pane>,
     reveal_conflict: bool,
@@ -211,6 +215,8 @@ impl Editor {
             amend: false,
             confirm_amend: None,
             authentication: None,
+            progress: None,
+            file_activity: None,
             refresh_history: false,
             conflict: None,
             reveal_conflict: false,
@@ -500,7 +506,10 @@ impl Editor {
                 Event::WorkingOutput(id, stream) => self.working_output(id, &stream.take_pending()),
                 Event::WorkingCompleted(id, result) => self.working_completed(id, *result, ctx),
                 Event::WorkingRemoved(id, outcome) => self.working_removed(id, outcome),
-                Event::FileStarted(action) => self.status = Some(text(action.phase())),
+                Event::FileStarted(action) => {
+                    self.status = Some(text(action.phase()));
+                    self.update_file_activity(|activity| activity.status = text(action.phase()));
+                }
                 Event::FileCompleted(action, result) => self.file_completed(action, *result, ctx),
                 Event::PatchPicked(selected, target) => self.patch_picked(selected, target, ctx),
                 Event::PatchStarted => self.status = Some(text("FilePatchWriting")),
@@ -509,6 +518,10 @@ impl Editor {
                 Event::Removed => {
                     self.busy = false;
                     self.status = Some(text("ActionStoppedShort"));
+                    self.update_file_activity(|activity| {
+                        activity.status = text("ActionStoppedShort");
+                        activity.done = true;
+                    });
                 }
                 _ => {}
             }
