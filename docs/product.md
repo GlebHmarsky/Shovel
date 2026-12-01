@@ -67,7 +67,7 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 ## Files and inspection
 
 - Historical files: open a read-only copy, external diff, show in Explorer, reset the working file to a revision (reviewed), Save as, File Tree, History and Blame.
-- File History windows are modeless and independent, with a timeline, a revision list and diffs.
+- File History windows are modeless and independent, with a timeline, one continuous revision list (streamed; the newest 20,000 commits for very long histories) and diffs.
 - The Stashes inspector shows full stash contents and comparisons, with Apply, Pop and Drop.
 
 ## Settings and updates

@@ -28,7 +28,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 ## Density and type
 
 - [ ] **P2** Review pass leftovers (owner decisions, 2026-12-01): Settings footer is Cancel then Save while other forms put the primary action first; footer button sizes differ (85×29, 70/76×28, 26 high); File History, Stashes and Reflog put Close/Cancel/Refresh bottom left; inspector tab choices (File History History/Blame, Stashes tracked/staged/unstaged) are blue buttons, not `accent_tab`; inspectors show full hashes, temp paths and repeat their title; inspector avatar 44 px vs 28 px in History; list row heights differ (History 23, sidebar 24, Local Changes 22, Reflog 27). Screenshots in `artifacts/overnight-screens/batch7/review/`.
-- [ ] **P2** File History still pages ("Commits 1–2", Newest/Newer/Older); make it continuous like History.
 
 
 

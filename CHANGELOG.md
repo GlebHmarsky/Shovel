@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.75.0 - 2026-12-01
+
+- History opens faster: Shovel starts reading the commit list while it reads the branches, so first rows show sooner, most of all when other work is running.
+- File History is one continuous list without pages. Arrow keys, Page Up/Down, Home and End move across the whole list; very long histories show the newest 20,000 commits.
+- Screen readers hear every control in the main window and its dialogs, with selected and checked states. In Windows high contrast, bold text, highlighted rows and the header progress bar stay readable.
+- A window maximized onto another monitor reopens there, at that monitor's scale.
+- Toolbar captions and the header line up, Settings labels sit level with their controls, File History's narrow list no longer overlaps names and dates, and the interactive rebase list uses the shared selection style.
+
 ## Rust 0.74.0 - 2026-12-01
 
 - Local Changes, the commit file list, File History, the Stashes window, Reflog and the sidebar use History's rounded selection. Rows touch, and several selected rows read as one block.
