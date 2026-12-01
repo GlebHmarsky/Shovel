@@ -319,10 +319,17 @@ impl Workspace {
                             .show(ui, |ui| {
                                 let width = (context_width - 2. * CONTEXT_MARGIN - 2.).max(1.);
                                 let tab = self.tabs.get(self.selected);
-                                let busy = tab.and_then(|tab| {
-                                    header_status::current(&self.operations, &self.scheduler, &tab.path)
-                                });
+                                let path = tab.map(|tab| tab.path.as_path());
+                                let busy = header_status::current(&self.operations, &self.auto_fetch.progress, &self.scheduler, path);
                                 let hover = tab.and_then(|tab| self.operations.progress(&tab.path, &self.scheduler));
+                                // Reads, staging and locating: a spinner by the name, never a roll.
+                                let housekeeping = tab.is_some_and(|tab| {
+                                    tab.loading
+                                        || tab.locating.is_some()
+                                        || tab.sidebar.pending()
+                                        || self.operations.housekeeping(&tab.path)
+                                        || self.editors.iter().any(|e| tab.owns_editor(e) && e.reading())
+                                });
                                 let names = tab.map(|tab| (tab.name(), tab.path.to_string_lossy()));
                                 let idle = tab.zip(names.as_ref()).map(|(tab, (name, root))| {
                                     let editor = self.editors.iter().find(|e| tab.owns_editor(e));
@@ -344,15 +351,8 @@ impl Workspace {
                                         last,
                                     }
                                 });
-                                header_status::show(
-                                    ui,
-                                    width,
-                                    tab.map(|tab| tab.path.as_path()),
-                                    busy,
-                                    hover,
-                                    idle,
-                                    &palette,
-                                );
+                                let header = header_status::Header { owner: path, busy, housekeeping, hover, idle };
+                                header_status::show(ui, width, CONTEXT_MARGIN, header, &palette);
                             });
                         let rect = context_response.response.rect;
                         activity_anchor = Some(rect.center_bottom() + egui::vec2(0., 4.));

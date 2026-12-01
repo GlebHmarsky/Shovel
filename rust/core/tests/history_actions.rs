@@ -822,7 +822,7 @@ fn history_menu_creates_and_renames_refs_at_the_captured_commit() {
 fn execute_repository_action(f: &Fixture, action: shovel_core::repository_actions::Action) {
     let result = f
         .git
-        .execute_repository_action(&f.snapshot(), &action, None, None)
+        .execute_repository_action(&f.snapshot(), &action, None, None, None)
         .unwrap();
     assert!(result.succeeded(), "{}", result.output);
 }

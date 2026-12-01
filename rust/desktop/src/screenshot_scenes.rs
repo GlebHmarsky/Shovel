@@ -29,6 +29,10 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
     Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
+    Scene { name: "header-idle", size: WINDOW, build: header_idle },
+    Scene { name: "header-pull-progress", size: WINDOW, build: header_pull_progress },
+    Scene { name: "header-sync-pushing", size: WINDOW, build: header_sync_pushing },
+    Scene { name: "header-housekeeping", size: WINDOW, build: header_housekeeping },
 ];
 
 /// Authors, so the names and generated avatars in the pictures stay the same.
@@ -451,4 +455,45 @@ fn activity_user_empty(shot: &mut Shot) {
     shot.click(&strings::text("ActivityMenu"));
     shot.click(&strings::text("ActivityUser"));
     shot.pointer_away();
+}
+
+/// The header block at rest: project name over the branch with its icon.
+fn header_idle(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+}
+
+/// A running operation pinned in the header, from Git's own progress line. A real Git
+/// operation would keep the scene busy for as long as it ran.
+fn header_operation(shot: &mut Shot, label: &'static str, step: Option<shovel_core::sync::Step>, progress: &str) {
+    open(shot, Repo::tracked());
+    let (line, fraction) = header_status::parse_progress(progress).expect("a Git progress line");
+    let busy = header_status::Busy::user(header_status::Activity {
+        request: 1,
+        label,
+        target: Some("origin/main".into()),
+        status: String::new(),
+        running: true,
+        queued: 0,
+        reported: header_status::Reported { step, line: Some(line), fraction, remote: None },
+    });
+    header_status::pin(Some((Some(busy), false)));
+    shot.settle();
+}
+
+fn header_pull_progress(shot: &mut Shot) {
+    header_operation(shot, "Pull", None, "Receiving objects:  45% (9/20), 1.20 MiB | 600.00 KiB/s");
+}
+
+fn header_sync_pushing(shot: &mut Shot) {
+    header_operation(shot, "Sync", Some(shovel_core::sync::Step::Push), "Writing objects:  60% (3/5)");
+}
+
+/// A history or status read: only the small spinner beside the project name.
+fn header_housekeeping(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    header_status::pin(Some((None, true)));
+    // Frames advance egui's clock by 1/60 s; the spinner waits out its short delay.
+    for _ in 0..30 {
+        shot.paint(vec![]);
+    }
 }

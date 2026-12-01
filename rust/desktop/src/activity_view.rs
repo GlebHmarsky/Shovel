@@ -51,10 +51,20 @@ impl Controller {
         Some(message)
     }
 
-    /// The header's user operation for `path`: the oldest running run, else the oldest waiting one.
+    /// Housekeeping in `path`: staging or unstaging from Local Changes, which never rolls the header.
+    pub fn housekeeping(&self, path: &Path) -> bool {
+        self.runs.iter().any(|run| {
+            !run.done
+                && crate::header_status::QUIET_LABELS.contains(&run.label)
+                && crate::Workspace::same_path(&run.path, path)
+        })
+    }
+
+    /// The header's user operation for `path`: the oldest running run, else the oldest waiting
+    /// one. A Clone belongs to no open repository, so every header shows it.
     pub fn header_activity(
         &self,
-        path: &Path,
+        path: Option<&Path>,
         scheduler: &Scheduler,
     ) -> Option<crate::header_status::Activity> {
         let records = scheduler.active_records();
@@ -65,7 +75,8 @@ impl Controller {
                 && !run.dialog_open
                 && !run.background
                 && !crate::header_status::QUIET_LABELS.contains(&run.label)
-                && crate::Workspace::same_path(&run.path, path)
+                && (run.label == "ActionTitleClone"
+                    || path.is_some_and(|path| crate::Workspace::same_path(&run.path, path)))
         }) {
             match records.iter().find(|record| record.id == run.request) {
                 Some(record) if record.running => {
@@ -77,11 +88,17 @@ impl Controller {
         }
         let shown = running.or_else(|| waiting.first().copied())?;
         Some(crate::header_status::Activity {
+            request: shown.request,
             label: shown.label,
             target: shown.target.clone(),
             status: shown.status.clone(),
             running: running.is_some(),
             queued: waiting.len() - usize::from(running.is_none()),
+            reported: self
+                .progress
+                .get(&crate::header_status::Key::Run(shown.sequence))
+                .or_else(|| self.progress.get(&crate::header_status::Key::Request(shown.request)))
+                .unwrap_or_default(),
         })
     }
 

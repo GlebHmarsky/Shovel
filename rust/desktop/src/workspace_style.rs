@@ -829,7 +829,7 @@ pub fn action_with_count(
         let glyph = match key {
             "OpenRepository" => Some(icon::FOLDER_OPEN),
             "Commit" => Some(icon::CHECK),
-            "BranchToolbar" => Some(icon::GIT_BRANCH),
+            "BranchToolbar" => Some(BRANCH_ICON),
             "Stashes" => Some(icon::STACK),
             _ => None,
         };
@@ -1081,6 +1081,9 @@ pub mod icon {
     pub const TAG: char = '\u{e478}';
     pub const TERMINAL_WINDOW: char = '\u{eae8}';
 }
+
+/// The branch icon: the toolbar Branch button and the header's branch line both draw it.
+pub const BRANCH_ICON: char = icon::GIT_BRANCH;
 
 fn add_icon_font(definitions: &mut egui::FontDefinitions) {
     definitions

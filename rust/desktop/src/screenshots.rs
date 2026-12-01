@@ -250,6 +250,8 @@ pub(crate) struct Shot {
 impl Shot {
     pub(crate) fn new(variant: Variant, size: egui::Vec2) -> Self {
         let profile = tempfile::tempdir().unwrap();
+        // A scene before this one may have pinned the header.
+        crate::header_status::pin(None);
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         ctx.set_embed_viewports(true);

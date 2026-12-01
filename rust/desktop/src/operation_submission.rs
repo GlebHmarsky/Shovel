@@ -215,10 +215,16 @@ impl Controller {
         let helper = self.helper.clone();
         let sender = self.sender.clone();
         let ctx = ctx.clone();
+        let board = self.progress.clone();
         scheduler.activate(request, move || {
+            let key = crate::header_status::Key::Run(sequence);
+            let output = board.observe(key.clone(), &ctx, None);
             let progress_sender = sender.clone();
             let progress_ctx = ctx.clone();
+            let progress_board = board.clone();
+            let progress_key = key.clone();
             let progress = Arc::new(move |stage| {
+                progress_board.stage(&progress_key, stage);
                 let _ = progress_sender.send(Event::Stage(sequence, stage));
                 progress_ctx.request_repaint();
             });
@@ -259,7 +265,7 @@ impl Controller {
                             ctx.request_repaint();
                         }
                         let completed = git
-                            .execute_network(&review, action, Some(&auth), Some(progress))
+                            .execute_network_observed(&review, action, Some(&auth), Some(progress), Some(output))
                             .map_err(|e| error_log(&e))?;
                         force_push::after_push(&git, &review, action, &completed, sequence, &sender);
                         Ok(completed)
@@ -269,7 +275,7 @@ impl Controller {
                     }
                     Work::Sync(plan) => {
                         let synced = git
-                            .execute_sync(&review, plan, Some(&auth), Some(progress))
+                            .execute_sync(&review, plan, Some(&auth), Some(progress), Some(output))
                             .map_err(|e| error_log(&e))?;
                         let _ = sender.send(Event::SyncRejected(
                             captured.worktree.clone(),
@@ -294,6 +300,7 @@ impl Controller {
                     }
                 }
             })();
+            board.forget(&key);
             let outcome = match &result {
                 Ok(result) if result.succeeded() => Outcome::Succeeded,
                 Ok(result)
@@ -477,6 +484,7 @@ impl Controller {
         let discarded = sender.clone();
         let ctx = ctx.clone();
         let discarded_ctx = ctx.clone();
+        let board = self.progress.clone();
         // Keys remain in memory and omit working-copy review content.
         let key = if matches!(action, LocalAction::Recovery(_)) {
             format!(
@@ -497,6 +505,7 @@ impl Controller {
             key,
             Lane::Exclusive,
             move || {
+                let key = crate::header_status::Key::Run(sequence);
                 let progress_sender = sender.clone();
                 let progress_ctx = ctx.clone();
                 let progress = Arc::new(move |stage| {
@@ -552,7 +561,9 @@ impl Controller {
                         git.execute_submodule_change(&prepared, change, Some(&auth), Some(progress))
                     } else if let LocalAction::Repository(action) = &action {
                         let auth = action.needs_authentication().then(start_authentication).transpose()?;
-                        git.execute_repository_action(&captured, action, auth.as_ref(), Some(progress))
+                        // LFS transfers report counts and bytes for the header's bar.
+                        let output = action.needs_authentication().then(|| board.observe(key.clone(), &ctx, None));
+                        git.execute_repository_action(&captured, action, auth.as_ref(), Some(progress), output)
                     } else {
                         let unchanged_refs = !matches!(
                             action,
@@ -605,6 +616,7 @@ impl Controller {
                         })
                         .map_err(|e| error_log(&e))
                 })();
+                board.forget(&key);
                 let outcome = match &result {
                     Ok(result) if result.succeeded() => Outcome::Succeeded,
                     Ok(result)

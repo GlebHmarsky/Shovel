@@ -23,6 +23,8 @@ pub struct Controller {
     interval: Option<Duration>,
     active: HashMap<u64, (PathBuf, Cancellation)>,
     tx: mpsc::Sender<(u64, Finished)>,
+    /// Git's progress for the header while a fetch runs.
+    pub progress: crate::header_status::Board,
     rx: mpsc::Receiver<(u64, Finished)>,
     next: u64,
 }
@@ -35,6 +37,7 @@ impl Default for Controller {
             interval: None,
             active: Default::default(),
             tx,
+            progress: Default::default(),
             rx,
             next: 1,
         }
@@ -141,12 +144,14 @@ impl Controller {
             let path = snapshot.worktree.clone();
             let dp = path.clone();
             let expected = snapshot.identity.clone();
+            let board = self.progress.clone();
             let (_, accepted) = scheduler.submit(
                 snapshot.identity.fingerprint.clone(),
                 shovel_core::case::path_key(&snapshot.common_directory),
                 format!("automatic-fetch:{}", path.display()),
                 Lane::Fetch,
                 move || {
+                    let key = crate::header_status::Key::Automatic(path.clone());
                     let result = (|| {
                         if shovel_core::identity::read(&path)? != expected {
                             return Err(shovel_core::network::Error::Code("ActionIdentityChanged"));
@@ -155,8 +160,13 @@ impl Controller {
                         if context.repository.identity != expected {
                             return Err(shovel_core::network::Error::Code("ActionIdentityChanged"));
                         }
-                        g.automatic_fetch(&context, &token)
+                        // The header names the remote; the fetch itself resolves it again.
+                        if let Ok(remote) = g.default_fetch(&context, &token) {
+                            board.set_remote(&key, remote);
+                        }
+                        g.automatic_fetch(&context, &token, Some(board.observe(key.clone(), &ctx, None)))
                     })();
+                    board.forget(&key);
                     let (succeeded, mut status, output) = match result {
                         Ok(mut result) => {
                             crate::activity_output::prepare_git(&mut result);
