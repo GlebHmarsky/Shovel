@@ -187,3 +187,5 @@ mod screenshots;
 mod screenshot_scenes;
 #[cfg(test)]
 mod accessibility_audit_tests;
+#[cfg(test)]
+mod windows10_tests;
