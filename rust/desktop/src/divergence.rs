@@ -357,7 +357,8 @@ mod tests {
                     ("local", has_text_color("local", palette.history_text)),
                     ("master is green, not accent", has_text_color("master", palette.diff_added_text)),
                     ("incoming", has_text_color("incoming", muted)),
-                    ("team/topic", has_text_color("team/topic", muted)),
+                    // Incoming commits mute their text, but their ref labels keep their colors.
+                    ("team/topic keeps its remote color", has_text_color("team/topic", palette.diff_removed_text)),
                     ("accent graph node", output.shapes.iter().any(|shape| {
                         matches!(&shape.shape, egui::Shape::Circle(node) if node.radius == 3.3 && node.fill == accent)
                     })),
