@@ -23,11 +23,18 @@ pub(crate) struct Variant {
     pub(crate) name: &'static str,
     pub(crate) light: bool,
     pub(crate) scale: f32,
+    /// Windows high contrast simulated with these system colors, or off.
+    pub(crate) contrast: Option<workspace_style::ContrastColors>,
 }
 pub(crate) const VARIANTS: [Variant; 3] = [
-    Variant { name: "light", light: true, scale: 1. },
-    Variant { name: "dark", light: false, scale: 1. },
-    Variant { name: "dark-150", light: false, scale: 1.5 },
+    Variant { name: "light", light: true, scale: 1., contrast: None },
+    Variant { name: "dark", light: false, scale: 1., contrast: None },
+    Variant { name: "dark-150", light: false, scale: 1.5, contrast: None },
+];
+/// Windows high contrast, rendered only when the filter asks for "hc".
+pub(crate) const CONTRAST_VARIANTS: [Variant; 2] = [
+    Variant { name: "hc-aquatic", light: false, scale: 1., contrast: Some(workspace_style::ContrastColors::AQUATIC) },
+    Variant { name: "hc-desert", light: true, scale: 1., contrast: Some(workspace_style::ContrastColors::DESERT) },
 ];
 /// The main window's logical size unless a scene asks for another.
 pub(crate) const WINDOW: egui::Vec2 = egui::vec2(1280., 800.);
@@ -273,6 +280,7 @@ impl Shot {
     pub(crate) fn look(&mut self, variant: Variant) {
         self.app.settings.set("Appearance", serde_json::json!(u64::from(variant.light)));
         self.app.settings.set("UiScale", serde_json::json!(variant.scale));
+        workspace_style::force_contrast(variant.contrast);
         theme(&self.ctx, &self.app.settings);
         ui_scale::set(&self.ctx, variant.scale);
     }
@@ -362,6 +370,13 @@ impl Shot {
                 thread::sleep(Duration::from_millis(5));
             }
         }
+    }
+    /// The whole AccessKit tree of the next frame.
+    pub(crate) fn tree(&mut self) -> egui::accesskit::TreeUpdate {
+        let mut output = self.frame(vec![]);
+        let tree = output.platform_output.accesskit_update.take();
+        output.drop_without_applying_deltas();
+        tree.expect("AccessKit is on")
     }
     /// The bounds of the lowest accessible node `matches` accepts, in points.
     pub(crate) fn find(&mut self, matches: impl Fn(&egui::accesskit::Node) -> bool) -> Option<egui::Rect> {
@@ -503,8 +518,11 @@ mod tests {
         let mut chosen = 0;
         let mut failures = vec![];
         for scene in SCENES {
+            let contrast = if filter.contains("hc") { &CONTRAST_VARIANTS[..] } else { &[] };
             let variants: Vec<Variant> = VARIANTS
-                .into_iter()
+                .iter()
+                .chain(contrast)
+                .copied()
                 .filter(|variant| format!("{}-{}", scene.name, variant.name).contains(filter.as_str()))
                 .collect();
             if variants.is_empty() {

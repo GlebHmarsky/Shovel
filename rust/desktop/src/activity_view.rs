@@ -596,7 +596,10 @@ impl Entry<'_> {
             if selected || response.hovered() {
                 painter.rect_filled(rect, radius::MEDIUM, if selected { p.selected } else { p.row_hover });
             }
-            let (strong, muted, result) = if selected {
+            // High contrast hover is the system highlight, so it takes the selection's text.
+            let (strong, muted, result) = if p.high_contrast && (selected || response.hovered()) {
+                (p.selection_text, p.selection_text, p.selection_text)
+            } else if selected {
                 (p.selection_text, p.selection_text.gamma_multiply(0.8), p.selection_text)
             } else {
                 (p.text, p.muted, if self.failed { p.diff_removed_text } else { p.muted })

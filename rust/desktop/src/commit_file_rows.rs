@@ -230,7 +230,8 @@ pub(super) fn folder_row(
         Pane::Unstaged | Pane::Combined => "ChangesUnstaged",
     });
     let label = strings::plural("CommitFolderRow", files as u64, &[&pane, &folder.path, &files.to_string()]);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, ui.is_enabled(), selected, &label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TreeItem, ui.is_enabled(), &label));
+    crate::workspace_style::report_selected(ui.ctx(), response.id, selected);
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(expanded));
     response.on_hover_text(&folder.path)
 }

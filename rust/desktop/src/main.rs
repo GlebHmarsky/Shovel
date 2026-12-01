@@ -185,3 +185,5 @@ mod workspace_shutdown_tests;
 mod screenshots;
 #[cfg(test)]
 mod screenshot_scenes;
+#[cfg(test)]
+mod accessibility_audit_tests;

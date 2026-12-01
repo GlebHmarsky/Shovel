@@ -320,7 +320,9 @@ impl Editor {
             ui.painter().rect_filled(rect, 0., palette.row_hover);
         }
         let on_selection = selected && focused;
-        let foreground = if on_selection {
+        // On the system highlight (any selection or hover in high contrast) text takes highlight text.
+        let on_highlight = on_selection || palette.high_contrast && (selected || hovered);
+        let foreground = if on_highlight {
             palette.selection_text
         } else if hovered {
             palette.row_hover_text(palette.text)
@@ -328,7 +330,7 @@ impl Editor {
             palette.text
         };
         // Secondary text (grip, hash, a dropped subject) keeps its contrast on the active selection.
-        let secondary = if on_selection { foreground } else { palette.muted };
+        let secondary = if on_highlight { foreground } else { palette.muted };
         // A grip: rows can be dragged.
         let grip = egui::pos2(rect.left() + 12., rect.center().y);
         let grip_color = secondary;
@@ -352,14 +354,16 @@ impl Editor {
         let name = format("RebaseEditorStepFor", &[&step_label(row.step), &sha]);
         step.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
         step.on_hover_text(text(step_help(row.step)));
-        child.label(RichText::new(&sha).monospace().color(secondary));
+        // Part of the row (its name says the hash), not text to select: dragging moves the row.
+        child.add(egui::Label::new(RichText::new(&sha).monospace().color(secondary)).selectable(false));
         let mut subject = RichText::new(row.commit.subject()).color(foreground);
         if row.step == Step::Drop {
             subject = subject.strikethrough().color(secondary);
         }
         child.add(egui::Label::new(subject).truncate().selectable(false));
         let label = format("RebaseEditorRow", &[&step_label(row.step), &sha, row.commit.subject()]);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
+        workspace_style::report_selected(ui.ctx(), response.id, selected);
         if selected && std::mem::take(&mut self.reveal) {
             response.scroll_to_me(None);
         }

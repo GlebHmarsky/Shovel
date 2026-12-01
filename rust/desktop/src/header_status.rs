@@ -724,11 +724,13 @@ fn show_busy(ui: &mut egui::Ui, busy: &Busy, hover: Option<String>, palette: &Pa
 }
 
 fn paint_bar(ui: &egui::Ui, rect: egui::Rect, fill: Fill, palette: &Palette) {
-    let color = if palette.high_contrast { palette.text } else { palette.accent };
+    // High contrast: the system highlight on the window color, as Windows draws progress; the
+    // border would match the window text there, hiding the part done.
+    let (color, track) = if palette.high_contrast { (palette.active_selection, palette.canvas) } else { (palette.accent, palette.border) };
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     match fill {
         Fill::Fraction(fraction) => {
-            painter.rect_filled(rect, 1., palette.border);
+            painter.rect_filled(rect, 1., track);
             let done = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * fraction, rect.height()));
             painter.rect_filled(done, 1., color);
         }
@@ -738,7 +740,7 @@ fn paint_bar(ui: &egui::Ui, rect: egui::Rect, fill: Fill, palette: &Palette) {
             painter.rect_filled(egui::Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(segment, rect.height())), 1., color);
         }
         Fill::Sliding(None) => {
-            painter.rect_filled(rect, 1., color.gamma_multiply(0.45));
+            painter.rect_filled(rect, 1., if palette.high_contrast { color } else { color.gamma_multiply(0.45) });
         }
     }
 }

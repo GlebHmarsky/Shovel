@@ -175,7 +175,9 @@ impl Workspace {
         // Unobserved since the restore: the saved position still stands.
         if let Some(outer) = self.main_geometry.outer {
             use window_geometry::placement;
-            let monitor = placement::monitor_of(outer.bounds, &placement::monitors()).map(|m| m.area);
+            let monitors = placement::monitors();
+            let outer = placement::follow_maximized(outer, self.main_geometry.maximized_on.filter(|_| maximized), &monitors);
+            let monitor = placement::monitor_of(outer.bounds, &monitors).map(|m| m.area);
             window_geometry::update_layout(&mut self.settings, "MainWindow", placement::fields(outer, monitor));
         }
         self.closing = true;

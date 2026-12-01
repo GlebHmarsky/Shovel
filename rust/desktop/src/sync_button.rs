@@ -249,7 +249,16 @@ pub fn sync_button(
             ui.painter()
                 .rect_stroke(rect, f32::from(crate::workspace_style::radius::SMALL), Stroke::new(1., p.focus), egui::StrokeKind::Inside);
         }
-        let color = if ui.is_enabled() { state.color(&p, dark) } else { p.disabled };
+        // High contrast draws the icon like the caption: highlight text on a hovered button.
+        let color = if !ui.is_enabled() {
+            p.disabled
+        } else if p.high_contrast {
+            caption
+        } else {
+            state.color(&p, dark)
+        };
+        // The counter box keeps the resting button color, so its text stays the resting text.
+        let counter = if ui.is_enabled() { p.text } else { p.disabled };
         let icon_x = if counter_width.is_some() { rect.left() + icon_room / 2. + 2. } else { rect.center().x };
         let icon = egui::pos2(icon_x, rect.top() + 11.);
         if state == SyncState::Running {
@@ -272,14 +281,14 @@ pub fn sync_button(
                     egui::pos2(x + ARROW_WIDTH / 2., box_rect.center().y),
                     incoming,
                     9.,
-                    caption,
+                    counter,
                 );
                 x += ARROW_WIDTH + 1.;
                 let size = galley.size();
                 ui.painter().galley_with_override_text_color(
                     egui::pos2(x, box_rect.center().y - size.y / 2.),
                     galley,
-                    caption,
+                    counter,
                 );
                 x += size.x + 4.;
             }

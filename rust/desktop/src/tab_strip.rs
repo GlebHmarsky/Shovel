@@ -43,6 +43,10 @@ impl Workspace {
                 let mut nearest: Option<(f32, usize, egui::Rect)> = None;
                 let mut action = None;
                 ui.horizontal(|ui| {
+                    ctx.accesskit_node_builder(ui.unique_id(), |node| {
+                        node.set_role(egui::Role::TabList);
+                        node.set_label(strings::text("RepositoryTabs"));
+                    });
                     for (index, tab) in self.tabs.iter().enumerate() {
                         let name = tab.name();
                         let name = path_text::PathText::new(&ctx, &name);
@@ -94,7 +98,8 @@ impl Workspace {
                         job.wrap.max_rows = 1;
                         let galley = painter.layout_job(job);
                         painter.galley(title_rect.center() - galley.size()/2., galley, color);
-                        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, name.spoken()));
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, ui.is_enabled(), name.spoken()));
+                        workspace_style::report_selected(&ctx, response.id, active);
                         if let Some(color) = marker {
                             tab_markers::paint_marker(ui.painter(), response.rect.left_center() + egui::vec2(10., 0.), color, status);
                         }

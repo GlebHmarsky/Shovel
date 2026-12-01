@@ -496,6 +496,7 @@ impl Pane {
                     }
                 })
                 .response
+                .accessible_name(text("ConflictToolLabel"))
                 .on_hover_text(text("ConflictToolChoose"));
         });
     }
@@ -512,8 +513,11 @@ impl Pane {
                 ui.vertical_centered(|ui| {
                     ui.add_space(14.);
                     ui.heading(
-                        egui::RichText::new(text("ConflictHeading"))
-                            .color(Palette::change_status('M', ui.visuals().dark_mode)),
+                        egui::RichText::new(text("ConflictHeading")).color(if palette.high_contrast {
+                            palette.text
+                        } else {
+                            Palette::change_status('M', ui.visuals().dark_mode)
+                        }),
                     );
                     let path = crate::path_text::PathText::new(ui.ctx(), &self.path);
                     let label = ui

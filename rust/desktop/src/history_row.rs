@@ -53,7 +53,8 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
     if body.is_empty() || rest < 12. {
         return;
     }
-    let pale = p.muted.lerp_to_gamma(p.canvas, 0.35);
+    // High contrast has no in-between grays: the row's own text color, which also suits a highlight.
+    let pale = if p.high_contrast { fg } else { p.muted.lerp_to_gamma(p.canvas, 0.35) };
     if !inline {
         // Phosphor's ↩: the text font's own ↩ falls back to Segoe UI Emoji, a blue tile.
         let center = egui::pos2(rect.left() + used + 11., rect.center().y);

@@ -34,7 +34,7 @@ mod operation_admission;
 #[path = "operation_submission.rs"]
 mod operation_submission;
 #[path = "sync_button.rs"]
-mod sync_button;
+pub(crate) mod sync_button;
 #[path = "force_push.rs"]
 mod force_push;
 use network_forms::Options;

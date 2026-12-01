@@ -139,6 +139,8 @@ impl Editor {
         let header = egui::Rect::from_min_size(egui::pos2(region.left(), lists_top + first), egui::vec2(region.width(), HEADER_HEIGHT));
         // Registered before the header's buttons, which stay on top of it.
         let response = ui.interact(header, id, egui::Sense::drag());
+        let name = strings::text("CommitResizeLists");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, ui.is_enabled(), &name));
         if response.hovered() || response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }

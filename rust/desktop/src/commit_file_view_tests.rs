@@ -67,8 +67,10 @@ fn tree_folders_stage_and_unstage_as_one_and_follow_arrow_keys() {
     let folder = node(&mut h, "Unstaged · Folder · src (3 files)");
     assert_eq!(folder.role(), egui::Role::TreeItem);
     assert_eq!(folder.is_expanded(), Some(true));
+    assert_eq!((folder.is_selected(), folder.toggled()), (Some(false), None), "a tree row reports selection, not a toggle");
     press(&mut h, center(&folder), 1);
     assert_eq!(h.editor.selection.len(), 3);
+    assert_eq!(node(&mut h, "Unstaged · Folder · src (3 files)").is_selected(), Some(true));
     h.click(&text("CommitStage"));
     h.until(|e| !e.action_busy() && e.context.as_ref().is_some_and(|c| c.group(Group::Staged).len() == 3));
     assert_eq!(staged(&h), "src/app/a.txt\nsrc/app/b.txt\nsrc/lib.txt");

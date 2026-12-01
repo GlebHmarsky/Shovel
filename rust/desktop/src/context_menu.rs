@@ -87,7 +87,9 @@ pub fn submenu(
 }
 
 fn add(ui: &mut egui::Ui, label: String, shortcut: Option<&str>, enabled: bool, danger: bool) -> egui::Response {
-    let text = if danger && enabled {
+    // High contrast has no red: the item keeps the system text colors, so hover shows it in
+    // highlight text on the highlight like every other item.
+    let text = if danger && enabled && !crate::workspace_style::Palette::current(ui).high_contrast {
         egui::RichText::new(&label).color(ui.visuals().error_fg_color)
     } else {
         egui::RichText::new(&label)
