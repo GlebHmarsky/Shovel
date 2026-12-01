@@ -187,7 +187,7 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
     let full_path = repo.root.to_string_lossy();
     let spoken = path_text::PathText::new(&ctx, &full_path);
     let tab = find(&mut app, &|node| {
-        node.role() == egui::Role::Button && node.description() == Some(spoken.spoken())
+        node.role() == egui::Role::Tab && node.description() == Some(spoken.spoken())
     })
     .expect("the selected repository tab exposes its full path");
     assert!(
