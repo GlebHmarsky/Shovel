@@ -13,8 +13,8 @@ use std::{
 };
 
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
-// Older previews held a page of drawn rows instead of the first screen's index.
-pub const PREVIEW_SCHEMA: u32 = 10;
+// Older previews held a page of drawn rows, or graph lanes keyed by hash prefixes.
+pub const PREVIEW_SCHEMA: u32 = 11;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Preview {
     pub schema: u32,

@@ -351,13 +351,17 @@ pub fn placeholder(ui: &mut Ui, lanes: usize, p: &Palette) {
     painter.rect_filled(block(rect.right() - 76. - 154., 96.), f32::from(radius::SMALL), bar);
 }
 
-pub fn show(
-    ui: &mut Ui,
-    entry: &Entry,
-    lanes: usize,
-    style: Style<'_>,
-    p: &Palette,
-) -> egui::Response {
+pub fn show(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette) -> egui::Response {
+    row(ui, entry, lanes, style, p, false)
+}
+
+/// A row read ahead of the History stream: its text with a placeholder graph,
+/// and nothing to click until the stream lists it.
+pub fn provisional(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette) -> egui::Response {
+    row(ui, entry, lanes, style, p, true)
+}
+
+fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, provisional: bool) -> egui::Response {
     let Style {
         list_focused,
         worktree,
@@ -371,7 +375,8 @@ pub fn show(
     } = style;
     let graph_width = lanes as f32 * 16.;
     let width = ui.available_width().max(graph_width + 599.);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::click());
+    let sense = if provisional { egui::Sense::hover() } else { egui::Sense::click() };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), sense);
     let c = &entry.commit;
     let committed = crate::dates::local(ui.ctx(), &c.committed);
     let refs = entry
@@ -444,12 +449,20 @@ pub fn show(
     let column = |x: f32, w: f32| {
         Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()))
     };
-    let graph_line = if incoming && !p.high_contrast {
-        stroke_matching(fg, under_graph, ui.ctx().pixels_per_point())
+    if provisional {
+        let bar = Rect::from_min_size(
+            egui::pos2(rect.left() + 6., rect.center().y - 4.),
+            egui::vec2((graph_width - 12.).max(8.), 8.),
+        );
+        ui.painter().rect_filled(bar, f32::from(radius::SMALL), p.muted.gamma_multiply(0.18));
     } else {
-        fg
-    };
-    graph(ui, entry, column(rect.left(), graph_width), p, fg, graph_line, &style);
+        let graph_line = if incoming && !p.high_contrast {
+            stroke_matching(fg, under_graph, ui.ctx().pixels_per_point())
+        } else {
+            fg
+        };
+        graph(ui, entry, column(rect.left(), graph_width), p, fg, graph_line, &style);
+    }
     let hash = column(rect.right() - 76., 72.);
     let date = column(hash.left() - 154., 150.);
     let author = column(date.left() - 134., 130.);

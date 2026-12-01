@@ -78,6 +78,8 @@ pub(super) struct State {
     pub generation: u64,
     /// Cancels the latest read; its rows keep it to stop their stream when replaced.
     pub read_cancel: Cancellation,
+    /// When the latest read started, to time its first rows.
+    pub read_started: Option<Instant>,
     pub prewarm: bool,
     pub preview: Option<(shovel_core::git::Snapshot, chrono::DateTime<chrono::Utc>)>,
     pub initial_history: bool,
@@ -475,6 +477,7 @@ impl Tab {
         let previous_total = self.rows.as_ref().map(history_rows::Rows::total);
         let filtered = self.view.filter.filtered();
         let mut rows = history_rows::Rows::new(rows, self.view.generation, self.view.read_cancel.clone());
+        rows.first_rows = self.view.read_started.map(|started| started.elapsed());
         if !first && !filtered {
             // Keep the list's size until Git counts the new listing.
             rows.expected = previous_total;
