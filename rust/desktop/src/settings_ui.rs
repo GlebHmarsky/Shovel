@@ -424,25 +424,10 @@ fn boolean(ui: &mut egui::Ui, settings: &mut Settings, key: &str, label: &str) -
     value
 }
 
-/// One accent color circle: selected ring, hover, focus outline and the color's name for screen readers.
+/// One accent color circle, drawn by the shared swatch.
 fn accent_swatch(ui: &mut egui::Ui, preset: AccentPreset, selected: bool) -> egui::Response {
-    let p = Palette::current(ui);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(26., 26.), egui::Sense::click());
-    let name = text(preset.label());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &name));
-    let response = response.on_hover_text(&name);
-    let center = rect.center();
-    let painter = ui.painter();
-    if selected {
-        painter.circle_stroke(center, 12., egui::Stroke::new(2., p.text));
-    } else if response.hovered() {
-        painter.circle_stroke(center, 12., egui::Stroke::new(1., p.muted));
-    }
-    painter.circle(center, 8.5, preset.color(ui.visuals().dark_mode), egui::Stroke::new(1., p.border));
-    if response.has_focus() {
-        painter.rect_stroke(rect, 4., egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
-    }
-    response
+    let color = preset.color(ui.visuals().dark_mode);
+    crate::workspace_style::swatch(ui, Some(color), selected, &text(preset.label()))
 }
 
 fn appearance(ui: &mut egui::Ui, values: &mut Settings) {

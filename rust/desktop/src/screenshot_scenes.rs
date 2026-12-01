@@ -29,6 +29,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
     Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
+    Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
+    Scene { name: "repository-tab-marker-picker", size: WINDOW, build: repository_tab_marker_picker },
 ];
 
 /// Authors, so the names and generated avatars in the pictures stay the same.
@@ -210,6 +212,26 @@ fn select(shot: &mut Shot, subject: &str) {
 fn menu(shot: &mut Shot, menu: &str, item: &str) {
     shot.click(&strings::text(menu));
     shot.click(&strings::text(item));
+}
+
+/// Three repository tabs, the middle one selected and the first with a green marker.
+fn repository_tabs(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    for name in ["harbor", "compass"] {
+        let repo = Repo::new(name);
+        repo.commit(ADA, "Initial commit", &[("README.md", b"# Notes\n")]);
+        open(shot, repo);
+    }
+    let first = shot.app.tabs[0].id;
+    let ctx = shot.ctx.clone();
+    shot.app.set_tab_marker(first, Some(tab_markers::Color::Green), &ctx);
+    shot.click("harbor");
+}
+
+/// The first tab's context menu with its marker colors, green chosen.
+fn repository_tab_marker_picker(shot: &mut Shot) {
+    repository_tabs(shot);
+    shot.right_click("lighthouse");
 }
 
 fn history(shot: &mut Shot) {
