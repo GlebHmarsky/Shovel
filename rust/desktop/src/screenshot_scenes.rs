@@ -26,6 +26,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "settings", size: WINDOW, build: settings },
     Scene { name: "activity", size: WINDOW, build: activity },
     Scene { name: "activity-user-empty", size: WINDOW, build: activity_user_empty },
+    Scene { name: "activity-push-progress", size: WINDOW, build: activity_push_progress },
     Scene { name: "local-changes", size: WINDOW, build: local_changes },
     Scene { name: "local-changes-tree", size: WINDOW, build: local_changes_tree },
     Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
@@ -481,30 +482,74 @@ fn settings(shot: &mut Shot) {
 fn background_runs(shot: &mut Shot, root: &Path) {
     for (succeeded, status, output) in [
         (true, "RustAutoFetchDone", ""),
-        (false, "RustAutoFetchFailed", "fatal: unable to access 'https://git.example.invalid/beacon.git/'"),
+        (false, "RustAutoFetchFailed", "fatal: unable to access 'https://git.example.invalid/beacon.git/': Could not resolve host: git.example.invalid"),
     ] {
+        // The result line its worker writes.
+        let result = if succeeded { crate::activity_record::fetched(0, 0, 0) } else { crate::activity_record::failed_line(output) };
         shot.app.operations.record_background(crate::auto_fetch::Finished {
             path: root.to_path_buf(),
             succeeded,
             status,
             output: output.into(),
+            remote: Some("origin".into()),
+            result: Some(result),
         });
     }
 }
 
-/// Activity from the header's corner menu, on All, after a commit and two automatic fetches.
+/// Entries get fixed times today, a minute and a half apart, so the pictures stay the same.
+fn pin_times(shot: &mut Shot) {
+    let first = chrono::Local::now().date_naive().and_hms_opt(9, 41, 7).unwrap();
+    let first = first.and_local_timezone(chrono::Local).earliest().unwrap().to_utc();
+    shot.app.operations.pin_times(first, 83);
+}
+
+/// The open tab's repository as its history last read it.
+fn snapshot(shot: &Shot) -> shovel_core::git::Snapshot {
+    shot.app.tabs[shot.app.selected].history.as_ref().expect("history").snapshot.clone()
+}
+
+/// Activity from the header's corner menu, on All, after real Git work: two automatic fetches,
+/// a commit, a Fetch that brought someone else's commits, the Pull that took them, a Push and a
+/// Fetch from a remote that is gone. The Push is selected: its summary, exact command and output.
 fn activity(shot: &mut Shot) {
     let repo = Repo::tracked();
+    let remote = repo.temp.path().join("origin.git");
+    let other = repo.temp.path().join("other");
+    repo.git(&["clone", "--quiet", "--branch", "main", remote.to_str().unwrap(), other.to_str().unwrap()]);
+    for (file, subject) in [("gauge.rs", "Draw the beam gauge"), ("alarm.rs", "Add the fog alarm panel"), ("lights.rs", "Colour the status lights")] {
+        fs::write(other.join("src").join(file), format!("// {subject}\npub fn show() {{}}\n")).unwrap();
+        repo.run(&other, &["add", "--", "src"]);
+        repo.run(&other, &["commit", "--quiet", "--author", GRACE, "-m", subject]);
+    }
+    repo.run(&other, &["push", "--quiet", "origin", "main"]);
+    repo.commit(ADA, "Tune the beacon interval", &[("src/beacon.rs", b"pub fn pulse() { retry() }\nfn retry() {}\nconst INTERVAL: u32 = 5;\n")]);
+    let gone = repo.temp.path().join("backup.git");
+    repo.git(&["remote", "add", "backup", gone.to_str().unwrap()]);
     let root = repo.root.clone();
     open(shot, repo);
+    shot.app.operations.set_authentication_helper(askpass());
     background_runs(shot, &root);
     shot.app.operations.record_local(
         root,
         "[main 3f2a9c1] Tune the beacon interval".into(),
-        "[main 3f2a9c1] Tune the beacon interval\n 1 file changed, 2 insertions(+), 1 deletion(-)\n".into(),
+        "[main 3f2a9c1] Tune the beacon interval\n 1 file changed, 1 insertion(+)\n".into(),
         None,
     );
+    let (ctx, git) = (shot.ctx.clone(), shot.app.git.clone().unwrap());
+    use crate::operations::Kind;
+    for kind in [Kind::Fetch, Kind::Pull, Kind::Push] {
+        let current = snapshot(shot);
+        shot.app.operations.submit_default(kind, &current, git.clone(), &shot.app.scheduler, &ctx);
+        shot.settle();
+    }
+    let current = snapshot(shot);
+    shot.app.operations.fetch_remote("backup", &current, git, &shot.app.scheduler, &ctx);
+    shot.settle();
+    shot.click(&strings::text("OperationAttentionDismiss"));
+    pin_times(shot);
     shot.click(&strings::text("ActivityMenu"));
+    shot.click("Push 'origin/main'");
     shot.pointer_away();
 }
 
@@ -514,8 +559,42 @@ fn activity_user_empty(shot: &mut Shot) {
     let root = repo.root.clone();
     open(shot, repo);
     background_runs(shot, &root);
+    pin_times(shot);
     shot.click(&strings::text("ActivityMenu"));
     shot.click(&strings::text("ActivityUser"));
+    shot.pointer_away();
+}
+
+/// A Push still running: its row shows Git's current progress line, its details the output
+/// so far with each progress line rewritten in place. Git's output is fed to the board its
+/// worker writes; a real push would end before the picture.
+fn activity_push_progress(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let root = repo.root.clone();
+    open(shot, repo);
+    background_runs(shot, &root);
+    let sequence = shot.app.operations.screenshot_running(root, "Push", "origin/main");
+    pin_times(shot);
+    let key = header_status::Key::Run(sequence);
+    let output = shot.app.operations.progress.observe(key.clone(), &shot.ctx, None);
+    output(
+        true,
+        b"Enumerating objects: 23, done.\nCounting objects:  52% (12/23)\rCounting objects: 100% (23/23), done.\n\
+          Delta compression using up to 8 threads\nCompressing objects: 100% (14/14), done.\n\
+          Writing objects:  20% (3/15)\rWriting objects:  40% (6/15), 1.02 MiB | 1.01 MiB/s\r\
+          Writing objects:  60% (9/15), 1.38 MiB | 1.37 MiB/s\r",
+    );
+    let busy = header_status::Busy::user(header_status::Activity {
+        request: sequence,
+        label: "Push",
+        target: Some("origin/main".into()),
+        status: String::new(),
+        running: true,
+        queued: 0,
+        reported: shot.app.operations.progress.get(&key).unwrap_or_default(),
+    });
+    header_status::pin(Some((Some(busy), false)));
+    shot.click(&strings::text("ActivityMenu"));
     shot.pointer_away();
 }
 

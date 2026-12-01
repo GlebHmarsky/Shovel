@@ -47,13 +47,16 @@ fn state_code(state: State) -> &'static str {
 }
 
 fn append(total: &mut Completed, next: Completed) {
-    total.commands.extend(next.commands);
-    if !next.output.is_empty() {
-        if !total.output.is_empty() && !total.output.ends_with('\n') {
-            total.output.push('\n');
-        }
-        total.output.push_str(&next.output);
+    if !next.output.is_empty() && !total.output.is_empty() && !total.output.ends_with('\n') {
+        total.output.push('\n');
     }
+    // Each command keeps pointing at its own part of the joined output.
+    let shift = total.output.len();
+    total.commands.extend(next.commands.into_iter().map(|mut command| {
+        command.output = command.output.start + shift..command.output.end + shift;
+        command
+    }));
+    total.output.push_str(&next.output);
     total.output_truncated |= next.output_truncated;
     total.message = next.message;
     total.warning = next.warning.or(total.warning.take());

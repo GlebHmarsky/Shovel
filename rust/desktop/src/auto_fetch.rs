@@ -11,11 +11,16 @@ use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
+#[derive(Default)]
 pub struct Finished {
     pub path: PathBuf,
     pub succeeded: bool,
     pub status: &'static str,
     pub output: String,
+    /// The remote it fetched, for its Activity title.
+    pub remote: Option<String>,
+    /// Its one-line result ("Already up to date", "3 new commits", "Failed: …").
+    pub result: Option<String>,
 }
 
 pub struct Controller {
@@ -152,6 +157,8 @@ impl Controller {
                 Lane::Fetch,
                 move || {
                     let key = crate::header_status::Key::Automatic(path.clone());
+                    let mut remote = None;
+                    let mut before = None;
                     let result = (|| {
                         if shovel_core::identity::read(&path)? != expected {
                             return Err(shovel_core::network::Error::Code("ActionIdentityChanged"));
@@ -161,15 +168,21 @@ impl Controller {
                             return Err(shovel_core::network::Error::Code("ActionIdentityChanged"));
                         }
                         // The header names the remote; the fetch itself resolves it again.
-                        if let Ok(remote) = g.default_fetch(&context, &token) {
-                            board.set_remote(&key, remote);
+                        if let Ok(fetched) = g.default_fetch(&context, &token) {
+                            board.set_remote(&key, fetched.clone());
+                            remote = Some(fetched);
                         }
-                        g.automatic_fetch(&context, &token, Some(board.observe(key.clone(), &ctx, None)))
+                        let fetched = g.automatic_fetch(&context, &token, Some(board.observe(key.clone(), &ctx, None)));
+                        before = Some(context.repository);
+                        fetched
                     })();
                     board.forget(&key);
+                    let mut line;
                     let (succeeded, mut status, output) = match result {
                         Ok(mut result) => {
-                            crate::activity_output::prepare_git(&mut result);
+                            let fetch = shovel_core::network::Action::Fetch { remote: None, all: false };
+                            let news = before.as_ref().and_then(|before| crate::activity_record::news(&g, before, &fetch, &result));
+                            line = Some(crate::activity_record::prepare_git(&mut result, news));
                             let ok = result.succeeded() && !result.has_conflicts;
                             let status = match (ok, result.warning.is_some()) {
                                 (true, true) => "RustActionWarning",
@@ -178,14 +191,15 @@ impl Controller {
                             };
                             (ok, status, result.output)
                         }
-                        Err(error) => (
-                            false,
-                            "RustAutoFetchFailed",
-                            crate::operations::error_log(&error),
-                        ),
+                        Err(error) => {
+                            let output = crate::operations::error_log(&error);
+                            line = Some(crate::activity_record::failed_line(&output));
+                            (false, "RustAutoFetchFailed", output)
+                        }
                     };
                     if !succeeded && token.is_cancelled() {
                         status = "ActionStoppedShort";
+                        line = None;
                     }
                     let _ = tx.send((
                         id,
@@ -194,6 +208,8 @@ impl Controller {
                             succeeded,
                             status,
                             output,
+                            remote,
+                            result: line,
                         },
                     ));
                     ctx.request_repaint();
@@ -213,6 +229,7 @@ impl Controller {
                             succeeded: false,
                             status,
                             output: crate::strings::text(detail),
+                            ..Default::default()
                         },
                     ));
                     dc.request_repaint();
@@ -438,6 +455,7 @@ mod tests {
                     succeeded: true,
                     status: "RustAutoFetchDone",
                     output: String::new(),
+                    ..Default::default()
                 },
             ))
             .unwrap();

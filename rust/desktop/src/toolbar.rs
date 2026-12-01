@@ -389,7 +389,7 @@ impl Workspace {
                     });
                     ui.separator();
                     let scope = selected_path.as_ref().filter(|_| !self.activity_all);
-                    reopen = self.operations.activity(ui, scope, &self.scheduler);
+                    reopen = self.operations.activity(ui, scope, &self.scheduler, &self.auto_fetch.progress);
                 });
             self.activity_open = open;
             if let Some((path, owner)) = reopen {

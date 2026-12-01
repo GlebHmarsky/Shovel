@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod activity_output;
+mod activity_record;
+mod git_progress;
 mod auto_fetch;
 mod avatar_provider;
 mod avatars;
