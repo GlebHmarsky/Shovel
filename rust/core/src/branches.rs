@@ -1,6 +1,7 @@
 //! Local branch and reviewed checkout actions. Native Git owns worktree,
 //! merged-branch, hook and filter behavior; no force or recovery rollback.
 use crate::{
+    authentication,
     git::{Git, Reference, Snapshot},
     identity,
     operation::{Completed, Error, Transcript},
@@ -69,6 +70,14 @@ pub enum Stage {
     Reconciling,
 }
 pub type Progress = Arc<dyn Fn(Stage) + Send + Sync>;
+impl Action {
+    /// A checkout through a configured Git LFS filter may download the target's LFS
+    /// objects, and the LFS server may ask for credentials: it signs in as network
+    /// actions do ([`Git::execute_branch_authenticated`]).
+    pub fn needs_authentication(&self) -> bool {
+        matches!(self, Self::Checkout { review, .. } if review.lfs_filter())
+    }
+}
 fn text(bytes: &[u8]) -> Result<String, Error> {
     String::from_utf8(bytes.to_vec()).map_err(|_| Error::Code("GitErrorInvalidOutput"))
 }
@@ -80,6 +89,18 @@ fn same_ref(a: &Reference, b: &Reference) -> bool {
 }
 fn has_ref(snapshot: &Snapshot, target: &Reference) -> bool {
     snapshot.references.iter().any(|r| same_ref(r, target))
+}
+/// The reviewed branch or start point is still in `snapshot` at the reviewed commit.
+fn checkout_target(snapshot: &Snapshot, target: &Checkout) -> Result<(), Error> {
+    match target {
+        Checkout::Branch(reference) if !has_ref(snapshot, reference) => {
+            Err(Error::Code("CheckoutChanged"))
+        }
+        Checkout::New { start, .. } if !has_ref(snapshot, start) => {
+            Err(Error::Code("ActionNoStart"))
+        }
+        _ => Ok(()),
+    }
 }
 impl Git {
     pub(crate) fn local_read(
@@ -117,6 +138,55 @@ impl Git {
             repository: fresh,
             config_stamp: stamp,
         })
+    }
+    /// The context for a reviewed checkout, with no Git start: the checkout reads the
+    /// working copy again under the mutation gate and checks it against `review` there.
+    pub fn prepare_checkout(
+        &self,
+        expected: &Snapshot,
+        review: &working::Context,
+    ) -> Result<Context, Error> {
+        if identity::read(&expected.worktree)? != expected.identity {
+            return Err(Error::Code("ActionIdentityChanged"));
+        }
+        if !review.repository.operations.is_empty() {
+            return Err(Error::Code("ActionSequence"));
+        }
+        if review.repository.identity != expected.identity
+            || review.repository.branch != expected.branch
+            || review.repository.head != expected.head
+        {
+            return Err(Error::Code("CheckoutChanged"));
+        }
+        Ok(Context {
+            repository: review.repository.clone(),
+            config_stamp: review.config_stamp.clone(),
+        })
+    }
+    /// HEAD, the refs and the configuration read once more for `context`: two Git starts
+    /// side by side, where [`Self::validate_local`] takes five one after another.
+    fn recheck_local(&self, context: &Context, cancel: &Cancellation) -> Result<Snapshot, Error> {
+        let expected = &context.repository;
+        if identity::read(&expected.worktree)? != expected.identity {
+            return Err(Error::Code("ActionIdentityChanged"));
+        }
+        let (latest, stamp) = std::thread::scope(|scope| {
+            let stamp = scope.spawn(|| self.config_stamp(&expected.worktree, cancel));
+            let latest = self.inspect_refs(expected.directories(), cancel);
+            (latest, stamp.join())
+        });
+        let stamp = stamp.map_err(|_| std::io::Error::other("configuration read stopped"))??;
+        let latest = latest?;
+        if !latest.operations.is_empty() {
+            return Err(Error::Code("ActionSequence"));
+        }
+        if latest.branch != expected.branch
+            || latest.head != expected.head
+            || stamp != context.config_stamp
+        {
+            return Err(Error::Code("BranchManageChanged"));
+        }
+        Ok(latest)
     }
     pub(crate) fn validate_local(
         &self,
@@ -228,16 +298,12 @@ impl Git {
                     .strip_prefix("refs/heads/")
                     .ok_or(Error::Code("ActionBranchName"))?;
                 self.branch_name(root, branch, cancel)?;
-                if !has_ref(fresh, reference) {
-                    return Err(Error::Code("CheckoutChanged"));
-                }
+                checkout_target(fresh, target)?;
                 args.extend(["--".into(), branch.into()]);
             }
             Checkout::New { name, start } => {
                 self.branch_name(root, name, cancel)?;
-                if !has_ref(fresh, start) {
-                    return Err(Error::Code("ActionNoStart"));
-                }
+                checkout_target(fresh, target)?;
                 args.extend([
                     "--no-track".into(),
                     "--create".into(),
@@ -295,6 +361,37 @@ impl Git {
         progress: Option<Progress>,
         output: Option<process::OutputCallback>,
     ) -> Result<Completed, Error> {
+        self.execute_branch_authenticated(context, action, None, progress, output)
+    }
+    /// [`Self::execute_branch_observed`] whose commands sign in through `auth`, as network
+    /// actions do, for an action that [`Action::needs_authentication`].
+    pub fn execute_branch_authenticated(
+        &self,
+        context: &Context,
+        action: &Action,
+        auth: Option<&authentication::Session>,
+        progress: Option<Progress>,
+        output: Option<process::OutputCallback>,
+    ) -> Result<Completed, Error> {
+        let Some(auth) = auth else {
+            return self.execute_branch_inner(context, action, progress, output);
+        };
+        let git = self.authenticated_commands(
+            &context.repository.worktree,
+            auth,
+            &Cancellation::default(),
+        )?;
+        let mut completed = git.execute_branch_inner(context, action, progress, output)?;
+        completed.authentication_failure = auth.failure();
+        Ok(completed)
+    }
+    fn execute_branch_inner(
+        &self,
+        context: &Context,
+        action: &Action,
+        progress: Option<Progress>,
+        output: Option<process::OutputCallback>,
+    ) -> Result<Completed, Error> {
         let cancel = Cancellation::default();
         let stage = |s| {
             if let Some(callback) = &progress {
@@ -303,8 +400,15 @@ impl Git {
         };
         let _gate = MutationGate::acquire(&context.repository.common_directory, false)?;
         stage(Stage::Validating);
-        let checkout = matches!(action, Action::Checkout { .. });
-        let fresh = self.validate_local(context, !checkout, &cancel)?;
+        let fresh = if matches!(action, Action::Checkout { .. }) {
+            // A checkout's one working-copy read below covers these checks.
+            if identity::read(&context.repository.worktree)? != context.repository.identity {
+                return Err(Error::Code("ActionIdentityChanged"));
+            }
+            context.repository.clone()
+        } else {
+            self.validate_local(context, true, &cancel)?
+        };
         let root = &fresh.worktree;
         let mut log = Transcript::default();
         let result = (|| -> Result<Option<&'static str>, Error> {
@@ -385,8 +489,30 @@ impl Git {
                     changes,
                     stash_message,
                 } => {
-                    let command = self.checkout_command(&fresh, target, &cancel)?;
-                    let current = self.working_copy(root, &cancel)?;
+                    // One working-copy read under the gate confirms what the dialog
+                    // reviewed: repository, HEAD, configuration, index and changed files,
+                    // with no operation in progress. The review's directories stand in for
+                    // `rev-parse` while the on-disk identity holds (a `core.worktree` change
+                    // alters the configuration stamp), and its index listing and HEAD
+                    // message while those provably did not change.
+                    let current = self.working_copy_verified(
+                        root,
+                        Some(&review.repository),
+                        Some(review),
+                        &cancel,
+                    )?;
+                    let fresh = &current.repository;
+                    if !fresh.operations.is_empty() {
+                        return Err(Error::Code("ActionSequence"));
+                    }
+                    if fresh.identity != context.repository.identity
+                        || fresh.branch != context.repository.branch
+                        || fresh.head != context.repository.head
+                        || current.config_stamp != context.config_stamp
+                    {
+                        return Err(Error::Code("BranchManageChanged"));
+                    }
+                    let command = self.checkout_command(fresh, target, &cancel)?;
                     if current.repository.identity != review.repository.identity
                         || current.repository.head != review.repository.head
                         || current.repository.branch != review.repository.branch
@@ -398,8 +524,7 @@ impl Git {
                     }
                     // Unrelated fetched refs do not invalidate this review, but the
                     // exact named target, HEAD and configuration are checked again.
-                    let latest = self.validate_local(context, false, &cancel)?;
-                    self.checkout_command(&latest, target, &cancel)?;
+                    checkout_target(&self.recheck_local(context, &cancel)?, target)?;
                     let mut stash = None;
                     if *changes == Changes::StashAndReapply && !review.entries.is_empty() {
                         let prior = self.stash_tip(root, &cancel)?;

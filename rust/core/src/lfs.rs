@@ -14,6 +14,15 @@ use std::{
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
+impl crate::working::Context {
+    /// Whether this read found a Git LFS filter configured, so a command that writes
+    /// files (checkout, discard) may download LFS objects and need to sign in.
+    pub fn lfs_filter(&self) -> bool {
+        self.filters
+            .iter()
+            .any(|f| f.to_str().is_some_and(|f| f.starts_with("filter.lfs.")))
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Pointer {
     pub(crate) oid: String,

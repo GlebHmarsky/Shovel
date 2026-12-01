@@ -443,7 +443,7 @@ fn pull_preserves_ignored_files_and_detects_changed_head_after_fetch() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn merge_choice_overrides_branch_merge_options_and_autostash_conflicts_are_not_success() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let incoming = f.incoming("a", "incoming\n");
     fs::write(f.root.join("a"), "dirty local\n").unwrap();
     command(
@@ -451,11 +451,37 @@ fn merge_choice_overrides_branch_merge_options_and_autostash_conflicts_are_not_s
         &f.root,
         &["config", "branch.main.mergeOptions", "--squash --no-commit"],
     );
-    let result = f.run(Action::Pull {
-        target: None,
-        strategy: Strategy::Merge,
-        auto_stash: true,
-    });
+    // Git shows progress at once instead of after its usual delay.
+    f.git
+        .environment
+        .insert("GIT_PROGRESS_DELAY".into(), Some("0".into()));
+    let review = f
+        .git
+        .prepare_network(&f.root, &Cancellation::default())
+        .unwrap();
+    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observer = observed.clone();
+    let result = f
+        .git
+        .execute_network_observed(
+            &review,
+            &Action::Pull {
+                target: None,
+                strategy: Strategy::Merge,
+                auto_stash: true,
+            },
+            None,
+            None,
+            Some(Arc::new(move |stderr, bytes| {
+                if stderr {
+                    observer.lock().unwrap().extend_from_slice(bytes);
+                }
+            })),
+        )
+        .unwrap();
+    // The merge step reports its file updates to the live observer.
+    let observed = String::from_utf8_lossy(&observed.lock().unwrap()).into_owned();
+    assert!(observed.contains("Updating files"), "{observed}");
     assert!(!result.succeeded());
     assert!(result.has_conflicts);
     assert!(result.commands.iter().all(|c| c.succeeded()));

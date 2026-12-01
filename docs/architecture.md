@@ -14,7 +14,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 
 - **The UI thread only paints and reacts.** `Workspace` (`desktop/src/workspace.rs`, drawn by `workspace_ui.rs`) implements `eframe::App` and receives results as `Event` values from workers.
 - **Scheduler** (`core/scheduler.rs`) owns accepted work. It has four lanes: `Read`, `Fetch`, `WorkingCopy`, `Exclusive`. Views hold job IDs and never cancellation handles. Once a job starts it runs to completion, except reads and automatic fetch, which can be cancelled.
-- **Processes** (`core/process.rs`) launch Git in a Windows Job Object with bounded stdout/stderr and literal Unicode arguments, and drain descendants. Once `CreateProcessW` succeeds, an accepted command cannot be cancelled.
+- **Processes** (`core/process.rs`) launch Git in a Windows Job Object with bounded stdout/stderr and literal Unicode arguments, and drain descendants. A read can use an idle deadline (`Git::read_while_working`, used by the status read): it times out only when the process tree shows no output, CPU or I/O for a whole window. Once `CreateProcessW` succeeds, an accepted command cannot be cancelled.
 - **Mutation gate:** a named, common-directory-wide mutex serializes writes across linked worktrees and Shovel windows. Acquire and release happen on the same worker thread.
 - **Identity** (`core/identity.rs`) captures root, git, common-directory and file identity at review time. Submission rechecks it so that a replaced or changed repository is refused instead of being written.
 - **Generations:** every read result carries a generation. Late results for an older view are dropped.

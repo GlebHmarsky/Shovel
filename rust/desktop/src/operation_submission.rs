@@ -560,19 +560,22 @@ impl Controller {
                         let output = action.needs_authentication().then(|| board.observe(key.clone(), &ctx, None));
                         git.execute_repository_action(&captured, action, auth.as_ref(), Some(progress), output)
                     } else {
-                        let unchanged_refs = !matches!(
-                            action,
-                            LocalAction::Branch(shovel_core::branches::Action::Checkout { .. })
-                        );
-                        let prepared = git
-                            .prepare_local(&captured, unchanged_refs, &Cancellation::default())
-                            .map_err(|e| error_log(&e))?;
+                        // A checkout checks its review under the mutation gate; nothing to read first.
+                        let prepared = match &action {
+                            LocalAction::Branch(shovel_core::branches::Action::Checkout { review, .. }) => {
+                                git.prepare_checkout(&captured, review)
+                            }
+                            _ => git.prepare_local(&captured, true, &Cancellation::default()),
+                        }
+                        .map_err(|e| error_log(&e))?;
                         match &action {
                             LocalAction::Branch(action) => {
-                                // A checkout's Git LFS downloads report files and bytes for the header.
+                                // A checkout's Git LFS downloads report files and bytes for the header,
+                                // and an LFS server's sign-in reaches the same prompt as network actions.
                                 let output = matches!(action, shovel_core::branches::Action::Checkout { .. })
                                     .then(|| board.observe(key.clone(), &ctx, None));
-                                git.execute_branch_observed(&prepared, action, Some(progress), output)
+                                let auth = action.needs_authentication().then(start_authentication).transpose()?;
+                                git.execute_branch_authenticated(&prepared, action, auth.as_ref(), Some(progress), output)
                             }
                             LocalAction::History(action) => {
                                 git.execute_history(&prepared, action, Some(progress))

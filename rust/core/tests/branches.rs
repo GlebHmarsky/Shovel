@@ -1,5 +1,6 @@
 #![cfg(windows)]
 use shovel_core::{
+    authentication,
     branches::{Action, Changes, Checkout, Manage, Stage},
     git::{Git, Reference, Snapshot},
     operation::Error,
@@ -109,7 +110,7 @@ impl Fixture {
             .unwrap();
         let context = self
             .git
-            .prepare_local(&review.repository, false, &Cancellation::default())
+            .prepare_checkout(&review.repository, &review)
             .unwrap();
         self.git
             .execute_branch_observed(
@@ -304,10 +305,7 @@ fn checkout_rejects_new_staged_work_but_accepts_unrelated_fetched_refs() {
     let cancel = Cancellation::default();
     let review = f.git.working_copy(&f.root, &cancel).unwrap();
     let target = find(&review.repository, "refs/heads/target");
-    let context = f
-        .git
-        .prepare_local(&review.repository, false, &cancel)
-        .unwrap();
+    let context = f.git.prepare_checkout(&review.repository, &review).unwrap();
     fs::write(f.root.join("file"), "new staged\n").unwrap();
     command(&f.git, &f.root, &["add", "file"]);
     let action = Action::Checkout {
@@ -322,10 +320,7 @@ fn checkout_rejects_new_staged_work_but_accepts_unrelated_fetched_refs() {
     ));
     assert_eq!(command(&f.git, &f.root, &["show", ":file"]), "new staged");
     let review = f.git.working_copy(&f.root, &cancel).unwrap();
-    let context = f
-        .git
-        .prepare_local(&review.repository, false, &cancel)
-        .unwrap();
+    let context = f.git.prepare_checkout(&review.repository, &review).unwrap();
     command(
         &f.git,
         &f.root,
@@ -501,4 +496,167 @@ fn snapshot_carries_ref_dates_and_each_remote_default_branch() {
     assert_eq!(date("refs/tags/v1"), 1_775_001_600, "annotated tag: tagger date");
     assert!(date("refs/heads/main") > 0);
     assert_eq!(snapshot.remote_defaults, ["refs/remotes/origin/main"]);
+}
+
+/// A Git LFS server on 127.0.0.1 whose batch API needs Basic credentials; it serves
+/// `content` at its download link. `authorized` counts batch requests it accepted.
+struct LfsServer {
+    address: std::net::SocketAddr,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    authorized: Arc<std::sync::atomic::AtomicUsize>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl LfsServer {
+    fn new(oid: String, content: Vec<u8>) -> Self {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let authorized = Arc::new(AtomicUsize::new(0));
+        let (stopped, count) = (stop.clone(), authorized.clone());
+        let worker = std::thread::spawn(move || {
+            while !stopped.load(Ordering::Acquire) {
+                let mut stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(_) => return,
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut request = Vec::new();
+                let mut bytes = [0; 4096];
+                let end = loop {
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break Some(end + 4);
+                    }
+                    match stream.read(&mut bytes) {
+                        Ok(0) | Err(_) => break None,
+                        Ok(n) => request.extend_from_slice(&bytes[..n]),
+                    }
+                };
+                let Some(end) = end else { continue };
+                let head = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                while request.len() < end + length {
+                    match stream.read(&mut bytes) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&bytes[..n]),
+                    }
+                }
+                let (status, kind, body) = if head.starts_with("post /repo.git/info/lfs/objects/batch ") {
+                    if head.contains("\r\nauthorization: basic zml4dhvyzs11c2vyomzpehr1cmutcgfzc3dvcmq=\r\n") {
+                        count.fetch_add(1, Ordering::AcqRel);
+                        let body = format!(
+                            r#"{{"transfer":"basic","objects":[{{"oid":"{oid}","size":{},"authenticated":true,"actions":{{"download":{{"href":"http://{address}/objects/{oid}"}}}}}}]}}"#,
+                            content.len()
+                        );
+                        ("200 OK", "application/vnd.git-lfs+json", body.into_bytes())
+                    } else {
+                        ("401 Unauthorized", "application/vnd.git-lfs+json", br#"{"message":"credentials needed"}"#.to_vec())
+                    }
+                } else if head.starts_with(&format!("get /objects/{oid} ")) {
+                    ("200 OK", "application/octet-stream", content.clone())
+                } else {
+                    ("404 Not Found", "text/plain", Vec::new())
+                };
+                let mut response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                if status.starts_with("401") {
+                    response.push_str("WWW-Authenticate: Basic realm=\"fixture\"\r\nLFS-Authenticate: Basic realm=\"fixture\"\r\n");
+                }
+                response.push_str("\r\n");
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        Self { address, stop, authorized, worker: Some(worker) }
+    }
+}
+impl Drop for LfsServer {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            worker.join().unwrap();
+        }
+    }
+}
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn lfs_checkout_signs_in_through_the_askpass_broker() {
+    // ShovelAskPass.exe sits beside the test binaries' `deps` folder.
+    let helper = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("ShovelAskPass.exe");
+    assert!(helper.is_file(), "build shovel-askpass before this test");
+    let f = Fixture::new();
+    let config = f.root.parent().unwrap().join("isolated.config");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str("[filter \"lfs\"]\nclean = git-lfs clean -- %f\nsmudge = git-lfs smudge -- %f\nprocess = git-lfs filter-process\nrequired = true\n");
+    fs::write(&config, text).unwrap();
+    command(&f.git, &f.root, &["switch", "--quiet", "--create", "lfs"]);
+    fs::write(f.root.join(".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n").unwrap();
+    let content = (0..20_000u32).map(|n| (n * 7 % 251) as u8).collect::<Vec<_>>();
+    fs::write(f.root.join("asset.bin"), &content).unwrap();
+    command(&f.git, &f.root, &["add", "--all"]);
+    command(&f.git, &f.root, &["commit", "--quiet", "-m", "asset"]);
+    let pointer = command(&f.git, &f.root, &["cat-file", "blob", "HEAD:asset.bin"]);
+    let oid = pointer.lines().find_map(|l| l.strip_prefix("oid sha256:")).unwrap().to_owned();
+    command(&f.git, &f.root, &["switch", "--quiet", "main"]);
+    // The object exists only on the server, so the checkout downloads it.
+    fs::remove_dir_all(f.root.join(".git/lfs/objects")).unwrap();
+    let server = LfsServer::new(oid, content.clone());
+    let url = format!("http://{}/repo.git/info/lfs", server.address);
+    command(&f.git, &f.root, &["config", "lfs.url", &url]);
+
+    let review = f.git.working_copy(&f.root, &Cancellation::default()).unwrap();
+    let context = f.git.prepare_checkout(&review.repository, &review).unwrap();
+    let action = Action::Checkout {
+        target: Checkout::Branch(find(&review.repository, "refs/heads/lfs")),
+        review: Arc::new(review),
+        changes: Changes::Keep,
+        stash_message: String::new(),
+    };
+    assert!(action.needs_authentication());
+    let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = prompts.clone();
+    let auth = authentication::Session::start(
+        &helper,
+        Arc::new(move |prompt: authentication::Prompt| {
+            let reply = if prompt.message.starts_with("Username") { "fixture-user" } else { "fixture-password" };
+            seen.lock().unwrap().push(prompt.message.clone());
+            let _ = prompt.answer.send(Some(authentication::Secret::new(reply.as_bytes().to_vec())));
+        }),
+    )
+    .unwrap();
+    let completed = f
+        .git
+        .execute_branch_authenticated(&context, &action, Some(&auth), None, None)
+        .unwrap();
+    assert!(completed.succeeded(), "{} {:?}", completed.output, completed.message);
+    assert!(completed.authentication_failure.is_none());
+    assert_eq!(fs::read(f.root.join("asset.bin")).unwrap(), content);
+    assert!(server.authorized.load(std::sync::atomic::Ordering::Acquire) > 0);
+    assert!(prompts.lock().unwrap().iter().any(|p| p.starts_with("Username")));
+    assert!(prompts.lock().unwrap().iter().any(|p| p.starts_with("Password")));
+
+    // Discard through the same helper downloads the reviewed file's object again.
+    prompts.lock().unwrap().clear();
+    fs::write(f.root.join("asset.bin"), b"edited").unwrap();
+    fs::remove_dir_all(f.root.join(".git/lfs/objects")).unwrap();
+    let review = f.git.working_copy(&f.root, &Cancellation::default()).unwrap();
+    assert!(review.lfs_filter());
+    let git = f.git.authenticated_commands(&f.root, &auth, &Cancellation::default()).unwrap();
+    let discarded = git.discard_files(&review, &review.entries).unwrap();
+    assert!(discarded.succeeded(), "{}", discarded.output);
+    assert_eq!(fs::read(f.root.join("asset.bin")).unwrap(), content);
+    assert!(!prompts.lock().unwrap().is_empty());
 }
