@@ -565,23 +565,23 @@ impl Tab {
         let Some(rows) = &self.rows else {
             return strings::text("HistoryNotLoaded");
         };
-        let read = rows.len().to_string();
+        let (count, read) = (rows.len() as u64, rows.len().to_string());
         if let Some(error) = &rows.failed {
-            return strings::format("HistoryStreamFailed", &[&read, error]);
+            return strings::plural("HistoryStreamFailed", count, &[&read, error]);
         }
         if rows.streaming {
             return match rows.expected.filter(|expected| *expected > rows.len()) {
-                Some(expected) => strings::format("HistoryStreamingOf", &[&read, &expected.to_string()]),
-                None => strings::format("HistoryStreaming", &[&read]),
+                Some(expected) => strings::plural("HistoryStreamingOf", expected as u64, &[&read, &expected.to_string()]),
+                None => strings::plural("HistoryStreaming", count, &[&read]),
             };
         }
         if rows.is_empty() {
             return strings::text(if self.view.filter.filtered() { "HistoryFilterNoMatch" } else { "HistoryEmptyAll" });
         }
         if self.history.as_ref().is_some_and(|h| h.snapshot.shallow) {
-            return strings::format("HistoryShallowEnd", &[&read]);
+            return strings::plural("HistoryShallowEnd", count, &[&read]);
         }
-        strings::format("HistoryListed", &[&read])
+        strings::plural("HistoryListed", count, &[&read])
     }
 }
 

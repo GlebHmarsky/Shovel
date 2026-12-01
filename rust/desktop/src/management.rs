@@ -82,7 +82,8 @@ fn path_list(ui: &mut egui::Ui, id: &str, paths: &[String], total: usize) {
                 ui.add(egui::Label::new(path).truncate());
             }
             if total > paths.len() {
-                ui.label(strings::format("SubmoduleMore", &[&(total - paths.len()).to_string()]));
+                let more = total - paths.len();
+                ui.label(strings::plural("SubmoduleMore", more as u64, &[&more.to_string()]));
             }
         });
 }
@@ -128,7 +129,8 @@ pub(crate) fn row_hover(worktree: &Worktree) -> String {
     let mut hover = worktree.path.to_string_lossy().into_owned();
     for (key, reason) in [("WorktreeLocked", &worktree.locked), ("WorktreePrunable", &worktree.prunable)] {
         if let Some(reason) = reason.as_deref() {
-            hover.push_str(&format!("\n{}: {reason}", text(key)));
+            hover.push('\n');
+            hover.push_str(&strings::format("LabelWithValue", &[&text(key), reason]));
         }
     }
     hover
@@ -336,7 +338,7 @@ impl Review {
                             ));
                             if details.change_count > 0 {
                                 ui.add_space(4.);
-                                wrap(ui, strings::format("SubmoduleRemoveChanges", &[&details.change_count.to_string()]));
+                                wrap(ui, strings::plural("SubmoduleRemoveChanges", details.change_count as u64, &[&details.change_count.to_string()]));
                                 path_list(ui, "submodule-changes", &details.changes, details.change_count);
                             }
                             ui.add_space(4.);
@@ -353,7 +355,7 @@ impl Review {
                                 path_list(ui, "submodule-changes", &details.changes, details.change_count);
                                 false
                             } else {
-                                wrap(ui, strings::format("SubmoduleDeinitFiles", &[&working, &details.file_count.to_string()]));
+                                wrap(ui, strings::plural("SubmoduleDeinitFiles", details.file_count as u64, &[&working, &details.file_count.to_string()]));
                                 path_list(ui, "submodule-files", &details.files, details.file_count);
                                 ui.add_space(4.);
                                 wrap(ui, strings::format(

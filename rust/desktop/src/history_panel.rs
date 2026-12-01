@@ -110,7 +110,7 @@ impl Workspace {
                 } else if let Some(error) = &rows.failed {
                     ui.colored_label(
                         palette.diff_removed_text,
-                        strings::format("HistoryStreamFailed", &[&rows.len().to_string(), error]),
+                        strings::plural("HistoryStreamFailed", rows.len() as u64, &[&rows.len().to_string(), error]),
                     );
                 }
                 let mut row_focus = None;

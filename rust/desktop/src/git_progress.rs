@@ -137,14 +137,14 @@ pub fn transfer(output: &str) -> Option<Transfer> {
 fn speed(rate: &str) -> Option<String> {
     let (number, unit) = rate.split_once(' ')?;
     let value: f64 = number.parse().ok()?;
-    let unit = match unit {
-        "bytes/s" => return Some(format!("{value:.0} B/s")),
-        "KiB/s" => "KB/s",
-        "MiB/s" => "MB/s",
-        "GiB/s" => "GB/s",
+    let key = match unit {
+        "bytes/s" => return Some(crate::strings::format("RateBytes", &[&format!("{value:.0}")])),
+        "KiB/s" => "RateKilobytes",
+        "MiB/s" => "RateMegabytes",
+        "GiB/s" => "RateGigabytes",
         _ => return None,
     };
-    Some(format!("{value:.1} {unit}"))
+    Some(crate::strings::format(key, &[&format!("{value:.1}")]))
 }
 
 #[cfg(test)]

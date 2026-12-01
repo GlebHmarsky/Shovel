@@ -47,8 +47,9 @@ impl Controller {
         };
         if queued > usize::from(running.is_none()) {
             message.push_str(" · ");
-            message.push_str(&strings::format(
+            message.push_str(&strings::plural(
                 "OperationQueuedCount",
+                queued as u64,
                 &[&queued.to_string()],
             ));
         }

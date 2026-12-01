@@ -468,8 +468,8 @@ impl Workspace {
                                                         && menu.owner == tab.id
                                                     {
                                                         if menu.stash_targets.len() > 1 {
-                                                            let count = menu.stash_targets.len().to_string();
-                                                            let label = strings::format("StashDropManyMenu", &[&count]);
+                                                            let count = menu.stash_targets.len();
+                                                            let label = strings::plural("StashDropManyMenu", count as u64, &[&count.to_string()]);
                                                             if context_menu::danger_item(ui, label, None, self.git.is_some()).clicked() {
                                                                 self.branches.confirm_stashes_drop(&menu.snapshot, menu.stash_targets.clone());
                                                             }
