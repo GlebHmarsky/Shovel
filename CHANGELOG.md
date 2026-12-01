@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.77.0 - 2026-12-01
+
+- Discarding changes to Git LFS files whose content is not on this computer downloads it all at once: 100 large files take seconds instead of a minute, with progress in the header and Activity. Discard also does fewer checks twice, so even with local content it finishes about twice as fast.
+- Checking out a branch, or discarding files, in a repository that uses Git LFS asks for your sign-in when the LFS server needs it, instead of failing.
+- Checking out a branch starts sooner: Shovel runs 9 Git processes before switching instead of 26.
+- Local Changes no longer gives up reading a repository with many gigabytes of changed LFS files while Git is still working.
+- Pull shows Git's progress while it updates your files, and progress keeps updating during very large operations.
+
 ## Rust 0.76.0 - 2026-12-01
 
 - Checking out a branch shows Git's progress in the header and Activity, including Git LFS downloads ("Filtering content: 45% (90/200)").
