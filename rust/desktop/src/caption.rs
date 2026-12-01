@@ -129,6 +129,11 @@ unsafe extern "system" fn proc(
         hit
     }
 }
+/// The client rectangle, in physical pixels, that Windows treats as the caption (window drag).
+#[cfg(test)]
+pub fn drag_region() -> Option<[i32; 4]> {
+    REGION.get()
+}
 pub fn controls(ui: &mut egui::Ui) {
     if !ACTIVE.get() && !cfg!(test) {
         return;
@@ -138,7 +143,11 @@ pub fn controls(ui: &mut egui::Ui) {
     let w = (ui.available_width() - 3. * 44. - 3. * ui.spacing().item_spacing.x).max(0.);
     let (drag, _) = ui.allocate_exact_size(egui::vec2(w, height), egui::Sense::hover());
     let scale = ctx.pixels_per_point();
-    REGION.set(ui.is_enabled().then(|| {
+    // While a menu (or any popup) is open, the strip is client area: Windows would otherwise
+    // take a press there for a window drag, egui would never see it, and the menu stayed open.
+    // The menu bar's menus are shown before this, so their state is current.
+    let popup_open = egui::Popup::is_any_open(&ctx);
+    REGION.set((ui.is_enabled() && !popup_open).then(|| {
         [drag.left(), drag.top(), drag.right(), drag.bottom()].map(|x| (x * scale).round() as i32)
     }));
     let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
