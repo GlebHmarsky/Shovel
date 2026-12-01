@@ -37,5 +37,4 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## Window and settings
 
-- [ ] **P2** **No jump at startup.** The window restores its saved position after settings load, so it can flash at the default spot for a moment first. Keep it hidden until settings load, or read the placement before the first frame.
 - [ ] **P1** Owner review: the restored muted Orange is the old History lane orange (#DBA24A dark, #855812 light). Confirm it is the one remembered.
