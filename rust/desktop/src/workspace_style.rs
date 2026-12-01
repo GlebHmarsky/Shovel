@@ -78,6 +78,12 @@ pub struct Palette {
     pub muted: Color32,
     pub disabled: Color32,
     pub hover: Color32,
+    /// A hovered list row (History, file lists, sidebar, Reflog). In Light it is a quiet tint
+    /// under the row's normal text, so it never reads as a second selection; read the text
+    /// color through [`Palette::row_hover_text`].
+    pub row_hover: Color32,
+    /// Whether a hovered row keeps its normal text colors (Light) instead of `selection_text`.
+    pub row_hover_keeps_text: bool,
     pub pressed: Color32,
     pub selected: Color32,
     pub active_selection: Color32,
@@ -109,6 +115,8 @@ impl Palette {
                 muted: Color32::from_rgb(184, 184, 184),
                 disabled: Color32::from_rgb(133, 133, 133),
                 hover: Color32::from_rgb(59, 59, 59),
+                row_hover: Color32::from_rgb(59, 59, 59),
+                row_hover_keeps_text: false,
                 pressed: Color32::from_rgb(69, 69, 69),
                 selected: Color32::from_rgb(74, 74, 74),
                 active_selection: Color32::from_rgb(36, 101, 170),
@@ -137,6 +145,8 @@ impl Palette {
                 muted: Color32::from_rgb(85, 85, 85),
                 disabled: Color32::from_rgb(119, 119, 119),
                 hover: Color32::from_rgb(70, 103, 134),
+                row_hover: Color32::from_rgb(222, 233, 244),
+                row_hover_keeps_text: true,
                 pressed: Color32::from_rgb(54, 86, 115),
                 selected: Color32::from_rgb(73, 102, 131),
                 active_selection: Color32::from_rgb(36, 101, 170),
@@ -167,6 +177,11 @@ impl Palette {
         } else {
             (self.accent, self.selection_text)
         }
+    }
+
+    /// Text on a hovered row whose resting text is `normal`.
+    pub fn row_hover_text(&self, normal: Color32) -> Color32 {
+        if self.row_hover_keeps_text { normal } else { self.selection_text }
     }
 
     pub fn change_status(code: char, on_dark: bool) -> Color32 {
@@ -235,6 +250,8 @@ impl Palette {
         self.border = fg;
         self.accent = fg;
         self.hover = highlight;
+        self.row_hover = highlight;
+        self.row_hover_keeps_text = false;
         self.pressed = highlight;
         self.selected = highlight;
         self.active_selection = highlight;
@@ -317,7 +334,7 @@ pub fn dialog_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: String) -> 
     if response.has_focus() {
         painter.rect_stroke(
             square.expand(2.),
-            4.,
+            f32::from(radius::SMALL),
             Stroke::new(1.5, p.focus),
             egui::StrokeKind::Outside,
         );
@@ -427,9 +444,9 @@ pub fn accent_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Respo
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if response.is_pointer_button_down_on() {
-            painter.rect_filled(rect, 4., p.pressed);
+            painter.rect_filled(rect, f32::from(radius::SMALL), p.pressed);
         } else if response.hovered() {
-            painter.rect_filled(rect, 4., p.hover);
+            painter.rect_filled(rect, f32::from(radius::SMALL), p.row_hover);
         }
         if selected {
             let y = rect.bottom() - 1.;
@@ -439,7 +456,7 @@ pub fn accent_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Respo
             );
         }
         if response.has_focus() {
-            painter.rect_stroke(rect, 4., Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, f32::from(radius::SMALL), Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
         }
         painter.galley(rect.center() - galley.size() / 2., galley, color);
     }
@@ -509,10 +526,10 @@ fn dialog_heading(ui: &mut egui::Ui, title: &str, dismissible: bool) -> bool {
                     } else {
                         (Color32::from_rgb(196, 43, 28), Color32::WHITE)
                     };
-                    painter.rect_filled(rect, 4., fill);
+                    painter.rect_filled(rect, f32::from(radius::SMALL), fill);
                     foreground
                 } else if response.enabled() {
-                    painter.rect_filled(rect, 4., palette.raised);
+                    painter.rect_filled(rect, f32::from(radius::SMALL), palette.raised);
                     palette.text
                 } else {
                     palette.disabled
@@ -520,7 +537,7 @@ fn dialog_heading(ui: &mut egui::Ui, title: &str, dismissible: bool) -> bool {
                 if response.has_focus() {
                     painter.rect_stroke(
                         rect,
-                        4.,
+                        f32::from(radius::SMALL),
                         Stroke::new(1.5, palette.focus),
                         egui::StrokeKind::Inside,
                     );
@@ -777,8 +794,17 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
     v.widgets.active.bg_stroke = Stroke::new(1.5, p.focus);
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
-        s.spacing.button_padding = egui::vec2(8., 3.);
-        s.spacing.item_spacing = egui::vec2(6., 3.);
+        s.spacing.button_padding = spacing::BUTTON_PADDING;
+        s.spacing.item_spacing = spacing::ITEM;
+        use egui::{FontId, TextStyle};
+        s.text_styles = [
+            (TextStyle::Small, FontId::proportional(type_scale::SMALL)),
+            (TextStyle::Body, FontId::proportional(type_scale::BODY)),
+            (TextStyle::Button, FontId::proportional(type_scale::BODY)),
+            (TextStyle::Heading, FontId::proportional(type_scale::SECTION)),
+            (TextStyle::Monospace, FontId::monospace(type_scale::MONOSPACE)),
+        ]
+        .into();
     });
 }
 
@@ -803,21 +829,21 @@ pub fn action_with_count(
 ) -> egui::Response {
     let label = crate::strings::text(key);
     ui.add_enabled(enabled, |ui: &mut egui::Ui| {
-        let font = egui::FontId::proportional(12.);
+        let font = egui::FontId::proportional(type_scale::SMALL);
         let galley = ui
             .painter()
             .layout_no_wrap(label.clone(), font, ui.visuals().text_color());
         let count_galley = count.map(|(value, _)| {
             ui.painter().layout_no_wrap(
                 value.to_owned(),
-                egui::FontId::proportional(10.),
+                egui::FontId::proportional(type_scale::SMALL),
                 ui.visuals().text_color(),
             )
         });
         let count_width = count_galley.as_ref().map_or(0., |g| g.size().x + 16.);
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(
-                (galley.size().x + 12.).max(43.).max(count_width),
+                (galley.size().x + 2. * spacing::BUTTON_PADDING.x).max(43.).max(count_width),
                 TOOLBAR_HEIGHT,
             ),
             egui::Sense::click(),
@@ -832,11 +858,11 @@ pub fn action_with_count(
             p.disabled
         };
         if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, 4., state.bg_fill);
+            ui.painter().rect_filled(rect, f32::from(radius::SMALL), state.bg_fill);
         }
         if response.has_focus() {
             ui.painter()
-                .rect_stroke(rect, 4., Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+                .rect_stroke(rect, f32::from(radius::SMALL), Stroke::new(1., p.focus), egui::StrokeKind::Inside);
         }
         let glyph = match key {
             "OpenRepository" => Some(Glyph::plain(icon::FOLDER_OPEN)),
@@ -924,13 +950,13 @@ pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::click());
     if selected || response.hovered() {
         let (top, bottom) = if selected {
-            (if joined_above { 0 } else { 3 }, if joined_below { 0 } else { 3 })
+            (if joined_above { 0 } else { radius::MEDIUM }, if joined_below { 0 } else { radius::MEDIUM })
         } else {
-            (3, 3)
+            (radius::MEDIUM, radius::MEDIUM)
         };
         let corners = egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom };
         ui.painter()
-            .rect_filled(rect, corners, if selected { p.selected } else { p.hover });
+            .rect_filled(rect, corners, if selected { p.selected } else { p.row_hover });
     }
     let center = egui::pos2(rect.left() + 9., rect.center().y);
     let fg = if selected { p.selection_text } else { p.text };
@@ -949,9 +975,9 @@ pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str
     };
     paint_glyph(ui, center, glyph, 14., color);
     let font = current
-        .then(|| avatar_bold_font(ui.ctx(), 13.))
+        .then(|| avatar_bold_font(ui.ctx(), type_scale::BODY))
         .flatten()
-        .unwrap_or(egui::FontId::proportional(13.));
+        .unwrap_or(egui::FontId::proportional(type_scale::BODY));
     let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, fg);
     job.wrap.max_width = (rect.width() - 23.).max(1.);
     job.wrap.max_rows = 1;
@@ -1000,12 +1026,12 @@ pub fn corner_menu(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, label: &st
     let painter = ui.painter();
     if ui.is_enabled() && (response.is_pointer_button_down_on() || response.hovered()) {
         let fill = if response.is_pointer_button_down_on() { p.selected } else { p.hover };
-        painter.rect_filled(rect, 4., fill);
+        painter.rect_filled(rect, f32::from(radius::SMALL), fill);
     }
     let color = if ui.is_enabled() { p.text } else { p.disabled };
     paint_icon(ui, rect.center(), icon::LIST, 14., color);
     if response.has_focus() {
-        painter.rect_stroke(rect, 4., Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, f32::from(radius::SMALL), Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     response.on_hover_text(label)
@@ -1130,6 +1156,30 @@ fn ear_clip(points: &[egui::Pos2], sign: f32) -> Vec<[u32; 3]> {
 pub mod radius {
     pub const SMALL: u8 = 4;
     pub const MEDIUM: u8 = 5;
+}
+
+/// The one type scale (docs/style-guide.md), in points. egui's Body, Button, Small, Heading
+/// and Monospace styles take these values, and custom painters use them directly. Only the
+/// central header block keeps its own two fonts.
+pub mod type_scale {
+    /// List rows, menus, buttons, dialogs and the details pane.
+    pub const BODY: f32 = 13.;
+    /// Secondary text: toolbar captions, repository tab names, ref labels, counts and notes.
+    pub const SMALL: f32 = 11.;
+    /// Section headers: dialog, window and page titles.
+    pub const SECTION: f32 = 15.;
+    /// Code where the UI shows it in monospace (hashes, file paths in badges).
+    pub const MONOSPACE: f32 = 12.;
+}
+
+/// Compact spacing (docs/style-guide.md). Use these, never one-off values.
+pub mod spacing {
+    use eframe::egui::{Vec2, vec2};
+    /// Inner padding of every button: dialogs through egui's `button_padding`, and the
+    /// toolbar's custom buttons on each side of their caption.
+    pub const BUTTON_PADDING: Vec2 = vec2(6., 2.);
+    /// Gap between neighbouring widgets.
+    pub const ITEM: Vec2 = vec2(6., 3.);
 }
 
 /// Phosphor Icons Regular 2.1.2 (MIT, third-party/PHOSPHOR-LICENSE.txt), drawn through [`paint_icon`].
@@ -1384,11 +1434,11 @@ pub fn status_badge(ui: &egui::Ui, center: egui::Pos2, code: char, conflicted: b
         painter.add(egui::Shape::convex_polygon(points, fill, outline));
         // The mark sits in the wide lower part of the triangle.
         let lower = egui::Rect::from_min_max(egui::pos2(r.left(), r.top() + r.height() * 0.3), r.max);
-        centered_glyph(&painter, lower, "!", egui::FontId::proportional(11.), ink);
+        centered_glyph(&painter, lower, "!", egui::FontId::proportional(type_scale::SMALL), ink);
         return;
     }
     let fill = if palette.high_contrast { palette.canvas } else { Palette::change_status(code, on_dark) };
-    painter.rect(rect, 3., fill, outline, egui::StrokeKind::Inside);
+    painter.rect(rect, f32::from(radius::SMALL), fill, outline, egui::StrokeKind::Inside);
     match code {
         'A' => {
             painter.rect_filled(across, 0., ink);
@@ -1397,7 +1447,7 @@ pub fn status_badge(ui: &egui::Ui, center: egui::Pos2, code: char, conflicted: b
         'D' => {
             painter.rect_filled(across, 0., ink);
         }
-        other => centered_glyph(&painter, rect, &other.to_string(), egui::FontId::monospace(11.), ink),
+        other => centered_glyph(&painter, rect, &other.to_string(), egui::FontId::monospace(type_scale::SMALL), ink),
     }
 }
 
@@ -1439,6 +1489,28 @@ mod native_caption_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn row_hover_is_a_quiet_tint_in_light_and_never_a_second_selection() {
+        let luminance = |color: Color32| {
+            let linear = egui::Rgba::from(color);
+            0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+        };
+        let ratio = |a: Color32, b: Color32| {
+            let (light, shade) = (luminance(a).max(luminance(b)), luminance(a).min(luminance(b)));
+            (light + 0.05) / (shade + 0.05)
+        };
+        let light = Palette::for_mode(false);
+        // Close to the white list, far from the selection, and the row keeps its own text.
+        assert!(ratio(light.row_hover, light.canvas) < 1.25);
+        assert!(ratio(light.row_hover, light.selected) > 3.);
+        assert!(ratio(light.row_hover, light.active_selection) > 3.);
+        assert_eq!(light.row_hover_text(light.history_text), light.history_text);
+        assert!(ratio(light.row_hover, light.history_text) >= 4.5);
+        let dark = Palette::for_mode(true);
+        assert_ne!(dark.row_hover, dark.selected);
+        assert_eq!(dark.row_hover_text(dark.text), dark.selection_text);
     }
 
     #[test]

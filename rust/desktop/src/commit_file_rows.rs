@@ -79,19 +79,26 @@ fn row(ui: &mut egui::Ui, id: egui::Id, selected: bool) -> (egui::Rect, egui::Re
         } else if selected {
             p.selected
         } else {
-            p.hover
+            p.row_hover
         };
         ui.painter().rect_filled(rect, 2., fill);
     }
     if window_focused && response.has_focus() {
         ui.painter().rect_stroke(rect, 2., egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
     }
-    (rect, response, if highlighted { p.selection_text } else { p.text })
+    let fg = if inverted(&p, selected, &response) { p.selection_text } else { p.text };
+    (rect, response, fg)
+}
+
+/// Whether a row's text and badge take the selection's light-on-dark colors: when selected,
+/// or hovered where hover is a full highlight (Dark); Light's hover tint keeps them.
+fn inverted(p: &Palette, selected: bool, response: &egui::Response) -> bool {
+    selected || response.hovered() && !p.row_hover_keeps_text
 }
 
 fn paint_text(ui: &egui::Ui, rect: egui::Rect, left: f32, text: &str, color: egui::Color32) {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), egui::FontId::proportional(13.), color);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), egui::FontId::proportional(crate::workspace_style::type_scale::BODY), color);
     job.wrap.max_width = (rect.right() - left - 6.).max(1.);
     job.wrap.max_rows = 1;
     let galley = painter.layout_job(job);
@@ -100,7 +107,7 @@ fn paint_text(ui: &egui::Ui, rect: egui::Rect, left: f32, text: &str, color: egu
 
 pub(super) fn file_row(ui: &mut egui::Ui, id: egui::Id, entry: &Change, selected: bool, look: Look) -> egui::Response {
     let (rect, response, fg) = row(ui, id, selected);
-    let highlighted = selected || response.hovered();
+    let highlighted = inverted(&Palette::current(ui), selected, &response);
     let code = match entry.group {
         Group::Conflicted => 'M',
         Group::Untracked => 'A',

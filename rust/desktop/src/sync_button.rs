@@ -208,7 +208,7 @@ pub fn sync_button(
         let dark = ui.visuals().dark_mode;
         let galley = ui.painter().layout_no_wrap(
             label.clone(),
-            egui::FontId::proportional(12.),
+            egui::FontId::proportional(crate::workspace_style::type_scale::SMALL),
             ui.visuals().text_color(),
         );
         let parts: Vec<_> = counter_parts(behind, ahead)
@@ -216,7 +216,7 @@ pub fn sync_button(
             .map(|(incoming, value)| {
                 let galley = ui.painter().layout_no_wrap(
                     value,
-                    egui::FontId::proportional(10.),
+                    egui::FontId::proportional(crate::workspace_style::type_scale::SMALL),
                     ui.visuals().text_color(),
                 );
                 (incoming, galley)
@@ -231,7 +231,7 @@ pub fn sync_button(
                 + 8.
         });
         let icon_room = 22.;
-        let width = (galley.size().x + 12.)
+        let width = (galley.size().x + 2. * crate::workspace_style::spacing::BUTTON_PADDING.x)
             .max(43.)
             .max(counter_width.map_or(0., |w| icon_room + w + 2.));
         let (rect, response) =
@@ -243,11 +243,11 @@ pub fn sync_button(
         let visuals = ui.style().interact(&response);
         let caption = if ui.is_enabled() { visuals.fg_stroke.color } else { p.disabled };
         if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, 4., visuals.bg_fill);
+            ui.painter().rect_filled(rect, f32::from(crate::workspace_style::radius::SMALL), visuals.bg_fill);
         }
         if response.has_focus() {
             ui.painter()
-                .rect_stroke(rect, 4., Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+                .rect_stroke(rect, f32::from(crate::workspace_style::radius::SMALL), Stroke::new(1., p.focus), egui::StrokeKind::Inside);
         }
         let color = if ui.is_enabled() { state.color(&p, dark) } else { p.disabled };
         let icon_x = if counter_width.is_some() { rect.left() + icon_room / 2. + 2. } else { rect.center().x };
@@ -623,7 +623,7 @@ impl Controller {
                 if primary.has_focus() {
                     ui.painter().rect_stroke(
                         primary.rect.expand(2.),
-                        4.,
+                        f32::from(crate::workspace_style::radius::SMALL),
                         Stroke::new(1.5, palette.focus),
                         egui::StrokeKind::Outside,
                     );

@@ -263,7 +263,7 @@ impl Dialog {
                     // The accent outline hides egui's own focus look.
                     ui.painter().rect_stroke(
                         save.rect.expand(2.),
-                        4.,
+                        f32::from(crate::workspace_style::radius::SMALL),
                         egui::Stroke::new(1.5, p.focus),
                         egui::StrokeKind::Outside,
                     );
@@ -382,7 +382,7 @@ pub(super) fn section(ui: &mut egui::Ui, key: &str) {
 pub(super) fn note(ui: &mut egui::Ui, key: &str) {
     ui.label(
         egui::RichText::new(text(key))
-            .size(12.)
+            .size(crate::workspace_style::type_scale::SMALL)
             .color(Palette::current(ui).muted),
     );
 }
