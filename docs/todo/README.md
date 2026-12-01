@@ -13,7 +13,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [cleanup.md](cleanup.md) | Internal "Rust" naming, old builds on disk | P1 (owner): remove old Codex worktrees |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | — |
 | [ui.md](ui.md) | Owner-reported layout, header, tabs, sidebar, Local Changes, Activity, menus, tooltips, icons, density and scale | P1: Activity entries, icon audit, commit hover card |
-| [sync.md](sync.md) | Single Sync button replacing Pull and Push | P2: per-repository mode override |
+| [sync.md](sync.md) | Single Sync button replacing Pull and Push | — |
 | [features.md](features.md) | Bugs and missing pieces in existing features | P2: localization readiness |
 | [platform.md](platform.md) | High contrast, DPI, screen readers, Windows 10, keyboard | P2: high contrast, mixed DPI, screen readers |
 | [testing.md](testing.md) | Test speed and suite size | P2: fewer Git starts per action |

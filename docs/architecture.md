@@ -30,7 +30,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 | Stashes and files | `stashes`, `selected_stash`, `historical` (historical file actions), `file_history` (history, Blame) |
 | Network and repositories | `network` (fetch/pull/push), `sync`, `force_push` (rejection check, review, lease), `authentication` (askpass broker), `remotes`, `cloning`, `initialization`, `submodules` |
 | Platform | `process`, `scheduler`, `identity`, `case` (lock-name casing), `operation` (shared outcomes) |
-| Storage and updates | `settings` (+ `settings/avatars`, `settings/sidebar_sections` per-repository open sections), `updates` (+ `updates/floor`) |
+| Storage and updates | `settings` (+ `settings/avatars`, `settings/sidebar_sections` per-repository open sections, `settings/network_buttons` per-repository Sync or Pull and Push), `updates` (+ `updates/floor`) |
 
 ## Desktop modules (`rust/desktop/src`)
 
