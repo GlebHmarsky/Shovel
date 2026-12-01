@@ -18,6 +18,10 @@ pub(crate) struct Rows {
     pub failed: Option<String>,
     /// Rows the whole listing will have, from Git's count, while streaming.
     pub expected: Option<usize>,
+    /// A first screen kept from a longer listing (an Idle tab): the list keeps
+    /// the size `expected` it had, so the view stays at its own position and
+    /// draws placeholders there until a read lists those rows again.
+    held: bool,
     cancel: Cancellation,
     /// The drawn rows of the last range and the row count they were drawn at.
     drawn: Option<(Range<usize>, usize, Vec<Entry>)>,
@@ -40,6 +44,7 @@ impl Rows {
             stream,
             failed: None,
             expected: None,
+            held: false,
             cancel,
             drawn: None,
         }
@@ -48,6 +53,14 @@ impl Rows {
     pub fn fixed(index: HistoryIndex) -> Self {
         let mut rows = Self::new(index, 0, Cancellation::default());
         rows.streaming = false;
+        rows
+    }
+    /// The first screen of a listing that had `total` rows, with no stream
+    /// behind it: placeholders hold the rest of the list's size.
+    pub fn held(first: HistoryIndex, total: usize) -> Self {
+        let mut rows = Self::fixed(first);
+        rows.expected = Some(total);
+        rows.held = true;
         rows
     }
 
@@ -63,7 +76,7 @@ impl Rows {
     }
     /// Rows the list reserves: every row expected, read or not.
     pub fn total(&self) -> usize {
-        if self.streaming { self.len().max(self.expected.unwrap_or(0)) } else { self.len() }
+        if self.streaming || self.held { self.len().max(self.expected.unwrap_or(0)) } else { self.len() }
     }
     pub fn position(&self, hash: &str) -> Option<usize> {
         self.index.position(hash)
