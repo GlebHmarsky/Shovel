@@ -47,7 +47,9 @@ impl Cache {
             )
         });
     }
-    /// A real change (watcher event, refresh, finished action) drops the read in flight.
+    /// A real change (watcher event, finished action) drops the read in flight.
+    /// A History refresh does not: its result restarts the read through
+    /// [`Self::start`] only when the refs fingerprint moved.
     pub fn invalidate(&mut self) {
         self.cancel.cancel();
         self.receiver = None;
@@ -275,6 +277,56 @@ mod tests {
         );
         cache.poll(&ctx, &snapshot.worktree);
         assert_eq!(cache.value.as_ref().unwrap().branches.len(), 4);
+    }
+
+    /// A History refresh whose refs turn out unchanged keeps the sidebar read in
+    /// flight; one whose refs moved replaces it.
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn a_refresh_restarts_the_sidebar_read_only_when_the_refs_changed() {
+        let f = Fixture::new();
+        let ctx = egui::Context::default();
+        let mut app = f.app(&ctx);
+        let git = Arc::new(f.git.clone());
+        let settle = |app: &mut crate::Workspace| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while app.tabs[0].loading || app.tabs[0].sidebar.pending() {
+                app.receive(&ctx);
+                assert!(Instant::now() < end, "reads did not finish");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        settle(&mut app);
+        for (moved, restarted) in [(false, false), (true, true)] {
+            // A sidebar read held in flight while History refreshes.
+            let snapshot = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
+            let (started, release) = crate::history_cache::tests::hold_read(snapshot.worktree.clone());
+            app.tabs[0].sidebar.start(git.clone(), &snapshot, &ctx, &app.read_workers);
+            started.recv_timeout(Duration::from_secs(20)).unwrap();
+            let held = app.tabs[0].sidebar.cancel.clone();
+            // Only the refresh may see the new branch, not a watched change.
+            app.tabs[0].view.watch = None;
+            if moved {
+                f.command(&["branch", "moved"], &[]);
+            }
+            let generation = app.tabs[0].view.generation;
+            app.refresh_at(0, &ctx);
+            let end = Instant::now() + Duration::from_secs(60);
+            while app.tabs[0].loading || app.tabs[0].view.generation == generation {
+                app.receive(&ctx);
+                assert!(Instant::now() < end, "the refresh did not finish");
+                thread::sleep(Duration::from_millis(5));
+            }
+            let tab = &app.tabs[0];
+            assert_eq!(tab.history.as_ref().unwrap().snapshot.fingerprint != snapshot.fingerprint, moved);
+            assert_eq!(held.is_cancelled(), restarted, "refs moved: {moved}");
+            assert!(moved || tab.sidebar.pending(), "the held read is still in flight");
+            drop(release);
+            settle(&mut app);
+            assert!(app.tabs[0].sidebar.error.is_none(), "{:?}", app.tabs[0].sidebar.error);
+        }
+        let branches = &app.tabs[0].sidebar.value.as_ref().unwrap().branches;
+        assert!(branches.iter().any(|branch| branch.reference == "refs/heads/moved"));
     }
 
     /// A frame every 10 ms, each receiving results first as eframe does, while the
