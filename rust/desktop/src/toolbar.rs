@@ -246,7 +246,7 @@ impl Workspace {
                         let context_response = egui::Frame::new()
                             .fill(palette.raised)
                             .stroke(egui::Stroke::new(1., palette.border))
-                            .corner_radius(6)
+                            .corner_radius(crate::workspace_style::radius::MEDIUM)
                             // Room for the corner menu on both sides keeps the text centered.
                             .inner_margin(egui::Margin::symmetric(CONTEXT_MARGIN as i8, 0))
                             .show(ui, |ui| {

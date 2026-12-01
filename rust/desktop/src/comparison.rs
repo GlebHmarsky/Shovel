@@ -645,14 +645,12 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
         |old| strings::format("FileActionPath", &[path.visual(), old.visual()]),
     );
     let highlighted = selected || enabled && response.hovered();
-    let color = if highlighted {
-        let fill = if selected {
-            palette.selected
-        } else {
-            palette.hover
-        };
-        ui.painter().rect_filled(rect, 0., fill);
+    let color = if selected {
+        ui.painter().rect_filled(rect, 0., palette.selected);
         palette.selection_text
+    } else if highlighted {
+        ui.painter().rect_filled(rect, 0., palette.row_hover);
+        palette.row_hover_text(palette.text)
     } else {
         palette.text
     };
@@ -664,7 +662,7 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
             egui::StrokeKind::Inside,
         );
     }
-    let font = egui::FontId::proportional(13.);
+    let font = egui::FontId::proportional(crate::workspace_style::type_scale::BODY);
     let mut x = rect.left() + 6.;
     if let RowKind::Summary { expanded } = kind {
         ui.painter().text(egui::pos2(x + 5., rect.center().y), egui::Align2::CENTER_CENTER, if expanded { "⌄" } else { "›" }, font.clone(), palette.muted);

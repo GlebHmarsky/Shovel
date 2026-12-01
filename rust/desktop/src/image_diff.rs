@@ -285,7 +285,7 @@ fn message(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect, first: &str
     let body = egui::TextStyle::Body.resolve(ui.style());
     let first = painter.layout(first.to_owned(), body.clone(), palette.text, wrap);
     let second = second.filter(|(text, _)| !text.is_empty()).map(|(text, monospace)| {
-        let font = if monospace { egui::FontId::monospace(body.size - 1.) } else { egui::FontId::proportional(body.size - 1.) };
+        let font = if monospace { egui::FontId::monospace(crate::workspace_style::type_scale::MONOSPACE) } else { egui::TextStyle::Small.resolve(ui.style()) };
         painter.layout(text.trim_end().to_owned(), font, palette.muted, wrap)
     });
     let gap = 6.;

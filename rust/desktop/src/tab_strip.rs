@@ -89,7 +89,7 @@ impl Workspace {
                             (false, _) => strip.muted,
                         };
                         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                        let mut job = egui::text::LayoutJob::simple_singleline(name.visual().to_owned(), egui::FontId::proportional(12.), color);
+                        let mut job = egui::text::LayoutJob::simple_singleline(name.visual().to_owned(), egui::FontId::proportional(workspace_style::type_scale::SMALL), color);
                         job.wrap.max_width = title_rect.width().max(1.);
                         job.wrap.max_rows = 1;
                         let galley = painter.layout_job(job);

@@ -88,18 +88,18 @@ pub fn toolbar(ui: &mut egui::Ui, enabled: bool) -> Option<&'static str> {
                     .painter()
                     .layout_no_wrap(
                         text(key),
-                        egui::FontId::proportional(12.),
+                        egui::FontId::proportional(crate::workspace_style::type_scale::SMALL),
                         egui::Color32::WHITE,
                     )
                     .size()
                     .x;
                 egui::Button::new("")
-                    .min_size(egui::vec2(width + 12., crate::workspace_style::TOOLBAR_HEIGHT))
+                    .min_size(egui::vec2(width + 2. * crate::workspace_style::spacing::BUTTON_PADDING.x, crate::workspace_style::TOOLBAR_HEIGHT))
                     .frame_when_inactive(false)
             };
             let console_button = button("ConsoleCaption");
             let open_button = button("WorkspaceOpenIn").min_size(egui::vec2(
-                ui.painter().layout_no_wrap(text("WorkspaceOpenIn"), egui::FontId::proportional(12.), egui::Color32::WHITE).size().x + 26.,
+                ui.painter().layout_no_wrap(text("WorkspaceOpenIn"), egui::FontId::proportional(crate::workspace_style::type_scale::SMALL), egui::Color32::WHITE).size().x + 2. * crate::workspace_style::spacing::BUTTON_PADDING.x + 14.,
                 crate::workspace_style::TOOLBAR_HEIGHT,
             ));
             let console = ui.add(console_button);
@@ -169,7 +169,7 @@ fn icon(
         egui::pos2(response.rect.center().x, response.rect.bottom() - 1.),
         egui::Align2::CENTER_BOTTOM,
         text(caption),
-        egui::FontId::proportional(12.),
+        egui::FontId::proportional(crate::workspace_style::type_scale::SMALL),
         color,
     );
     if menu {

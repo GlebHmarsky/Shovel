@@ -218,7 +218,7 @@ impl Editor {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         let painter = ui.painter().with_clip_rect(field.intersect(ui.clip_rect()));
-        painter.rect(field, 4., p.input, egui::Stroke::new(1., if focused { p.focus } else { p.border }), egui::StrokeKind::Inside);
+        painter.rect(field, f32::from(crate::workspace_style::radius::SMALL), p.input, egui::Stroke::new(1., if focused { p.focus } else { p.border }), egui::StrokeKind::Inside);
         // A drawn magnifier: a ring and its handle.
         let lens = egui::pos2(field.left() + 11., field.center().y - 1.);
         let ink = egui::Stroke::new(1.4, p.muted);
@@ -251,10 +251,10 @@ impl Editor {
         let name = text("CommitFilterClear");
         clear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
         if clear.hovered() || clear.has_focus() {
-            ui.painter().rect_filled(clear.rect.shrink(1.), 3., if clear.is_pointer_button_down_on() { p.pressed } else { p.hover });
+            ui.painter().rect_filled(clear.rect.shrink(1.), f32::from(crate::workspace_style::radius::SMALL), if clear.is_pointer_button_down_on() { p.pressed } else { p.hover });
         }
         if clear.has_focus() {
-            ui.painter().rect_stroke(clear.rect.shrink(1.), 3., egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(clear.rect.shrink(1.), f32::from(crate::workspace_style::radius::SMALL), egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
         }
         let center = clear.rect.center();
         let color = if clear.hovered() { p.text } else { p.muted };
@@ -275,10 +275,10 @@ impl Editor {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
         if ui.is_enabled() && (open || response.hovered() || response.is_pointer_button_down_on()) {
-            ui.painter().rect_filled(rect, 4., if open || response.is_pointer_button_down_on() { p.pressed } else { p.hover });
+            ui.painter().rect_filled(rect, f32::from(crate::workspace_style::radius::SMALL), if open || response.is_pointer_button_down_on() { p.pressed } else { p.hover });
         }
         if response.has_focus() {
-            ui.painter().rect_stroke(rect, 4., egui::Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, f32::from(crate::workspace_style::radius::SMALL), egui::Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
         }
         let color = if ui.is_enabled() { p.text } else { p.disabled };
         mode_glyph(ui, egui::pos2(rect.left() + 11., rect.center().y), current, color);

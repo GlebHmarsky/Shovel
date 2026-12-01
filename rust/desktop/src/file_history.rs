@@ -273,7 +273,7 @@ impl Inspector {
                             let rect = response.rect.shrink(5.);
                             let palette = crate::workspace_style::Palette::current(ui);
                             let color = if selected { palette.selection_text } else { palette.text };
-                            let font = egui::FontId::proportional(12.);
+                            let font = egui::FontId::proportional(crate::workspace_style::type_scale::SMALL);
                             let avatar = egui::Rect::from_min_size(rect.min, egui::vec2(19., 19.));
                             crate::history_row::paint_avatar(ui, avatar, commit, &palette, &self.context.repository.worktree);
                             let author = egui::Rect::from_min_max(rect.min + egui::vec2(24., 0.), egui::pos2(rect.right() - 155., rect.top() + 20.));
@@ -282,7 +282,7 @@ impl Inspector {
                             let stamp = format!("{}  {}", commit.committed.format("%d %b %Y"), &commit.hash[..8]);
                             crate::history_row::text(ui, date, &stamp, font.clone(), color);
                             let subject = egui::Rect::from_min_size(rect.min + egui::vec2(0., 22.), egui::vec2(rect.width(), 20.));
-                            crate::history_row::text(ui, subject, commit.subject(), egui::FontId::proportional(14.), color);
+                            crate::history_row::text(ui, subject, commit.subject(), egui::FontId::proportional(crate::workspace_style::type_scale::BODY), color);
                             let badge = rect.min + egui::vec2(8., 54.);
                             crate::workspace_style::status_badge(ui, badge, entry.code, entry.code == 'U', ui.visuals().dark_mode);
                             let path = egui::Rect::from_min_size(rect.min + egui::vec2(22., 44.), egui::vec2((rect.width()-22.).max(0.), 20.));

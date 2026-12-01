@@ -18,10 +18,10 @@ pub(super) fn paint_drag(
     } else {
         palette.active_selection.gamma_multiply(0.55)
     };
-    painter.rect_filled(slot, 4., tint);
+    painter.rect_filled(slot, f32::from(crate::workspace_style::radius::SMALL), tint);
     painter.rect_stroke(
         slot,
-        4.,
+        f32::from(crate::workspace_style::radius::SMALL),
         egui::Stroke::new(2., palette.focus),
         egui::StrokeKind::Inside,
     );
@@ -29,7 +29,7 @@ pub(super) fn paint_drag(
         crate::path_text::PathText::new(ctx, label)
             .visual()
             .to_owned(),
-        egui::FontId::proportional(13.),
+        egui::FontId::proportional(crate::workspace_style::type_scale::BODY),
         palette.text,
     );
     let size = (text.size() + egui::vec2(18., 10.)).min(screen.size());
@@ -37,10 +37,10 @@ pub(super) fn paint_drag(
         .min(screen.max - size)
         .max(screen.min);
     let card = egui::Rect::from_min_size(position, size);
-    painter.rect_filled(card, 4., palette.raised);
+    painter.rect_filled(card, f32::from(crate::workspace_style::radius::MEDIUM), palette.raised);
     painter.rect_stroke(
         card,
-        4.,
+        f32::from(crate::workspace_style::radius::MEDIUM),
         egui::Stroke::new(1., palette.border),
         egui::StrokeKind::Inside,
     );

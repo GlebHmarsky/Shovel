@@ -598,7 +598,7 @@ fn card(ui: &mut egui::Ui, old: bool, summary: &Summary, extension: Option<&str>
                 if let Some(badge) = badge {
                     egui::Frame::new()
                         .fill(palette.active_selection)
-                        .corner_radius(3)
+                        .corner_radius(crate::workspace_style::radius::SMALL)
                         .inner_margin(egui::Margin::symmetric(5, 2))
                         .show(ui, |ui| ui.label(badge));
                 }
@@ -607,10 +607,10 @@ fn card(ui: &mut egui::Ui, old: bool, summary: &Summary, extension: Option<&str>
         let width = ui.available_width().clamp(44., 152.);
         let (tile, _) = ui.allocate_exact_size(egui::vec2(width, 105.), egui::Sense::hover());
         let painter = ui.painter();
-        painter.rect_filled(tile, 5., palette.raised);
+        painter.rect_filled(tile, f32::from(crate::workspace_style::radius::MEDIUM), palette.raised);
         painter.rect_stroke(
             tile,
-            5.,
+            f32::from(crate::workspace_style::radius::MEDIUM),
             egui::Stroke::new(1., palette.border),
             egui::StrokeKind::Inside,
         );
@@ -619,7 +619,7 @@ fn card(ui: &mut egui::Ui, old: bool, summary: &Summary, extension: Option<&str>
                 tile.center(),
                 egui::Align2::CENTER_CENTER,
                 text("BinaryAbsent"),
-                egui::FontId::proportional(13.),
+                egui::FontId::proportional(crate::workspace_style::type_scale::BODY),
                 palette.muted,
             );
         } else {
@@ -645,7 +645,7 @@ fn card(ui: &mut egui::Ui, old: bool, summary: &Summary, extension: Option<&str>
                 extension
                     .map(str::to_owned)
                     .unwrap_or_else(|| text("BinaryNoExtension")),
-                egui::FontId::proportional(13.),
+                egui::FontId::proportional(crate::workspace_style::type_scale::BODY),
                 palette.muted,
             );
             if let Some(bytes) = summary.bytes {

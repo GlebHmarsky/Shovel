@@ -304,12 +304,12 @@ fn close_button(ui: &mut egui::Ui, size: f32, palette: &workspace_style::Palette
     let response = response.on_hover_text(label);
     let painter = ui.painter();
     if response.is_pointer_button_down_on() {
-        painter.rect_filled(rect, 4., palette.pressed);
+        painter.rect_filled(rect, f32::from(workspace_style::radius::SMALL), palette.pressed);
     } else if response.hovered() {
-        painter.rect_filled(rect, 4., palette.hover);
+        painter.rect_filled(rect, f32::from(workspace_style::radius::SMALL), palette.hover);
     }
     if response.has_focus() {
-        painter.rect_stroke(rect, 4., egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, f32::from(workspace_style::radius::SMALL), egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
     }
     let color = if response.hovered() || response.has_focus() { palette.text } else { palette.muted };
     let center = rect.center();

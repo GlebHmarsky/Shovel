@@ -1,6 +1,9 @@
 //! The history list has a single focusable target per row. Text columns share
 //! their page geometry, including when a ref or subject is unusually long.
-use crate::{strings, workspace_style::Palette};
+use crate::{
+    strings,
+    workspace_style::{Palette, radius, type_scale},
+};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Ui};
 use sha2::{Digest, Sha256};
 use shovel_core::{
@@ -387,19 +390,21 @@ pub fn show(
             p.selected
         }
     } else if response.hovered() {
-        p.hover
+        p.row_hover
     } else if peer {
         p.author_peer
     } else {
         p.canvas
     };
+    // A hovered row keeps its resting text in Light, where hover is only a quiet tint.
+    let inverted = selected || response.hovered() && !p.row_hover_keeps_text;
     let fg = if incoming && !p.high_contrast {
-        if selected || response.hovered() {
+        if inverted {
             Color32::from_gray(235)
         } else {
             p.muted.lerp_to_gamma(p.canvas, 0.16)
         }
-    } else if selected || response.hovered() {
+    } else if inverted {
         p.selection_text
     } else {
         p.history_text
@@ -420,8 +425,8 @@ pub fn show(
     let hash = column(rect.right() - 76., 72.);
     let date = column(hash.left() - 154., 150.);
     let author = column(date.left() - 134., 130.);
-    let font = FontId::proportional(13.);
-    let secondary = if selected || response.hovered() || incoming {
+    let font = FontId::proportional(type_scale::BODY);
+    let secondary = if inverted || incoming {
         fg
     } else {
         p.muted
@@ -430,7 +435,7 @@ pub fn show(
         ui,
         hash,
         &c.hash[..c.hash.len().min(8)],
-        FontId::monospace(12.),
+        FontId::monospace(type_scale::MONOSPACE),
         secondary,
     );
     text(ui, date, &committed, font.clone(), secondary);
@@ -453,7 +458,8 @@ pub fn show(
     // Whole labels only, at most 40% of the row; what does not fit becomes one +N chip.
     let budget = subject.width() * 0.4;
     let labels = ref_labels(&entry.references, current_ref);
-    let font = FontId::proportional(11.);
+    let body_font = font;
+    let font = FontId::proportional(type_scale::SMALL);
     let chip_width = |label: &RefLabel| {
         let text = ui.painter().layout_no_wrap(label.name.to_owned(), font.clone(), fg).size().x;
         text + 12.
@@ -506,11 +512,11 @@ pub fn show(
         };
         let badge = Rect::from_min_size(egui::pos2(x, rect.top() + 3.), egui::vec2(width, 17.));
         if let Some(bg) = badge_bg {
-            ui.painter().rect_filled(badge, 3., bg);
+            ui.painter().rect_filled(badge, f32::from(radius::SMALL), bg);
         }
         ui.painter().rect_stroke(
             badge,
-            3.,
+            f32::from(radius::SMALL),
             Stroke::new(1., badge_bg.map_or(secondary, |_| badge_fg)),
             egui::StrokeKind::Inside,
         );
@@ -531,7 +537,7 @@ pub fn show(
     }
     if let Some(width) = overflow {
         let chip = Rect::from_min_size(egui::pos2(x, rect.top() + 3.), egui::vec2(width, 17.));
-        ui.painter().rect_stroke(chip, 3., Stroke::new(1., secondary), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(chip, f32::from(radius::SMALL), Stroke::new(1., secondary), egui::StrokeKind::Inside);
         label_text(ui, chip, &format!("+{hidden}"), font.clone(), fg);
         let more = ui
             .interact(chip, response.id.with("more-refs"), egui::Sense::click())
@@ -547,7 +553,7 @@ pub fn show(
     } else {
         subject.min.x += used;
     }
-    subject_line(ui, subject, subject_text, body(&c.message), inline_description, font, fg, p);
+    subject_line(ui, subject, subject_text, body(&c.message), inline_description, body_font, fg, p);
     response.on_hover_ui(|ui| {
         ui.label(if c.message.is_empty() {
             subject_text
@@ -581,7 +587,7 @@ pub fn paint_avatar(
         );
         egui::Image::new(&texture)
             .uv(uv)
-            .corner_radius(4)
+            .corner_radius(radius::SMALL)
             .paint_at(ui, avatar);
         return;
     }
@@ -596,7 +602,7 @@ pub fn paint_avatar(
     if p.high_contrast {
         painter.rect_stroke(
             avatar,
-            4.,
+            f32::from(radius::SMALL),
             Stroke::new(1., p.border),
             egui::StrokeKind::Inside,
         );
@@ -657,7 +663,7 @@ fn initials(author: &str) -> String {
 
 fn paint_avatar_gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
     use std::f32::consts::{FRAC_PI_2, PI};
-    let radius = 4.0_f32.min(rect.width().min(rect.height()) / 2.);
+    let radius = f32::from(radius::SMALL).min(rect.width().min(rect.height()) / 2.);
     let corners = [
         (rect.left_top() + egui::vec2(radius, radius), PI),
         (
@@ -834,7 +840,7 @@ mod tests {
         assert!(!chips.is_empty() && chips.len() < 12, "some labels fit, the rest collapse: {}", chips.len());
         let hidden = 12 - chips.len();
         assert!(texts.iter().any(|(text, _)| *text == format!("+{hidden}")), "a +{hidden} chip: {texts:?}");
-        let full = |i: usize| ctx.fonts_mut(|fonts| fonts.layout_no_wrap(format!("feature/long-name-{i}"), FontId::proportional(11.), Color32::WHITE).size().x);
+        let full = |i: usize| ctx.fonts_mut(|fonts| fonts.layout_no_wrap(format!("feature/long-name-{i}"), FontId::proportional(type_scale::SMALL), Color32::WHITE).size().x);
         for (i, chip) in chips.iter().enumerate() {
             assert!(chip.width() >= full(i) + 12. - 0.5, "label {i} was shrunk to {}", chip.width());
         }
