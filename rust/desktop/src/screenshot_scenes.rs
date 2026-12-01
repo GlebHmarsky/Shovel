@@ -38,6 +38,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "activity-push-progress", size: WINDOW, build: activity_push_progress },
     Scene { name: "local-changes", size: WINDOW, build: local_changes },
     Scene { name: "local-changes-empty", size: WINDOW, build: local_changes_empty },
+    Scene { name: "commit-window", size: WINDOW, build: commit_window },
+    Scene { name: "conflict", size: WINDOW, build: conflict },
     Scene { name: "history-empty-repository", size: WINDOW, build: history_empty_repository },
     Scene { name: "local-changes-tree", size: WINDOW, build: local_changes_tree },
     Scene { name: "local-changes-multi-select", size: WINDOW, build: local_changes_multi_select },
@@ -256,13 +258,13 @@ fn repository_tab_marker_picker(shot: &mut Shot) {
     shot.right_click("lighthouse");
 }
 
-fn history(shot: &mut Shot) {
+pub(crate) fn history(shot: &mut Shot) {
     open(shot, Repo::tracked());
     select(shot, "Merge branch 'feature/beacon'");
 }
 
 /// The newest commit's context menu: its branch, then the actions down to Reset.
-fn history_row_menu(shot: &mut Shot) {
+pub(crate) fn history_row_menu(shot: &mut Shot) {
     open(shot, Repo::tracked());
     let subject = entries(shot)[0].commit.subject().to_owned();
     select(shot, &subject);
@@ -274,7 +276,7 @@ fn history_row_menu(shot: &mut Shot) {
 }
 
 /// The Local Changes file menu on an unstaged file, with its shortcut hints.
-fn local_changes_file_menu(shot: &mut Shot) {
+pub(crate) fn local_changes_file_menu(shot: &mut Shot) {
     let repo = changes(shot);
     shot.right_click("Unstaged · Modified · src/config.rs");
     shot.pointer_away();
@@ -378,7 +380,7 @@ fn sync_buttons_context_menu(shot: &mut Shot) {
 
 /// The interactive rebase of the four commits on `feature/dashboard`, as History's
 /// "Rebase interactively from here" opens it.
-fn rebase_editor(shot: &mut Shot) {
+pub(crate) fn rebase_editor(shot: &mut Shot) {
     let repo = Repo::project();
     repo.git(&["switch", "--quiet", "feature/dashboard"]);
     repo.commit(GRACE, "Dashboard: show beacon health", &[("src/dashboard.rs", b"pub fn draw() { health() }\nfn health() {}\n")]);
@@ -392,7 +394,7 @@ fn rebase_editor(shot: &mut Shot) {
 }
 
 /// The toolbar's Fetch on first use in a repository: the Fetch form.
-fn fetch_dialog(shot: &mut Shot) {
+pub(crate) fn fetch_dialog(shot: &mut Shot) {
     open(shot, Repo::tracked());
     shot.click(&strings::text("Fetch"));
     shot.until("the Fetch form", |app| app.operations.modal_open());
@@ -400,7 +402,7 @@ fn fetch_dialog(shot: &mut Shot) {
 }
 
 /// Repository → Pull…: the Pull form.
-fn pull_dialog(shot: &mut Shot) {
+pub(crate) fn pull_dialog(shot: &mut Shot) {
     open(shot, Repo::tracked());
     menu(shot, "RepositoryMenu", "RepositoryPull");
     shot.until("the Pull form", |app| app.operations.modal_open());
@@ -440,6 +442,11 @@ fn image_diff(shot: &mut Shot) {
 /// A working tree with staged, unstaged, deleted and untracked files, opened in Local
 /// Changes inside the workspace.
 fn changes(shot: &mut Shot) -> Repo {
+    changes_opened(shot, true)
+}
+
+/// [`changes`] in the workspace (`inline`) or in the separate Commit window.
+fn changes_opened(shot: &mut Shot, inline: bool) -> Repo {
     let repo = Repo::project();
     repo.write("README.md", "# Lighthouse\n\nA tiny signal tower for small harbours.\n");
     repo.git(&["add", "README.md"]);
@@ -448,7 +455,7 @@ fn changes(shot: &mut Shot) -> Repo {
     repo.write("src/beacon.rs", "pub fn pulse() { retry() }\nfn retry() { /* backoff */ }\n");
     repo.write("notes/todo.txt", "- lamp test\n");
     repo.write("build.log", "compiled in 3.2 s\n");
-    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(inline));
     repo.settle_index();
     shot.open(&repo.root.clone(), &repo.git.clone());
     shot.app.open_commit();
@@ -457,8 +464,39 @@ fn changes(shot: &mut Shot) -> Repo {
     repo
 }
 
-fn local_changes(shot: &mut Shot) {
+pub(crate) fn local_changes(shot: &mut Shot) {
     let repo = changes(shot);
+    shot.keep(repo);
+}
+
+/// The same changes in the separate Commit window.
+pub(crate) fn commit_window(shot: &mut Shot) {
+    let repo = changes_opened(shot, false);
+    shot.keep(repo);
+}
+
+/// A merge stopped on a conflict in `src/config.rs`, its file selected in Local Changes:
+/// the conflict summary with both sides' cards.
+pub(crate) fn conflict(shot: &mut Shot) {
+    let repo = Repo::project();
+    repo.git(&["switch", "--quiet", "-c", "feature/timeouts"]);
+    repo.commit(GRACE, "Lower the timeout", &[("src/config.rs", b"pub struct Config;\npub const TIMEOUT: u32 = 10;\n")]);
+    repo.git(&["switch", "--quiet", "main"]);
+    repo.commit(ADA, "Raise the timeout", &[("src/config.rs", b"pub struct Config;\npub const TIMEOUT: u32 = 90;\n")]);
+    let mut git = (*repo.git).clone();
+    git.environment.insert("GIT_AUTHOR_DATE".into(), Some("1767900000 +0100".into()));
+    git.environment.insert("GIT_COMMITTER_DATE".into(), Some("1767900000 +0100".into()));
+    let merge = git.request(&repo.root, ["merge", "--no-edit", "feature/timeouts"], Lifetime::AcceptedCommand, 1 << 16);
+    assert!(!process::run(&merge, &Cancellation::default(), None).unwrap().success(), "the merge conflicts");
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    // Not `settle_index`: Git refuses to refresh an index with unmerged entries.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.app.open_commit();
+    shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
+    shot.click("Conflicted · Unmerged · src/config.rs");
+    shot.settle();
+    shot.pointer_away();
     shot.keep(repo);
 }
 
@@ -626,7 +664,7 @@ fn reflog(shot: &mut Shot) {
     shot.until("the reflog page", |app| app.reflog_views.first().is_some_and(|view| view.settled()));
 }
 
-fn settings(shot: &mut Shot) {
+pub(crate) fn settings(shot: &mut Shot) {
     menu(shot, "FileMenu", "SettingsMenu");
 }
 
@@ -664,7 +702,7 @@ fn snapshot(shot: &Shot) -> shovel_core::git::Snapshot {
 /// Activity from the header's corner menu, on All, after real Git work: two automatic fetches,
 /// a commit, a Fetch that brought someone else's commits, the Pull that took them, a Push and a
 /// Fetch from a remote that is gone. The Push is selected: its summary, exact command and output.
-fn activity(shot: &mut Shot) {
+pub(crate) fn activity(shot: &mut Shot) {
     let repo = Repo::tracked();
     let remote = repo.temp.path().join("origin.git");
     let other = repo.temp.path().join("other");

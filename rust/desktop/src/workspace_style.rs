@@ -201,39 +201,24 @@ impl Palette {
     /// Conflict orange: a fixed status color, independent of the Appearance accent.
     pub const CONFLICT: Color32 = Color32::from_rgb(0xF0, 0x8C, 0x1E);
 
+    /// The palette last applied to `ctx`, without a `Ui`.
+    #[cfg(test)]
+    pub fn current_in(ctx: &egui::Context) -> Self {
+        ctx.data(|d| d.get_temp(egui::Id::unique("workspace-palette")))
+            .unwrap_or_else(|| Self::for_mode(ctx.global_style().visuals.dark_mode))
+    }
+
     pub fn current(ui: &egui::Ui) -> Self {
         ui.ctx()
             .data(|d| d.get_temp(egui::Id::unique("workspace-palette")))
             .unwrap_or_else(|| Self::for_mode(ui.visuals().dark_mode))
     }
-    #[cfg(windows)]
-    fn with_system_contrast(mut self) -> Self {
-        use windows_sys::Win32::{
-            Graphics::Gdi::*,
-            UI::{
-                Accessibility::HIGHCONTRASTW,
-                WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW},
-            },
-        };
-        let mut hc = HIGHCONTRASTW {
-            cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
-            ..Default::default()
-        };
-        // Windows fills only the caller-owned structure. We do not dereference its scheme pointer.
-        if unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast(), 0) }
-            == 0
-            || hc.dwFlags & 1 == 0
-        {
-            return self;
-        }
-        let system = |index| {
-            let rgb = unsafe { GetSysColor(index) };
-            Color32::from_rgb(rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8)
-        };
-        let bg = system(COLOR_WINDOW);
-        let fg = system(COLOR_WINDOWTEXT);
-        let highlight = system(COLOR_HIGHLIGHT);
-        let on_highlight = system(COLOR_HIGHLIGHTTEXT);
+    /// Every color role from the Windows high contrast system colors: window and window text
+    /// for surfaces, text and lines, highlight and highlight text for hover, press and
+    /// selection, gray text for disabled controls. Built-in themes paint buttons in the window
+    /// colors (button face equals window), so buttons take them too.
+    fn with_contrast(mut self, colors: ContrastColors) -> Self {
+        let ContrastColors { window: bg, text: fg, highlight, highlight_text: on_highlight, gray_text } = colors;
         self.high_contrast = true;
         self.chrome = bg;
         self.tab_strip = bg;
@@ -256,7 +241,7 @@ impl Palette {
         self.selected = highlight;
         self.active_selection = highlight;
         self.selection_text = on_highlight;
-        self.disabled = system(COLOR_GRAYTEXT);
+        self.disabled = gray_text;
         self.diff_added_background = bg;
         self.diff_removed_background = bg;
         self.diff_added_text = fg;
@@ -264,6 +249,90 @@ impl Palette {
         self
     }
 }
+
+/// The Windows system colors Shovel paints with while high contrast is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContrastColors {
+    pub window: Color32,
+    pub text: Color32,
+    pub highlight: Color32,
+    pub highlight_text: Color32,
+    pub gray_text: Color32,
+}
+
+impl ContrastColors {
+    /// Windows 11's Aquatic theme (the dark default) and Desert (the light one), for tests and
+    /// screenshots of high contrast without changing Windows settings.
+    #[cfg(test)]
+    pub const AQUATIC: Self = Self {
+        window: Color32::from_rgb(0x20, 0x20, 0x20),
+        text: Color32::WHITE,
+        highlight: Color32::from_rgb(0x8E, 0xE3, 0xF0),
+        highlight_text: Color32::from_rgb(0x26, 0x3B, 0x50),
+        gray_text: Color32::from_rgb(0xA6, 0xA6, 0xA6),
+    };
+    #[cfg(test)]
+    pub const DESERT: Self = Self {
+        window: Color32::from_rgb(0xFF, 0xFA, 0xEF),
+        text: Color32::from_rgb(0x3D, 0x3D, 0x3D),
+        highlight: Color32::from_rgb(0x90, 0x39, 0x09),
+        highlight_text: Color32::from_rgb(0xFF, 0xF5, 0xE3),
+        gray_text: Color32::from_rgb(0x67, 0x67, 0x67),
+    };
+
+    /// The system colors while Windows high contrast is on, else none.
+    #[cfg(windows)]
+    fn system() -> Option<Self> {
+        use windows_sys::Win32::{
+            Graphics::Gdi::*,
+            UI::{
+                Accessibility::HIGHCONTRASTW,
+                WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW},
+            },
+        };
+        #[cfg(test)]
+        if let Some(forced) = FORCED_CONTRAST.get() {
+            return forced;
+        }
+        let mut hc = HIGHCONTRASTW {
+            cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+            ..Default::default()
+        };
+        // Windows fills only the caller-owned structure. We do not dereference its scheme pointer.
+        if unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast(), 0) }
+            == 0
+            || hc.dwFlags & 1 == 0
+        {
+            return None;
+        }
+        let system = |index| {
+            let rgb = unsafe { GetSysColor(index) };
+            Color32::from_rgb(rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8)
+        };
+        Some(Self {
+            window: system(COLOR_WINDOW),
+            text: system(COLOR_WINDOWTEXT),
+            highlight: system(COLOR_HIGHLIGHT),
+            highlight_text: system(COLOR_HIGHLIGHTTEXT),
+            gray_text: system(COLOR_GRAYTEXT),
+        })
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What this test thread's Shovel sees in place of the Windows setting: `Some(None)`
+    /// is high contrast off, `Some(Some(colors))` on with those colors.
+    static FORCED_CONTRAST: std::cell::Cell<Option<Option<ContrastColors>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Simulates Windows high contrast (`Some(colors)`) or its absence (`None`) on this test thread,
+/// from the next time the palette is applied.
+#[cfg(test)]
+pub fn force_contrast(colors: Option<ContrastColors>) {
+    FORCED_CONTRAST.set(Some(colors));
+}
+
 #[cfg(test)]
 pub fn apply(ctx: &egui::Context, light: bool) {
     apply_accent(ctx, light, AccentPreset::default());
@@ -272,7 +341,10 @@ pub fn apply(ctx: &egui::Context, light: bool) {
 pub fn apply_accent(ctx: &egui::Context, light: bool, preset: AccentPreset) {
     let p = Palette::for_mode(!light).with_accent(preset, !light);
     #[cfg(windows)]
-    let p = p.with_system_contrast();
+    let p = match ContrastColors::system() {
+        Some(colors) => p.with_contrast(colors),
+        None => p,
+    };
     apply_palette(ctx, light, p);
 }
 
@@ -421,6 +493,16 @@ pub fn show_light_dismiss_window(
     }
 }
 
+/// Tells screen readers whether the tab, list row or tree row `id` is the selected one. Such
+/// items report selection, not a pressed toggle, so a reader says "selected" and moves its
+/// selection with them.
+pub fn report_selected(ctx: &egui::Context, id: egui::Id, selected: bool) {
+    ctx.accesskit_node_builder(id, |node| {
+        node.clear_toggled();
+        node.set_selected(selected);
+    });
+}
+
 /// The shared tab: flat text that turns the Appearance accent, with an accent underline, when
 /// selected. Hover, press and keyboard focus show their own feedback; the width never changes
 /// with selection; inactive tabs are muted. Use it for view switches such as Activity's
@@ -438,27 +520,31 @@ pub fn accent_tab(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Respo
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
     let size = egui::vec2(galley.size().x + 20., 26.);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), selected, label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, ui.is_enabled(), label));
+    report_selected(ui.ctx(), response.id, selected);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        if response.is_pointer_button_down_on() {
+        let pressed = response.is_pointer_button_down_on();
+        if pressed {
             painter.rect_filled(rect, f32::from(radius::SMALL), p.pressed);
         } else if response.hovered() {
             painter.rect_filled(rect, f32::from(radius::SMALL), p.row_hover);
         }
+        // High contrast fills hover and press with the system highlight: text and underline
+        // take the highlight text color on it, as every other control does.
+        let on_highlight = p.high_contrast && ui.is_enabled() && (pressed || response.hovered());
+        let (color, underline) = if on_highlight { (p.selection_text, p.selection_text) } else { (color, p.accent) };
         if selected {
             let y = rect.bottom() - 1.;
             painter.line_segment(
                 [egui::pos2(rect.left() + 4., y), egui::pos2(rect.right() - 4., y)],
-                Stroke::new(2., p.accent),
+                Stroke::new(2., underline),
             );
         }
         if response.has_focus() {
             painter.rect_stroke(rect, f32::from(radius::SMALL), Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
         }
-        painter.galley(rect.center() - galley.size() / 2., galley, color);
+        painter.galley_with_override_text_color(rect.center() - galley.size() / 2., galley, color);
     }
     response
 }
@@ -746,7 +832,14 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
     } else {
         egui::ThemePreference::Dark
     });
-    let light = ctx.theme() == egui::Theme::Light;
+    // A high contrast theme picks its own background (Desert is light, Aquatic dark) whatever
+    // the app mode, so egui's base visuals and `dark_mode` follow the window color.
+    let light = if p.high_contrast {
+        let [r, g, b, _] = egui::Rgba::from(p.canvas).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
+    } else {
+        ctx.theme() == egui::Theme::Light
+    };
     let mut v = if light {
         egui::Visuals::light()
     } else {
@@ -767,14 +860,17 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
         (&mut v.widgets.noninteractive, p.canvas, p.text),
         (&mut v.widgets.inactive, p.raised, p.text),
         (&mut v.widgets.hovered, p.hover, p.selection_text),
+        // egui also takes strong text (bold names and subjects) from the active style, so in
+        // high contrast it keeps window text on the window color: highlight text there would
+        // vanish. A focused or pressed control shows its focus outline instead.
         (
             &mut v.widgets.active,
-            if light && !p.high_contrast {
+            if light || p.high_contrast {
                 p.raised
             } else {
                 p.pressed
             },
-            if light && !p.high_contrast {
+            if light || p.high_contrast {
                 p.text
             } else {
                 p.selection_text
@@ -792,8 +888,13 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
     // egui paints a focused button, radio or checkbox with the active style;
     // the focus color keeps keyboard focus visible where Light's fill matches rest.
     v.widgets.active.bg_stroke = Stroke::new(1.5, p.focus);
-    ctx.set_visuals(v);
-    ctx.global_style_mut(|s| {
+    if p.high_contrast {
+        // Secondary text stays solid window text; only disabled text is gray.
+        v.weak_text_color = Some(p.muted);
+    }
+    // High contrast follows the system theme, which can flip between frames: both of egui's
+    // styles get the system colors.
+    let shared = |s: &mut egui::Style| {
         s.spacing.button_padding = spacing::BUTTON_PADDING;
         s.spacing.item_spacing = spacing::ITEM;
         use egui::{FontId, TextStyle};
@@ -805,7 +906,16 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
             (TextStyle::Monospace, FontId::monospace(type_scale::MONOSPACE)),
         ]
         .into();
-    });
+    };
+    if p.high_contrast {
+        ctx.all_styles_mut(|s| {
+            s.visuals = v.clone();
+            shared(s);
+        });
+    } else {
+        ctx.set_visuals(v);
+        ctx.global_style_mut(shared);
+    }
 }
 
 pub fn pane(fill: Color32, horizontal: i8, vertical: i8) -> egui::Frame {
@@ -891,10 +1001,12 @@ pub fn action_with_count(
                 Stroke::new(1., p.border),
                 egui::StrokeKind::Inside,
             );
+            // The badge keeps the resting button color, so its count keeps the resting text
+            // color: hover text (highlight text in high contrast) would vanish on it.
             ui.painter().galley_with_override_text_color(
                 badge_rect.center() - badge.size() / 2.,
                 badge,
-                color,
+                if ui.is_enabled() { p.text } else { p.disabled },
             );
             ui.interact(badge_rect, response.id.with("count"), egui::Sense::hover())
                 .widget_info(|| {
@@ -1009,11 +1121,13 @@ pub fn tracked_reference_row(
         ui.painter().rect_filled(rect, 0., p.row_hover);
     }
     let center = egui::pos2(rect.left() + 9., rect.center().y);
-    let fg = if selected { p.selection_text } else { p.text };
+    // High contrast hover is the system highlight: the row takes the selection's text on it.
+    let on_highlight = selected || p.high_contrast && response.hovered();
+    let fg = if on_highlight { p.selection_text } else { p.text };
     // The selection fill takes the row's own colours, so the stash gray yields to it.
     let color = if kind == "Stashes" && !p.high_contrast && !selected {
         Color32::from_gray(if ui.visuals().dark_mode { 168 } else { 102 })
-    } else if selected {
+    } else if on_highlight {
         fg
     } else {
         p.muted
@@ -1029,7 +1143,7 @@ pub fn tracked_reference_row(
         .flatten()
         .unwrap_or(egui::FontId::proportional(type_scale::BODY));
     // The tracking keeps its room; a long name is the part that is cut short.
-    let detail_color = if selected { fg } else { p.muted };
+    let detail_color = if on_highlight { fg } else { p.muted };
     let small = egui::FontId::proportional(type_scale::SMALL);
     let mut detail = Vec::new();
     for (glyph, count) in [(icon::ARROW_UP, tracking.ahead), (icon::ARROW_DOWN, tracking.behind)] {
@@ -1557,6 +1671,115 @@ fn centered_glyph(painter: &egui::Painter, rect: egui::Rect, glyph: &str, font: 
     let position = rect.center() - ink.center().to_vec2();
     let ppp = painter.pixels_per_point();
     painter.galley((position.to_vec2() * ppp).round().to_pos2() / ppp, galley, color);
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    fn ratio(a: Color32, b: Color32) -> f32 {
+        let luminance = |color: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(color).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Each text, icon and flat shape `paint` draws with the pointer resting on it (or not),
+    /// as (what, its color, the fill under its centre).
+    fn inks(ctx: &egui::Context, hover: bool, paint: &dyn Fn(&mut egui::Ui) -> egui::Rect) -> Vec<(String, Color32, Color32)> {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 120.));
+        let run = |events| ctx.run_ui(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+            ui.set_width(300.);
+            paint(ui);
+        });
+        let mut rect = egui::Rect::NOTHING;
+        let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+            ui.set_width(300.);
+            rect = paint(ui);
+        });
+        output.drop_without_applying_deltas();
+        let pointer = if hover { rect.center() } else { egui::pos2(390., 115.) };
+        run(vec![egui::Event::PointerMoved(pointer)]).drop_without_applying_deltas();
+        let mut output = run(vec![]);
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        let canvas = Palette::current_in(ctx).canvas;
+        let mut fills: Vec<(egui::Rect, Color32)> = vec![];
+        let mut inks = vec![];
+        let mut stack: Vec<egui::Shape> = shapes.into_iter().rev().map(|clipped| clipped.shape).collect();
+        while let Some(shape) = stack.pop() {
+            let under = |at: egui::Pos2, fills: &[(egui::Rect, Color32)]| {
+                fills.iter().rev().find(|(rect, _)| rect.contains(at)).map_or(canvas, |(_, fill)| *fill)
+            };
+            match shape {
+                egui::Shape::Vec(shapes) => stack.extend(shapes.into_iter().rev()),
+                egui::Shape::Rect(rect) if rect.fill.a() == 255 => fills.push((rect.rect, rect.fill)),
+                egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                    let section = text.galley.job.sections.first().map_or(text.fallback_color, |s| s.format.color);
+                    let color = text.override_text_color.unwrap_or(if section == Color32::PLACEHOLDER { text.fallback_color } else { section });
+                    let at = text.visual_bounding_rect().center();
+                    inks.push((text.galley.text().to_owned(), color, under(at, &fills)));
+                }
+                egui::Shape::Mesh(mesh) => {
+                    if let Some(vertex) = mesh.vertices.iter().find(|v| v.color.a() > 200) {
+                        let at = mesh.calc_bounds().center();
+                        inks.push(("a flat icon".to_owned(), vertex.color, under(at, &fills)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        inks
+    }
+
+    #[test]
+    fn high_contrast_text_and_icons_stay_legible_on_hover_highlight_selection_and_window() {
+        type Paint = Box<dyn Fn(&mut egui::Ui) -> egui::Rect>;
+        let cases: Vec<(&str, bool, Paint)> = vec![
+            ("hovered tab", true, Box::new(|ui| accent_tab(ui, false, "Changed files").rect)),
+            ("hovered selected tab", true, Box::new(|ui| accent_tab(ui, true, "Commit").rect)),
+            ("hovered branch row", true, Box::new(|ui| {
+                let tracking = Tracking { ahead: 2, behind: 1, ..Default::default() };
+                tracked_reference_row(ui, RowState::default(), "main", "Branches", &tracking).rect
+            })),
+            ("selected branch row", false, Box::new(|ui| {
+                tracked_reference_row(ui, RowState { selected: true, ..Default::default() }, "main", "Branches", &Tracking::default()).rect
+            })),
+            ("hovered destructive menu item", true, Box::new(|ui| crate::context_menu::danger_item(ui, "Discard", None, true).rect)),
+            ("bold and secondary text", false, Box::new(|ui| {
+                ui.label(egui::RichText::new("Ada Lovelace").strong());
+                ui.label(egui::RichText::new("2 commits").weak()).rect
+            })),
+            ("hovered button", true, Box::new(|ui| ui.button("Fetch").rect)),
+            ("hovered toolbar count", true, Box::new(|ui| action_with_count(ui, "Stashes", true, Some(("3", "Stashes"))).rect)),
+            ("hovered Sync", true, Box::new(|ui| {
+                crate::operations::sync_button::sync_button(ui, "Sync", crate::operations::sync_button::SyncState::Changes, 1, 2, true, "Sync").rect
+            })),
+        ];
+        for (scheme, colors) in [("Aquatic", ContrastColors::AQUATIC), ("Desert", ContrastColors::DESERT)] {
+            let ctx = egui::Context::default();
+            install_icon_font(&ctx);
+            force_contrast(Some(colors));
+            apply(&ctx, false);
+            force_contrast(None);
+            ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+            assert!(Palette::current_in(&ctx).high_contrast);
+            for (case, hover, paint) in &cases {
+                let inks = inks(&ctx, *hover, paint.as_ref());
+                assert!(!inks.is_empty(), "{scheme}, {case}: nothing painted");
+                for (what, ink, under) in inks {
+                    let needed = if what == "a flat icon" { 3. } else { 4.5 };
+                    assert!(
+                        ratio(ink, under) >= needed,
+                        "{scheme}, {case}: {what:?} in {ink:?} on {under:?} has contrast {:.2}",
+                        ratio(ink, under)
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

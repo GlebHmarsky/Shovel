@@ -60,6 +60,12 @@ impl Divider {
         let r = ui
             .interact(grip, id, egui::Sense::drag())
             .on_hover_cursor(cursor);
+        let name = crate::strings::text(match self {
+            Self::Sidebar => "ResizeSidebar",
+            Self::Details => "ResizeDetails",
+            Self::HistoryFiles => "CommitFilesResize",
+        });
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, ui.is_enabled(), &name));
         let palette = crate::workspace_style::Palette::current(ui);
         let active = r.hovered() || r.dragged();
         if matches!(self, Self::HistoryFiles) && !active {

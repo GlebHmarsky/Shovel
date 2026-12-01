@@ -317,10 +317,12 @@ impl Editor {
         if focused && selected {
             painter.rect_stroke(rect, f32::from(workspace_style::radius::MEDIUM), egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
         }
-        let foreground = if selected && focused { palette.selection_text } else { palette.text };
+        // On the system highlight (any selection or hover in high contrast) text takes highlight text.
+        let on_highlight = selected && focused || palette.high_contrast && (selected || response.hovered());
+        let foreground = if on_highlight { palette.selection_text } else { palette.text };
         // A grip: rows can be dragged. It stays visible on the active selection.
         let grip = egui::pos2(rect.left() + 12., rect.center().y);
-        let grip_color = if selected && focused { foreground } else { palette.muted };
+        let grip_color = if on_highlight { foreground } else { palette.muted };
         workspace_style::paint_icon(ui, grip, workspace_style::icon::DOTS_SIX_VERTICAL, 16., grip_color);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -341,14 +343,17 @@ impl Editor {
         let name = format("RebaseEditorStepFor", &[&step_label(row.step), &sha]);
         step.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
         step.on_hover_text(text(step_help(row.step)));
-        child.label(RichText::new(&sha).monospace().color(palette.muted));
+        // Part of the row (its name says the hash), not text to select: dragging moves the row.
+        let muted = if palette.high_contrast && on_highlight { foreground } else { palette.muted };
+        child.add(egui::Label::new(RichText::new(&sha).monospace().color(muted)).selectable(false));
         let mut subject = RichText::new(row.commit.subject()).color(foreground);
         if row.step == Step::Drop {
-            subject = subject.strikethrough().color(palette.muted);
+            subject = subject.strikethrough().color(muted);
         }
         child.add(egui::Label::new(subject).truncate().selectable(false));
         let label = format("RebaseEditorRow", &[&step_label(row.step), &sha, row.commit.subject()]);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &label));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
+        workspace_style::report_selected(ui.ctx(), response.id, selected);
         if selected && std::mem::take(&mut self.reveal) {
             response.scroll_to_me(None);
         }

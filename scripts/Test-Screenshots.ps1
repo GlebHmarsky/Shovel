@@ -2,7 +2,8 @@
 # Renders Shovel screens offscreen to PNG files: each scene in Light and Dark at 100 %
 # and Dark at 150 %. No window opens; the renderer is WARP or a GPU, through wgpu.
 # Scenes are code in rust/desktop/src/screenshot_scenes.rs. -Filter keeps the scenes
-# whose name contains it. The default folder is artifacts/screenshots/<timestamp>.
+# whose name contains it; -Filter hc renders Windows high contrast (Aquatic and Desert,
+# simulated in-process). The default folder is artifacts/screenshots/<timestamp>.
 [CmdletBinding()]
 param([string]$Filter = '', [string]$Out = '')
 $ErrorActionPreference = 'Stop'

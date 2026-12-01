@@ -147,7 +147,10 @@ fn file_lists_end_at_the_commit_editor_whose_description_grows_with_its_text_up_
         let gap = size.y - commit.y1 as f32;
         assert!((0. ..=16.).contains(&gap), "{gap} px of empty space under the Commit button");
         let nodes = &output.platform_output.accesskit_update.as_ref().unwrap().nodes;
-        let mut splitters = nodes.iter().filter(|(_, node)| node.role() == egui::Role::Splitter);
+        // The panel splitter between the file lists and the diff; the Staged header is the other.
+        let mut splitters = nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::Role::Splitter && node.label() != Some(text("CommitResizeLists").as_str()));
         let bounds = splitters.next().unwrap().1.bounds().unwrap();
         assert!(splitters.next().is_none());
         let x = ((bounds.x0 + bounds.x1) / 2.) as f32;
@@ -194,7 +197,7 @@ fn file_lists_end_at_the_commit_editor_whose_description_grows_with_its_text_up_
                     .and_then(|(_, n)| n.bounds())
                     .unwrap_or_else(|| panic!("missing {role:?}"))
             };
-            let files = bounds(egui::Role::Splitter, None).y1 as f32;
+            let files = bounds(egui::Role::Splitter, Some("Resize panel")).y1 as f32;
             assert!((files + height - area).abs() <= 1., "files {files} + message {height} at {zoom}");
             let commit = bounds(egui::Role::Button, Some(&text("Commit"))).y1 as f32;
             assert!(commit <= area && area - commit <= 16., "Commit ends at {commit} at {zoom}");

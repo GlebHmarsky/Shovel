@@ -632,7 +632,8 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
         .original
         .as_ref()
         .map(|p| crate::path_text::PathText::new(ui.ctx(), p));
-    let label = format!("{} {}", entry.code, path.spoken());
+    // The change in words, not its one-letter code: "Added · src/main.rs".
+    let label = strings::format("ChangedFileRow", &[&text(&format!("ChangeCode{}", entry.code)), path.spoken()]);
     response.widget_info(|| match kind {
         RowKind::Diff { .. } | RowKind::Summary { .. } => {
             egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &label)
@@ -1074,7 +1075,7 @@ mod tests {
             assert!(!paints(label), "{label}");
         }
 
-        click_with(&mut pane, "A file.txt", egui::PointerButton::Secondary);
+        click_with(&mut pane, "Added · file.txt", egui::PointerButton::Secondary);
         let mut menu = frame(&mut pane, [1200., 500.], vec![]);
         let tree = menu.platform_output.accesskit_update.take();
         menu.drop_without_applying_deltas();
@@ -1084,14 +1085,14 @@ mod tests {
         }
         frame(&mut pane, [1200., 500.], vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]).drop_without_applying_deltas();
 
-        click(&mut pane, "A file.txt");
+        click(&mut pane, "Added · file.txt");
         settle(&mut pane);
         assert!(pane.diff.as_ref().unwrap().lines.iter().any(|l| l.text == "immutable text"));
-        click(&mut pane, "A file.txt");
+        click(&mut pane, "Added · file.txt");
         assert!(pane.selected_file.is_none());
 
         click(&mut pane, "Changed files");
-        click(&mut pane, "A file.txt");
+        click(&mut pane, "Added · file.txt");
         settle(&mut pane);
         assert_eq!(pane.details_index, 1);
         for size in [[1200., 500.], [760., 320.]] {
@@ -1174,7 +1175,7 @@ mod tests {
         }));
         reopened.drop_without_applying_deltas();
 
-        click(&mut pane, &format!("A {other_file}"));
+        click(&mut pane, &format!("Added · {other_file}"));
         settle(&mut pane);
         assert_eq!(pane.displayed_file, other_file);
         let mut missing = commit;
