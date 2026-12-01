@@ -665,13 +665,20 @@ impl Controller {
     }
     /// One background entry at start-up naming the renderer, with the default renderer's error after a fallback.
     pub fn record_graphics(&mut self, status: String, output: String) {
+        self.record_startup("ActivityGraphics", status, output);
+    }
+    /// A background entry at start-up when this build embeds an update key that verification ignores.
+    pub fn record_update_keys(&mut self, status: String, output: String) {
+        self.record_startup("ActivityUpdateKeys", status, output);
+    }
+    fn record_startup(&mut self, label: &'static str, status: String, output: String) {
         let sequence = self.next;
         self.next += 1;
         self.runs.push(Run {
             status,
             output: crate::activity_output::bounded(output),
             done: true,
-            ..Run::new(sequence, 0, PathBuf::new(), "ActivityGraphics", true)
+            ..Run::new(sequence, 0, PathBuf::new(), label, true)
         });
         self.trim_finished();
     }

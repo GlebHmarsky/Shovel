@@ -70,6 +70,17 @@ impl From<updates::UpdateError> for CheckError {
         }
     }
 }
+/// Activity status and lines when this build embeds an update key that
+/// verification ignores (empty, unreadable, too short or repeated). The
+/// remaining keys still verify every feed.
+pub(super) fn ignored_keys_report(keys: &updates::keys::TrustedKeys) -> Option<(String, String)> {
+    let lines = keys
+        .ignored()
+        .iter()
+        .map(|key| format!("{}: {}", key.name, key.reason))
+        .collect::<Vec<_>>();
+    (!lines.is_empty()).then(|| (text("RustUpdateKeyIgnored"), lines.join("\n")))
+}
 pub(super) fn recheck_offer(offer: &Offer, cancel: &Cancellation) -> Result<(), String> {
     updates::floor::recheck(&trusted_directory(), &offer.release, cancel).map_err(|error| {
         match CheckError::from(error) {
@@ -230,6 +241,20 @@ pub(crate) mod tests {
                 .Assets
                 .remove(0),
         }
+    }
+
+    #[test]
+    fn an_ignored_update_key_is_reported_and_the_shipped_keys_report_nothing() {
+        use updates::keys::{KeyRole::Feeds, TrustedKeys};
+        assert_eq!(ignored_keys_report(updates::keys::built_in()), None);
+        let shipped = include_str!("../../../distribution/update-public.pem");
+        let keys = TrustedKeys::parse(&[
+            ("update-public.pem", Feeds, shipped),
+            ("update-public-next.pem", Feeds, ""),
+        ]);
+        let (status, output) = ignored_keys_report(&keys).unwrap();
+        assert_eq!(status, text("RustUpdateKeyIgnored"));
+        assert_eq!(output, "update-public-next.pem: the key file is empty");
     }
 
     #[test]

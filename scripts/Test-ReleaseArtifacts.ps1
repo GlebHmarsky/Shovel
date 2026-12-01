@@ -155,8 +155,24 @@ try {
     Assert-Refusal { Get-RustChangelogNotes $history '0.2.0' } 'Expected one nonempty*'
     Assert-Refusal { Get-RustChangelogNotes ($history + [Environment]::NewLine + $history) '0.1.0' } 'Expected one nonempty*'
     Assert-Refusal { Get-RustChangelogNotes ("## Rust 0.1.0 - 2026-11-18" + [Environment]::NewLine) '0.1.0' } 'Expected one nonempty*'
+    # Signing key choice during a rotation: current or next key signs, a retired or unknown key never does.
+    $keys = [IO.Directory]::CreateDirectory((Join-Path $fixture 'keys')).FullName
+    $current = [Security.Cryptography.RSA]::Create(2048); $next = [Security.Cryptography.RSA]::Create(2048); $stranger = [Security.Cryptography.RSA]::Create(2048)
+    try {
+        [IO.File]::WriteAllText((Join-Path $keys 'update-public.pem'), $current.ExportSubjectPublicKeyInfoPem())
+        if ((Get-UpdateSigningKeyName $current $keys) -cne 'update-public.pem') { throw 'Current update key was not accepted for signing.' }
+        Assert-Refusal { Get-UpdateSigningKeyName $next $keys } 'Signing key does not match*'
+        [IO.File]::WriteAllText((Join-Path $keys 'update-public-retired-1.pem'), $next.ExportSubjectPublicKeyInfoPem())
+        Assert-Refusal { Get-UpdateSigningKeyName $next $keys } 'Signing key does not match*'
+        [IO.File]::WriteAllText((Join-Path $keys 'update-public-next.pem'), '')
+        if ((Get-UpdateSigningKeyName $current $keys) -cne 'update-public.pem') { throw 'An empty next key blocked the current key.' }
+        Assert-Refusal { Get-UpdateSigningKeyName $next $keys } 'Signing key does not match*'
+        [IO.File]::WriteAllText((Join-Path $keys 'update-public-next.pem'), $next.ExportSubjectPublicKeyInfoPem())
+        if ((Get-UpdateSigningKeyName $next $keys) -cne 'update-public-next.pem') { throw 'Next update key was not accepted for signing.' }
+        Assert-Refusal { Get-UpdateSigningKeyName $stranger $keys } 'Signing key does not match*'
+    } finally { $current.Dispose(); $next.Dispose(); $stranger.Dispose() }
     & (Join-Path $PSScriptRoot 'Test-WorkflowPublication.ps1') -Fixture $fixture -Plan $plan
-    Write-Output 'PASS release provenance, installer inventory, versioned changelog, draft recovery, immutable public assets and tag fixtures.'
+    Write-Output 'PASS release provenance, update signing key choice, installer inventory, versioned changelog, draft recovery, immutable public assets and tag fixtures.'
 } finally {
     $env:GIT_CONFIG_GLOBAL = $priorGlobal
     $env:GIT_CONFIG_NOSYSTEM = $priorNoSystem
