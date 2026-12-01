@@ -10,7 +10,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## Toolbar and icons
 
-- [ ] **P2** Last hand-drawn marks: the History description hook (`history_row.rs`), Activity's Output expander (use `collapsing_header`) and the sidebar's ↑/↓ ahead-behind text.
 
 - [ ] **P1** Owner review: the Branch icon is Phosphor `git-merge` flipped top to bottom (`BRANCH_GLYPH`), because Phosphor's `git-branch` turns at right angles, not 45°. Plain `git-branch` is a one-line change.
 - [ ] **P1** Owner review: Sync, Pull and Push tooltips now say only what the action does, so the Sync state ("no upstream", "push rejected") shows only as the icon color and in the screen-reader name. Decide whether the state needs a visible line.
@@ -21,7 +20,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## Menus and tooltips
 
-- [ ] **P2** The Local Changes file menu header ("Selected files: 1. This menu keeps these targets even if the list changes.") is long and sets the menu's width. Shorten it.
 
 - [ ] **P1** Owner review: the tooltip review removed every hash tooltip, including in destructive reviews (reset, undo, tag delete, force push). The style guide's target rule asks for the exact SHA on demand; it is still available through Copy SHA and the details pane. Decide whether reviews need it back (as text, not a tooltip).
 
@@ -29,7 +27,8 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 ## Density and type
 
 - [ ] **P1** **Review pass** over the whole UI for spacing and text-size consistency in Light and Dark at 100% and 150%, with before/after screenshots for the owner.
-- [ ] **P2** **Empty states.** Empty panes (no changes, no stashes, empty repository, no selection) show only the plain gray background: no placeholder text or illustrations.
+
+- [ ] **P2** An expanded sidebar section with no items ("Stashes 0", "Branches 0" in an empty repository) draws a tiny stray guide-line stub under its header.
 
 ## Window and settings
 
