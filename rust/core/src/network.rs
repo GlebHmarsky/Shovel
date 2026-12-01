@@ -589,6 +589,35 @@ impl Git {
         Ok(environment)
     }
 
+    /// This Git with `auth` given to its accepted commands the way network actions get it
+    /// (the askpass broker, Git Credential Manager's own window, Shovel's SSH command), for
+    /// local commands that may still reach a server: the Git LFS filter downloads objects
+    /// while a checkout or discard writes files. Reads, hooks and filters are unchanged.
+    pub fn authenticated_commands(
+        &self,
+        root: &Path,
+        auth: &authentication::Session,
+        cancel: &Cancellation,
+    ) -> Result<Git, Error> {
+        let mut environment = match self.network_environment(root, Some(auth), cancel) {
+            Ok(environment) => environment,
+            // Without Git's own ssh.exe an HTTPS LFS server can still ask for credentials.
+            Err(Error::Code("ActionSshMissing")) => {
+                let mut environment = auth.environment.clone();
+                environment.insert(
+                    "GCM_INTERACTIVE".into(),
+                    self.network_environment_value("GCM_INTERACTIVE"),
+                );
+                environment
+            }
+            Err(error) => return Err(error),
+        };
+        // Each command keeps the editor its caller chose.
+        environment.remove(OsStr::new("GIT_EDITOR"));
+        environment.remove(OsStr::new("GIT_MERGE_AUTOEDIT"));
+        Ok(self.clone().with_command_environment(environment))
+    }
+
     fn network_environment_value(&self, key: &str) -> Option<OsString> {
         self.environment
             .iter()
