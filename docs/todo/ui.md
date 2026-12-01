@@ -5,7 +5,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 ## History rows and ref labels
 
 - [ ] **P1** Owner review: Local Changes, Commit file rows, File History, the Stashes inspector, Reflog and the sidebar now use History's inset rounded selection, with joined blocks for adjacent selected rows (`artifacts/overnight-screens/batch6/selected-rows/{before,after}`). The Stashes inspector rows show the message first, then "stash@{n} · date".
-- [ ] **P2** File History at its narrow list width: the author and date text overlaps the avatar.
 
 
 - [ ] **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
@@ -28,9 +27,10 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## Density and type
 
-- [ ] **P1** **Review pass** over the whole UI for spacing and text-size consistency in Light and Dark at 100% and 150%, with before/after screenshots for the owner.
+- [ ] **P2** Review pass leftovers (owner decisions, 2026-12-01): Settings footer is Cancel then Save while other forms put the primary action first; footer button sizes differ (85×29, 70/76×28, 26 high); File History, Stashes and Reflog put Close/Cancel/Refresh bottom left; inspector tab choices (File History History/Blame, Stashes tracked/staged/unstaged) are blue buttons, not `accent_tab`; inspectors show full hashes, temp paths and repeat their title; inspector avatar 44 px vs 28 px in History; list row heights differ (History 23, sidebar 24, Local Changes 22, Reflog 27). Screenshots in `artifacts/overnight-screens/batch7/review/`.
+- [ ] **P2** File History still pages ("Commits 1–2", Newest/Newer/Older); make it continuous like History.
 
-- [ ] **P2** An expanded sidebar section with no items ("Stashes 0", "Branches 0" in an empty repository) draws a tiny stray guide-line stub under its header.
+
 
 ## Window and settings
 
