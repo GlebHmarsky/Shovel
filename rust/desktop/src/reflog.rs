@@ -688,7 +688,7 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, palette: &Palette) -> e
     let background = if selected {
         if response.has_focus() { palette.active_selection } else { palette.selected }
     } else if response.hovered() {
-        palette.hover
+        palette.row_hover
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -726,7 +726,7 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, palette: &Palette) -> e
             egui::pos2(x, y - galley.size().y / 2. - 1.),
             galley.size() + egui::vec2(12., 2.),
         );
-        painter.rect_stroke(badge, 4., egui::Stroke::new(1., if selected { foreground } else { lost }), egui::StrokeKind::Inside);
+        painter.rect_stroke(badge, f32::from(crate::workspace_style::radius::SMALL), egui::Stroke::new(1., if selected { foreground } else { lost }), egui::StrokeKind::Inside);
         painter.galley(badge.min + egui::vec2(6., 1.), galley, lost);
         x = badge.right() + 8.;
     }

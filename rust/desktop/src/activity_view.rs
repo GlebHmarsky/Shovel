@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     header_status::{Board, Key},
-    workspace_style::{Palette, radius},
+    workspace_style::{Palette, radius, type_scale},
 };
 
 impl Controller {
@@ -593,7 +593,7 @@ impl Entry<'_> {
         if ui.is_rect_visible(rect) {
             let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
             if selected || response.hovered() {
-                painter.rect_filled(rect, radius::MEDIUM, if selected { p.selected } else { p.hover });
+                painter.rect_filled(rect, radius::MEDIUM, if selected { p.selected } else { p.row_hover });
             }
             let (strong, muted, result) = if selected {
                 (p.selection_text, p.selection_text.gamma_multiply(0.8), p.selection_text)
@@ -612,11 +612,11 @@ impl Entry<'_> {
                 ui.painter().layout_job(job)
             };
             // The right column first, so the title and result give way to it.
-            let time = self.time.as_deref().map(|time| line(time, 12., muted, inner.width() / 2.));
-            let name = repository.as_ref().map(|(name, _)| line(name.visual(), 12., muted, inner.width() * 0.4));
+            let time = self.time.as_deref().map(|time| line(time, type_scale::SMALL, muted, inner.width() / 2.));
+            let name = repository.as_ref().map(|(name, _)| line(name.visual(), type_scale::SMALL, muted, inner.width() * 0.4));
             let room = |right: Option<&Arc<egui::Galley>>| inner.width() - right.map_or(0., |g| g.size().x + ENTRY_GAP);
-            let title = line(&self.title, 13., strong, room(time.as_ref()));
-            let below = line(&self.result, 12., result, room(name.as_ref()));
+            let title = line(&self.title, type_scale::BODY, strong, room(time.as_ref()));
+            let below = line(&self.result, type_scale::SMALL, result, room(name.as_ref()));
             let top = inner.top();
             let bottom = inner.bottom() - below.size().y;
             if let Some(time) = time {

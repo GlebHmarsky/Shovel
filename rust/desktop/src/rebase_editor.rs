@@ -314,12 +314,12 @@ impl Editor {
         let row = &mut self.rows[index];
         let painter = ui.painter();
         if selected {
-            painter.rect_filled(rect, 3., if focused { palette.active_selection } else { palette.selected });
+            painter.rect_filled(rect, f32::from(workspace_style::radius::MEDIUM), if focused { palette.active_selection } else { palette.selected });
         } else if response.hovered() {
-            painter.rect_filled(rect, 3., palette.hover);
+            painter.rect_filled(rect, f32::from(workspace_style::radius::MEDIUM), palette.row_hover);
         }
         if focused && selected {
-            painter.rect_stroke(rect, 3., egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
+            painter.rect_stroke(rect, f32::from(workspace_style::radius::MEDIUM), egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
         }
         let foreground = if selected && focused { palette.selection_text } else { palette.text };
         // A grip: rows can be dragged. It stays visible on the active selection.

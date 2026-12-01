@@ -115,7 +115,7 @@ pub(super) fn commit_card(ui: &mut egui::Ui, commit: &Commit, snapshot: &Snapsho
         .fill(palette.raised)
         .stroke(egui::Stroke::new(1., palette.border))
         .inner_margin(9)
-        .corner_radius(5)
+        .corner_radius(crate::workspace_style::radius::MEDIUM)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {

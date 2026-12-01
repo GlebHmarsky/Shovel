@@ -174,7 +174,7 @@ fn disclosure(ui: &mut egui::Ui, open: &mut bool, label: &str) -> egui::Response
     if response.has_focus() {
         painter.rect_stroke(
             rect,
-            4.,
+            f32::from(crate::workspace_style::radius::SMALL),
             egui::Stroke::new(1.5, palette.focus),
             egui::StrokeKind::Inside,
         );

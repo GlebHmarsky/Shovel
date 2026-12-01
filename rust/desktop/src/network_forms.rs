@@ -646,7 +646,7 @@ impl Controller {
                 if primary.has_focus() {
                     ui.painter().rect_stroke(
                         primary.rect.expand(2.),
-                        4.,
+                        f32::from(crate::workspace_style::radius::SMALL),
                         egui::Stroke::new(1.5, palette.focus),
                         egui::StrokeKind::Outside,
                     );
