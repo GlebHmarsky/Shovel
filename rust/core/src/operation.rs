@@ -178,14 +178,29 @@ impl Transcript {
         request
     }
     pub(crate) fn run(&mut self, request: &process::Request) -> Result<bool, Error> {
-        self.run_capture(request)?;
+        self.run_observed(request, None)
+    }
+    /// [`Self::run`], handing Git's output to `observer` as it arrives (for progress).
+    pub(crate) fn run_observed(
+        &mut self,
+        request: &process::Request,
+        observer: Option<process::OutputCallback>,
+    ) -> Result<bool, Error> {
+        self.capture(request, observer)?;
         Ok(self.commands.last().is_some_and(Command::succeeded))
     }
     pub(crate) fn run_capture(
         &mut self,
         request: &process::Request,
     ) -> Result<process::Result, Error> {
-        let result = process::run(request, &Cancellation::default(), None)?;
+        self.capture(request, None)
+    }
+    fn capture(
+        &mut self,
+        request: &process::Request,
+        observer: Option<process::OutputCallback>,
+    ) -> Result<process::Result, Error> {
+        let result = process::run(request, &Cancellation::default(), observer)?;
         let output = captured_output(&result);
         let mut available = LIMIT.saturating_sub(self.output.len()).min(output.len());
         while !output.is_char_boundary(available) {

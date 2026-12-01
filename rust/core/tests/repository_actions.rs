@@ -84,7 +84,7 @@ impl Fixture {
         let snapshot = self.git.inspect(&self.root, &cancel).unwrap();
         let result = self
             .git
-            .execute_repository_action(&snapshot, &action, None, None)
+            .execute_repository_action(&snapshot, &action, None, None, None)
             .unwrap();
         assert!(
             result.succeeded(),
@@ -210,7 +210,7 @@ fn tag_and_worktree_actions_refuse_targets_that_changed_since_review() {
     f.git_command(&["tag", "-a", "-m", "reviewed", "reviewed", "HEAD~1"]);
     let attempt = |action: Action| {
         let snapshot = f.git.inspect(&f.root, &cancel).unwrap();
-        f.git.execute_repository_action(&snapshot, &action, None, None)
+        f.git.execute_repository_action(&snapshot, &action, None, None, None)
     };
     // The review showed another commit: the tag stays.
     let moved = attempt(Action::DeleteTag { name: "reviewed".into(), target: rev("HEAD") });

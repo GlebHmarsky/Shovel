@@ -580,10 +580,9 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
         controller.progress(path, &scheduler).as_deref(),
         Some("Push origin/main · Pushing")
     );
-    assert_eq!(
-        crate::header_status::current(&controller, &scheduler, path).unwrap().title,
-        "Pushing origin/main…"
-    );
+    let header = crate::header_status::current(&controller, &Default::default(), &scheduler, Some(path)).unwrap();
+    // The pre-push hook holds Git before it reports any progress.
+    assert_eq!((header.title.as_str(), header.context_line()), ("Push", "origin/main".into()));
     // No further view renders while the accepted native hook is held.
     thread::sleep(Duration::from_millis(80));
     assert!(scheduler.has_accepted_work());
@@ -934,9 +933,12 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
         || Outcome::Succeeded,
         |_| {},
     );
-    let header = crate::header_status::current(&ops, &scheduler, &snapshot.worktree).unwrap();
-    assert_eq!(header.title, strings::format("ActionQueued", &["Pull origin/main"]));
-    assert_eq!(header.queued, 1);
+    let header = crate::header_status::current(&ops, &Default::default(), &scheduler, Some(&snapshot.worktree)).unwrap();
+    assert_eq!(header.title, "Pull");
+    assert_eq!(
+        header.context_line(),
+        format!("{}, origin/main, {}", text("HeaderWaiting"), strings::format("HeaderQueued", &["1"]))
+    );
 
     let path = Some(snapshot.worktree.clone());
     let render = |ops: &mut Controller, events| {

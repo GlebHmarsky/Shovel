@@ -204,7 +204,7 @@ fn sync_replaces_pull_and_push_and_first_use_opens_the_split_options_dialog() {
 fn sync(git: &Git, path: &Path) -> shovel_core::sync::Synced {
     let context = git.prepare_network(path, &Cancellation::default()).unwrap();
     let plan = SyncForms::load(&Settings::default(), &context.repository).plan();
-    git.execute_sync(&context, &plan, None, None).unwrap()
+    git.execute_sync(&context, &plan, None, None, None).unwrap()
 }
 
 fn commit(git: &Git, path: &Path, file: &str, contents: &str) {

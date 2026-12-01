@@ -565,18 +565,22 @@ impl Controller {
         let tx = self.sender.clone();
         let ctx = ctx.clone();
         let authentication = operations.external_authentication();
+        let board = operations.progress.clone();
         scheduler.activate(request, move || {
             let _ = tx.send(Event::Started);
             ctx.request_repaint();
+            let key = crate::header_status::Key::Request(request);
             let result = match options {
                 Request::Initialize(options) => git.initialize_repository(&options),
                 Request::Clone(options) => {
                     let sender = tx.clone();
                     let repaint = ctx.clone();
-                    let progress = Arc::new(OutputStream::default()).callback(move |stream| {
+                    let stream = Arc::new(OutputStream::default()).callback(move |stream| {
                         let _ = sender.send(Event::Output(stream));
                         repaint.request_repaint();
                     });
+                    // The header's bar reads Git's progress from the same pipe.
+                    let progress = board.observe(key.clone(), &ctx, Some(stream));
                     authentication
                         .start(request, options.directory.clone(), "ActionTitleClone", &ctx)
                         .and_then(|auth| {
@@ -584,6 +588,7 @@ impl Controller {
                         })
                 }
             };
+            board.forget(&key);
             let outcome = if result
                 .as_ref()
                 .is_ok_and(|r| r.succeeded && r.repository.is_some() || bare_cloned(r))

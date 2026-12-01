@@ -5,8 +5,8 @@ use crate::{
     authentication,
     divergence::State,
     git::{Git, Snapshot},
-    network::{Action, Completed, Context, Error, Progress},
-    process::Cancellation,
+    network::{Action, Completed, Context, Error, Progress, Stage},
+    process::{Cancellation, OutputCallback},
 };
 
 /// The three actions, built from the saved Fetch target and Pull and Push options.
@@ -74,6 +74,7 @@ impl Git {
         plan: &Plan,
         auth: Option<&authentication::Session>,
         progress: Option<Progress>,
+        output: Option<OutputCallback>,
     ) -> Result<Synced, Error> {
         if !matches!(plan.fetch, Action::Fetch { .. })
             || !matches!(plan.pull, Action::Pull { .. })
@@ -83,7 +84,13 @@ impl Git {
         }
         let cancel = Cancellation::default();
         let original = &context.repository;
-        let completed = self.execute_network(context, &plan.fetch, auth, progress.clone())?;
+        let step = |context: &Context, step: Step, action: &Action| {
+            if let Some(progress) = &progress {
+                progress(Stage::Syncing(step));
+            }
+            self.execute_network_observed(context, action, auth, progress.clone(), output.clone())
+        };
+        let completed = step(context, Step::Fetch, &plan.fetch)?;
         let mut synced = Synced {
             completed,
             steps: vec![Step::Fetch],
@@ -136,7 +143,7 @@ impl Git {
                 return Ok(synced);
             };
             synced.steps.push(Step::Pull);
-            match self.execute_network(&next, &plan.pull, auth, progress.clone()) {
+            match step(&next, Step::Pull, &plan.pull) {
                 Ok(pulled) => append(&mut synced.completed, pulled),
                 Err(error) => {
                     synced.completed.message = Some(error.code());
@@ -158,7 +165,7 @@ impl Git {
                 return Ok(synced);
             };
             synced.steps.push(Step::Push);
-            match self.execute_network(&next, &plan.push, auth, progress) {
+            match step(&next, Step::Push, &plan.push) {
                 Ok(pushed) => {
                     synced.push_rejected = !pushed.commands.iter().all(|c| c.succeeded());
                     append(&mut synced.completed, pushed);

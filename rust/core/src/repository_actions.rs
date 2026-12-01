@@ -5,7 +5,7 @@ use crate::{
     git::{Git, Snapshot},
     identity,
     operation::{Completed, Error, Transcript},
-    process::{Cancellation, Lifetime},
+    process::{Cancellation, Lifetime, OutputCallback},
     working::MutationGate,
 };
 use std::{ffi::OsString, path::PathBuf, sync::Arc};
@@ -91,6 +91,7 @@ impl Git {
         action: &Action,
         auth: Option<&authentication::Session>,
         progress: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
+        output: Option<OutputCallback>,
     ) -> Result<Completed, Error> {
         if let Action::HistoricalRestore(review) = action {
             self.restore_historical(review)?;
@@ -377,7 +378,11 @@ impl Git {
             request
                 .environment
                 .extend(self.network_environment(root, auth, &cancel)?);
-            transcript.run(&request)
+            if output.is_some() {
+                // Git LFS reports progress only to a terminal unless asked.
+                request.environment.insert("GIT_LFS_FORCE_PROGRESS".into(), Some("1".into()));
+            }
+            transcript.run_observed(&request, output)
         } else {
             transcript.write(self, root, args)
         };

@@ -346,6 +346,10 @@ impl Editor {
             || self.action_busy()
             || self.unsaved_conflict()
     }
+    /// Reading the working copy's status: housekeeping, shown beside the header's project name.
+    pub fn reading(&self) -> bool {
+        self.loading
+    }
     pub fn native_picker_open(&self) -> bool {
         self.patch_picking || self.draft_copying
     }

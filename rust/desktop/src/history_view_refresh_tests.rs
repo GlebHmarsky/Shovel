@@ -340,7 +340,7 @@ fn measure_opening_under_load() {
                 thread::spawn(move || {
                     while !stop.load(Ordering::Relaxed) {
                         let context = git.prepare_network(&fetcher, &Cancellation::default()).unwrap();
-                        assert!(git.automatic_fetch(&context, &Cancellation::default()).unwrap().succeeded());
+                        assert!(git.automatic_fetch(&context, &Cancellation::default(), None).unwrap().succeeded());
                         fetches.fetch_add(1, Ordering::Relaxed);
                     }
                 })

@@ -182,6 +182,8 @@ pub struct Controller {
     helper: Option<PathBuf>,
     /// Open In launches and the started tools Shovel waits on.
     pub tools: crate::repository_tools::Sessions,
+    /// Git's progress for the header, written by the workers of running operations.
+    pub progress: crate::header_status::Board,
 }
 impl Default for Controller {
     fn default() -> Self {
@@ -212,6 +214,7 @@ impl Default for Controller {
             receiver,
             helper: None,
             tools: Default::default(),
+            progress: Default::default(),
         }
     }
 }
@@ -367,6 +370,8 @@ impl Controller {
                             network::Stage::Merging => "ActionStageMerging",
                             network::Stage::Pushing => "ActionStagePushing",
                             network::Stage::Reconciling => "ActionReinspecting",
+                            // The step's own stages follow at once; the header reads the step.
+                            network::Stage::Syncing(_) => continue,
                         });
                     }
                 }

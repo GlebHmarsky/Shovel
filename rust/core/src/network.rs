@@ -88,6 +88,8 @@ pub enum Stage {
     Merging,
     Pushing,
     Reconciling,
+    /// A Sync starts this step; the step's own stages follow.
+    Syncing(crate::sync::Step),
 }
 pub type Progress = Arc<dyn Fn(Stage) + Send + Sync>;
 pub use crate::operation::{Command, Completed, Error};
@@ -633,11 +635,23 @@ impl Git {
         auth: Option<&authentication::Session>,
         progress: Option<Progress>,
     ) -> Result<Completed, Error> {
+        self.execute_network_observed(context, action, auth, progress, None)
+    }
+    /// [`Self::execute_network`], handing Git's output to `output` as it arrives, so the
+    /// header can show Git's progress (`--progress` makes Git report it to a pipe).
+    pub fn execute_network_observed(
+        &self,
+        context: &Context,
+        action: &Action,
+        auth: Option<&authentication::Session>,
+        progress: Option<Progress>,
+        output: Option<process::OutputCallback>,
+    ) -> Result<Completed, Error> {
         self.execute_network_inner(
             context,
             action,
             auth,
-            progress,
+            (progress, output),
             &Cancellation::default(),
             Lifetime::AcceptedCommand,
         )
@@ -646,6 +660,7 @@ impl Git {
         &self,
         context: &Context,
         cancel: &Cancellation,
+        output: Option<process::OutputCallback>,
     ) -> Result<Completed, Error> {
         self.execute_network_inner(
             context,
@@ -654,7 +669,7 @@ impl Git {
                 all: false,
             },
             None,
-            None,
+            (None, output),
             cancel,
             Lifetime::AutomaticFetch,
         )
@@ -664,7 +679,7 @@ impl Git {
         context: &Context,
         action: &Action,
         auth: Option<&authentication::Session>,
-        progress: Option<Progress>,
+        (progress, observer): (Option<Progress>, Option<process::OutputCallback>),
         cancel: &Cancellation,
         lifetime: Lifetime,
     ) -> Result<Completed, Error> {
@@ -718,7 +733,7 @@ impl Git {
                 .arguments
                 .extend(args.into_iter().map(OsString::from));
             request.environment.extend(environment.clone());
-            let result = process::run(&request, cancel, None)?;
+            let result = process::run(&request, cancel, observer.clone())?;
             let command = Command::from_git(&request, &result);
             let succeeded = command.succeeded();
             output_truncated |= result.outcome == process::Outcome::OutputLimit;
