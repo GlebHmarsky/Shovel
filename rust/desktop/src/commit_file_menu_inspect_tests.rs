@@ -17,22 +17,19 @@ fn file_inspection_menu_opens_real_history_and_blame_and_copy_keeps_the_logical_
         h.editor
             .inspector
             .as_ref()
-            .is_some_and(|v| !v.busy && v.page.is_none())
+            .is_some_and(|v| !v.busy && v.end.is_none())
     );
     h.until(|e| {
         e.inspector
             .as_ref()
-            .is_some_and(|v| !v.busy && v.page.is_some())
+            .is_some_and(|v| !v.busy && v.end.is_some())
     });
     assert_eq!(
         h.editor
             .inspector
             .as_ref()
             .unwrap()
-            .page
-            .as_ref()
-            .unwrap()
-            .entries
+            .rows
             .len(),
         1
     );
