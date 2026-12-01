@@ -39,7 +39,7 @@ Owner rules from 2026-11-30. Define each scale once in [workspace_style.rs](../r
 - **One corner-radius scale:** small for chips, badges and buttons; medium for selections and panels. The window, the central header block, buttons, selected rows and the selected repository tab use it.
 - **Compact spacing:** list rows touch with no gap between them, so a multi-selection reads as one block; a little inner padding keeps labels readable. Button inner padding is one compact value. Avoid extra space between sections.
 - **Short, human tooltips:** at most about 10 words (fewer is better), saying what the control does or what the item is, for a normal user. No hashes, UTC offsets, ref paths or Git jargon, and never a repeat of the visible label or of counts the control already shows. Full technical detail belongs in the details pane or Activity.
-- **Icons:** Phosphor icons used as-is, one style across the UI (`paint_glyph`; the branch icon is the shared `BRANCH_GLYPH`; filled arrows use `flat_polygons` so they are one mesh); no hand-drawn substitutes. An icon is one shape (or flattened) so a translucent or gray color renders evenly with no darker overlaps. Check normal, disabled/gray and accent at 100% and 150%.
+- **Icons:** Phosphor icons used as-is, one style across the UI (`paint_glyph`; the branch icon is the shared `BRANCH_GLYPH`; carets come from `submenu`, `collapsing_header` and `combo_caret`; filled arrows use `flat_polygons` so they are one mesh); no hand-drawn substitutes. An icon is one shape (or flattened) so a translucent or gray color renders evenly with no darker overlaps. Check normal, disabled/gray and accent at 100% and 150%.
 
 ## File status badges
 
