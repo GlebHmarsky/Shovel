@@ -47,6 +47,17 @@ pub struct Git {
     pub version: String,
     pub environment: BTreeMap<OsString, Option<OsString>>,
     foreground_reads: bool,
+    /// Added to accepted commands only, after [`Self::environment`]; reads never see it.
+    /// [`Self::authenticated_commands`] puts a sign-in session here.
+    command_environment: CommandEnvironment,
+}
+/// A sign-in session's variables include its pipe token, so `Debug` shows only the names.
+#[derive(Clone, Default)]
+struct CommandEnvironment(BTreeMap<OsString, Option<OsString>>);
+impl std::fmt::Debug for CommandEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.keys()).finish()
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reference {
@@ -248,6 +259,7 @@ impl Git {
             version: String::new(),
             environment: BTreeMap::new(),
             foreground_reads: false,
+            command_environment: CommandEnvironment::default(),
         };
         let directory = git.executable.parent().ok_or(Error::MissingGit)?;
         let output = git.read(directory, ["--version"], cancel, 4096)?;
@@ -272,6 +284,16 @@ impl Git {
     /// Give reads for the current interaction first access to free read slots.
     pub fn with_foreground_reads(mut self, foreground: bool) -> Self {
         self.foreground_reads = foreground;
+        self
+    }
+
+    /// This Git with `environment` added to every accepted command it builds; reads keep
+    /// Shovel's non-interactive environment.
+    pub(crate) fn with_command_environment(
+        mut self,
+        environment: BTreeMap<OsString, Option<OsString>>,
+    ) -> Self {
+        self.command_environment.0.extend(environment);
         self
     }
 
@@ -365,6 +387,9 @@ impl Git {
             };
             (name, value.clone())
         }));
+        if lifetime == Lifetime::AcceptedCommand {
+            request.environment.extend(self.command_environment.0.clone());
+        }
         request
     }
     pub fn read(
