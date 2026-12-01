@@ -10,6 +10,7 @@ use std::{cell::Cell, fs, path::Path};
 
 pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history", size: WINDOW, build: history },
+    Scene { name: "history-hover-card", size: WINDOW, build: history_hover_card },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
@@ -244,6 +245,20 @@ fn repository_tab_marker_picker(shot: &mut Shot) {
 fn history(shot: &mut Shot) {
     open(shot, Repo::tracked());
     select(shot, "Merge branch 'feature/beacon'");
+}
+
+/// The commit hover card over a row with a description, the row below it selected.
+fn history_hover_card(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let message = "Tune the beacon interval\n\nFive seconds keeps the beam visible from the harbor\nwithout draining the battery.\n\nMeasured on the night run.";
+    repo.commit(ADA, message, &[("src/beacon.rs", b"pub fn pulse() { retry() }\nfn retry() {}\nconst INTERVAL: u32 = 5;\n")]);
+    open(shot, repo);
+    select(shot, "Bump version to 1.1");
+    shot.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    shot.hover = Some("Tune the beacon interval.".into());
 }
 
 /// History while its stream is still listing: the rows read so far, then

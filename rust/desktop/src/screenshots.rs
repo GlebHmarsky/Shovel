@@ -246,6 +246,8 @@ pub(crate) struct Shot {
     /// Fixtures that must outlive the frames: temporary repositories and the like.
     keep: Vec<Box<dyn std::any::Any>>,
     _profile: tempfile::TempDir,
+    /// The start of the accessible label the pointer rests on in the capture; none moves it away.
+    pub(crate) hover: Option<String>,
 }
 impl Shot {
     pub(crate) fn new(variant: Variant, size: egui::Vec2) -> Self {
@@ -263,7 +265,7 @@ impl Shot {
         app.settings.set("AutoFetchEnabled", serde_json::json!(false));
         app.settings.set("CheckUpdatesPeriodically", serde_json::json!(false));
         app.draft_store = Some(shovel_core::drafts::Store { directory: profile.path().join("drafts") });
-        let mut shot = Self { ctx, app, size, textures: Textures::default(), keep: vec![], _profile: profile };
+        let mut shot = Self { ctx, app, size, textures: Textures::default(), keep: vec![], _profile: profile, hover: None };
         shot.look(variant);
         shot
     }
@@ -432,7 +434,15 @@ impl Shot {
     }
     /// Settles, then draws the next frame into an image of `size × scale` pixels.
     pub(crate) fn capture(&mut self, gpu: &mut Gpu) -> Result<image::RgbaImage, String> {
-        self.pointer_away();
+        match self.hover.clone() {
+            Some(label) => {
+                let rect = self
+                    .find(|node| node.label().is_some_and(|l| l.starts_with(&label)))
+                    .unwrap_or_else(|| panic!("nothing labelled {label:?} to hover"));
+                self.paint(vec![egui::Event::PointerMoved(rect.center())]);
+            }
+            None => self.pointer_away(),
+        }
         self.settle();
         let mut output = self.frame(vec![]);
         let shapes = std::mem::take(&mut output.shapes);
