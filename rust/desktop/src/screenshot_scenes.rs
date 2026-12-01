@@ -10,6 +10,8 @@ use std::{cell::Cell, fs, path::Path};
 
 pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history", size: WINDOW, build: history },
+    Scene { name: "history-hover", size: WINDOW, build: history_hover },
+    Scene { name: "history-row-menu", size: WINDOW, build: history_row_menu },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
@@ -17,6 +19,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
     Scene { name: "sync-no-upstream", size: WINDOW, build: sync_no_upstream },
     Scene { name: "rebase-editor", size: WINDOW, build: rebase_editor },
+    Scene { name: "fetch-dialog", size: WINDOW, build: fetch_dialog },
+    Scene { name: "pull-dialog", size: WINDOW, build: pull_dialog },
     Scene { name: "force-push-review", size: WINDOW, build: force_push_review },
     Scene { name: "image-diff", size: WINDOW, build: image_diff },
     Scene { name: "ignore-target", size: WINDOW, build: ignore_target },
@@ -246,6 +250,27 @@ fn history(shot: &mut Shot) {
     select(shot, "Merge branch 'feature/beacon'");
 }
 
+/// The History row whose accessible description starts with `subject`.
+fn history_row(shot: &mut Shot, subject: &str) -> egui::Rect {
+    let start = format!("{subject}. ");
+    shot.find(|node| node.label().is_some_and(|label| label.starts_with(&start)))
+        .unwrap_or_else(|| panic!("no History row {subject:?}"))
+}
+
+/// A selected commit and the pointer over another row: hover must not read as a second selection.
+fn history_hover(shot: &mut Shot) {
+    history(shot);
+    let row = history_row(shot, "Draft the beacon protocol");
+    shot.paint(vec![egui::Event::PointerMoved(row.center())]);
+}
+
+/// A History row's context menu, opened by right-clicking it.
+fn history_row_menu(shot: &mut Shot) {
+    history(shot);
+    let row = history_row(shot, "Draft the beacon protocol");
+    shot.click_at(row.center(), egui::PointerButton::Secondary);
+}
+
 /// History while its stream is still listing: the rows read so far, then
 /// placeholders for the rows Git counted but has not listed yet, scrolled so
 /// both show. The stream is held at its first rows, as a slow Git would.
@@ -314,6 +339,22 @@ fn rebase_editor(shot: &mut Shot) {
     let first = commit_named(shot, "Sketch the status dashboard").hash;
     let commits = rebase_editor::range(&snapshot, &entries(shot), &first, false).unwrap();
     shot.app.open_rebase_editor(snapshot, commits);
+}
+
+/// The toolbar's Fetch on first use in a repository: the Fetch form.
+fn fetch_dialog(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    shot.click(&strings::text("Fetch"));
+    shot.until("the Fetch form", |app| app.operations.modal_open());
+    shot.pointer_away();
+}
+
+/// The toolbar's Pull on first use in a repository: the Pull form.
+fn pull_dialog(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    shot.click(&strings::text("Pull"));
+    shot.until("the Pull form", |app| app.operations.modal_open());
+    shot.pointer_away();
 }
 
 /// Sync menu → Force push… on a diverged branch: the review after its fetch.
