@@ -20,6 +20,8 @@ use std::{
     },
     thread,
 };
+/// A revision row: author and date, subject, then the path at that revision.
+const ROW_HEIGHT: f32 = 76.;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     History,
@@ -263,16 +265,31 @@ impl Inspector {
             .show(ui, |ui| {
                 let width = ui.available_width().max(100.);
                 if let Some(page) = &self.page {
-                    egui::ScrollArea::vertical().show_rows(ui, 78., page.entries.len(), |ui, range| {
+                    // Rows touch; the selected one is History's inset block.
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    egui::ScrollArea::vertical().show_rows(ui, ROW_HEIGHT, page.entries.len(), |ui, range| {
                         for i in range {
                             let entry = &page.entries[i];
                             let commit = &entry.commit;
                             let selected = self.selected.as_ref() == Some(&commit.hash);
-                            let response = ui.add_sized([width, 74.], egui::Button::selectable(selected, ""));
+                            let (row, response) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click());
                             response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, commit.subject()));
-                            let rect = response.rect.shrink(5.);
                             let palette = crate::workspace_style::Palette::current(ui);
-                            let color = if selected { palette.selection_text } else { palette.text };
+                            let mut outline = (row, egui::CornerRadius::ZERO);
+                            let color = if selected {
+                                let fill = if response.has_focus() { palette.active_selection } else { palette.selected };
+                                outline = crate::workspace_style::paint_row_selection(ui, row, (false, false), fill);
+                                palette.selection_text
+                            } else if response.hovered() {
+                                ui.painter().rect_filled(row, 0., palette.row_hover);
+                                palette.row_hover_text(palette.text)
+                            } else {
+                                palette.text
+                            };
+                            if response.has_focus() {
+                                ui.painter().rect_stroke(outline.0, outline.1, egui::Stroke::new(1., palette.focus), egui::StrokeKind::Inside);
+                            }
+                            let rect = row.shrink2(egui::vec2(crate::workspace_style::SELECTION_INSET + 5., 6.));
                             let font = egui::FontId::proportional(crate::workspace_style::type_scale::SMALL);
                             let avatar = egui::Rect::from_min_size(rect.min, egui::vec2(19., 19.));
                             crate::history_row::paint_avatar(ui, avatar, commit, &palette, &self.context.repository.worktree);

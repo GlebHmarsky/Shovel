@@ -643,8 +643,9 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
         |old| strings::format("FileActionPath", &[path.visual(), old.visual()]),
     );
     let highlighted = selected || enabled && response.hovered();
+    let mut outline = (rect, egui::CornerRadius::ZERO);
     let color = if selected {
-        ui.painter().rect_filled(rect, 0., palette.selected);
+        outline = crate::workspace_style::paint_row_selection(ui, rect, (false, false), palette.selected);
         palette.selection_text
     } else if highlighted {
         ui.painter().rect_filled(rect, 0., palette.row_hover);
@@ -654,14 +655,15 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
     };
     if response.has_focus() {
         ui.painter().rect_stroke(
-            rect,
-            0.,
+            outline.0,
+            outline.1,
             egui::Stroke::new(1., palette.focus),
             egui::StrokeKind::Inside,
         );
     }
     let font = egui::FontId::proportional(crate::workspace_style::type_scale::BODY);
-    let mut x = rect.left() + 6.;
+    // Clear of the selection block's rounded edge.
+    let mut x = rect.left() + crate::workspace_style::SELECTION_INSET + 4.;
     if let RowKind::Summary { expanded } = kind {
         let caret = if expanded { crate::workspace_style::icon::CARET_DOWN } else { crate::workspace_style::icon::CARET_RIGHT };
         // The row's own text color while highlighted, so the caret stays visible on the selection.

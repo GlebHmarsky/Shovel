@@ -1,7 +1,7 @@
 //! Painting the Local Changes file rows: files in every view mode, folder rows with a
 //! caret and folder icon, and the Conflicted heading.
 use super::*;
-use crate::workspace_style::{Palette, icon, paint_icon};
+use crate::workspace_style::{Palette, RowState, SELECTION_INSET, icon, paint_icon, paint_row_selection};
 use file_tree::{Folder, Pane};
 
 pub(super) const ROW_HEIGHT: f32 = 22.;
@@ -26,6 +26,7 @@ pub(super) enum Staging {
 /// The x range at a row's left that opens or closes a folder, or stages or unstages a
 /// combined row, instead of selecting it.
 pub(super) fn control(rect: egui::Rect, look: Option<Look>, depth: u16) -> Option<egui::Rangef> {
+    let rect = content(rect);
     match look {
         Some(Look::Combined(_)) => Some(egui::Rangef::new(rect.left(), rect.left() + 19.)),
         None => {
@@ -63,31 +64,38 @@ pub(super) fn heading(ui: &mut egui::Ui, group: Group, count: usize) {
     );
 }
 
+/// Where a row's content starts: clear of the selection block's rounded edge.
+fn content(rect: egui::Rect) -> egui::Rect {
+    rect.with_min_x(rect.left() + SELECTION_INSET)
+}
+
 /// Allocates a row with a stable `id`, so keyboard moves can focus rows not drawn yet,
-/// and paints its selection, hover and focus. Returns the text color.
-fn row(ui: &mut egui::Ui, id: egui::Id, selected: bool) -> (egui::Rect, egui::Response, egui::Color32) {
+/// and paints its selection, hover and focus. Rows touch: a selected neighbour joins
+/// the selection block (`joined_above`, `joined_below`). Returns the content rect and the text color.
+fn row(ui: &mut egui::Ui, id: egui::Id, state: RowState) -> (egui::Rect, egui::Response, egui::Color32) {
+    let RowState { selected, joined_above, joined_below, .. } = state;
     let p = Palette::current(ui);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::hover());
     let response = ui.interact(rect, id, egui::Sense::click());
     let window_focused = ui.input(|input| input.focused);
-    let highlighted = selected || response.hovered();
-    if highlighted {
-        let fill = if selected && window_focused {
+    let mut outline = (rect, egui::CornerRadius::ZERO);
+    if selected {
+        let fill = if window_focused {
             p.active_selection
-        } else if selected && !p.high_contrast && !ui.visuals().dark_mode {
+        } else if !p.high_contrast && !ui.visuals().dark_mode {
             egui::Color32::from_gray(96)
-        } else if selected {
-            p.selected
         } else {
-            p.row_hover
+            p.selected
         };
-        ui.painter().rect_filled(rect, 2., fill);
+        outline = paint_row_selection(ui, rect, (joined_above, joined_below), fill);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 0., p.row_hover);
     }
     if window_focused && response.has_focus() {
-        ui.painter().rect_stroke(rect, 2., egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(outline.0, outline.1, egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
     }
     let fg = if inverted(&p, selected, &response) { p.selection_text } else { p.text };
-    (rect, response, fg)
+    (content(rect), response, fg)
 }
 
 /// Whether a row's text and badge take the selection's light-on-dark colors: when selected,
@@ -105,8 +113,9 @@ fn paint_text(ui: &egui::Ui, rect: egui::Rect, left: f32, text: &str, color: egu
     painter.galley(egui::pos2(left, rect.center().y - galley.size().y / 2.), galley, color);
 }
 
-pub(super) fn file_row(ui: &mut egui::Ui, id: egui::Id, entry: &Change, selected: bool, look: Look) -> egui::Response {
-    let (rect, response, fg) = row(ui, id, selected);
+pub(super) fn file_row(ui: &mut egui::Ui, id: egui::Id, entry: &Change, state: RowState, look: Look) -> egui::Response {
+    let selected = state.selected;
+    let (rect, response, fg) = row(ui, id, state);
     let highlighted = inverted(&Palette::current(ui), selected, &response);
     let code = match entry.group {
         Group::Conflicted => 'M',
@@ -203,10 +212,11 @@ pub(super) fn folder_row(
     id: egui::Id,
     folder: &Folder,
     (depth, expanded): (u16, bool),
-    selected: bool,
+    state: RowState,
     (pane, files): (Pane, usize),
 ) -> egui::Response {
-    let (rect, response, fg) = row(ui, id, selected);
+    let selected = state.selected;
+    let (rect, response, fg) = row(ui, id, state);
     let p = Palette::current(ui);
     let left = rect.left() + f32::from(depth) * INDENT;
     let y = rect.center().y;
