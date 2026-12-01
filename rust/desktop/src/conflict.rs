@@ -522,15 +522,12 @@ impl Pane {
                     let path = crate::path_text::PathText::new(ui.ctx(), &self.path);
                     let label = ui
                         .add(
-                            egui::Label::new(
-                                // Room for the file icon painted at the start.
-                                egui::RichText::new(format!("   {}", path.visual())).monospace(),
-                            )
-                            .truncate(),
+                            egui::Label::new(egui::RichText::new(path.visual()).monospace()).truncate(),
                         );
+                    // The file icon sits just left of the centred path, never over its first letter.
                     crate::workspace_style::paint_icon(
                         ui,
-                        egui::pos2(label.rect.left() + 8., label.rect.center().y),
+                        egui::pos2(label.rect.left() - 12., label.rect.center().y),
                         crate::workspace_style::icon::FILE,
                         16.,
                         ui.visuals().text_color(),
@@ -862,6 +859,8 @@ fn source_card(
                         .truncate(),
                 );
                 ui.horizontal(|ui| {
+                    // The card zeroes item spacing for its rows; status, LFS and size need a gap.
+                    ui.spacing_mut().item_spacing.x = crate::workspace_style::spacing::ITEM.x;
                     ui.label(
                         egui::RichText::new(text(status))
                             .small()

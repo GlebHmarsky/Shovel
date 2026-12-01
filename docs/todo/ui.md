@@ -31,7 +31,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 
 
-- [ ] **P2** The conflict summary's file icon overlaps the first letter of the path (all themes).
 
 ## Window and settings
 
