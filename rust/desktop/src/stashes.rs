@@ -236,8 +236,11 @@ impl View {
                     match result {
                         Ok(list) => {
                             self.list_failed = false;
-                            self.status =
-                                strings::format("StashCount", &[&list.entries.len().to_string()]);
+                            self.status = if list.entries.is_empty() {
+                                String::new()
+                            } else {
+                                strings::format("StashCount", &[&list.entries.len().to_string()])
+                            };
                             self.selected = list
                                 .entries
                                 .iter()
@@ -459,6 +462,9 @@ impl View {
                     .resizable(true)
                     .show(ui, |ui| {
                         if let Some(list) = &self.list {
+                            if list.entries.is_empty() {
+                                crate::workspace_style::empty_state(ui, &text("StashListEmpty"));
+                            }
                             egui::ScrollArea::both().show_rows(
                                 ui,
                                 48.,

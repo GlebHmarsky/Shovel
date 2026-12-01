@@ -96,6 +96,8 @@ impl Editor {
                 if let Some(command) = command {
                     self.line_command(command, ui.ctx());
                 }
+            } else {
+                crate::workspace_style::empty_state(ui, &text("DiffChooseFile"));
             }
         });
     }

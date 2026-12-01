@@ -187,13 +187,12 @@ impl Inspector {
                         .iter()
                         .position(|e| Some(&e.commit.hash) == self.selected.as_ref())
                         .unwrap_or(0);
-                    self.status = text(if page.entries.is_empty() {
-                        "FileHistoryEmpty"
-                    } else if page.next.is_some() {
-                        "FileHistoryMore"
+                    // An empty history shows only the background; its list tells screen readers.
+                    self.status = if page.entries.is_empty() {
+                        String::new()
                     } else {
-                        "FileHistoryEnd"
-                    });
+                        text(if page.next.is_some() { "FileHistoryMore" } else { "FileHistoryEnd" })
+                    };
                     if page.entries.is_empty() {
                         self.selected = None;
                         self.comparison = comparison::Pane::new(
@@ -263,6 +262,9 @@ impl Inspector {
             .show(ui, |ui| {
                 let width = ui.available_width().max(100.);
                 if let Some(page) = &self.page {
+                    if page.entries.is_empty() {
+                        crate::workspace_style::empty_state(ui, &text("FileHistoryEmpty"));
+                    }
                     egui::ScrollArea::vertical().show_rows(ui, 78., page.entries.len(), |ui, range| {
                         for i in range {
                             let entry = &page.entries[i];

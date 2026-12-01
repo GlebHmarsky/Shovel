@@ -217,7 +217,7 @@ impl Controller {
             .find(|run| Some(run.sequence) == remembered)
             .or_else(|| runs.first().copied())
         else {
-            ui.label(text("ActivityEmpty"));
+            crate::workspace_style::empty_state(ui, &text("ActivityEmpty"));
             return None;
         };
         // Running once the scheduler started it, or once Git reports for it.
@@ -345,7 +345,7 @@ impl Controller {
                     }
                 }
                 if !run.output.is_empty() {
-                    egui::CollapsingHeader::new(text("ActionOutput"))
+                    crate::workspace_style::collapsing_header(text("ActionOutput"))
                         .id_salt(run.sequence)
                         .show(ui, |ui| {
                             egui::ScrollArea::both().max_height(170.).show(ui, |ui| {

@@ -369,7 +369,7 @@ impl Pane {
             ui.label(RichText::new(&self.displayed_file).strong());
             self.view.show(ui, diff);
         } else {
-            ui.label(text("DiffChooseFile"));
+            crate::workspace_style::empty_state(ui, &text("DiffChooseFile"));
         }
     }
 
@@ -416,7 +416,7 @@ impl Pane {
             }
         });
         let Some(commit) = self.selected.clone() else {
-            ui.label(text("SelectCommit"));
+            crate::workspace_style::empty_state(ui, &text("SelectCommit"));
             return false;
         };
         if self.details_index == 0 {
@@ -550,7 +550,7 @@ impl Pane {
                     });
                     self.view.show(ui, diff);
                 } else {
-                    ui.label(text("DiffChooseFile"));
+                    crate::workspace_style::empty_state(ui, &text("DiffChooseFile"));
                 }
             });
             resized

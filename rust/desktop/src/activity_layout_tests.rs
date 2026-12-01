@@ -300,12 +300,18 @@ fn activity_keeps_its_size_across_tabs_and_an_empty_list() {
         render(&mut app, vec![]);
         assert_eq!(area().size(), opened.size(), "{tab}");
     }
-    let output = frame(&ctx, &mut app, vec![]);
-    let empty = output.shapes.iter().any(|shape| {
+    // The empty tab paints no placeholder text; screen readers still hear that it is empty.
+    let mut output = frame(&ctx, &mut app, vec![]);
+    let painted = output.shapes.iter().any(|shape| {
         matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == text("ActivityEmpty"))
     });
+    let tree = output.platform_output.accesskit_update.take().unwrap();
     output.drop_without_applying_deltas();
-    assert!(empty, "the User tab is empty");
+    assert!(!painted, "the empty User tab shows only its background");
+    assert!(
+        tree.nodes.iter().any(|(_, node)| node.value() == Some(text("ActivityEmpty").as_str())),
+        "the empty User tab is described for screen readers"
+    );
     // The empty User tab still resizes down from the grip to no less than the minimum.
     let grip = area().right_bottom() - egui::vec2(2., 2.);
     let pointer = |pos, pressed| egui::Event::PointerButton {

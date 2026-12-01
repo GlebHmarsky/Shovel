@@ -106,7 +106,7 @@ impl Workspace {
                         }
                     });
                 } else if rows.is_empty() && !rows.streaming {
-                    ui.label(strings::text("HistoryEmptyAll"));
+                    workspace_style::empty_state(ui, &strings::text("HistoryEmptyAll"));
                 } else if let Some(error) = &rows.failed {
                     ui.colored_label(
                         palette.diff_removed_text,
