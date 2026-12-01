@@ -187,13 +187,12 @@ impl Inspector {
                         .iter()
                         .position(|e| Some(&e.commit.hash) == self.selected.as_ref())
                         .unwrap_or(0);
-                    self.status = text(if page.entries.is_empty() {
-                        "FileHistoryEmpty"
-                    } else if page.next.is_some() {
-                        "FileHistoryMore"
+                    // An empty history shows only the background; its list tells screen readers.
+                    self.status = if page.entries.is_empty() {
+                        String::new()
                     } else {
-                        "FileHistoryEnd"
-                    });
+                        text(if page.next.is_some() { "FileHistoryMore" } else { "FileHistoryEnd" })
+                    };
                     if page.entries.is_empty() {
                         self.selected = None;
                         self.comparison = comparison::Pane::new(
@@ -263,6 +262,9 @@ impl Inspector {
             .show(ui, |ui| {
                 let width = ui.available_width().max(100.);
                 if let Some(page) = &self.page {
+                    if page.entries.is_empty() {
+                        crate::workspace_style::empty_state(ui, &text("FileHistoryEmpty"));
+                    }
                     egui::ScrollArea::vertical().show_rows(ui, 78., page.entries.len(), |ui, range| {
                         for i in range {
                             let entry = &page.entries[i];
@@ -279,7 +281,7 @@ impl Inspector {
                             let author = egui::Rect::from_min_max(rect.min + egui::vec2(24., 0.), egui::pos2(rect.right() - 155., rect.top() + 20.));
                             crate::history_row::text(ui, author, &commit.author, font.clone(), color);
                             let date = egui::Rect::from_min_max(egui::pos2((rect.right() - 153.).max(rect.left()), rect.top()), egui::pos2(rect.right(), rect.top() + 20.));
-                            let stamp = format!("{}  {}", commit.committed.format("%d %b %Y"), &commit.hash[..8]);
+                            let stamp = format!("{}  {}", crate::dates::date(ui.ctx(), &commit.committed), &commit.hash[..8]);
                             crate::history_row::text(ui, date, &stamp, font.clone(), color);
                             let subject = egui::Rect::from_min_size(rect.min + egui::vec2(0., 22.), egui::vec2(rect.width(), 20.));
                             crate::history_row::text(ui, subject, commit.subject(), egui::FontId::proportional(crate::workspace_style::type_scale::BODY), color);

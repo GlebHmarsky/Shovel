@@ -8,7 +8,7 @@ One Cargo workspace (`Cargo.toml`) pins Rust `1.99.1` (`rust-toolchain.toml`) an
 | `rust/desktop` (`shovel-desktop`) | `Shovel.exe` | eframe/egui 0.37 UI on wgpu; Velopack updater |
 | `rust/askpass` (`shovel-askpass`) | `ShovelAskPass.exe` | Git `GIT_ASKPASS`/`SSH_ASKPASS` helper; must sit next to `Shovel.exe` |
 
-Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI text, looked up by key through `strings.rs`).
+Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI text, looked up by key through `strings.rs`: `text`, `format` with `{0}` placeholders, `plural` with `Key.one`/`Key.other` CLDR forms; tests check every key and placeholder).
 
 ## Execution model
 

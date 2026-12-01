@@ -228,7 +228,7 @@ impl View {
         if lost == 0 {
             strings::format("ReflogRange", &[&first, &last])
         } else {
-            strings::format("ReflogRangeLost", &[&first, &last, &lost.to_string()])
+            strings::plural("ReflogRangeLost", lost as u64, &[&first, &last, &lost.to_string()])
         }
     }
 

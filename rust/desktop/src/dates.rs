@@ -24,6 +24,8 @@ enum Stamp {
     Seconds(DateTime<Utc>),
     /// Today's time, or the date of an earlier day, for a list.
     Clock(DateTime<Utc>),
+    /// The local short date alone.
+    Date(DateTime<Utc>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,6 +47,7 @@ impl ComputerMut<Stamp, String> for Formatter {
                 let today = wall.date() == Local::now().date_naive();
                 display_part(wall, false, None, if today { Part::Time } else { Part::Date })
             }
+            Stamp::Date(utc) => display_part(utc.with_timezone(&Local).naive_local(), false, None, Part::Date),
             Stamp::Original(wall, offset) => crate::strings::format(
                 "RustDateWithOffset",
                 &[&display(wall, true, None), &offset.to_string()],
@@ -84,6 +87,11 @@ pub fn local_seconds<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> Str
 /// The local time for today, the date for an earlier day.
 pub fn clock<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> String {
     cached(ctx, Stamp::Clock(timestamp.to_utc()))
+}
+
+/// The local short date in the user's format.
+pub fn date<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> String {
+    cached(ctx, Stamp::Date(timestamp.to_utc()))
 }
 
 pub fn original(ctx: &Context, timestamp: &DateTime<FixedOffset>) -> String {

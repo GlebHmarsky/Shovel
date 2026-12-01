@@ -69,6 +69,27 @@ type KeyMap = HashMap<u32, u32, BuildHasherDefault<KeyHasher>>;
 fn half(key: u64) -> u32 {
     key as u32
 }
+/// The row holding `hash` among rows indexed by `lookup` and `collisions`;
+/// `row_hash` gives a row's whole hash, which every match is checked against.
+fn find<'a>(lookup: &KeyMap, collisions: &[u32], hash: &[u8], row_hash: impl Fn(u32) -> &'a [u8]) -> Option<u32> {
+    let matches = |row: &u32| row_hash(*row) == hash;
+    lookup
+        .get(&half(graph::key(hash)))
+        .copied()
+        .filter(matches)
+        .or_else(|| collisions.iter().copied().find(matches))
+}
+/// Index `row` under its half key; a row whose half key is taken goes to `collisions`.
+fn remember(lookup: &mut KeyMap, collisions: &mut Vec<u32>, hash: &[u8], row: u32) {
+    use std::collections::hash_map::Entry as Slot;
+    match lookup.entry(half(graph::key(hash))) {
+        Slot::Vacant(slot) => {
+            slot.insert(row);
+        }
+        Slot::Occupied(slot) if *slot.get() != row => collisions.push(row),
+        Slot::Occupied(_) => {}
+    }
+}
 
 const STASH: u8 = 1;
 const FIRST: u8 = 2;
@@ -309,23 +330,14 @@ impl HistoryIndex {
         if bytes.len() != self.hash_len {
             return None;
         }
-        let matches = |row: u32| self.hash_bytes(row as usize) == bytes.as_slice();
-        self.lookup
-            .get(&half(graph::key(&bytes)))
-            .copied()
-            .filter(|row| matches(*row))
-            .or_else(|| self.collisions.iter().copied().find(|row| matches(*row)))
-            .map(|row| row as usize)
+        find(&self.lookup, &self.collisions, &bytes, |row| self.hash_bytes(row as usize)).map(|row| row as usize)
     }
 
-    fn graph_parents(&self, row: usize) -> Vec<u64> {
+    fn graph_parents(&self, row: usize) -> Vec<&[u8]> {
         if self.layout == Layout::Rewritten {
-            return self.lane_parents[Self::range(&self.lane_end, row)]
-                .chunks(self.hash_len.max(1))
-                .map(graph::key)
-                .collect();
+            return self.lane_parents[Self::range(&self.lane_end, row)].chunks(self.hash_len.max(1)).collect();
         }
-        let parents = self.parent_hashes(row).map(graph::key);
+        let parents = self.parent_hashes(row);
         if self.is_stash(row) { parents.take(1).collect() } else { parents.collect() }
     }
 
@@ -349,7 +361,7 @@ impl HistoryIndex {
         let mut rows = Vec::with_capacity(range.len());
         for row in block * CHECKPOINT..range.end {
             let placement = decode(self.placements[row]);
-            let drawn = lanes.step(graph::key(self.hash_bytes(row)), &self.graph_parents(row), placement, row >= range.start);
+            let drawn = lanes.step(self.hash_bytes(row), &self.graph_parents(row), placement, row >= range.start);
             if row >= range.start {
                 rows.push(drawn.unwrap_or_else(|_| dot(row)));
             }
@@ -436,15 +448,8 @@ impl HistoryIndex {
         id
     }
     fn remember(&mut self, row: usize) {
-        use std::collections::hash_map::Entry as Slot;
-        // The first row keeps the key; a later row with the same key is searched linearly.
-        match self.lookup.entry(half(graph::key(self.hash_bytes(row)))) {
-            Slot::Vacant(slot) => {
-                slot.insert(row as u32);
-            }
-            Slot::Occupied(slot) if *slot.get() != row as u32 => self.collisions.push(row as u32),
-            Slot::Occupied(_) => {}
-        }
+        let hash = &self.hashes[row * self.hash_len..(row + 1) * self.hash_len];
+        remember(&mut self.lookup, &mut self.collisions, hash, row as u32);
     }
 
     /// Append one row copied from another listing with the same hash width.
@@ -630,14 +635,50 @@ impl HistoryIndex {
     }
 }
 
+/// The whole hashes of a stream's rows so far, looked up by their first bytes.
+/// The [`Builder`] keeps them while it streams: 20 bytes a row (32 for SHA-256)
+/// besides the lookup, given back when the stream ends.
+#[derive(Default)]
+struct Listed {
+    hashes: Vec<u8>,
+    hash_len: usize,
+    lookup: KeyMap,
+    collisions: Vec<u32>,
+}
+impl Listed {
+    fn hash(&self, row: u32) -> &[u8] {
+        let row = row as usize;
+        &self.hashes[row * self.hash_len..(row + 1) * self.hash_len]
+    }
+    fn contains(&self, hash: &[u8]) -> bool {
+        hash.len() == self.hash_len && find(&self.lookup, &self.collisions, hash, |row| self.hash(row)).is_some()
+    }
+    /// Add a hash; `false` when it is already here.
+    fn insert(&mut self, hash: &[u8]) -> Result<bool, Error> {
+        if self.hash_len == 0 {
+            self.hash_len = hash.len();
+        }
+        if hash.len() != self.hash_len {
+            return Err(Error::Invalid);
+        }
+        if self.contains(hash) {
+            return Ok(false);
+        }
+        let row = offset(self.hashes.len() / self.hash_len)?;
+        self.hashes.extend_from_slice(hash);
+        remember(&mut self.lookup, &mut self.collisions, hash, row);
+        Ok(true)
+    }
+}
+
 /// Places a stream's commits as rows: stashes above their base, graph lanes
 /// advanced and checkpointed, topology checked. Rows go into a segment that the
 /// stream hands out with [`Builder::take`].
 pub(crate) struct Builder {
     segment: HistoryIndex,
     lanes: Lanes,
-    /// Lane keys of the rows so far, to refuse a parent listed before its child.
-    seen: HashSet<u64, BuildHasherDefault<KeyHasher>>,
+    /// The rows so far, to refuse a commit listed twice or a parent listed before its child.
+    seen: Listed,
     raw: usize,
     stashes: Vec<Commit>,
     /// Stashes by the hash of their base commit.
@@ -659,7 +700,7 @@ impl Builder {
         let tips = stashes.iter().map(|stash| stash.hash.clone()).collect();
         let mut segment = HistoryIndex::new(layout, references);
         segment.checkpoints.push(Lanes::default());
-        Self { segment, lanes: Lanes::default(), seen: HashSet::default(), raw: 0, stashes, bases, tips, ordinary: HashSet::new() }
+        Self { segment, lanes: Lanes::default(), seen: Listed::default(), raw: 0, stashes, bases, tips, ordinary: HashSet::new() }
     }
     /// Rows placed so far, including those already taken.
     pub(crate) fn rows(&self) -> usize {
@@ -708,7 +749,6 @@ impl Builder {
         let width = if self.segment.layout == Layout::Dots {
             1
         } else {
-            let key = graph::key(&hash);
             let graph_parents = match placement {
                 Placement::Stash { .. } => commit.parents.iter().take(1).map(String::as_str).collect::<Vec<_>>(),
                 Placement::Commit { .. } => lanes
@@ -717,14 +757,12 @@ impl Builder {
                     .map(String::as_str)
                     .collect(),
             };
-            let graph_parents = graph_parents
-                .into_iter()
-                .map(|p| unhex(p).map(|p| graph::key(&p)))
-                .collect::<Result<Vec<_>, _>>()?;
-            if !self.seen.insert(key) || graph_parents.iter().any(|p| self.seen.contains(p)) {
+            let graph_parents = graph_parents.into_iter().map(unhex).collect::<Result<Vec<_>, _>>()?;
+            let graph_parents = graph_parents.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            if !self.seen.insert(&hash)? || graph_parents.iter().any(|p| self.seen.contains(p)) {
                 return Err(graph::GraphError::InvalidTopology.into());
             }
-            self.lanes.step(key, &graph_parents, placement, false)?.width
+            self.lanes.step(&hash, &graph_parents, placement, false)?.width
         };
         self.segment.push(commit, &hash, placement, lanes)?;
         self.segment.note_width(row, width);
@@ -814,5 +852,35 @@ mod tests {
         assert!(stored.check());
         stored.reindex();
         assert_eq!(stored.position(&commits[3].hash), Some(3));
+    }
+
+    #[test]
+    fn commits_whose_hashes_share_eight_bytes_keep_their_own_lanes() {
+        // A merge of two commits whose hashes differ only in their last byte,
+        // and the same history with hashes that differ from the first byte.
+        let history = |left: &str, right: &str| {
+            let mut commits = vec![commit(1, &[], "A", "merge"), commit(2, &[], "A", "left"), commit(3, &[], "A", "right"), commit(4, &[], "A", "base")];
+            commits[1].hash = left.to_owned();
+            commits[2].hash = right.to_owned();
+            commits[0].parents = vec![left.to_owned(), right.to_owned()];
+            commits[1].parents = vec![commits[3].hash.clone()];
+            commits[2].parents = vec![commits[3].hash.clone()];
+            HistoryIndex::from_commits(&commits, &[]).unwrap()
+        };
+        let shared = "ab".repeat(8);
+        let (left, right) = (format!("{shared}{}01", "0".repeat(22)), format!("{shared}{}02", "0".repeat(22)));
+        assert_eq!(graph::key(&unhex(&left).unwrap()), graph::key(&unhex(&right).unwrap()));
+        let colliding = history(&left, &right);
+        let distinct = history(&id(2), &id(3));
+        let graph = |index: &HistoryIndex| format!("{:?}", index.graph(0..4));
+        assert_eq!(graph(&colliding), graph(&distinct));
+        assert!(colliding.graph(0..1)[0].is_merge);
+        assert_eq!((colliding.position(&left), colliding.position(&right)), (Some(1), Some(2)));
+        // Listing the same commit twice is still refused.
+        let mut builder = Builder::new(Layout::Lanes, &[], &[]);
+        let mut twice = commit(5, &[], "A", "twice");
+        twice.hash = left.clone();
+        builder.push(twice.clone(), None).unwrap();
+        assert!(builder.push(twice, None).is_err());
     }
 }

@@ -78,6 +78,8 @@ pub(super) struct State {
     pub generation: u64,
     /// Cancels the latest read; its rows keep it to stop their stream when replaced.
     pub read_cancel: Cancellation,
+    /// When the latest read started, to time its first rows.
+    pub read_started: Option<Instant>,
     pub prewarm: bool,
     pub preview: Option<(shovel_core::git::Snapshot, chrono::DateTime<chrono::Utc>)>,
     pub initial_history: bool,
@@ -475,6 +477,7 @@ impl Tab {
         let previous_total = self.rows.as_ref().map(history_rows::Rows::total);
         let filtered = self.view.filter.filtered();
         let mut rows = history_rows::Rows::new(rows, self.view.generation, self.view.read_cancel.clone());
+        rows.first_rows = self.view.read_started.map(|started| started.elapsed());
         if !first && !filtered {
             // Keep the list's size until Git counts the new listing.
             rows.expected = previous_total;
@@ -562,23 +565,23 @@ impl Tab {
         let Some(rows) = &self.rows else {
             return strings::text("HistoryNotLoaded");
         };
-        let read = rows.len().to_string();
+        let (count, read) = (rows.len() as u64, rows.len().to_string());
         if let Some(error) = &rows.failed {
-            return strings::format("HistoryStreamFailed", &[&read, error]);
+            return strings::plural("HistoryStreamFailed", count, &[&read, error]);
         }
         if rows.streaming {
             return match rows.expected.filter(|expected| *expected > rows.len()) {
-                Some(expected) => strings::format("HistoryStreamingOf", &[&read, &expected.to_string()]),
-                None => strings::format("HistoryStreaming", &[&read]),
+                Some(expected) => strings::plural("HistoryStreamingOf", expected as u64, &[&read, &expected.to_string()]),
+                None => strings::plural("HistoryStreaming", count, &[&read]),
             };
         }
         if rows.is_empty() {
             return strings::text(if self.view.filter.filtered() { "HistoryFilterNoMatch" } else { "HistoryEmptyAll" });
         }
         if self.history.as_ref().is_some_and(|h| h.snapshot.shallow) {
-            return strings::format("HistoryShallowEnd", &[&read]);
+            return strings::plural("HistoryShallowEnd", count, &[&read]);
         }
-        strings::format("HistoryListed", &[&read])
+        strings::plural("HistoryListed", count, &[&read])
     }
 }
 

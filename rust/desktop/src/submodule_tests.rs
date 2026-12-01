@@ -442,7 +442,7 @@ fn sidebar_submodule_add_form_deinit_refusal_and_remove_review_stage_actual_targ
     });
     for line in [
         strings::format("SubmoduleRemoveEntry", &["modules/child"]),
-        strings::format("SubmoduleRemoveChanges", &["1"]),
+        strings::plural("SubmoduleRemoveChanges", 1, &["1"]),
         strings::text("SubmoduleRemoveStaged"),
     ] {
         assert!(lines.contains(&line), "{line} in {lines:?}");

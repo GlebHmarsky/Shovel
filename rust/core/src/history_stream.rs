@@ -159,6 +159,47 @@ impl Stream {
     }
 }
 
+/// Most rows one read ahead lists.
+pub const AHEAD_ROWS: usize = 256;
+
+impl Git {
+    /// Up to `rows` commits of All Commits after the first `skip`, read apart
+    /// from the stream so that a view far past it shows text sooner. Git still
+    /// walks the skipped commits but formats none of them. The tips are the
+    /// snapshot's own, in the order of the stream's `--branches --remotes
+    /// --tags HEAD`, so the commits are the stream's at those positions. The
+    /// rows draw as dots and do not append to a listing.
+    pub fn read_ahead(&self, history: &git::History, skip: usize, rows: usize, cancel: &Cancellation) -> Result<HistoryIndex, Error> {
+        let snapshot = &history.snapshot;
+        let mut tips = String::new();
+        for prefix in ["refs/heads/", "refs/remotes/", "refs/tags/"] {
+            for reference in snapshot.references.iter().filter(|reference| reference.name.starts_with(prefix)) {
+                tips.push_str(&reference.hash);
+                tips.push('\n');
+            }
+        }
+        if let Some(head) = &snapshot.head {
+            tips.push_str(head);
+            tips.push('\n');
+        }
+        let mut builder = Builder::new(Layout::Dots, &snapshot.references, &[]);
+        let rows = rows.min(AHEAD_ROWS);
+        if tips.is_empty() || rows == 0 {
+            return Ok(builder.take());
+        }
+        let mut args = vec!["log".into(), "--topo-order".into()];
+        args.extend(git::log_options());
+        args.extend([format!("--skip={skip}"), format!("--max-count={rows}"), "--stdin".into(), "--".into()]);
+        let mut request = self.request(&snapshot.worktree, args, Lifetime::Read, 4 * 1024 * 1024);
+        request.input = tips.into_bytes();
+        let result = git::require(process::run(&request, cancel, None)?)?;
+        for commit in git::parse_commits(&result.stdout, rows)? {
+            builder.push(commit, None)?;
+        }
+        Ok(builder.take())
+    }
+}
+
 impl Inner {
     /// The next whole record in the buffer, if one has arrived.
     fn record(&mut self, full_message: bool) -> Result<Option<Commit>, Error> {

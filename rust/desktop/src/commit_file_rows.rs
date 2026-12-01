@@ -219,7 +219,7 @@ pub(super) fn folder_row(
         Pane::Staged => "ChangesStaged",
         Pane::Unstaged | Pane::Combined => "ChangesUnstaged",
     });
-    let label = strings::format("CommitFolderRow", &[&pane, &folder.path, &files.to_string()]);
+    let label = strings::plural("CommitFolderRow", files as u64, &[&pane, &folder.path, &files.to_string()]);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::TreeItem, ui.is_enabled(), selected, &label));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(expanded));
     response.on_hover_text(&folder.path)

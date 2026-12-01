@@ -283,11 +283,15 @@ fn large_snapshot_groups_visible_rows_and_names_both_message_fields() {
         .clear();
     let out = released(h.render(vec![]));
     let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    // Empty panes show only their background; screen readers still hear that they are empty.
     for key in ["CommitNoStaged", "CommitNoUnstaged"] {
         assert!(
             nodes
                 .iter()
                 .any(|(_, n)| n.value() == Some(text(key).as_str()))
         );
+        assert!(!out.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == text(key))
+        }));
     }
 }

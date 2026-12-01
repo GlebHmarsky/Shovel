@@ -8,10 +8,7 @@ Reference: Fork shows first history rows in about 0.4 s. Measure with `scripts/M
 
 ## Continuous History
 
-Shipped 0.70.0. Left:
-
-- [ ] **P2** **Jump-ahead reads.** Rows fill in Git's order only; dragging far down shows placeholders until the stream gets there. Read the range on screen first (graph lanes need the rows before it, so this needs a lane checkpoint or a second, graph-less read).
-- [ ] **P2** **Full hashes in the graph.** Lanes and the duplicate check compare 8-byte hash prefixes (a clash is about 1 in 10⁸ for a million commits); compare full hashes on a prefix match.
+Shipped 0.70.0; jump-ahead reads and whole-hash lanes in 0.73.0. A jump far past the stream reads up to 256 rows ahead (`git log --skip`) when that beats the stream: about 0.5 s instead of 9 s to the end of a 1M-commit repository with a commit-graph file; without one, Git walks everything first, so a jump to the middle gains little.
 
 ## Instant tab switching with bounded memory
 

@@ -106,11 +106,11 @@ impl Workspace {
                         }
                     });
                 } else if rows.is_empty() && !rows.streaming {
-                    ui.label(strings::text("HistoryEmptyAll"));
+                    workspace_style::empty_state(ui, &strings::text("HistoryEmptyAll"));
                 } else if let Some(error) = &rows.failed {
                     ui.colored_label(
                         palette.diff_removed_text,
-                        strings::format("HistoryStreamFailed", &[&rows.len().to_string(), error]),
+                        strings::plural("HistoryStreamFailed", rows.len() as u64, &[&rows.len().to_string(), error]),
                     );
                 }
                 let mut row_focus = None;
@@ -147,6 +147,7 @@ impl Workspace {
                 }
                 let filtered_rows = filtered;
                 let total = rows.total();
+                let mut visible = 0..0;
                 let scroll_output = scroll.show_rows(ui, HEIGHT, total, |ui, range| {
                     let lanes = rows.index.width(range.clone());
                     let first = range.start;
@@ -247,10 +248,46 @@ impl Workspace {
                             }
                         });
                     }
-                    for _ in read.end.max(range.start)..range.end {
-                        history_row::placeholder(ui, lanes, &palette);
+                    for index in read.end.max(range.start)..range.end {
+                        let Some(entry) = rows.ahead_entry(index) else {
+                            history_row::placeholder(ui, lanes, &palette);
+                            continue;
+                        };
+                        ui.push_id(&entry.commit.hash, |ui| {
+                            let style = history_row::Style {
+                                list_focused: false,
+                                selected: false,
+                                peer: false,
+                                refs_right,
+                                worktree: &tab.path,
+                                incoming: tab.divergence.is_incoming(&entry.commit.hash),
+                                current_ref: current_ref.as_deref(),
+                                inline_description,
+                                current_lane_color: None,
+                            };
+                            history_row::provisional(ui, &entry, lanes, style, &palette)
+                        });
                     }
+                    visible = range;
                 });
+                // Reads ahead list All Commits, so a filtered listing has none.
+                let visible = if filtered_rows { 0..0 } else { visible };
+                if let (Some(read), Some(git), Some(history)) =
+                    (rows.read_ahead(visible, std::time::Instant::now()), &self.git, &tab.history)
+                {
+                    let cancel = Cancellation::default();
+                    let sender = rows.reading_ahead(&read, cancel.clone());
+                    let lease = self.read_workers.start(cancel.clone());
+                    let git = git.as_ref().clone().with_foreground_reads(true);
+                    let (history, ctx) = (history.clone(), ctx.clone());
+                    // Without a worker the dropped sender ends the read as failed.
+                    let _ = thread::Builder::new().spawn(move || {
+                        let _lease = lease;
+                        let index = git.read_ahead(&history, read.skip, read.rows, &cancel).ok();
+                        let _ = sender.send((read.generation, index));
+                        ctx.request_repaint();
+                    });
+                }
                 tab.view.offset = scroll_output.state.clamped_offset();
                 if rows.streaming && scroll_output.inner_rect.height() > 0. {
                     // Placeholders stay on screen until their rows arrive.
