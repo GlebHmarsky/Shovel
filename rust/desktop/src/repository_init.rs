@@ -165,17 +165,12 @@ fn disclosure(ui: &mut egui::Ui, open: &mut bool, label: &str) -> egui::Response
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_expanded(expanded));
     let painter = ui.painter();
-    let center = egui::pos2(rect.left() + 9., rect.center().y);
-    let points = if expanded {
-        [(-4.5, -2.5), (4.5, -2.5), (0., 3.5)]
+    let caret = if expanded {
+        crate::workspace_style::icon::CARET_DOWN
     } else {
-        [(-2.5, -4.5), (-2.5, 4.5), (3.5, 0.)]
+        crate::workspace_style::icon::CARET_RIGHT
     };
-    painter.add(egui::Shape::convex_polygon(
-        points.map(|(x, y)| center + egui::vec2(x, y)).to_vec(),
-        color,
-        egui::Stroke::NONE,
-    ));
+    crate::workspace_style::paint_icon(ui, egui::pos2(rect.left() + 9., rect.center().y), caret, 12., color);
     if response.has_focus() {
         painter.rect_stroke(
             rect,

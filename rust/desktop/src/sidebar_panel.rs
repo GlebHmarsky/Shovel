@@ -68,7 +68,7 @@ impl Workspace {
                                 None
                             };
                             let open = self.settings.sidebar_section_open(&tab.path, key);
-                            let group = egui::CollapsingHeader::new(
+                            let group = crate::workspace_style::collapsing_header(
                                 RichText::new(format!(
                                     "{}  {}",
                                     strings::text(key),
@@ -231,7 +231,7 @@ impl Workspace {
                                                 let prefix = format!("refs/remotes/{name}/");
                                                 let remote_section = format!("Remotes/{name}");
                                                 let remote_open = self.settings.sidebar_section_open(&tab.path, &remote_section);
-                                                let remote = egui::CollapsingHeader::new(name)
+                                                let remote = crate::workspace_style::collapsing_header(name)
                                                     .open(Some(remote_open))
                                                     .id_salt((tab.id, "remote", name))
                                                     .show(ui, |ui| {
@@ -454,7 +454,7 @@ impl Workspace {
                                                     };
                                                     let push = blocked.or(snapshot.remotes.is_empty().then_some("RepositoryNeedRemote"));
                                                     ui.add_enabled_ui(push.is_none(), |ui| {
-                                                        ui.menu_button(strings::text("TagPushTo"), |ui| {
+                                                        crate::workspace_style::submenu(ui, strings::text("TagPushTo"), |ui| {
                                                             for remote in &snapshot.remotes {
                                                                 if ui.button(remote).clicked() {
                                                                     management = Some(management::Request::PushTag {

@@ -445,7 +445,7 @@ impl Inspector {
                         ui.label(&self.status);
                     });
                     if !self.output.is_empty() {
-                        ui.collapsing(text("ActionOutput"), |ui| {
+                        crate::workspace_style::collapsing_header(text("ActionOutput")).show(ui, |ui| {
                             egui::ScrollArea::vertical()
                                 .max_height(100.)
                                 .show(ui, |ui| {

@@ -204,7 +204,7 @@ impl Options {
         let remote_label = ui.label(text("ActionRemote"));
         let old = self.remote.clone();
         ui.add_enabled_ui(self.kind != Kind::Fetch || !self.all_remotes, |ui| {
-            egui::ComboBox::from_id_salt("remote")
+            egui::ComboBox::from_id_salt("remote").icon(crate::workspace_style::combo_caret)
                 .width(field_width)
                 .selected_text(display_network_target(&self.remote))
                 .show_ui(ui, |ui| {
@@ -225,7 +225,7 @@ impl Options {
             } else {
                 format!("{}/{}", self.remote, self.branch)
             };
-            egui::ComboBox::from_id_salt("remote-branch")
+            egui::ComboBox::from_id_salt("remote-branch").icon(crate::workspace_style::combo_caret)
                 .width(field_width)
                 .selected_text(branch)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -275,7 +275,7 @@ impl Options {
                 let source = ui.label(text("ActionBranchLabel"));
                 if self.remember {
                     let old = self.source.clone();
-                    egui::ComboBox::from_id_salt("source")
+                    egui::ComboBox::from_id_salt("source").icon(crate::workspace_style::combo_caret)
                         .width(field_width)
                         .selected_text(display_network_target(&self.source))
                         .show_ui(ui, |ui| {

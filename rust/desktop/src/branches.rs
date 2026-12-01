@@ -461,7 +461,7 @@ impl Dialogs {
                         }
                     }
                     ui.separator();
-                    ui.menu_button(text("BranchManageTitleDeleteBranch"), |ui| {
+                    crate::workspace_style::submenu(ui, text("BranchManageTitleDeleteBranch"), |ui| {
                         for reference in snapshot
                             .references
                             .iter()
@@ -714,7 +714,7 @@ impl Dialogs {
                                 )
                                 .labelled_by(name_label.id);
                             let start_label = ui.label(text("ActionStart"));
-                            egui::ComboBox::from_id_salt("branch-start")
+                            egui::ComboBox::from_id_salt("branch-start").icon(crate::workspace_style::combo_caret)
                                 .selected_text(start.as_str())
                                 .width(ui.available_width().min(620.))
                                 .show_ui(ui, |ui| {
@@ -761,7 +761,7 @@ impl Dialogs {
                             ui.label(text(action.explanation()));
                             ui.add_space(10.);
                             let branch_label = ui.label(text("BranchManageLocalBranch"));
-                            let picker = egui::ComboBox::from_id_salt("branch")
+                            let picker = egui::ComboBox::from_id_salt("branch").icon(crate::workspace_style::combo_caret)
                                 .selected_text(branch.trim_start_matches("refs/heads/"))
                                 .width(ui.available_width().min(620.))
                                 .show_ui(ui, |ui| {
@@ -795,7 +795,7 @@ impl Dialogs {
                             }
                             if *action == Management::SetUpstream {
                                 let upstream_label = ui.label(text("BranchManageRemoteBranch"));
-                                egui::ComboBox::from_id_salt("upstream")
+                                egui::ComboBox::from_id_salt("upstream").icon(crate::workspace_style::combo_caret)
                                     .selected_text(upstream.trim_start_matches("refs/remotes/"))
                                     .width(ui.available_width().min(620.))
                                     .show_ui(ui, |ui| {

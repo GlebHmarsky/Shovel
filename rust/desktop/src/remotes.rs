@@ -333,7 +333,7 @@ impl Dialogs {
                             }
                             let before = *selected;
                             let label = ui.label(text("RemoteAddName"));
-                            let picker = egui::ComboBox::from_id_salt("remote")
+                            let picker = egui::ComboBox::from_id_salt("remote").icon(crate::workspace_style::combo_caret)
                                 .width(ui.available_width())
                                 .selected_text(&reviewed.remotes[*selected].name)
                                 .show_ui(ui, |ui| {

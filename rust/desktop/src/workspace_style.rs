@@ -470,10 +470,8 @@ pub fn swatch(ui: &mut egui::Ui, color: Option<Color32>, selected: bool, name: &
         if let Some(color) = color {
             painter.circle(center, disc, color, Stroke::new(1., p.border));
         } else {
-            let stroke = Stroke::new(1.5, p.muted);
-            painter.circle_stroke(center, disc - 0.5, stroke);
-            let slash = egui::vec2(1., -1.) * (disc - 0.5) * std::f32::consts::FRAC_1_SQRT_2;
-            painter.line_segment([center - slash, center + slash], stroke);
+            // Phosphor's prohibit sign, its ring the disc's size.
+            paint_icon(ui, center, icon::PROHIBIT, 23., p.muted);
         }
         if response.has_focus() {
             painter.rect_stroke(rect, radius::SMALL, Stroke::new(1., p.focus), egui::StrokeKind::Inside);
@@ -527,13 +525,7 @@ fn dialog_heading(ui: &mut egui::Ui, title: &str, dismissible: bool) -> bool {
                         egui::StrokeKind::Inside,
                     );
                 }
-                let center = rect.center();
-                for direction in [egui::vec2(4.5, 4.5), egui::vec2(4.5, -4.5)] {
-                    painter.line_segment(
-                        [center - direction, center + direction],
-                        Stroke::new(1.5, foreground),
-                    );
-                }
+                paint_icon(ui, rect.center(), icon::X, 16., foreground);
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 28.),
                     egui::Layout::left_to_right(egui::Align::Center),
@@ -898,7 +890,10 @@ pub fn action_with_count(
         response
     })
 }
-/// The chevron is drawn from geometry so it survives system font substitution.
+/// Size of the caret on the narrow options buttons beside a toolbar action.
+const OPTIONS_CARET: f32 = 12.;
+
+/// A narrow button showing only a down caret, beside the action whose options it opens.
 pub fn options_button(ui: &mut egui::Ui, label: String, enabled: bool) -> egui::Response {
     let response = ui.add_enabled(
         enabled,
@@ -907,16 +902,7 @@ pub fn options_button(ui: &mut egui::Ui, label: String, enabled: bool) -> egui::
             .frame_when_inactive(false),
     );
     let p = Palette::current(ui);
-    let center = response.rect.center();
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![
-            center + egui::vec2(-3.5, -1.5),
-            center + egui::vec2(3.5, -1.5),
-            center + egui::vec2(0., 2.5),
-        ],
-        if enabled { p.text } else { p.disabled },
-        Stroke::NONE,
-    ));
+    paint_icon(ui, response.rect.center(), icon::CARET_DOWN, OPTIONS_CARET, if enabled { p.text } else { p.disabled });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
     response.on_hover_text(label)
 }
@@ -996,16 +982,8 @@ pub fn options_menu(
         .frame_when_inactive(false);
     let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, content);
     let p = Palette::current(ui);
-    let center = response.rect.center();
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![
-            center + egui::vec2(-3.5, -1.5),
-            center + egui::vec2(3.5, -1.5),
-            center + egui::vec2(0., 2.5),
-        ],
-        if ui.is_enabled() { p.text } else { p.disabled },
-        Stroke::NONE,
-    ));
+    let color = if ui.is_enabled() { p.text } else { p.disabled };
+    paint_icon(ui, response.rect.center(), icon::CARET_DOWN, OPTIONS_CARET, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
     response.on_hover_text(label)
 }
@@ -1159,14 +1137,35 @@ const ICON_FAMILY: &str = "icons";
 /// Phosphor codepoints (`@phosphor-icons/web` 2.1.2, `src/regular/style.css`).
 pub mod icon {
     pub const ARROW_BEND_UP_RIGHT: char = '\u{e026}';
+    pub const ARROW_RIGHT: char = '\u{e06c}';
     pub const CARET_DOWN: char = '\u{e136}';
+    pub const CARET_RIGHT: char = '\u{e13a}';
     pub const CHECK: char = '\u{e182}';
+    pub const COPY: char = '\u{e1ca}';
+    pub const DOTS_SIX_VERTICAL: char = '\u{eae2}';
+    pub const FILE: char = '\u{e230}';
+    pub const FOLDER: char = '\u{e24a}';
     pub const FOLDER_OPEN: char = '\u{e256}';
     pub const GIT_MERGE: char = '\u{e280}';
     pub const LIST: char = '\u{e2f0}';
+    pub const LIST_CHECKS: char = '\u{eadc}';
+    pub const MAGNIFYING_GLASS: char = '\u{e30c}';
+    pub const MINUS: char = '\u{e32a}';
+    pub const PROHIBIT: char = '\u{e3de}';
+    pub const SQUARE: char = '\u{e45e}';
     pub const STACK: char = '\u{e466}';
     pub const TAG: char = '\u{e478}';
     pub const TERMINAL_WINDOW: char = '\u{eae8}';
+    pub const TREE_VIEW: char = '\u{ee48}';
+    pub const X: char = '\u{e4f6}';
+
+    /// Every glyph above, for the font and rendering checks.
+    #[cfg(test)]
+    pub const ALL: [char; 22] = [
+        ARROW_BEND_UP_RIGHT, ARROW_RIGHT, CARET_DOWN, CARET_RIGHT, CHECK, COPY, DOTS_SIX_VERTICAL,
+        FILE, FOLDER, FOLDER_OPEN, GIT_MERGE, LIST, LIST_CHECKS, MAGNIFYING_GLASS, MINUS, PROHIBIT,
+        SQUARE, STACK, TAG, TERMINAL_WINDOW, TREE_VIEW, X,
+    ];
 }
 
 fn add_icon_font(definitions: &mut egui::FontDefinitions) {
@@ -1241,6 +1240,53 @@ pub fn paint_glyph(ui: &egui::Ui, center: egui::Pos2, glyph: Glyph, size: f32, c
         }
     }
     painter.galley(center - galley.size() / 2., std::sync::Arc::new(mirrored), color);
+}
+
+/// Size of the carets on disclosure headers, drop-down boxes and submenu items.
+const SMALL_CARET: f32 = 12.;
+
+/// The icon for [`egui::CollapsingHeader::icon`]: a caret pointing right while closed and
+/// down while open, in the header's text color.
+pub fn collapsing_caret(ui: &mut egui::Ui, openness: f32, response: &egui::Response) {
+    let color = ui.style().interact(response).fg_stroke.color;
+    let glyph = if openness < 0.5 { icon::CARET_RIGHT } else { icon::CARET_DOWN };
+    paint_icon(ui, response.rect.center(), glyph, SMALL_CARET, color);
+}
+
+/// An [`egui::CollapsingHeader`] with the [`collapsing_caret`] instead of egui's triangle.
+pub fn collapsing_header(text: impl Into<egui::WidgetText>) -> egui::CollapsingHeader {
+    egui::CollapsingHeader::new(text).icon(collapsing_caret)
+}
+
+/// The icon for [`egui::ComboBox::icon`]: a down caret in the box's text color.
+pub fn combo_caret(ui: &egui::Ui, rect: egui::Rect, visuals: &egui::style::WidgetVisuals, _open: bool) {
+    paint_icon(ui, rect.center(), icon::CARET_DOWN, SMALL_CARET, visuals.fg_stroke.color);
+}
+
+/// [`egui::Ui::menu_button`], but a submenu item inside a menu ends in a right caret instead
+/// of egui's triangle.
+pub fn submenu<'a, R>(
+    ui: &mut egui::Ui,
+    atoms: impl egui::IntoAtoms<'a>,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    if !egui::containers::menu::is_in_menu(ui) {
+        return ui.menu_button(atoms, contents);
+    }
+    let caret: egui::Atom<'static> = egui::AtomKind::closure(|ui, _| {
+        let size = egui::Vec2::splat(ui.spacing().icon_width);
+        let paint = |ui: &egui::Ui, args: egui::AtomPaintArgs| {
+            paint_icon(ui, args.rect.center(), icon::CARET_RIGHT, SMALL_CARET, args.fallback_text_color);
+        };
+        egui::IntoSizedResult {
+            intrinsic_size: size,
+            sized: egui::SizedAtomKind::Paint { paint: std::sync::Arc::new(paint), size },
+        }
+    })
+    .into();
+    let button = egui::Button::new(atoms).right_text(caret);
+    let (response, inner) = egui::containers::menu::SubMenuButton::from_button(button).ui(ui, contents);
+    egui::InnerResponse::new(inner.map(|inner| inner.inner), response)
 }
 
 pub fn install_windows_font(ctx: &egui::Context) {
@@ -1596,11 +1642,7 @@ mod icon_tests {
         install_icon_font(&ctx);
         ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
         let font = egui::FontId::new(16., egui::FontFamily::Name(ICON_FAMILY.into()));
-        for glyph in [
-            icon::ARROW_BEND_UP_RIGHT, icon::CARET_DOWN,
-            icon::CHECK, icon::FOLDER_OPEN, icon::GIT_MERGE, icon::LIST,
-            icon::STACK, icon::TAG, icon::TERMINAL_WINDOW,
-        ] {
+        for glyph in icon::ALL {
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&font, glyph)), "missing U+{:04X}", glyph as u32);
         }
     }
@@ -1641,18 +1683,26 @@ mod icon_tests {
         (clear.iter().fold(0f32, |m, c| m.max(1. - c)), single)
     }
 
-    /// Paints with `paint` in one frame at `zoom`, enabled or disabled, and tessellates it.
-    fn icon_meshes(zoom: f32, enabled: bool, paint: &dyn Fn(&mut egui::Ui)) -> (Vec<egui::Mesh>, f32) {
+    /// A context with the icon font at `zoom`, its fonts already built.
+    fn icon_context(zoom: f32) -> egui::Context {
         let ctx = egui::Context::default();
         install_icon_font(&ctx);
         ctx.set_zoom_factor(zoom);
         ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
+        ctx
+    }
+
+    /// Paints with `paint` in one frame, enabled or disabled, and tessellates it. Also returns
+    /// whether it drew strokes or outlines (lines, paths, circles, rectangles) rather than one
+    /// glyph or one flat mesh: an icon drawn from those is a hand-drawn substitute.
+    fn icon_meshes(ctx: &egui::Context, enabled: bool, paint: &dyn Fn(&mut egui::Ui)) -> (Vec<egui::Mesh>, f32, bool) {
         let mut output = ctx.run_ui(Default::default(), |ui| {
             ui.add_enabled_ui(enabled, |ui| paint(ui));
         });
         let shapes = std::mem::take(&mut output.shapes);
         let pixels_per_point = output.pixels_per_point;
         output.drop_without_applying_deltas();
+        let hand_drawn = shapes.iter().any(|clipped| !matches!(clipped.shape, egui::Shape::Text(_) | egui::Shape::Mesh(_)));
         let meshes = ctx
             .tessellate(shapes, pixels_per_point)
             .into_iter()
@@ -1661,11 +1711,11 @@ mod icon_tests {
                 egui::epaint::Primitive::Callback(_) => None,
             })
             .collect();
-        (meshes, pixels_per_point)
+        (meshes, pixels_per_point, hand_drawn)
     }
 
     #[test]
-    fn sync_and_branch_icons_render_evenly_in_normal_gray_and_accent_at_100_and_150_percent() {
+    fn every_icon_renders_evenly_in_normal_gray_and_accent_at_100_and_150_percent() {
         // The check itself: two overlapping translucent squares are a seam.
         let square = |x: f32| vec![egui::pos2(x, 0.), egui::pos2(x + 8., 0.), egui::pos2(x + 8., 8.), egui::pos2(x, 8.)];
         let gray = Color32::from_gray(120).gamma_multiply(0.5);
@@ -1675,14 +1725,41 @@ mod icon_tests {
         assert!(blended > single + 0.1, "the overlap check misses a seam: {blended} vs {single}");
 
         let center = egui::pos2(40., 30.);
-        type Paint<'a> = &'a dyn Fn(&mut egui::Ui, Color32);
-        let icons: [(&str, Paint); 5] = [
-            ("Sync", &|ui, color| paint_sync_icon(ui.painter(), center, color)),
-            ("Pull", &|ui, color| network_arrow(ui.painter(), center, color, false, false)),
-            ("Push", &|ui, color| network_arrow(ui.painter(), center, color, false, true)),
-            ("Branch toolbar", &|ui, color| paint_glyph(ui, center, BRANCH_GLYPH, 20., color)),
-            ("Branch row", &|ui, color| paint_glyph(ui, center, BRANCH_GLYPH, 14., color)),
+        type Paint = Box<dyn Fn(&mut egui::Ui, Color32)>;
+        let mut icons: Vec<(String, Paint)> = vec![
+            ("Sync".into(), Box::new(move |ui, color| paint_sync_icon(ui.painter(), center, color))),
+            ("Pull".into(), Box::new(move |ui, color| network_arrow(ui.painter(), center, color, false, false))),
+            ("Push".into(), Box::new(move |ui, color| network_arrow(ui.painter(), center, color, false, true))),
+            ("Branch toolbar".into(), Box::new(move |ui, color| paint_glyph(ui, center, BRANCH_GLYPH, 20., color))),
+            ("Branch row".into(), Box::new(move |ui, color| paint_glyph(ui, center, BRANCH_GLYPH, 14., color))),
+            ("Options caret".into(), Box::new(move |ui, color| paint_icon(ui, center, icon::CARET_DOWN, OPTIONS_CARET, color))),
         ];
+        // Every Phosphor glyph at the small, row and toolbar sizes Shovel paints.
+        for glyph in icon::ALL {
+            for size in [9., 12., 16., 20., 36.] {
+                let paint = move |ui: &mut egui::Ui, color| paint_icon(ui, center, glyph, size, color);
+                icons.push((format!("U+{:04X} at {size}", glyph as u32), Box::new(paint)));
+            }
+        }
+        // egui's disclosure and drop-down hooks, closed and open.
+        for openness in [0., 1.] {
+            let paint = move |ui: &mut egui::Ui, color: Color32| {
+                ui.visuals_mut().widgets.inactive.fg_stroke.color = color;
+                ui.visuals_mut().widgets.noninteractive.fg_stroke.color = color;
+                let response = ui.allocate_rect(egui::Rect::from_center_size(center, egui::Vec2::splat(14.)), egui::Sense::hover());
+                collapsing_caret(ui, openness, &response);
+            };
+            icons.push((format!("Collapsing caret {openness}"), Box::new(paint)));
+        }
+        icons.push((
+            "Combo caret".into(),
+            Box::new(move |ui, color| {
+                let mut visuals = ui.visuals().widgets.inactive;
+                visuals.fg_stroke.color = color;
+                combo_caret(ui, egui::Rect::from_center_size(center, egui::Vec2::splat(14.)), &visuals, false);
+            }),
+        ));
+        let contexts = [(1., icon_context(1.)), (1.5, icon_context(1.5))];
         for dark in [false, true] {
             let p = Palette::for_mode(dark);
             // Normal (the in-sync green, text), gray in a disabled toolbar, a translucent gray, accent.
@@ -1693,11 +1770,12 @@ mod icon_tests {
                 ("translucent gray", true, p.disabled.gamma_multiply(0.6)),
                 ("accent", true, p.accent),
             ];
-            for zoom in [1., 1.5] {
-                for (name, paint) in icons {
+            for (zoom, ctx) in &contexts {
+                for (name, paint) in &icons {
                     for (variant, enabled, color) in colors {
-                        let (meshes, pixels_per_point) = icon_meshes(zoom, enabled, &|ui| paint(ui, color));
+                        let (meshes, pixels_per_point, hand_drawn) = icon_meshes(ctx, enabled, &|ui| paint(ui, color));
                         assert!(meshes.iter().any(|m| !m.indices.is_empty()), "{name} drew nothing");
+                        assert!(!hand_drawn, "{name}: drawn from strokes rather than a glyph or one flat shape");
                         let (blended, single) = blended_alpha(&meshes, pixels_per_point);
                         if variant == "disabled" || variant == "translucent gray" {
                             assert!(single < 0.99, "{name} {variant}: expected a translucent color, got {single}");

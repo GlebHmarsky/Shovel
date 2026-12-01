@@ -479,7 +479,7 @@ impl Pane {
             self.tool.clone()
         };
         ui.add_enabled_ui(!self.busy, |ui| {
-            egui::ComboBox::from_id_salt(("conflict-tool", &self.path))
+            egui::ComboBox::from_id_salt(("conflict-tool", &self.path)).icon(crate::workspace_style::combo_caret)
                 .width(165.)
                 .selected_text(name)
                 .show_ui(ui, |ui| {
@@ -519,11 +519,19 @@ impl Pane {
                     let label = ui
                         .add(
                             egui::Label::new(
-                                egui::RichText::new(format!("▤  {}", path.visual())).monospace(),
+                                // Room for the file icon painted at the start.
+                                egui::RichText::new(format!("   {}", path.visual())).monospace(),
                             )
                             .truncate(),
                         )
                         .on_hover_text(path.spoken());
+                    crate::workspace_style::paint_icon(
+                        ui,
+                        egui::pos2(label.rect.left() + 8., label.rect.center().y),
+                        crate::workspace_style::icon::FILE,
+                        16.,
+                        ui.visuals().text_color(),
+                    );
                     ui.ctx()
                         .accesskit_node_builder(label.id, |node| node.set_label(path.spoken()));
                     ui.add_space(12.);

@@ -212,7 +212,7 @@ impl Actions {
             command = Some(Command::Open);
         }
         if !revision {
-            ui.menu_button(text("FileExternalDiff"), |ui| {
+            crate::workspace_style::submenu(ui, text("FileExternalDiff"), |ui| {
                 if ui.button(text("HistoricalDiffPrevious")).clicked() {
                     command = Some(Command::Diff(false));
                 }
@@ -230,7 +230,7 @@ impl Actions {
                 command = Some(Command::Restore(false));
             }
         } else {
-            ui.menu_button(text("HistoricalRestore"), |ui| {
+            crate::workspace_style::submenu(ui, text("HistoricalRestore"), |ui| {
                 if ui.button(text("HistoricalStateAt")).clicked() {
                     command = Some(Command::Restore(false));
                 }
@@ -685,7 +685,7 @@ fn tree_rows(
     }
     for (folder, children) in folders {
         let nested = format!("{prefix}{folder}/");
-        egui::CollapsingHeader::new(folder)
+        crate::workspace_style::collapsing_header(folder)
             .id_salt(&nested)
             .default_open(selected.starts_with(&nested))
             .show(ui, |ui| tree_rows(ui, &children, &nested, selected, next));

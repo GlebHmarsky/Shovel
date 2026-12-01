@@ -309,19 +309,18 @@ impl Editor {
         if focused && selected {
             painter.rect_stroke(rect, 3., egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
         }
-        // A grip of three short lines: rows can be dragged.
-        let grip = egui::Rect::from_center_size(egui::pos2(rect.left() + 12., rect.center().y), egui::vec2(10., 9.));
-        for y in [grip.top(), grip.center().y, grip.bottom()] {
-            painter.line_segment([egui::pos2(grip.left(), y), egui::pos2(grip.right(), y)], egui::Stroke::new(1.2, palette.muted));
-        }
         let foreground = if selected && focused { palette.selection_text } else { palette.text };
+        // A grip: rows can be dragged. It stays visible on the active selection.
+        let grip = egui::pos2(rect.left() + 12., rect.center().y);
+        let grip_color = if selected && focused { foreground } else { palette.muted };
+        workspace_style::paint_icon(ui, grip, workspace_style::icon::DOTS_SIX_VERTICAL, 16., grip_color);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.with_min_x(rect.left() + 26.).shrink2(egui::vec2(0., 2.)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let sha = short(&row.commit.hash).to_owned();
-        let step = egui::ComboBox::from_id_salt(("rebase-step", &row.commit.hash))
+        let step = egui::ComboBox::from_id_salt(("rebase-step", &row.commit.hash)).icon(crate::workspace_style::combo_caret)
             .width(96.)
             .selected_text(step_label(row.step))
             .show_ui(&mut child, |ui| {
@@ -423,7 +422,7 @@ impl Editor {
         list
     }
 
-    /// "5 commits → 3", with the arrow drawn, then why Apply is disabled.
+    /// "5 commits → 3", with an arrow icon, then why Apply is disabled.
     fn status(&self, ui: &mut egui::Ui, problem: Option<&'static str>) {
         let palette = workspace_style::Palette::current(ui);
         let before = self.rows.len();
@@ -433,11 +432,7 @@ impl Editor {
             let summary = format("RebaseEditorResult", &[&before.to_string(), &after.to_string()]);
             ui.label(count(before)).on_hover_text(&summary);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(20., 14.), egui::Sense::hover());
-            let stroke = egui::Stroke::new(1.5, palette.text);
-            let (left, right) = (rect.left_center() + egui::vec2(3., 0.), rect.right_center() - egui::vec2(3., 0.));
-            ui.painter().line_segment([left, right], stroke);
-            ui.painter().line_segment([right, right + egui::vec2(-5., -4.)], stroke);
-            ui.painter().line_segment([right, right + egui::vec2(-5., 4.)], stroke);
+            workspace_style::paint_icon(ui, rect.center(), workspace_style::icon::ARROW_RIGHT, 16., palette.text);
             ui.label(after.to_string()).on_hover_text(&summary);
             if let Some(problem) = problem {
                 ui.add_space(8.);

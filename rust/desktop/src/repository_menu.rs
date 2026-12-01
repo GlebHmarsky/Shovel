@@ -242,12 +242,12 @@ impl Workspace {
             }
             ui.separator();
         }
-        ui.menu_button(strings::text("RepositoryGitFlow"), |ui| {
+        crate::workspace_style::submenu(ui, strings::text("RepositoryGitFlow"), |ui| {
             for item in [Item::FlowInit, Item::Feature(false), Item::Feature(true)] {
                 self.repository_row(ui, item);
             }
         });
-        ui.menu_button(strings::text("RepositoryGitLfs"), |ui| {
+        crate::workspace_style::submenu(ui, strings::text("RepositoryGitLfs"), |ui| {
             for item in [
                 Item::LfsInstall,
                 Item::LfsFetch,
