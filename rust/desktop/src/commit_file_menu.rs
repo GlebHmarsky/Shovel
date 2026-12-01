@@ -800,7 +800,7 @@ impl Editor {
         );
         let context = selection.context;
         let entries = selection.entries;
-        let (_, accepted) = self.scheduler.submit(
+        let (request, accepted) = self.scheduler.reserve(
             context.repository.identity.fingerprint.clone(),
             shovel_core::case::path_key(&context.repository.common_directory),
             match action {
@@ -820,38 +820,57 @@ impl Editor {
                 ),
             },
             Lane::WorkingCopy,
-            move || {
-                let _ = tx.send(Event::FileStarted(action));
-                ctx.request_repaint();
-                let result = match action {
-                    FileAction::Discard => git.discard_files(&context, &entries),
-                    FileAction::Stash => git.stash_files(&context, &entries, &message),
-                    FileAction::ExternalDiff => git.external_file_diff(&context, &entries),
-                    FileAction::Rules(action) => git.edit_file_rules(&context, &entries, action),
-                    FileAction::Ignore(action, _) => match &target {
-                        Some(target) => git.edit_ignore_rules(&context, &entries, action, target),
-                        None => Err(operation::Error::Code("FileIgnoreTargetChanged")),
-                    },
-                };
-                let outcome = if result.as_ref().is_ok_and(files::Completed::succeeded) {
-                    Outcome::Succeeded
-                } else {
-                    Outcome::Failed
-                };
-                let _ = tx.send(Event::FileCompleted(action, Box::new(result)));
-                ctx.request_repaint();
-                outcome
-            },
             move |_| {
                 let _ = dropped.send(Event::Removed);
                 drop_ctx.request_repaint();
             },
         );
-        if accepted {
-            self.busy = true;
-            self.status = Some(text("OperationWaiting"));
-            self.output.clear();
-            self.operation_output.clear();
+        if !accepted {
+            return;
+        }
+        // A discard reports Git LFS downloads to the header and Activity under its request.
+        let progress = self.progress.clone().filter(|_| action == FileAction::Discard);
+        let key = crate::header_status::Key::Request(request);
+        self.scheduler.activate(request, move || {
+            let _ = tx.send(Event::FileStarted(action));
+            ctx.request_repaint();
+            let observer = progress.as_ref().map(|board| board.observe(key.clone(), &ctx, None));
+            let result = match action {
+                FileAction::Discard => git.discard_files_observed(&context, &entries, observer),
+                FileAction::Stash => git.stash_files(&context, &entries, &message),
+                FileAction::ExternalDiff => git.external_file_diff(&context, &entries),
+                FileAction::Rules(action) => git.edit_file_rules(&context, &entries, action),
+                FileAction::Ignore(action, _) => match &target {
+                    Some(target) => git.edit_ignore_rules(&context, &entries, action, target),
+                    None => Err(operation::Error::Code("FileIgnoreTargetChanged")),
+                },
+            };
+            if let Some(board) = &progress {
+                board.forget(&key);
+            }
+            let outcome = if result.as_ref().is_ok_and(files::Completed::succeeded) {
+                Outcome::Succeeded
+            } else {
+                Outcome::Failed
+            };
+            let _ = tx.send(Event::FileCompleted(action, Box::new(result)));
+            ctx.request_repaint();
+            outcome
+        });
+        self.busy = true;
+        self.status = Some(text("OperationWaiting"));
+        self.output.clear();
+        self.operation_output.clear();
+        if action == FileAction::Discard {
+            self.start_file_activity(crate::commit::OwnedActivity {
+                request,
+                label: action.phase(),
+                status: text("OperationWaiting"),
+                output: String::new(),
+                done: false,
+                failed: false,
+                reopen_commit: None,
+            });
         }
     }
     pub(super) fn file_completed(
@@ -907,7 +926,10 @@ impl Editor {
                 }
                 self.operation_output = self.output.clone();
                 match result.updated {
-                    Ok(context) => self.apply(context, ctx),
+                    Ok(context) => {
+                        self.apply(context, ctx);
+                        self.refresh_pending |= result.needs_full_scan;
+                    }
                     Err(error) => self.failed_reinspection(error_text(error)),
                 }
             }
@@ -916,6 +938,18 @@ impl Editor {
                 self.output = crate::operations::error_log(&error);
                 self.refresh(ctx);
             }
+        }
+        // A discard's own Activity entry records the outcome a local record would have.
+        if self.owns_file_activity() {
+            let failed = self.failed_operation.take().is_some();
+            let status = self.status.clone().unwrap_or_default();
+            let output = shovel_core::network::redact(&self.output);
+            self.update_file_activity(|activity| {
+                activity.status = status;
+                activity.output = output;
+                activity.failed = failed;
+                activity.done = true;
+            });
         }
     }
     pub(super) fn file_shortcuts(&mut self, ctx: &egui::Context) {

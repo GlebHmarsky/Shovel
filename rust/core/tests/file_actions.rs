@@ -556,6 +556,39 @@ powershell.exe -NoProfile -NonInteractive -Command '$p="art.asset"; $t=[IO.File]
             .any(|e| e.path == "art.asset")
     );
     assert_eq!(f.cmd(&["show", ":art.asset"]), pointer);
+    // A missing object on a reachable server downloads in one batch first, with progress.
+    let remote = f._temp.path().join("remote.git");
+    f.cmd(&["init", "--bare", remote.to_str().unwrap()]);
+    let url = format!("file:///{}", remote.to_str().unwrap().replace('\\', "/"));
+    f.cmd(&["config", "lfs.url", &url]);
+    f.cmd(&["config", "lfs.standalonetransferagent", "lfs-standalone-file"]);
+    f.cmd(&["remote", "add", "origin", &url]);
+    fs::write(f.root.join("art.asset"), &original).unwrap();
+    f.cmd(&["add", "art.asset"]);
+    f.cmd(&["lfs", "push", "--object-id", "origin", oid]);
+    let object = f.root.join(format!(".git/lfs/objects/{}/{}/{oid}", &oid[..2], &oid[2..4]));
+    fs::remove_file(&object).unwrap();
+    fs::write(f.root.join("art.asset"), &changed).unwrap();
+    let c = f.context();
+    let mut git = f.git.clone();
+    git.environment.insert("GIT_PROGRESS_DELAY".into(), Some("0".into()));
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = seen.clone();
+    let r = git
+        .discard_files_observed(
+            &c,
+            &selected(&c, Group::Unstaged, &["art.asset"]),
+            Some(std::sync::Arc::new(move |_, bytes: &[u8]| {
+                observed.lock().unwrap().extend_from_slice(bytes)
+            })),
+        )
+        .unwrap();
+    assert!(r.succeeded(), "{}", r.output);
+    assert!(fs::read(f.root.join("art.asset")).unwrap() == original);
+    assert!(object.is_file());
+    let seen = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    assert!(seen.contains("Filtering content"), "{seen}");
+    assert!(!r.output.contains("Downloading"), "{}", r.output);
 }
 
 #[test]

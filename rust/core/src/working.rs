@@ -1343,7 +1343,44 @@ impl Git {
             reconciliation_elapsed: reconciling.elapsed(),
         })
     }
-    fn reconcile_index_paths(
+    /// The status rows of `targets` alone (none unless `status`), once the repository, HEAD,
+    /// operations, recovery state, configuration and the whole index are confirmed to still
+    /// have `context`'s identity and stamps. LFS rows are not yet normalized. Also returns the
+    /// stamp of the index outside `targets`, for [`Self::reconcile_index_paths`] after a write.
+    pub(crate) fn targeted_rows(
+        &self,
+        context: &Context,
+        targets: &BTreeSet<&str>,
+        status: bool,
+        cancel: &Cancellation,
+    ) -> Result<(Vec<Change>, String), Error> {
+        let reviewed = &context.repository;
+        let root = &reviewed.worktree;
+        let (stamp, outside) = self.validated_index(context, targets, cancel)?;
+        if stamp != context.index_stamp
+            || crate::recovery::read(&reviewed.git_directory, &reviewed.operations)?
+                != reviewed.recovery
+        {
+            return Err(Error::Stale);
+        }
+        let rows = if status {
+            let status = self.read_status_bytes(root, &context.filters, true, targets, true, cancel)?;
+            let status = status_branch(&status)?;
+            if !status_matches(status.head, status.branch, reviewed) {
+                return Err(Error::Stale);
+            }
+            parse_status(status.rows)?
+        } else {
+            Vec::new()
+        };
+        if identity::read(root)? != reviewed.identity
+            || git::operation_markers(&reviewed.git_directory) != reviewed.operations
+        {
+            return Err(Error::Stale);
+        }
+        Ok((rows, outside.ok_or(Error::Invalid)?))
+    }
+    pub(crate) fn reconcile_index_paths(
         &self,
         context: &Context,
         targets: &BTreeSet<&str>,

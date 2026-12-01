@@ -14,6 +14,7 @@ use std::{
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
+#[derive(Clone)]
 pub(crate) struct Pointer {
     pub(crate) oid: String,
     pub(crate) size: u64,
@@ -156,8 +157,9 @@ fn read_pointers(
             }
         }
         if !small.is_empty() {
-            let mut request =
-                git.request(root, ["cat-file", "--batch"], Lifetime::Read, 128 * 1024);
+            // Each small blob prints a header line, at most 1023 bytes and a newline.
+            let limit = (small.len() * 1104).max(128 * 1024);
+            let mut request = git.request(root, ["cat-file", "--batch"], Lifetime::Read, limit);
             request.input = small
                 .iter()
                 .map(|(h, _)| format!("{h}\n"))
@@ -189,14 +191,15 @@ fn read_pointers(
     Ok(())
 }
 
-/// Recheck the reviewed standard-LFS subset independently of Git's stat cache.
-/// Unsupported attributes/index flags/objects fall back to normal status.
+/// Recheck the reviewed standard-LFS subset independently of Git's stat cache:
+/// the selected rows whose files differ from their index pointer, each with that
+/// pointer. Unsupported attributes/index flags/objects fall back to normal status.
 pub(crate) fn discard_changes(
     git: &Git,
     context: &crate::working::Context,
     selected: &[Change],
     cancel: &Cancellation,
-) -> Result<Option<Vec<Change>>, Error> {
+) -> Result<Option<Vec<(Change, Pointer)>>, Error> {
     if !context.standard_lfs
         || selected.is_empty()
         || selected.len() > 128
@@ -283,15 +286,13 @@ pub(crate) fn discard_changes(
         }
     }
     let mut pointers = BTreeMap::new();
-    for batch in selected.chunks(64) {
-        read_pointers(
-            git,
-            root,
-            &batch.iter().map(|e| e.index_object.clone()).collect(),
-            &mut pointers,
-            cancel,
-        )?;
-    }
+    read_pointers(
+        git,
+        root,
+        &selected.iter().map(|e| e.index_object.clone()).collect(),
+        &mut pointers,
+        cancel,
+    )?;
     let mut changed = Vec::new();
     for entry in selected {
         let Some(Some(pointer)) = pointers.get(&entry.index_object) else {
@@ -302,11 +303,95 @@ pub(crate) fn discard_changes(
         }
         match matches_content(root, &entry.path, pointer, cancel) {
             Some(true) => {}
-            Some(false) => changed.push(entry.clone()),
+            Some(false) => changed.push((entry.clone(), pointer.clone())),
             None => return Ok(None),
         }
     }
     Ok(Some(changed))
+}
+/// The selected unstaged rows whose index blob is a standard Git LFS pointer without a
+/// complete object in the local store, so writing them would download it. `known` is
+/// [`discard_changes`]'s result when it applied; otherwise attributes and pointers are read.
+/// A store elsewhere (`lfs.storage`) only makes objects look missing, which costs time.
+pub(crate) fn missing_objects(
+    git: &Git,
+    context: &crate::working::Context,
+    selected: &[Change],
+    known: Option<&[(Change, Pointer)]>,
+    cancel: &Cancellation,
+) -> Result<Vec<String>, Error> {
+    if !context.standard_lfs {
+        return Ok(Vec::new());
+    }
+    let root = &context.repository.worktree;
+    let mut objects = Vec::new();
+    if let Some(known) = known {
+        objects.extend(known.iter().map(|(e, p)| (e.path.clone(), p.clone())));
+    } else {
+        let candidates = selected
+            .iter()
+            .filter(|e| {
+                e.group == Group::Unstaged
+                    && matches!(e.index_mode.as_str(), "100644" | "100755")
+                    && matches!(e.index_object.len(), 40 | 64)
+                    && e.index_object.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut request = git.request(
+            root,
+            ["--literal-pathspecs", "check-attr", "--stdin", "-z", "filter"],
+            Lifetime::Read,
+            4 * 1024 * 1024,
+        );
+        request.input = candidates
+            .iter()
+            .flat_map(|e| e.path.bytes().chain([0]))
+            .collect();
+        let attributes = git::require(process::run(&request, cancel, None)?)?.stdout;
+        let fields = std::str::from_utf8(&attributes)
+            .map_err(|_| Error::Invalid)?
+            .split_terminator('\0')
+            .collect::<Vec<_>>();
+        if fields.len() != candidates.len() * 3 {
+            return Err(Error::Invalid);
+        }
+        let lfs = fields
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|f| f[1] == "filter" && f[2] == "lfs")
+            .map(|f| f[0])
+            .collect::<BTreeSet<_>>();
+        let candidates = candidates
+            .into_iter()
+            .filter(|e| lfs.contains(e.path.as_str()))
+            .collect::<Vec<_>>();
+        let mut pointers = BTreeMap::new();
+        read_pointers(
+            git,
+            root,
+            &candidates.iter().map(|e| e.index_object.clone()).collect(),
+            &mut pointers,
+            cancel,
+        )?;
+        for entry in candidates {
+            if let Some(Some(pointer)) = pointers.get(&entry.index_object) {
+                objects.push((entry.path.clone(), pointer.clone()));
+            }
+        }
+    }
+    let store = context.repository.common_directory.join("lfs").join("objects");
+    Ok(objects
+        .into_iter()
+        .filter(|(_, p)| {
+            fs::metadata(store.join(&p.oid[..2]).join(&p.oid[2..4]).join(&p.oid))
+                .map_or(true, |m| !m.is_file() || m.len() != p.size)
+        })
+        .map(|(path, _)| path)
+        .collect())
 }
 fn matches_content(
     root: &Path,

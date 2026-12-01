@@ -474,6 +474,7 @@ impl Git {
             warning,
             saved_stash: None,
             filesystem_changes: usize::from(changed),
+            needs_full_scan: false,
             updated: self.working_copy(root, &cancel),
         })
     }

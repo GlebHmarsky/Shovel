@@ -199,6 +199,7 @@ impl Git {
             warning: None,
             saved_stash: saved,
             filesystem_changes: 0,
+            needs_full_scan: false,
             updated: self.working_copy(root, &cancel),
         })
     }

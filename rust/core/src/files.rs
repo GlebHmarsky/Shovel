@@ -4,7 +4,7 @@ use crate::{
     diff,
     git::Git,
     operation::{Command, Error, Transcript},
-    process::{Cancellation, Lifetime, Request},
+    process::{Cancellation, Lifetime, OutputCallback, Request},
     working::{self, Change, Context, Group, MutationGate},
 };
 use sha2::{Digest, Sha256};
@@ -84,6 +84,8 @@ pub struct Completed {
     /// Filesystem-only work is reported without inventing a Git command/exit.
     pub filesystem_changes: usize,
     pub updated: Result<Context, working::Error>,
+    /// `updated` re-read only the selected paths; a full read should follow for the rest.
+    pub needs_full_scan: bool,
 }
 impl Completed {
     pub fn succeeded(&self) -> bool {
@@ -181,6 +183,8 @@ impl Git {
         Ok(())
     }
 
+    /// A full read after a discard that a targeted one could not reconcile, with the selected
+    /// standard-LFS rows compared by content as in [`Self::discard_files_observed`].
     fn discard_context(
         &self,
         previous: &Context,
@@ -195,21 +199,97 @@ impl Git {
             && fresh.config_stamp == previous.config_stamp
             && let Some(changed) = crate::lfs::discard_changes(self, &fresh, entries, cancel)?
         {
-            let paths = entries
-                .iter()
-                .map(|e| e.path.as_str())
-                .collect::<BTreeSet<_>>();
-            fresh
-                .entries
-                .retain(|e| e.group != Group::Unstaged || !paths.contains(e.path.as_str()));
-            fresh.entries.extend(changed);
-            fresh
-                .entries
-                .sort_by(|a, b| (&a.group, &a.path).cmp(&(&b.group, &b.path)));
+            replace_unstaged(&mut fresh.entries, entries, &changed);
         }
         Ok(fresh)
     }
+    /// The context after a discard from a targeted read of the selection, adopted only while
+    /// HEAD, configuration and every index entry outside it are unchanged
+    /// ([`Self::reconcile_index_paths`]). The selected standard-LFS files are compared by
+    /// content again, so an edit that kept size and time (a hook's) stays visible.
+    fn discard_reconciled(
+        &self,
+        context: &Context,
+        entries: &[Change],
+        targets: &BTreeSet<&str>,
+        outside: &str,
+        cancel: &Cancellation,
+    ) -> Option<Context> {
+        let mut updated = self
+            .reconcile_index_paths(context, targets, outside, cancel)
+            .ok()??;
+        if let Some(changed) = crate::lfs::discard_changes(self, &updated, entries, cancel).ok()? {
+            replace_unstaged(&mut updated.entries, entries, &changed);
+        }
+        Some(updated)
+    }
+    /// Copies the LFS objects of `paths` into the local store in one batch. `checkout-index`
+    /// has no delayed checkout, so Git LFS would download its objects one at a time; `restore`
+    /// lets Git LFS batch them. It writes into a scratch worktree with a copy of the index and
+    /// no hooks, so the repository, its index and its files are untouched. The discard itself
+    /// is unchanged and then finds the objects locally; when this fails it only costs time,
+    /// since `checkout-index` downloads (or fails) as it always did.
+    fn prefetch_lfs(
+        &self,
+        context: &Context,
+        paths: &[String],
+        output: Option<OutputCallback>,
+    ) -> std::io::Result<()> {
+        let repository = &context.repository;
+        if self.environment.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("GIT_INDEX_FILE") && value.is_some()
+        }) {
+            return Ok(());
+        }
+        // Beside the repository's own files, so the copies land on its volume; the watcher
+        // ignores unknown names in the Git directory.
+        let scratch = tempfile::Builder::new()
+            .prefix("shovel-lfs-")
+            .tempdir_in(&repository.git_directory)?;
+        let (index, worktree, hooks) = (
+            scratch.path().join("index"),
+            scratch.path().join("w"),
+            scratch.path().join("hooks"),
+        );
+        fs::copy(repository.git_directory.join("index"), &index)?;
+        fs::create_dir(&worktree)?;
+        fs::create_dir(&hooks)?;
+        let mut git = self.clone();
+        git.environment
+            .insert("GIT_INDEX_FILE".into(), Some(index.into_os_string()));
+        let mut work_tree = OsString::from("--work-tree=");
+        work_tree.push(&worktree);
+        let mut hooks_path = OsString::from("core.hooksPath=");
+        hooks_path.push(&hooks);
+        let mut request = file_request(
+            &git,
+            &repository.worktree,
+            [
+                work_tree,
+                "-c".into(),
+                hooks_path,
+                "restore".into(),
+                "--worktree".into(),
+                "--progress".into(),
+                "--pathspec-from-file=-".into(),
+                "--pathspec-file-nul".into(),
+            ],
+        );
+        request.input = input(paths).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        crate::process::run(&request, &Cancellation::default(), output)?;
+        Ok(())
+    }
     pub fn discard_files(&self, context: &Context, entries: &[Change]) -> Result<Completed, Error> {
+        self.discard_files_observed(context, entries, None)
+    }
+    /// [`Self::discard_files`], handing Git's output to `output` as it arrives, such as
+    /// Git LFS download progress ("Filtering content") for the header and Activity.
+    pub fn discard_files_observed(
+        &self,
+        context: &Context,
+        entries: &[Change],
+        output: Option<OutputCallback>,
+    ) -> Result<Completed, Error> {
         if entries.is_empty() || entries.iter().any(|e| !context.entries.contains(e)) {
             return Err(Error::Code("CommitStale"));
         }
@@ -222,24 +302,34 @@ impl Git {
         }
         let _gate = MutationGate::acquire(&context.repository.common_directory, false)?;
         let root = &context.repository.worktree;
-        for path in paths(entries) {
-            regular(root, &path)?;
+        let selected = paths(entries);
+        for path in &selected {
+            regular(root, path)?;
         }
+        let targets = selected.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let cancel = Cancellation::default();
-        // The standard-LFS status reader compares local pointer hashes rather
-        // than trusting a stat-only clean result or executing observation filters.
-        let fresh = self.discard_context(context, entries, &cancel)?;
-        if fresh.repository.identity != context.repository.identity
-            || fresh.repository.head != context.repository.head
-            || fresh.repository.branch != context.repository.branch
-            || fresh.repository.operations != context.repository.operations
-            || fresh.repository.recovery != context.repository.recovery
-            || fresh.index_stamp != context.index_stamp
-            || fresh.config_stamp != context.config_stamp
-            || entries.iter().any(|e| !fresh.entries.contains(e))
-        {
+        // The standard-LFS rows compare local pointer hashes rather than trusting a
+        // stat-only clean result or executing observation filters. When that check covers
+        // the whole selection, which it requires to be unstaged stage-0 modifications, Git's
+        // status of those paths adds nothing and would hash every file once more.
+        let lfs = crate::lfs::discard_changes(self, context, entries, &cancel)?;
+        // Identity, HEAD, operations, recovery, configuration and the whole index must
+        // still have the reviewed stamps; then only the selection's status is read again.
+        let (mut rows, outside) = self
+            .targeted_rows(context, &targets, lfs.is_none(), &cancel)
+            .map_err(|e| match e {
+                working::Error::Stale => Error::Code("CommitStale"),
+                e => e.into(),
+            })?;
+        match &lfs {
+            Some(changed) => replace_unstaged(&mut rows, entries, changed),
+            None if context.standard_lfs => crate::lfs::normalize(self, root, &mut rows, &cancel)?,
+            None => {}
+        }
+        if entries.iter().any(|e| !rows.contains(e)) {
             return Err(Error::Code("CommitStale"));
         }
+        let fresh = context;
         let tracked = paths(
             &entries
                 .iter()
@@ -248,6 +338,14 @@ impl Git {
                 .collect::<Vec<_>>(),
         );
         let stdin = input(&tracked)?;
+        if !staged && !tracked.is_empty() {
+            // Staged discard's `restore` already lets Git LFS download in one batch.
+            let missing = crate::lfs::missing_objects(self, context, entries, lfs.as_deref(), &cancel)
+                .unwrap_or_default();
+            if !missing.is_empty() {
+                let _ = self.prefetch_lfs(context, &missing, output.clone());
+            }
+        }
         let mut log = Transcript::default();
         let mut filesystem_changes = 0;
         let result = (|| -> Result<(), Error> {
@@ -263,6 +361,7 @@ impl Git {
                         "--worktree".into(),
                         "--no-recurse-submodules".into(),
                         format!("--source={head}").into(),
+                        "--progress".into(),
                         "--pathspec-from-file=-".into(),
                         "--pathspec-file-nul".into(),
                     ]
@@ -295,7 +394,7 @@ impl Git {
                 request
                     .environment
                     .insert("GIT_EDITOR".into(), Some("false".into()));
-                if !log.run(&request)? {
+                if !log.run_observed(&request, output.clone())? {
                     return Ok(());
                 }
             }
@@ -312,9 +411,13 @@ impl Git {
             Ok(())
         })();
         let (commands, output, output_truncated) = log.into_parts();
-        let updated = self.discard_context(context, entries, &cancel);
-        let warning = if result.is_ok()
-            && commands.iter().all(Command::succeeded)
+        let completed = result.is_ok() && commands.iter().all(Command::succeeded);
+        let reconciled = completed
+            .then(|| self.discard_reconciled(context, entries, &targets, &outside, &cancel))
+            .flatten();
+        let needs_full_scan = reconciled.is_some();
+        let updated = reconciled.map_or_else(|| self.discard_context(context, entries, &cancel), Ok);
+        let warning = if completed
             && updated.as_ref().is_ok_and(|fresh| {
                 let selected = paths(entries).into_iter().collect::<BTreeSet<_>>();
                 fresh.entries.iter().any(|e| {
@@ -337,6 +440,15 @@ impl Git {
             saved_stash: None,
             filesystem_changes,
             updated,
+            needs_full_scan,
         })
     }
+}
+/// `rows` with the selected unstaged rows replaced by `changed`, the ones whose content
+/// differs from their LFS pointer, in status order.
+fn replace_unstaged(rows: &mut Vec<Change>, selected: &[Change], changed: &[(Change, crate::lfs::Pointer)]) {
+    let paths = selected.iter().map(|e| e.path.as_str()).collect::<BTreeSet<_>>();
+    rows.retain(|e| e.group != Group::Unstaged || !paths.contains(e.path.as_str()));
+    rows.extend(changed.iter().map(|(e, _)| e.clone()));
+    rows.sort_by(|a, b| (&a.group, &a.path).cmp(&(&b.group, &b.path)));
 }
