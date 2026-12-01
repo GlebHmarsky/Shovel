@@ -166,8 +166,10 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
         app.operations.progress(&repo.root, &app.scheduler).as_deref(),
         Some("Queued: Commit")
     );
+    // The header names the queued run by its button word and marks it as waiting.
+    let waiting = crate::strings::text("HeaderWaiting");
     assert!(find(&mut app, &|node| {
-        node.label().or_else(|| node.value()) == Some("Queued: Commit")
+        node.label().or_else(|| node.value()).is_some_and(|text| text.contains(waiting.as_str()))
     }).is_some());
     for top in [true, false] {
         assert_eq!(
