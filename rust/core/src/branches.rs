@@ -121,8 +121,12 @@ impl Git {
         if identity::read(root)? != expected.identity {
             return Err(Error::Code("ActionIdentityChanged"));
         }
+        // Four Git starts. The configuration is read before `rev-parse` and again after
+        // it, so the stamp vouches for the directories it confirmed: validations under the
+        // mutation gate reuse them ([`Self::validate_local`]).
         let stamp = self.config_stamp(root, cancel)?;
-        let fresh = self.inspect(root, cancel)?;
+        let directories = self.inspect_directories(root, cancel)?;
+        let (fresh, after, _) = self.refs_and_config(directories, cancel)?;
         if !fresh.operations.is_empty() {
             return Err(Error::Code("ActionSequence"));
         }
@@ -130,7 +134,7 @@ impl Git {
             || fresh.branch != expected.branch
             || fresh.head != expected.head
             || unchanged_references && fresh.fingerprint != expected.fingerprint
-            || self.config_stamp(root, cancel)? != stamp
+            || after != stamp
         {
             return Err(Error::Code("BranchManageChanged"));
         }
@@ -138,6 +142,34 @@ impl Git {
             repository: fresh,
             config_stamp: stamp,
         })
+    }
+    /// The refs and the configuration listing of `directories`, read side by side: two
+    /// Git starts. The directories stand in for `rev-parse` while the on-disk identity
+    /// holds (its fingerprint covers the `.git` pointer and directory IDs); callers
+    /// compare the stamp with one taken around a `rev-parse`, so a `core.worktree`
+    /// change is refused. Remote names come from the listing, as `git remote` lists them.
+    pub(crate) fn refs_and_config(
+        &self,
+        directories: Snapshot,
+        cancel: &Cancellation,
+    ) -> Result<(Snapshot, String, Vec<u8>), Error> {
+        let root = directories.worktree.clone();
+        let identity = directories.identity.clone();
+        if identity::read(&root)? != identity {
+            return Err(Error::Code("ActionIdentityChanged"));
+        }
+        let (config, refs) = process::side_by_side(
+            || self.stamped_config(&root, cancel),
+            || self.inspect_refs(directories, cancel),
+        );
+        let (stamp, listing) =
+            config.map_err(|_| std::io::Error::other("configuration read stopped"))??;
+        let mut fresh = refs?;
+        fresh.remotes = crate::remotes::names(&listing);
+        if identity::read(&root)? != identity {
+            return Err(Error::Code("ActionIdentityChanged"));
+        }
+        Ok((fresh, stamp, listing))
     }
     /// The context for a reviewed checkout, with no Git start: the checkout reads the
     /// working copy again under the mutation gate and checks it against `review` there.
@@ -163,42 +195,44 @@ impl Git {
             config_stamp: review.config_stamp.clone(),
         })
     }
-    /// HEAD, the refs and the configuration read once more for `context`: two Git starts
-    /// side by side, where [`Self::validate_local`] takes five one after another.
-    fn recheck_local(&self, context: &Context, cancel: &Cancellation) -> Result<Snapshot, Error> {
+    /// The checks of [`Self::validate_local`] that need no Git start: the on-disk identity
+    /// and no operation in progress. Actions run them before their own reads.
+    pub(crate) fn validate_on_disk(&self, context: &Context) -> Result<(), Error> {
         let expected = &context.repository;
         if identity::read(&expected.worktree)? != expected.identity {
             return Err(Error::Code("ActionIdentityChanged"));
         }
-        let (latest, stamp) = std::thread::scope(|scope| {
-            let stamp = scope.spawn(|| self.config_stamp(&expected.worktree, cancel));
-            let latest = self.inspect_refs(expected.directories(), cancel);
-            (latest, stamp.join())
-        });
-        let stamp = stamp.map_err(|_| std::io::Error::other("configuration read stopped"))??;
-        let latest = latest?;
-        if !latest.operations.is_empty() {
+        if !crate::git::operation_markers(&expected.git_directory).is_empty() {
             return Err(Error::Code("ActionSequence"));
         }
-        if latest.branch != expected.branch
-            || latest.head != expected.head
-            || stamp != context.config_stamp
-        {
-            return Err(Error::Code("BranchManageChanged"));
-        }
-        Ok(latest)
+        Ok(())
     }
+    /// HEAD and the configuration read once more for `context`, whatever other refs did.
+    fn recheck_local(&self, context: &Context, cancel: &Cancellation) -> Result<Snapshot, Error> {
+        self.validate_local(context, false, cancel)
+    }
+    /// `context` still holds: identity, HEAD, branch, configuration stamp, no operation in
+    /// progress and, with `refs`, every ref. Two Git starts side by side
+    /// ([`Self::refs_and_config`]); the context's directories stand in for `rev-parse`.
     pub(crate) fn validate_local(
         &self,
         context: &Context,
         refs: bool,
         cancel: &Cancellation,
     ) -> Result<Snapshot, Error> {
-        let fresh = self.prepare_local(&context.repository, refs, cancel)?;
-        if fresh.config_stamp != context.config_stamp {
+        let expected = &context.repository;
+        let (fresh, stamp, _) = self.refs_and_config(expected.directories(), cancel)?;
+        if !fresh.operations.is_empty() {
+            return Err(Error::Code("ActionSequence"));
+        }
+        if fresh.branch != expected.branch
+            || fresh.head != expected.head
+            || refs && fresh.fingerprint != expected.fingerprint
+            || stamp != context.config_stamp
+        {
             return Err(Error::Code("BranchManageChanged"));
         }
-        Ok(fresh.repository)
+        Ok(fresh)
     }
     fn branch_name(&self, root: &Path, name: &str, cancel: &Cancellation) -> Result<(), Error> {
         if name.trim().is_empty()

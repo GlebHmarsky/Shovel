@@ -26,6 +26,134 @@ pub struct Context {
     pub repository: Snapshot,
     pub remotes: Vec<Remote>,
     pub config_stamp: String,
+    /// The configuration listing `config_stamp` hashes. While a validation finds the same
+    /// stamp, its values are the configuration's: actions read them here, not from Git.
+    pub(crate) listing: Listing,
+}
+/// A configuration listing, never printed: it may hold credentials (`http.extraHeader`).
+#[derive(Clone, Default)]
+pub(crate) struct Listing(Arc<Vec<u8>>);
+impl std::fmt::Debug for Listing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Listing({} bytes)", self.0.len())
+    }
+}
+impl Listing {
+    /// The canonical key (section and variable in lowercase, as the listing writes them).
+    fn canonical(key: &str) -> String {
+        match (key.find('.'), key.rfind('.')) {
+            (Some(first), Some(last)) if first < last => format!(
+                "{}{}{}",
+                key[..first].to_ascii_lowercase(),
+                &key[first..last],
+                key[last..].to_ascii_lowercase()
+            ),
+            _ => key.to_ascii_lowercase(),
+        }
+    }
+    /// Every value of `key`, in order; a key without a value reads as empty.
+    fn values(&self, key: &str) -> Result<Vec<&str>, Error> {
+        let key = Self::canonical(key);
+        let records =
+            crate::working::config_values(&self.0).map_err(|_| Error::Code("ActionReadFailed"))?;
+        let mut values = Vec::new();
+        for record in records {
+            let (name, value) = match record.iter().position(|byte| *byte == b'\n') {
+                Some(at) => (&record[..at], &record[at + 1..]),
+                None => (record, &record[record.len()..]),
+            };
+            if name == key.as_bytes() {
+                values.push(
+                    std::str::from_utf8(value).map_err(|_| Error::Code("GitErrorInvalidOutput"))?,
+                );
+            }
+        }
+        Ok(values)
+    }
+    /// `key` as `git config --get-all` prints it, trimmed: `None` when it is not set.
+    fn get_all(&self, key: &str) -> Result<Option<String>, Error> {
+        let values = self.values(key)?;
+        Ok((!values.is_empty()).then(|| trim(&values.join("\n")).to_owned()))
+    }
+    /// Whether any of `keys` is set.
+    fn has_any(&self, keys: &[&str]) -> Result<bool, Error> {
+        for key in keys {
+            if !self.values(key)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    /// `url` rewritten by the longest matching `url.<base>.<kind>` prefix, as Git's
+    /// `alias_url` does (`kind` is `insteadof` or `pushinsteadof`), or `None`.
+    fn alias(&self, url: &str, kind: &str) -> Result<Option<String>, Error> {
+        let records =
+            crate::working::config_values(&self.0).map_err(|_| Error::Code("ActionReadFailed"))?;
+        let suffix = format!(".{kind}");
+        let unsupported = || Error::Code("ActionUnsupportedRemote");
+        // Bases in the order they first appear, each with its prefixes, as Git keeps them.
+        let mut rewrites: Vec<(&str, Vec<&str>)> = Vec::new();
+        for record in records {
+            let Some(rest) = record.strip_prefix(b"url.") else {
+                continue;
+            };
+            let at = rest.iter().position(|byte| *byte == b'\n');
+            let Some(base) = rest[..at.unwrap_or(rest.len())].strip_suffix(suffix.as_bytes())
+            else {
+                continue;
+            };
+            // Git refuses a rewrite without a value, and with it every remote command.
+            let at = at.ok_or_else(unsupported)?;
+            let base = std::str::from_utf8(base).map_err(|_| unsupported())?;
+            let prefix = std::str::from_utf8(&rest[at + 1..]).map_err(|_| unsupported())?;
+            match rewrites.iter_mut().find(|(known, _)| *known == base) {
+                Some((_, prefixes)) => prefixes.push(prefix),
+                None => rewrites.push((base, vec![prefix])),
+            }
+        }
+        let mut best: Option<(&str, &str)> = None;
+        for (base, prefixes) in rewrites {
+            for prefix in prefixes {
+                if url.starts_with(prefix) && best.is_none_or(|(_, longest)| prefix.len() > longest.len()) {
+                    best = Some((base, prefix));
+                }
+            }
+        }
+        Ok(best.map(|(base, prefix)| format!("{base}{}", &url[prefix.len()..])))
+    }
+}
+
+/// Whether `name` is a ref name `git check-ref-format` accepts (refs.c
+/// `check_refname_format`, two or more components, no pattern), without starting Git.
+pub(crate) fn ref_format(name: &str) -> bool {
+    const FORBIDDEN: &[u8] = b" ~^:?*[\\";
+    name != "@"
+        && name.contains('/')
+        && !name.ends_with('.')
+        && name.split('/').all(|component| {
+            !component.is_empty()
+                && !component.starts_with('.')
+                && !component.ends_with(".lock")
+                && !component.contains("..")
+                && !component.contains("@{")
+                && !component
+                    .bytes()
+                    .any(|byte| byte < 0x20 || byte == 0x7f || FORBIDDEN.contains(&byte))
+        })
+}
+
+/// A branch name for a network action: `refs/heads/<name>` is a valid ref name.
+pub(crate) fn branch_name(name: &str) -> Result<(), Error> {
+    if name.trim().is_empty()
+        || name.starts_with('-')
+        || name == "HEAD"
+        || name.contains('@')
+        || name.chars().any(char::is_control)
+        || !ref_format(&format!("refs/heads/{name}"))
+    {
+        return Err(Error::Code("ActionBranchName"));
+    }
+    Ok(())
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Strategy {
@@ -271,15 +399,6 @@ impl Git {
     ) -> Result<String, Error> {
         decode(&self.read(root, args.iter().copied(), cancel, LIMIT)?.stdout)
     }
-    fn network_config(
-        &self,
-        root: &Path,
-        key: &str,
-        cancel: &Cancellation,
-    ) -> Result<Option<String>, Error> {
-        self.network_config_output(root, &["config", "--get-all", key], cancel)
-    }
-
     fn network_config_output(
         &self,
         root: &Path,
@@ -299,48 +418,46 @@ impl Git {
         }
         Ok(Some(trim(&decode(&result.stdout)?).to_owned()))
     }
-    pub(crate) fn network_branch(&self, root: &Path, name: &str, cancel: &Cancellation) -> Result<(), Error> {
-        if name.trim().is_empty()
-            || name.starts_with('-')
-            || name == "HEAD"
-            || name.contains('@')
-            || name.chars().any(char::is_control)
-        {
-            return Err(Error::Code("ActionBranchName"));
-        }
-        self.network_read(
-            root,
-            &["check-ref-format", &format!("refs/heads/{name}")],
-            cancel,
-        )
-        .map_err(|_| Error::Code("ActionBranchName"))?;
-        Ok(())
-    }
+    /// The repository, its remotes and the configuration for a network action: four Git
+    /// starts whatever the number of remotes. The configuration is read before `rev-parse`
+    /// and again after it, so the stamp vouches for the directories it confirmed, and each
+    /// remote's addresses come from that listing (`remote get-url` reads the same values).
     pub fn prepare_network(&self, root: &Path, cancel: &Cancellation) -> Result<Context, Error> {
         let stamp = self.config_stamp(root, cancel)?;
-        let repository = self.inspect(root, cancel)?;
+        let directories = self.inspect_directories(root, cancel)?;
+        let (repository, after, listing) = self.refs_and_config(directories, cancel)?;
+        if after != stamp || identity::read(root)? != repository.identity {
+            return Err(Error::Code("ActionChanged"));
+        }
+        let listing = Listing(Arc::new(listing));
+        let locations = crate::remotes::locations(&listing.0)?;
         let mut remotes = Vec::new();
         for name in &repository.remotes {
             if remotes.len() >= 32
                 || name.is_empty()
                 || name.starts_with('-')
                 || name.chars().any(char::is_control)
+                || !ref_format(&format!("refs/remotes/{name}/check"))
             {
                 return Err(Error::Code("ActionUnsupportedRemote"));
             }
-            self.network_read(
-                root,
-                &["check-ref-format", &format!("refs/remotes/{name}/check")],
-                cancel,
-            )?;
-            let fetch = self.network_read(root, &["remote", "get-url", "--all", name], cancel)?;
-            let push = self.network_read(
-                root,
-                &["remote", "get-url", "--push", "--all", name],
-                cancel,
-            )?;
-            let fetch = trim(&fetch);
-            let push = trim(&push);
+            // `remote get-url --all` and `--push --all`: the URLs with `insteadOf` applied;
+            // without a push URL, the URLs with `pushInsteadOf` (or else `insteadOf`).
+            let (urls, push_urls) = locations.get(name).cloned().unwrap_or_default();
+            let rewrite = |url: &String, kind| listing.alias(url, kind).map(|alias| alias.unwrap_or_else(|| url.clone()));
+            let fetch = urls.iter().map(|url| rewrite(url, "insteadof")).collect::<Result<Vec<_>, _>>()?;
+            let push = if push_urls.is_empty() {
+                let pushed = urls.iter().map(|url| listing.alias(url, "pushinsteadof")).collect::<Result<Vec<_>, _>>()?;
+                match pushed.into_iter().flatten().collect::<Vec<_>>() {
+                    pushed if pushed.is_empty() => fetch.clone(),
+                    pushed => pushed,
+                }
+            } else {
+                push_urls.iter().map(|url| rewrite(url, "insteadof")).collect::<Result<Vec<_>, _>>()?
+            };
+            let fetch = fetch.join("\n");
+            let push = push.join("\n");
+            let (fetch, push) = (trim(&fetch), trim(&push));
             if fetch.is_empty()
                 || push.is_empty()
                 || fetch.contains(['\n', '\r'])
@@ -354,31 +471,27 @@ impl Git {
                 push_address: redact(push),
             });
         }
-        if self.config_stamp(root, cancel)? != stamp || identity::read(root)? != repository.identity
-        {
-            return Err(Error::Code("ActionChanged"));
-        }
         Ok(Context {
             repository,
             remotes,
             config_stamp: stamp,
+            listing,
         })
     }
+    /// `context` still holds: identity, HEAD, branch, configuration stamp (and so its
+    /// listing), no operation in progress and, with `refs`, every ref. Two Git starts side
+    /// by side; the context's directories stand in for `rev-parse`.
     fn validate_network(
         &self,
         context: &Context,
         refs: bool,
         cancel: &Cancellation,
     ) -> Result<Snapshot, Error> {
-        let root = &context.repository.worktree;
-        if identity::read(root)? != context.repository.identity {
-            return Err(Error::Code("ActionIdentityChanged"));
-        }
-        let fresh = self.inspect(root, cancel)?;
+        let (fresh, stamp, _) = self.refs_and_config(context.repository.directories(), cancel)?;
         if fresh.branch != context.repository.branch
             || fresh.head != context.repository.head
             || refs && fresh.fingerprint != context.repository.fingerprint
-            || self.config_stamp(root, cancel)? != context.config_stamp
+            || stamp != context.config_stamp
         {
             return Err(Error::Code("ActionChanged"));
         }
@@ -387,12 +500,14 @@ impl Git {
         }
         Ok(fresh)
     }
-    fn network_tag(&self, root: &Path, name: &str, cancel: &Cancellation) -> Result<(), Error> {
-        if name.trim().is_empty() || name.starts_with('-') || name.chars().any(char::is_control) {
+    fn network_tag(name: &str) -> Result<(), Error> {
+        if name.trim().is_empty()
+            || name.starts_with('-')
+            || name.chars().any(char::is_control)
+            || !ref_format(&format!("refs/tags/{name}"))
+        {
             return Err(Error::Code("RepositoryRefInvalid"));
         }
-        self.network_read(root, &["check-ref-format", &format!("refs/tags/{name}")], cancel)
-            .map_err(|_| Error::Code("RepositoryRefInvalid"))?;
         Ok(())
     }
     fn require_remote(
@@ -407,13 +522,10 @@ impl Git {
             Err(Error::Code(code))
         }
     }
-    pub fn default_fetch(&self, context: &Context, cancel: &Cancellation) -> Result<String, Error> {
+    /// The remote Fetch uses by default, from `context`'s configuration (no Git start).
+    pub fn default_fetch(&self, context: &Context, _cancel: &Cancellation) -> Result<String, Error> {
         let configured = match &context.repository.branch {
-            Some(branch) => self.network_config(
-                &context.repository.worktree,
-                &format!("branch.{branch}.remote"),
-                cancel,
-            )?,
+            Some(branch) => context.listing.get_all(&format!("branch.{branch}.remote"))?,
             None => None,
         };
         let name = configured.unwrap_or_else(|| {
@@ -428,36 +540,20 @@ impl Git {
         self.require_remote(context, &name, "DefaultFetchNeedsTarget")?;
         Ok(name)
     }
-    pub fn default_pull(&self, context: &Context, cancel: &Cancellation) -> Result<Target, Error> {
-        let branch = context
-            .repository
-            .branch
-            .as_ref()
-            .ok_or(Error::Code("ActionPullNeedsBranch"))?;
-        let local = format!("refs/heads/{branch}");
-        let output = self.network_read(
-            &context.repository.worktree,
-            &[
-                "for-each-ref",
-                "--count=1",
-                "--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)",
-                "--",
-                &local,
-            ],
-            cancel,
-        )?;
-        let fields = trim(&output).split('\0').collect::<Vec<_>>();
-        if fields.len() != 3 || fields[0] != local {
-            return Err(Error::Code("PullDefaultTargetChanged"));
+    /// The branch's upstream, which Pull uses by default. It comes from `context`'s refs
+    /// read (the same `upstream:remotename` and `upstream:remoteref`), so no Git start:
+    /// a validation that finds the same refs confirms it.
+    pub fn default_pull(&self, context: &Context, _cancel: &Cancellation) -> Result<Target, Error> {
+        if context.repository.branch.is_none() {
+            return Err(Error::Code("ActionPullNeedsBranch"));
         }
-        self.require_remote(context, fields[1], "PullDefaultTargetChanged")?;
-        let branch = fields[2]
-            .strip_prefix("refs/heads/")
+        let target = context
+            .repository
+            .upstream_target
+            .clone()
             .ok_or(Error::Code("PullDefaultTargetChanged"))?;
-        Ok(Target {
-            remote: fields[1].into(),
-            branch: branch.into(),
-        })
+        self.require_remote(context, &target.remote, "PullDefaultTargetChanged")?;
+        Ok(target)
     }
     pub fn default_push(
         &self,
@@ -476,6 +572,8 @@ impl Git {
         if fields.len() != 4 || fields[0] != local {
             return Err(Error::Code("DefaultPushNeedsTarget"));
         }
+        // Configuration values come from `context`'s listing, which validations confirm.
+        let config = &context.listing;
         let mut remote = fields[1].to_owned();
         if remote.is_empty() {
             for key in [
@@ -483,7 +581,7 @@ impl Git {
                 "remote.pushDefault".into(),
                 format!("branch.{branch}.remote"),
             ] {
-                if let Some(value) = self.network_config(root, &key, cancel)? {
+                if let Some(value) = config.get_all(&key)? {
                     remote = value;
                     break;
                 }
@@ -493,15 +591,10 @@ impl Git {
             }
         }
         self.require_remote(context, &remote, "DefaultPushNeedsTarget")?;
-        if self
-            .network_config(root, &format!("remote.{remote}.push"), cancel)?
-            .is_some()
-        {
+        if config.get_all(&format!("remote.{remote}.push"))?.is_some() {
             return Err(Error::Code("DefaultPushNeedsTarget"));
         }
-        let mode = self
-            .network_config(root, "push.default", cancel)?
-            .unwrap_or("simple".into());
+        let mode = config.get_all("push.default")?.unwrap_or("simple".into());
         let destination = match mode.as_str() {
             "current" => &local,
             "upstream" | "tracking" if remote == fields[2] => fields[3],
@@ -527,6 +620,29 @@ impl Git {
         auth: Option<&authentication::Session>,
         cancel: &Cancellation,
     ) -> Result<BTreeMap<OsString, Option<OsString>>, Error> {
+        self.network_environment_with(auth, || {
+            Ok(self
+                .network_config_output(
+                    root,
+                    &[
+                        "config",
+                        "--name-only",
+                        "--get-regexp",
+                        r"^(core\.sshcommand|ssh\.variant)$",
+                    ],
+                    cancel,
+                )?
+                .is_some())
+        })
+    }
+
+    /// [`Self::network_environment`] where `ssh_configured` says whether the configuration
+    /// sets `core.sshCommand` or `ssh.variant` (asked only without such a variable).
+    fn network_environment_with(
+        &self,
+        auth: Option<&authentication::Session>,
+        ssh_configured: impl FnOnce() -> Result<bool, Error>,
+    ) -> Result<BTreeMap<OsString, Option<OsString>>, Error> {
         let mut environment = auth.map(|a| a.environment.clone()).unwrap_or_default();
         let gcm = if auth.is_some() {
             self.network_environment_value("GCM_INTERACTIVE")
@@ -539,18 +655,7 @@ impl Git {
         if ["GIT_SSH_COMMAND", "GIT_SSH", "GIT_SSH_VARIANT"]
             .iter()
             .any(|key| self.network_environment_value(key).is_some())
-            || self
-                .network_config_output(
-                    root,
-                    &[
-                        "config",
-                        "--name-only",
-                        "--get-regexp",
-                        r"^(core\.sshcommand|ssh\.variant)$",
-                    ],
-                    cancel,
-                )?
-                .is_some()
+            || ssh_configured()?
         {
             // Git owns the configured SSH command and its variant. Its normal
             // transport selection also leaves local and HTTPS remotes usable.
@@ -736,9 +841,16 @@ impl Git {
         } else {
             None
         };
-        self.validate_network(context, true, cancel)?;
+        // Each action reads what it needs first and then validates `context` once, right
+        // before its first command, which confirms what those reads saw. The environment's
+        // SSH settings come from `context`'s listing, which that validation confirms too.
         let root = &context.repository.worktree;
-        let environment = self.network_environment(root, auth, cancel)?;
+        if identity::read(root)? != context.repository.identity {
+            return Err(Error::Code("ActionIdentityChanged"));
+        }
+        let environment = self.network_environment_with(auth, || {
+            context.listing.has_any(&["core.sshCommand", "ssh.variant"])
+        })?;
         let mut commands = Vec::new();
         let mut output = String::new();
         let mut output_truncated = false;
@@ -829,8 +941,8 @@ impl Git {
                         .map(Ok)
                         .unwrap_or_else(|| self.default_push(context, cancel))?;
                     self.require_remote(context, &target.destination.remote, "ActionNoRemote")?;
-                    self.network_branch(root, &target.source, cancel)?;
-                    self.network_branch(root, &target.destination.branch, cancel)?;
+                    branch_name(&target.source)?;
+                    branch_name(&target.destination.branch)?;
                     let local_ref = format!("refs/heads/{}", target.source);
                     let source_ref = context
                         .repository
@@ -882,8 +994,8 @@ impl Git {
                 }
                 Action::ForcePush { target, expected } => {
                     self.require_remote(context, &target.destination.remote, "ActionNoRemote")?;
-                    self.network_branch(root, &target.source, cancel)?;
-                    self.network_branch(root, &target.destination.branch, cancel)?;
+                    branch_name(&target.source)?;
+                    branch_name(&target.destination.branch)?;
                     let local_ref = format!("refs/heads/{}", target.source);
                     // The local commit the user reviewed: a branch that moved since is refused.
                     let commit = target
@@ -922,7 +1034,7 @@ impl Git {
                 }
                 Action::PushTag { remote, tag } | Action::DeleteTag { remote, tag, .. } => {
                     self.require_remote(context, remote, "ActionNoRemote")?;
-                    self.network_tag(root, tag, cancel)?;
+                    Self::network_tag(tag)?;
                     let reference = format!("refs/tags/{tag}");
                     let local = match action {
                         Action::DeleteTag { target, .. } => {
@@ -970,7 +1082,7 @@ impl Git {
                         .map(Ok)
                         .unwrap_or_else(|| self.default_pull(context, cancel))?;
                     self.require_remote(context, &target.remote, "ActionNoRemote")?;
-                    self.network_branch(root, &target.branch, cancel)?;
+                    branch_name(&target.branch)?;
                     let branch = context
                         .repository
                         .branch
@@ -1163,6 +1275,105 @@ mod tests {
         assert!(overlap(&["Build/".into()], &["build/a".into()]));
         assert!(overlap(&["build/a".into()], &["Build".into()]));
         assert!(!overlap(&["builder/a".into()], &["Build".into()]));
+    }
+
+    /// Ref names as `git check-ref-format` judged them (Git 2.5x), and configuration values
+    /// and URL rewrites as `git config --get-all` and `git remote get-url` report them.
+    #[test]
+    fn ref_names_configuration_values_and_url_rewrites_follow_git() {
+        for (name, valid) in [
+            ("refs/heads/main", true), ("refs/heads/a/b", true), ("refs/heads/a./b", true),
+            ("refs/heads/@", true), ("refs/heads/a@b", true), ("refs/heads/{x}", true),
+            ("refs/heads/a.lockx", true), ("refs/heads/-x", true), ("refs/heads/ünï", true),
+            ("refs/remotes/x.y/check", true), ("@", false), ("main", false),
+            ("refs/heads/.hidden", false), ("refs/heads/a..b", false), ("refs/heads/a.lock", false),
+            ("refs/heads/a.lock/b", false), ("refs/heads/a.", false), ("refs/heads/a@{b", false),
+            ("refs/heads/a b", false), ("refs/heads/a~", false), ("refs/heads/a^", false),
+            ("refs/heads/a:b", false), ("refs/heads/a?", false), ("refs/heads/a*", false),
+            ("refs/heads/a[b", false), ("refs/heads/a\\b", false), ("refs/heads//a", false),
+            ("refs/heads/a/", false), ("refs/heads/a\tb", false), ("refs/heads/a\0b", false),
+        ] {
+            assert_eq!(ref_format(name), valid, "{name:?}");
+        }
+        let record = |key: &str, value: Option<&str>| {
+            format!("local\0file:.git/config\0{key}{}\0", value.map(|v| format!("\n{v}")).unwrap_or_default())
+        };
+        let listing = Listing(Arc::new(
+            [
+                record("branch.Main.remote", Some("origin")),
+                record("branch.Main.remote", Some("second")),
+                record("push.default", Some("current")),
+                record("core.sshcommand", None),
+                record("url.https://long.example/.insteadof", Some("ex:")),
+                record("url.https://short.example/.insteadof", Some("ex:long")),
+                record("url.ssh://push.example/.pushinsteadof", Some("ex:")),
+            ]
+            .concat()
+            .into_bytes(),
+        ));
+        assert_eq!(listing.get_all("branch.Main.remote").unwrap().as_deref(), Some("origin\nsecond"));
+        assert_eq!(listing.get_all("BRANCH.Main.Remote").unwrap().as_deref(), Some("origin\nsecond"));
+        assert_eq!(listing.get_all("branch.main.remote").unwrap(), None);
+        assert_eq!(listing.get_all("Push.Default").unwrap().as_deref(), Some("current"));
+        assert!(listing.has_any(&["ssh.variant", "core.sshCommand"]).unwrap());
+        assert_eq!(listing.alias("ex:longer/repo", "insteadof").unwrap().as_deref(), Some("https://short.example/er/repo"));
+        assert_eq!(listing.alias("ex:repo", "insteadof").unwrap().as_deref(), Some("https://long.example/repo"));
+        assert_eq!(listing.alias("ex:repo", "pushinsteadof").unwrap().as_deref(), Some("ssh://push.example/repo"));
+        assert_eq!(listing.alias("https://other/repo", "insteadof").unwrap(), None);
+        assert_eq!(format!("{listing:?}"), format!("Listing({} bytes)", listing.0.len()));
+    }
+
+    /// A fetch from two remotes starts six Git processes before the first `git fetch` (it
+    /// took twenty-one): preparation (`config`, `rev-parse`, then `config` beside
+    /// `for-each-ref`; remote names, URLs and settings come from that listing) and one
+    /// validation under the gate (`config` beside `for-each-ref`).
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn fetch_from_two_remotes_starts_six_git_processes_before_fetching() {
+        use crate::process::started_on_this_thread;
+        use std::sync::Mutex;
+        let temp = tempfile::tempdir().unwrap();
+        let (remote, root) = (temp.path().join("remote.git"), temp.path().join("local"));
+        let config = temp.path().join("isolated.gitconfig");
+        std::fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n[core]\nautocrlf = false\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let run = |directory: &Path, args: &[&str], input: &str| {
+            let mut request = git.request(directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
+            request.input = input.as_bytes().to_vec();
+            let result = process::run(&request, &Cancellation::default(), None).unwrap();
+            assert!(result.success(), "{result:?}");
+        };
+        let commit = |mark: u32| {
+            let from = if mark > 1 { "from refs/heads/main^0\n" } else { "" };
+            format!("commit refs/heads/main\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata 1\n.\n{from}M 100644 inline file\ndata 2\n{mark}\ndone\n", 1_600_000_000 + mark)
+        };
+        run(temp.path(), &["init", "--quiet", "--bare", "--initial-branch=main", remote.to_str().unwrap()], "");
+        run(&remote, &["fast-import", "--quiet", "--done"], &commit(1));
+        run(temp.path(), &["clone", "--quiet", remote.to_str().unwrap(), root.to_str().unwrap()], "");
+        run(&root, &["remote", "add", "second", remote.to_str().unwrap()], "");
+        run(&remote, &["fast-import", "--quiet", "--done"], &commit(2));
+
+        let before = started_on_this_thread();
+        let context = git.prepare_network(&root, &Cancellation::default()).unwrap();
+        assert_eq!(context.remotes.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["origin", "second"]);
+        let at_fetch = Arc::new(Mutex::new(None));
+        let seen = at_fetch.clone();
+        let progress: Progress = Arc::new(move |stage| {
+            if stage == Stage::Fetching {
+                *seen.lock().unwrap() = Some(started_on_this_thread());
+            }
+        });
+        let action = Action::Fetch { remote: None, all: true };
+        let fetched = git.execute_network(&context, &action, None, Some(progress)).unwrap();
+        assert!(fetched.succeeded(), "{} {:?}", fetched.output, fetched.message);
+        assert_eq!(at_fetch.lock().unwrap().map(|started| started - before), Some(6));
+        assert_eq!(fetched.commands.len(), 2);
+        let updated = fetched.updated.unwrap();
+        let tip = |name: &str| updated.references.iter().find(|r| r.name == name).map(|r| r.hash.clone());
+        assert!(tip("refs/remotes/origin/main").is_some_and(|hash| tip("refs/remotes/second/main") == Some(hash)));
+        assert_ne!(tip("refs/remotes/origin/main"), updated.head);
     }
 
     #[test]
