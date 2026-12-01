@@ -1,6 +1,7 @@
 //! User-facing timestamps follow Windows regional settings. Commit details
 //! retain Git's original wall time and offset; list rows show the local instant.
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDateTime, TimeZone, Timelike, Utc};
+//! Hover cards use a friendly local form: "Today at 15:04" or the long date.
+use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 use eframe::egui::{
     Context,
     cache::{ComputerMut, FrameCache},
@@ -9,7 +10,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::SYSTEMTIME,
     Globalization::{
-        DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, LOCALE_NOUSEROVERRIDE, TIME_NOSECONDS,
+        DATE_LONGDATE, DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, LOCALE_NOUSEROVERRIDE, TIME_NOSECONDS,
     },
 };
 
@@ -17,6 +18,8 @@ use windows_sys::Win32::{
 enum Stamp {
     Local(DateTime<Utc>),
     Original(NaiveDateTime, FixedOffset),
+    /// The instant and the local day it is shown on, so "Today" turns stale at midnight.
+    Friendly(DateTime<Utc>, NaiveDate),
 }
 
 #[derive(Default)]
@@ -29,6 +32,7 @@ impl ComputerMut<Stamp, String> for Formatter {
                 "RustDateWithOffset",
                 &[&display(wall, true, None), &offset.to_string()],
             ),
+            Stamp::Friendly(utc, today) => friendly_text(utc.with_timezone(&Local).naive_local(), today, None),
         }
     }
 }
@@ -50,6 +54,11 @@ pub fn local<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> String {
     cached(ctx, Stamp::Local(timestamp.to_utc()))
 }
 
+/// "Today at 15:04", "Yesterday at 09:12", or the long regional date with the time, local.
+pub fn friendly<T: TimeZone>(ctx: &Context, timestamp: &DateTime<T>) -> String {
+    cached(ctx, Stamp::Friendly(timestamp.to_utc(), Local::now().date_naive()))
+}
+
 pub fn original(ctx: &Context, timestamp: &DateTime<FixedOffset>) -> String {
     cached(
         ctx,
@@ -59,49 +68,8 @@ pub fn original(ctx: &Context, timestamp: &DateTime<FixedOffset>) -> String {
 
 fn display(wall: NaiveDateTime, seconds: bool, locale: Option<&str>) -> String {
     let formatted = || -> Option<String> {
-        let time = SYSTEMTIME {
-            wYear: wall.year().try_into().ok()?,
-            wMonth: wall.month() as u16,
-            wDayOfWeek: wall.weekday().num_days_from_sunday() as u16,
-            wDay: wall.day() as u16,
-            wHour: wall.hour() as u16,
-            wMinute: wall.minute() as u16,
-            wSecond: wall.second() as u16,
-            wMilliseconds: 0,
-        };
-        let locale_name = locale.map(|name| {
-            name.encode_utf16()
-                .chain(std::iter::once(0))
-                .collect::<Vec<_>>()
-        });
-        let overrides = if locale_name.is_some() {
-            LOCALE_NOUSEROVERRIDE
-        } else {
-            0
-        };
-        let locale = locale_name.as_ref().map_or(null(), |name| name.as_ptr());
-        // A null locale uses the user's current regional settings, including overrides.
-        let date = native_part(|buf, cap| unsafe {
-            GetDateFormatEx(
-                locale,
-                DATE_SHORTDATE | overrides,
-                &time,
-                null(),
-                buf,
-                cap,
-                null(),
-            )
-        })?;
-        let clock = native_part(|buf, cap| unsafe {
-            GetTimeFormatEx(
-                locale,
-                overrides | if seconds { 0 } else { TIME_NOSECONDS },
-                &time,
-                null(),
-                buf,
-                cap,
-            )
-        })?;
+        let date = native_date(wall, DATE_SHORTDATE, locale)?;
+        let clock = native_time(wall, seconds, locale)?;
         Some(crate::strings::format("RustDateAndTime", &[&date, &clock]))
     };
     formatted().unwrap_or_else(|| {
@@ -112,6 +80,53 @@ fn display(wall: NaiveDateTime, seconds: bool, locale: Option<&str>) -> String {
         })
         .to_string()
     })
+}
+
+fn friendly_text(wall: NaiveDateTime, today: NaiveDate, locale: Option<&str>) -> String {
+    let clock = native_time(wall, false, locale).unwrap_or_else(|| wall.format("%H:%M").to_string());
+    match (today - wall.date()).num_days() {
+        0 => crate::strings::format("RustDateToday", &[&clock]),
+        1 => crate::strings::format("RustDateYesterday", &[&clock]),
+        _ => {
+            let date = native_date(wall, DATE_LONGDATE, locale).unwrap_or_else(|| wall.format("%Y-%m-%d").to_string());
+            crate::strings::format("RustDateLongAndTime", &[&date, &clock])
+        }
+    }
+}
+
+fn system_time(wall: NaiveDateTime) -> Option<SYSTEMTIME> {
+    Some(SYSTEMTIME {
+        wYear: wall.year().try_into().ok()?,
+        wMonth: wall.month() as u16,
+        wDayOfWeek: wall.weekday().num_days_from_sunday() as u16,
+        wDay: wall.day() as u16,
+        wHour: wall.hour() as u16,
+        wMinute: wall.minute() as u16,
+        wSecond: wall.second() as u16,
+        wMilliseconds: 0,
+    })
+}
+
+/// A null locale uses the user's current regional settings, including overrides.
+fn locale_name(locale: Option<&str>) -> (Option<Vec<u16>>, u32) {
+    let name = locale.map(|name| name.encode_utf16().chain(std::iter::once(0)).collect::<Vec<_>>());
+    let overrides = if name.is_some() { LOCALE_NOUSEROVERRIDE } else { 0 };
+    (name, overrides)
+}
+
+fn native_date(wall: NaiveDateTime, format: u32, locale: Option<&str>) -> Option<String> {
+    let time = system_time(wall)?;
+    let (name, overrides) = locale_name(locale);
+    let locale = name.as_ref().map_or(null(), |name| name.as_ptr());
+    native_part(|buf, cap| unsafe { GetDateFormatEx(locale, format | overrides, &time, null(), buf, cap, null()) })
+}
+
+fn native_time(wall: NaiveDateTime, seconds: bool, locale: Option<&str>) -> Option<String> {
+    let time = system_time(wall)?;
+    let (name, overrides) = locale_name(locale);
+    let locale = name.as_ref().map_or(null(), |name| name.as_ptr());
+    let flags = overrides | if seconds { 0 } else { TIME_NOSECONDS };
+    native_part(|buf, cap| unsafe { GetTimeFormatEx(locale, flags, &time, null(), buf, cap) })
 }
 
 fn native_part(write: impl Fn(*mut u16, i32) -> i32) -> Option<String> {
@@ -146,6 +161,10 @@ mod tests {
             .and_hms_opt(1, 2, 3)
             .unwrap();
         assert_eq!(display(early, true, Some("en-GB")), "-0001-12-01 01:02:03");
+        let today = wall.date();
+        assert_eq!(friendly_text(wall, today, Some("en-GB")), "Today at 15:04");
+        assert_eq!(friendly_text(wall, today.succ_opt().unwrap(), Some("en-GB")), "Yesterday at 15:04");
+        assert_eq!(friendly_text(wall, today + chrono::Days::new(9), Some("en-GB")), "18 November 2026 at 15:04");
     }
 
     #[test]
