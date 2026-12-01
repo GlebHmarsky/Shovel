@@ -23,7 +23,8 @@ pub(crate) enum Tier {
     Active,
     /// Left recently: rows, graph, selection and scroll stay.
     Recent,
-    /// Not shown for a while: only the first screen, selection and scroll stay.
+    /// Not shown for a while: only the first screen, the list's size, selection
+    /// and scroll stay.
     Idle,
 }
 impl Tier {
@@ -38,7 +39,11 @@ impl Tier {
 
 impl Tab {
     /// Cuts the rows to their first screen and keeps the view's anchor for the
-    /// read that lists the rest. Returns whether any rows were dropped.
+    /// read that lists the rest. The list keeps its size, so a tab left deep in
+    /// history shows placeholders at its own scroll position, not its first
+    /// rows, until that read fills them in place. (The index grows only from
+    /// its first row, so rows around the anchor cannot be kept apart from it.)
+    /// Returns whether any rows were dropped.
     pub(super) fn keep_first_screen(&mut self) -> bool {
         let Some(rows) = &self.rows else { return false };
         if rows.index.complete() && rows.len() <= FIRST_ROWS {
@@ -46,8 +51,10 @@ impl Tab {
         }
         let anchor = self.view.anchor.take().or_else(|| self.top_anchor());
         let first = rows.index.first_screen(FIRST_ROWS);
+        let total = rows.total();
         // Dropping the old rows stops the stream still filling them.
-        self.rows = Some(history_rows::Rows::fixed(first));
+        self.rows = Some(history_rows::Rows::held(first, total));
+        self.view.restore_offset = Some(self.view.offset);
         self.view.anchor = anchor;
         self.view.stale = true;
         self.estimate_cache();

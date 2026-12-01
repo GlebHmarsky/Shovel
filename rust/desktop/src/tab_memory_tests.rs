@@ -51,6 +51,7 @@ fn a_left_tab_keeps_its_history_until_it_turns_idle_and_then_keeps_its_first_scr
         load(&mut app, index, &format!("{index:02}"));
     }
     let shown = app.tabs[1].selected.clone();
+    let full = app.tabs[1].rows.as_ref().unwrap().index.clone();
     let left = Instant::now();
     app.select_tab(0, &ctx);
     assert_eq!(app.tabs[1].view.tier, Tier::Recent);
@@ -68,10 +69,31 @@ fn a_left_tab_keeps_its_history_until_it_turns_idle_and_then_keeps_its_first_scr
     assert!(anchor.starts_with("0000012c"), "the view returns to row 300: {anchor}");
     assert!(tab.view.bytes < app.tabs[0].view.bytes / 2);
     assert!(app.operations.titles().contains(&strings::text("ActivityTabMemory")));
+    assert_eq!(tab.rows.as_ref().unwrap().total(), 610, "the list keeps its size");
 
-    // Shown again, the first screen is there at once and the tab is Active.
+    // Shown again, the first screen is there at once and the tab is Active. The
+    // view paints placeholders at its own position, not the top rows.
     app.select_tab(1, &ctx);
     assert_eq!((app.tabs[1].view.tier, rows(&app, 1)), (Tier::Active, FIRST_ROWS));
+    let deep = 300. * crate::history_row::HEIGHT;
+    crate::history_view::tests::paint(&mut app, &ctx, vec![]);
+    assert_eq!(app.tabs[1].view.offset.y, deep);
+
+    // The reload's first rows and then the rest replace the snapshot in place.
+    let history = shovel_core::git::History { snapshot: app.tabs[1].owner_snapshot.clone().unwrap(), stashes: vec![] };
+    let read = crate::history_view::Read::Rows(Box::new(history), Box::new(full.first_screen(FIRST_ROWS)), None);
+    app.tabs[1].publish_history(read, false);
+    crate::history_view::tests::paint(&mut app, &ctx, vec![]);
+    assert!(app.tabs[1].rows.as_ref().unwrap().streaming);
+    assert_eq!((app.tabs[1].view.offset.y, rows(&app, 1)), (deep, FIRST_ROWS));
+    let tab = &mut app.tabs[1];
+    let listed = tab.rows.as_mut().unwrap();
+    listed.index = full;
+    listed.finish(Ok(()));
+    tab.rows_arrived();
+    crate::history_view::tests::paint(&mut app, &ctx, vec![]);
+    assert_eq!((app.tabs[1].view.offset.y, rows(&app, 1)), (deep, 610));
+    assert_eq!(app.tabs[1].selected, shown, "the selection is listed again");
 }
 
 #[test]
