@@ -4,7 +4,7 @@ Goal: no C# code paths, tests or docs; user-facing text says "Shovel Beta" or "S
 
 ## Code
 
-- [ ] **P2** Internal identifiers that still contain "rust": package ID `ShovelRust`, profile `%LOCALAPPDATA%\ShovelRust`, channels `win-rust-beta`/`win-rust-stable`, feed tags `rust-beta`/`rust-stable`, release tags `rust-v*`. Installed copies poll these names, so renaming needs a bridge: one release publishes to both old and new feeds and moves the profile folder, and only later ones use the new names. Users never see these names, so this is low value; do it only with the owner's agreement.
+- [ ] (owner: needs agreement) **P2** Internal identifiers that still contain "rust": package ID `ShovelRust`, profile `%LOCALAPPDATA%\ShovelRust`, channels `win-rust-beta`/`win-rust-stable`, feed tags `rust-beta`/`rust-stable`, release tags `rust-v*`. Installed copies poll these names, so renaming needs a bridge: one release publishes to both old and new feeds and moves the profile folder, and only later ones use the new names. Users never see these names, so this is low value; do it only with the owner's agreement.
 
 ## Disk (owner's computer, not Git)
 

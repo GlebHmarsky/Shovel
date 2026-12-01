@@ -6,6 +6,8 @@ Open work, one file per area. Read this index and open only the file you need. E
 - **P1:** next.
 - **P2:** later or on request.
 
+Rows that only the owner can move are tagged: (owner), (on request), (hardware), (Stable run). Everything else is open to agents.
+
 When a row is done, delete it (the CHANGELOG records what shipped). Add new rows to the matching file. If a file grows past about 40 rows, split it.
 
 | File | Covers | Top item |
