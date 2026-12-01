@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -130,7 +130,13 @@ pub struct Request {
     pub environment: BTreeMap<OsString, Option<OsString>>,
     pub input: Vec<u8>,
     pub capture_limit: usize,
+    /// How long a read or automatic fetch may run after admission. Accepted commands have none.
     pub deadline: Duration,
+    /// Makes `deadline` a hang guard: it counts from the process tree's last sign of work
+    /// (output, CPU time or an I/O operation) instead of from admission, so a read whose cost
+    /// grows with the working tree runs as long as it keeps working, while one stuck on a lock
+    /// or an unreachable share still stops, within twice `deadline` of its last work.
+    pub idle_deadline: bool,
     pub lifetime: Lifetime,
     pub(crate) foreground_read: bool,
     /// Standard output goes only to the callback and is never captured, so
@@ -158,6 +164,7 @@ impl Request {
             input: Vec::new(),
             capture_limit: 256 * 1024,
             deadline: Duration::from_secs(15),
+            idle_deadline: false,
             lifetime: Lifetime::Read,
             foreground_read: false,
             stream: false,
@@ -374,10 +381,14 @@ struct Streamed {
     permit: Arc<Mutex<Option<Permit<'static>>>>,
 }
 
+/// Reads one pipe to its end, keeping at most `limit` bytes. The callback sees every byte, also
+/// past `limit`: an accepted command's live progress (an LFS checkout reports each of tens of
+/// thousands of files) keeps moving after its stored transcript is full. Callbacks bound what
+/// they keep themselves.
 fn drain(
     handle: OwnedHandle,
     limit: usize,
-    overflow: Arc<AtomicBool>,
+    (overflow, received): (Arc<AtomicBool>, Arc<AtomicU64>),
     callback: Option<OutputCallback>,
     is_error: bool,
     streamed: Option<Streamed>,
@@ -391,6 +402,7 @@ fn drain(
             if count == 0 {
                 break;
             }
+            received.fetch_add(count as u64, Ordering::Relaxed);
             if let Some(streamed) = &streamed {
                 drop(streamed.permit.lock().unwrap_or_else(|e| e.into_inner()).take());
                 if let Some(callback) = &callback {
@@ -399,18 +411,40 @@ fn drain(
                 continue;
             }
             let remaining = limit.saturating_sub(bytes.len());
-            let captured = remaining.min(count);
-            bytes.extend_from_slice(&buffer[..captured]);
-            if captured > 0
-                && let Some(callback) = &callback
-            {
-                callback(is_error, &buffer[..captured]);
+            bytes.extend_from_slice(&buffer[..remaining.min(count)]);
+            if let Some(callback) = &callback {
+                callback(is_error, &buffer[..count]);
             }
             if count > remaining {
                 overflow.store(true, Ordering::Release);
             }
         }
         Ok(bytes)
+    })
+}
+
+/// What a contained process tree has done so far: output bytes, CPU time (100 ns units) and I/O
+/// operations, which a `git status` hashing changed files through an LFS filter keeps raising.
+/// `None` when Windows cannot say, which an idle deadline treats as no work.
+fn work(job: &OwnedHandle, received: &AtomicU64) -> Option<(u64, i64, u64)> {
+    let mut info: JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION = unsafe { zeroed() };
+    // SAFETY: a live job handle and an output buffer of exactly the size given.
+    let queried = unsafe {
+        QueryInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectBasicAndIoAccountingInformation,
+            (&mut info as *mut JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION).cast(),
+            size_of::<JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (queried != 0).then(|| {
+        let io = &info.IoInfo;
+        (
+            received.load(Ordering::Relaxed),
+            info.BasicInfo.TotalUserTime + info.BasicInfo.TotalKernelTime,
+            io.ReadOperationCount + io.WriteOperationCount + io.OtherOperationCount,
+        )
     })
 }
 
@@ -527,10 +561,11 @@ fn run_before_launch(
     // Reserve the capture threads before starting a native command. If Windows
     // cannot create a thread, an accepted child has not yet started.
     let overflow = Arc::new(AtomicBool::new(false));
+    let received = Arc::new(AtomicU64::new(0));
     let stdout = drain(
         stdout_read,
         request.capture_limit,
-        overflow.clone(),
+        (overflow.clone(), received.clone()),
         callback.clone(),
         false,
         request.stream.then(|| Streamed { permit: permit.clone() }),
@@ -538,7 +573,7 @@ fn run_before_launch(
     let stderr = drain(
         stderr_read,
         request.capture_limit,
-        overflow.clone(),
+        (overflow.clone(), received.clone()),
         callback,
         true,
         None,
@@ -608,6 +643,9 @@ fn run_before_launch(
     drop(owned(process.hThread)?);
     let mut outcome = Outcome::Exited;
     let wait_ms = if cancellable { 20 } else { INFINITE };
+    // The deadline counts from here, or with `idle_deadline` from the last sign of work.
+    let mut quiet_since = admitted_at;
+    let mut last_work = request.idle_deadline.then(|| work(&job, &received)).flatten();
     loop {
         let wait = unsafe { WaitForSingleObject(process_handle.as_raw_handle(), wait_ms) };
         if wait == WAIT_OBJECT_0 {
@@ -621,8 +659,16 @@ fn run_before_launch(
                 Outcome::Cancelled
             } else if overflow.load(Ordering::Acquire) {
                 Outcome::OutputLimit
-            } else if admitted_at.elapsed() >= request.deadline {
-                Outcome::TimedOut
+            } else if quiet_since.elapsed() >= request.deadline {
+                // Checked once per deadline: any work since the last check starts a new one.
+                let now = request.idle_deadline.then(|| work(&job, &received)).flatten();
+                if now.is_some() && now != last_work {
+                    last_work = now;
+                    quiet_since = Instant::now();
+                    Outcome::Exited
+                } else {
+                    Outcome::TimedOut
+                }
             } else {
                 Outcome::Exited
             };
@@ -695,6 +741,14 @@ mod tests {
                 b"finished",
             )
             .unwrap();
+        } else if mode == "busy" {
+            // Work with no output or I/O, like `git status` hashing files: only CPU time shows it.
+            let end = Instant::now() + Duration::from_millis(1200);
+            let mut value = 0u64;
+            while Instant::now() < end {
+                value = std::hint::black_box(value.wrapping_add(1));
+            }
+            std::fs::write(std::env::var_os("SHOVEL_FIXTURE_FINISHED").unwrap(), b"finished").unwrap();
         } else if mode == "hold" {
             std::fs::write("started", "").unwrap();
             // Hold until released; outlast the tests' 60 s start guards so a slow
@@ -834,6 +888,27 @@ mod tests {
         canceller.join().unwrap();
         assert!(result.success(), "{result:?}");
         assert!(temp.path().join("finished").exists());
+    }
+    #[test]
+    fn idle_deadline_lets_a_working_read_outlast_it_and_stops_a_silent_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let start = |mode: &str| {
+            let path = temp.path().join(mode);
+            std::fs::create_dir(&path).unwrap();
+            let mut request = request(&path, mode);
+            // "busy" computes for three deadlines without output; a fixed deadline stopped it
+            // after the first. "cancel" sleeps for five seconds without doing anything.
+            request.deadline = Duration::from_millis(400);
+            request.idle_deadline = true;
+            thread::spawn(move || (run(&request, &Cancellation::default(), None).unwrap(), path))
+        };
+        let (busy, silent) = (start("busy"), start("cancel"));
+        let (result, path) = busy.join().unwrap();
+        assert!(result.success(), "{result:?}");
+        assert!(path.join("finished").exists());
+        let (result, path) = silent.join().unwrap();
+        assert_eq!(result.outcome, Outcome::TimedOut);
+        assert!(path.join("started").exists() && !path.join("finished").exists());
     }
     #[test]
     fn obsolete_read_can_be_cancelled_without_finishing() {
@@ -1255,9 +1330,18 @@ mod tests {
         let mut request = request(temp.path(), "overflow");
         request.capture_limit = 128;
         request.lifetime = Lifetime::AcceptedCommand;
-        let result = run(&request, &Cancellation::default(), None).unwrap();
+        // The live observer keeps receiving output past the capture bound.
+        let observed = Arc::new(AtomicUsize::new(0));
+        let counter = observed.clone();
+        let callback: OutputCallback = Arc::new(move |stderr, bytes| {
+            if !stderr {
+                counter.fetch_add(bytes.iter().filter(|byte| **byte == b'x').count(), Ordering::Relaxed);
+            }
+        });
+        let result = run(&request, &Cancellation::default(), Some(callback)).unwrap();
         assert_eq!(result.outcome, Outcome::OutputLimit);
         assert_eq!(result.stdout.len(), 128);
+        assert!(observed.load(Ordering::Relaxed) >= 65536);
     }
     #[test]
     fn actual_unicode_empty_quoted_and_trailing_slash_arguments_roundtrip() {

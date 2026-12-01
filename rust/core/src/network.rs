@@ -1062,6 +1062,9 @@ impl Git {
                                 "-c",
                                 &format!("branch.{branch}.mergeOptions="),
                                 "merge",
+                                // "Updating files" and LFS "Filtering content" for the header
+                                // and Activity. `git rebase` has no such option.
+                                "--progress",
                                 "--ff",
                                 "--no-squash",
                                 "--commit",

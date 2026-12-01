@@ -377,6 +377,20 @@ impl Git {
         let result = process::run(&self.request(root, args, Lifetime::Read, max), cancel, None)?;
         require(result)
     }
+    /// [`Self::read`] whose cost grows with the working tree: `status` hashes every changed file,
+    /// about 1 s per 500 MiB of changed LFS content. Its deadline is a hang guard that counts
+    /// from Git's last sign of work ([`process::Request::idle_deadline`]), not from its start.
+    pub(crate) fn read_while_working(
+        &self,
+        root: &Path,
+        args: impl IntoIterator<Item = impl Into<OsString>>,
+        cancel: &Cancellation,
+        max: usize,
+    ) -> Result<process::Result, Error> {
+        let mut request = self.request(root, args, Lifetime::Read, max);
+        request.idle_deadline = true;
+        require(process::run(&request, cancel, None)?)
+    }
     pub(crate) fn inspect_directories(
         &self,
         root: &Path,
