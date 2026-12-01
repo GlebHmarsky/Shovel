@@ -237,18 +237,18 @@ impl Editor {
         let output = area.show_rows(ui, ROW_HEIGHT, model.rows.len() + usize::from(empty), |ui, range| {
             if empty {
                 // Lined up with the header titles; the pane itself has no margin.
-                ui.horizontal(|ui| {
-                    ui.add_space(6.);
-                    ui.weak(text(if model.total > 0 {
-                        "CommitNoMatches"
-                    } else {
-                        match pane {
-                            Pane::Unstaged => "CommitNoUnstaged",
-                            Pane::Staged => "CommitNoStaged",
-                            Pane::Combined => "CommitNoChanges",
-                        }
+                if model.total > 0 {
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.);
+                        ui.weak(text("CommitNoMatches"));
+                    });
+                } else {
+                    crate::workspace_style::empty_state(ui, &text(match pane {
+                        Pane::Unstaged => "CommitNoUnstaged",
+                        Pane::Staged => "CommitNoStaged",
+                        Pane::Combined => "CommitNoChanges",
                     }));
-                });
+                }
                 return;
             }
             for index in range {

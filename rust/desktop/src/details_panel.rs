@@ -55,6 +55,8 @@ impl Workspace {
                             self.preferences_dirty = true;
                         }
                     }
+                } else if !self.tabs.is_empty() {
+                    workspace_style::empty_state(ui, &strings::text("SelectCommit"));
                 }
             })
         });

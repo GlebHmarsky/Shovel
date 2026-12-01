@@ -349,10 +349,9 @@ impl Workspace {
                                                     .unwrap_or(&reference.name)
                                                     .to_owned()
                                             };
-                                            let detail = if key == "Branches" { tab.sidebar.tracking(reference) } else { String::new() };
-                                            let label = if detail.is_empty() { short } else { format!("{short}  {detail}") };
+                                            let tracking = if key == "Branches" { tab.sidebar.tracking(reference) } else { Default::default() };
                                             let stash = key == "Stashes";
-                                            let response = workspace_style::reference_row(
+                                            let response = workspace_style::tracked_reference_row(
                                                 ui,
                                                 RowState {
                                                     selected: selected[index],
@@ -360,8 +359,9 @@ impl Workspace {
                                                     joined_above: selected[index] && index > 0 && selected[index - 1],
                                                     joined_below: selected[index] && selected.get(index + 1) == Some(&true),
                                                 },
-                                                &label,
+                                                &short,
                                                 key,
+                                                &tracking,
                                             );
                                             let response = if stash {
                                                 response.on_hover_text(strings::text("StashSidebarSelect"))
