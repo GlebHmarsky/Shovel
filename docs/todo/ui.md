@@ -24,30 +24,13 @@ Owner decision 2026-11-29: staging, unstaging, history loading, locating a commi
 
 ## Toolbar and icons
 
-- [ ] **P1 Bug** **Sync icon overlaps.** The Sync icon is built from overlapping semi-transparent shapes, so the gray state shows darker seams. Every icon must be one shape (or flattened) so any color, including translucent gray, renders evenly.
-- [ ] **P1** **New Sync glyph:** two solid filled arrows in the tilted style of the Fetch icon (keep Fetch as is), one down and one up. Color follows the Sync states (green, yellow, red, gray).
-- [ ] **P1** **Branch icon redesign.** Use Phosphor's git-branch (or the closest Phosphor glyph) as-is: vertical main line with two nodes and the branch leaving at about 45° up-right to a third node, like Fork. Use it on the toolbar Branch button, the header branch label and everywhere else a branch icon appears.
+- [ ] **P1** Owner review: the Branch icon is Phosphor `git-merge` flipped top to bottom (`BRANCH_GLYPH`), because Phosphor's `git-branch` turns at right angles, not 45°. Plain `git-branch` is a one-line change.
+- [ ] **P1** Owner review: Sync, Pull and Push tooltips now say only what the action does, so the Sync state ("no upstream", "push rejected") shows only as the icon color and in the screen-reader name. Decide whether the state needs a visible line.
 - [ ] **P1** **Icon audit.** List every icon in the UI and replace remaining hand-drawn ones with Phosphor icons used as-is, so the UI shares one style. Add a headless check that renders each icon normal, disabled/gray and accent at 100% and 150% to catch overlap artifacts.
-- [ ] **P1** **Toolbar tooltips:** one short line on what the action does. Fetch "Check the server for new commits without changing your files"; Pull "Download new commits into this branch"; Push "Upload your commits to the server"; Sync "Download new commits, then upload yours". No counts (the button shows them), "ahead/behind" or ref paths.
-
-## Repository tabs strip
-
-- [ ] **P1 Bug** **Seam.** Two thin divider lines and an 8–16 px empty gap sit between the tabs strip and the workspace. Remove both.
-- [ ] **P1** **Active tab flows into the workspace,** like Fork: the selected tab uses the workspace (sidebar) gray and has no bottom border; inactive tabs stay on the darker strip. Light and Dark.
-- [ ] **P1** **Only the selected tab is rounded,** top two corners only; its bottom stays square. Inactive tabs stay square in one row. The strip's own near-black background shows behind the rounded corners, never another color. Light and Dark.
-- [ ] **P1** **Thinner strip** with smaller text, still full width.
-- [ ] **P1** **Marker color shows the current choice.** In the tab's right-click color picker, ring the chosen marker color like the selected accent swatch in Settings → Appearance (one shared swatch component for both). With no marker, "no marker" gets the ring.
-
-## Sidebar
-
-- [ ] **P1** **Collapsed by default:** Worktrees, Submodules, Tags and Remotes start collapsed; Branches and Stashes keep their current default. A section the user expands or collapses keeps that state per repository.
-- [ ] **P1 Bug** **No automatic selection on open.** On load the sidebar highlights a Worktrees entry (often the only one). Nothing in the sidebar is selected until the user clicks it; only History highlights HEAD.
-- [ ] **P1** **Rows touch.** Remove the gap between sidebar rows (stashes especially, and all lists) so a multi-selection reads as one continuous block, like Fork. Keep a little inner padding so labels aren't cramped.
 
 ## Details pane
 
-- [ ] **P1** **Commit / Changed Files are real tabs,** like Fork: text-only labels in one row at the top of the details pane, active one in the accent color with an accent underline, inactive muted with no background, no button boxes. Prefer no extra full-width bar; show the owner both variants.
-- [ ] **P1** **Message readability.** In the Commit tab, a thin separator between the author/date header and the message, and a clear left inset (larger than now) for the message. The message starts at exactly the same position for every commit, so arrowing through commits keeps the eye in one place.
+- [ ] **P1** Owner review: Commit / Changed files tabs shipped without a background bar; a variant with a subtle bar is in the overnight screenshots (`artifacts/overnight-screens/batch3/details/tabs-with-bar`).
 
 ## Activity
 
@@ -58,7 +41,6 @@ Owner decision 2026-11-29: staging, unstaging, history loading, locating a commi
 
 ## Menus and tooltips
 
-- [ ] **P1 Bug** **Menu bar close.** After clicking a top menu, hover-switching to other menus works, but sometimes a click outside or on the same title doesn't close the open menu. One click outside, on the title, or Escape always closes it.
 - [ ] **P1** **Context menu audit:** one style for item order logic, separators, disabled states, shortcut hints on the right, and open/close behavior. Headless tests for open, hover-switch and close.
 - [ ] **P1** **Tooltip review.** Check every tooltip against the style-guide rule; delete ones that only repeat the visible label. Technical detail stays available elsewhere (details pane, Activity).
 
@@ -69,10 +51,6 @@ Owner decision 2026-11-29: staging, unstaging, history loading, locating a commi
 - [ ] **P2** **Corner-radius scale** in `workspace_style.rs` (small for chips and buttons, medium for selections and panels), used everywhere. The P1 rounded selected row and tab need at least its first values.
 - [ ] **P1** **Review pass** over the whole UI for spacing and text-size consistency in Light and Dark at 100% and 150%, with before/after screenshots for the owner.
 - [ ] **P2** **Empty states.** Empty panes (no changes, no stashes, empty repository, no selection) show only the plain gray background: no placeholder text or illustrations.
-
-## Look
-
-- [ ] **P2** In Light, the tab strip band turns almost black behind a modal's dimming (seen in screenshots). Check against the real app and match the rest of the dimmed window.
 
 ## Window and settings
 
