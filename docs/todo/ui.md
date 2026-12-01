@@ -4,7 +4,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## History rows and ref labels
 
-- [ ] **P2** In Light, a hovered History row uses almost the same blue as the selection (palette `hover` 70,103,134), so hover over another row reads as a second selection. Make hover a subtle tint.
 
 - [ ] **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
 - [ ] **P2** Same selected-row style for other lists where it fits (Local Changes files, sidebar, Commit file rows, File History, Stashes inspector). Propose, owner reviews.
@@ -29,9 +28,6 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 ## Density and type
 
-- [ ] **P1** **Compact buttons.** Reduce toolbar and dialog button inner padding to one compact value.
-- [ ] **P1** **Type scale.** Define one small type scale in `workspace_style.rs` (body, small/secondary, section header) and apply it to the sidebar, toolbar buttons, menus, History rows and the details pane. The central header block keeps its two fonts.
-- [ ] **P2** **Corner-radius scale** in `workspace_style.rs` (small for chips and buttons, medium for selections and panels), used everywhere. The P1 rounded selected row and tab need at least its first values.
 - [ ] **P1** **Review pass** over the whole UI for spacing and text-size consistency in Light and Dark at 100% and 150%, with before/after screenshots for the owner.
 - [ ] **P2** **Empty states.** Empty panes (no changes, no stashes, empty repository, no selection) show only the plain gray background: no placeholder text or illustrations.
 
