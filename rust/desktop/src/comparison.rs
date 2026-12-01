@@ -441,7 +441,7 @@ impl Pane {
             }
             let compare = ui.label(text("CommitFilesCompare"));
             let old = self.parent;
-            egui::ComboBox::from_id_salt("parent")
+            egui::ComboBox::from_id_salt("parent").icon(crate::workspace_style::combo_caret)
                 .selected_text(
                     commit
                         .parents
@@ -665,7 +665,10 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
     let font = egui::FontId::proportional(13.);
     let mut x = rect.left() + 6.;
     if let RowKind::Summary { expanded } = kind {
-        ui.painter().text(egui::pos2(x + 5., rect.center().y), egui::Align2::CENTER_CENTER, if expanded { "⌄" } else { "›" }, font.clone(), palette.muted);
+        let caret = if expanded { crate::workspace_style::icon::CARET_DOWN } else { crate::workspace_style::icon::CARET_RIGHT };
+        // The row's own text color while highlighted, so the caret stays visible on the selection.
+        let ink = if highlighted { color } else { palette.muted };
+        crate::workspace_style::paint_icon(ui, egui::pos2(x + 5., rect.center().y), caret, 12., ink);
         x += 18.;
     }
     let mut path_rect = rect;
@@ -785,7 +788,7 @@ fn inspector_metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::
                 }
             });
             ui.add(egui::Label::new(RichText::new(&commit.message).strong()).selectable(true));
-            egui::CollapsingHeader::new(text("CommitMetadata")).show(ui, |ui| {
+            crate::workspace_style::collapsing_header(text("CommitMetadata")).show(ui, |ui| {
                 ui.label(crate::history_row::author_details(ui.ctx(), commit));
                 ui.label(crate::history_row::committer_details(ui.ctx(), commit));
                 let parents = if commit.parents.is_empty() {

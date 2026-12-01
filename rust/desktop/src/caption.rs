@@ -163,35 +163,15 @@ pub fn controls(ui: &mut egui::Ui) {
             )
             .on_hover_text(&label);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
-        let c = r.rect.center();
-        let stroke = ui.style().interact(&r).fg_stroke;
-        let line = |a, b| {
-            ui.painter().line_segment([c + a, c + b], stroke);
+        use crate::workspace_style::icon;
+        let (glyph, size) = match i {
+            0 => (icon::MINUS, 14.),
+            1 if max => (icon::COPY, 14.),
+            1 => (icon::SQUARE, 14.),
+            _ => (icon::X, 16.),
         };
-        let v = egui::vec2;
-        match i {
-            0 => line(v(-5., 3.), v(5., 3.)),
-            1 => {
-                if max {
-                    ui.painter().rect_stroke(
-                        egui::Rect::from_center_size(c + v(1., -1.), v(9., 9.)),
-                        0.,
-                        stroke,
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                ui.painter().rect_stroke(
-                    egui::Rect::from_center_size(c, v(10., 10.)),
-                    0.,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                );
-            }
-            _ => {
-                line(v(-5., -5.), v(5., 5.));
-                line(v(-5., 5.), v(5., -5.));
-            }
-        }
+        let color = ui.style().interact(&r).fg_stroke.color;
+        crate::workspace_style::paint_icon(ui, r.rect.center(), glyph, size, color);
         if r.clicked() {
             ctx.send_viewport_cmd(match i {
                 0 => egui::ViewportCommand::Minimized(true),

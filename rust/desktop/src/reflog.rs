@@ -393,7 +393,7 @@ impl View {
                         let shown = |name: &str| {
                             name.strip_prefix("refs/heads/").map_or_else(|| text("ReflogHead"), str::to_owned)
                         };
-                        egui::ComboBox::from_id_salt("reflog-reference")
+                        egui::ComboBox::from_id_salt("reflog-reference").icon(crate::workspace_style::combo_caret)
                             .selected_text(shown(&self.reference))
                             .width(220.)
                             .show_ui(ui, |ui| {

@@ -12,6 +12,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history", size: WINDOW, build: history },
     Scene { name: "history-hover-card", size: WINDOW, build: history_hover_card },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
+    Scene { name: "menu-submenu", size: WINDOW, build: menu_submenu },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
@@ -295,6 +296,12 @@ fn sidebar_stashes(shot: &mut Shot) {
     let second = references.iter().find(|r| r.name == "stash@{1}").unwrap();
     tab.view.stash_selection.select(second, &references, egui::Modifiers::SHIFT);
     shot.pointer_away();
+}
+
+/// View → Appearance: a menu with its submenu open.
+fn menu_submenu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    menu(shot, "ViewMenu", "WorkspaceAppearance");
 }
 
 /// Repository → Filter, with a message typed.

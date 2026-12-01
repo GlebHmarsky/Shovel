@@ -410,7 +410,7 @@ impl Editor {
                 .iter()
                 .all(|e| e.group == Group::Untracked);
             ui.add_enabled_ui(enabled && supported && untracked, |ui| {
-                ui.menu_button(text("FileIgnoreMenu"), |ui| {
+                crate::workspace_style::submenu(ui, text("FileIgnoreMenu"), |ui| {
                     if ui
                         .button(text("FileIgnorePaths"))
                         .on_hover_text(text("FileIgnoreHelp"))
@@ -442,7 +442,7 @@ impl Editor {
                 text("FileIgnoreTracked")
             });
             ui.add_enabled_ui(enabled && supported, |ui| {
-                ui.menu_button(text("FileLfsMenu"), |ui| {
+                crate::workspace_style::submenu(ui, text("FileLfsMenu"), |ui| {
                     if ui
                         .button(text("FileLfsTrack"))
                         .on_hover_text(text("FileLfsHelp"))

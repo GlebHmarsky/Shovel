@@ -209,7 +209,7 @@ impl Review {
                         if *on_remote {
                             ui.horizontal(|ui| {
                                 let remote_label = ui.label(text("ActionRemote"));
-                                egui::ComboBox::from_id_salt("tag-delete-remote")
+                                egui::ComboBox::from_id_salt("tag-delete-remote").icon(crate::workspace_style::combo_caret)
                                     .width(200.)
                                     .selected_text(remote.as_str())
                                     .show_ui(ui, |ui| {

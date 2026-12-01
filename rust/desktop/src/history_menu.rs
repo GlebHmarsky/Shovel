@@ -47,7 +47,7 @@ fn relative_to_parent(
     }
     let mut mainline = None;
     ui.add_enabled_ui(enabled, |ui| {
-        ui.menu_button(text(label), |ui| {
+        crate::workspace_style::submenu(ui, text(label), |ui| {
             for (index, parent) in commit.parents.iter().enumerate() {
                 if ui
                     .button(format(
@@ -77,7 +77,7 @@ impl HistoryMenu {
                 continue;
             };
             let active = snapshot.branch.as_deref() == Some(branch);
-            ui.menu_button(branch, |ui| {
+            crate::workspace_style::submenu(ui, branch, |ui| {
                 if active {
                     if let Some(upstream) = reference.upstream.as_ref().and_then(|name| {
                         snapshot
