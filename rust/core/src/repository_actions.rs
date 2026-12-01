@@ -127,7 +127,7 @@ impl Git {
                 authentication_failure: None,
             });
         }
-        if matches!(action, Action::Bisect(_)) {
+        let verified = if matches!(action, Action::Bisect(_)) {
             let actual = self.inspect(root, &cancel)?;
             if actual.identity != reviewed.identity
                 || actual.head != reviewed.head
@@ -136,9 +136,10 @@ impl Git {
             {
                 return Err(Error::Code("BranchManageChanged"));
             }
+            actual
         } else {
-            self.prepare_local(reviewed, false, &cancel)?;
-        }
+            self.prepare_local(reviewed, false, &cancel)?.repository
+        };
         let revision = |value: &str| -> Result<String, Error> {
             let value = format!("{value}^{{commit}}");
             let hash = self
@@ -370,7 +371,7 @@ impl Git {
         for step in steps {
             match transcript.write(self, root, step) {
                 Ok(true) => {}
-                result => return transcript.finish(self, root, result.map(|_| None)),
+                result => return transcript.finish(self, root, Some(&verified), result.map(|_| None)),
             }
         }
         let result = if action.needs_authentication() {
@@ -386,7 +387,7 @@ impl Git {
         } else {
             transcript.write(self, root, args)
         };
-        let mut completed = transcript.finish(self, root, result.map(|_| None))?;
+        let mut completed = transcript.finish(self, root, Some(&verified), result.map(|_| None))?;
         completed.authentication_failure = auth.and_then(authentication::Session::failure);
         if completed.succeeded()
             && let Action::Worktree { path, .. } = action

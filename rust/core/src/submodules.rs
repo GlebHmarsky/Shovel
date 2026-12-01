@@ -462,7 +462,7 @@ impl Git {
         if let Some(progress) = &progress {
             progress(Stage::Reconciling);
         }
-        let mut completed = transcript.finish(self, root, result)?;
+        let mut completed = transcript.finish(self, root, None, result)?;
         if operation != Operation::Remove {
             completed.related.push(child);
         }
@@ -533,7 +533,7 @@ impl Git {
         if let Some(progress) = &progress {
             progress(Stage::Reconciling);
         }
-        let mut completed = transcript.finish(self, root, result)?;
+        let mut completed = transcript.finish(self, root, None, result)?;
         completed.related = related;
         completed.authentication_failure = auth.and_then(authentication::Session::failure);
         drop(gates);

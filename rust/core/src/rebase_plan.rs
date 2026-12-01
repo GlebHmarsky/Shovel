@@ -332,7 +332,7 @@ impl Git {
             Ok(warning)
         });
         stage(Stage::Reconciling);
-        log.finish(self, root, result)
+        log.finish(self, root, Some(&fresh), result)
     }
 }
 

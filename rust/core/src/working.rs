@@ -1006,7 +1006,16 @@ impl Git {
         previous: Option<&Context>,
         cancel: &Cancellation,
     ) -> Result<Context, Error> {
-        let updated = self.working_copy_after(&reviewed.worktree, previous, cancel)?;
+        let root = &reviewed.worktree;
+        // After an action, the reviewed directories stand in for `rev-parse` while the
+        // configuration (where `core.worktree` lives) keeps its stamp; otherwise read again.
+        let updated = match previous {
+            Some(previous) => match self.working_copy_verified(root, Some(reviewed), Some(previous), cancel) {
+                Ok(updated) if updated.config_stamp == previous.config_stamp => updated,
+                _ => self.working_copy_after(root, Some(previous), cancel)?,
+            },
+            None => self.working_copy_after(root, None, cancel)?,
+        };
         if updated.repository.identity != reviewed.identity {
             return Err(Error::Stale);
         }

@@ -48,6 +48,17 @@ pub fn started() -> usize {
     STARTED.load(Ordering::Relaxed)
 }
 
+#[cfg(test)]
+thread_local! {
+    static STARTED_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`started`] for this thread alone, so a test can count its own starts beside others.
+#[cfg(test)]
+pub(crate) fn started_on_this_thread() -> usize {
+    STARTED_HERE.get()
+}
+
 /// Start a configured external tool on a worker while keeping Git's pipes private.
 pub fn spawn_external(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     let _creation = PROCESS_CREATION.lock().unwrap_or_else(|e| e.into_inner());
@@ -639,6 +650,8 @@ fn run_before_launch(
         return start_error.map_or_else(|| Ok(cancelled_before_launch(start)), Err);
     }
     STARTED.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    STARTED_HERE.set(STARTED_HERE.get() + 1);
     let process_handle = owned(process.hProcess)?;
     drop(owned(process.hThread)?);
     let mut outcome = Outcome::Exited;

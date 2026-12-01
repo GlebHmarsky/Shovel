@@ -1124,10 +1124,17 @@ impl Git {
             _ => None,
         });
         stage(Stage::Reconciling);
-        let updated = self.inspect(root, cancel).map_err(Error::from);
-        let unmerged = self.network_read(root, &["ls-files", "--unmerged", "-z"], cancel);
+        // The validation before the first command confirmed the context's configuration
+        // stamp, so its remote names and directories still stand.
+        let (updated, unmerged) = crate::operation::reconcile(
+            self,
+            root,
+            Some(&context.repository),
+            &commands,
+            cancel,
+        );
         let message = message.or_else(|| unmerged.as_ref().err().map(Error::code));
-        let has_conflicts = unmerged.is_ok_and(|data| !data.is_empty());
+        let has_conflicts = unmerged.is_ok_and(|unmerged| unmerged);
         Ok(Completed {
             commands,
             output,
