@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.80.0 - 2026-12-01
+
+- File History no longer shows a read error now and then when Git finishes listing a file's history while the computer is busy.
+
 ## Rust 0.79.0 - 2026-12-01
 
 - Actions start sooner: Shovel checks the repository with fewer Git processes before it runs them. Fetch, Pull and Sync start with 6 instead of 18 or more (no longer more for every remote), Push with 8 instead of 25, and reset, revert, cherry-pick and interactive rebase with about half as many as before. Every safety check stays.
