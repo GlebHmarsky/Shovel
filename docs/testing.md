@@ -38,6 +38,7 @@ While working, run a single test with `cargo test --locked -p <crate> <filter>`;
 ### Screenshots
 
 `./scripts/Test-Screenshots.ps1 [-Filter <name>] [-Out <dir>]` renders Shovel screens offscreen to PNG files, without a window: each scene in Light and Dark at 100 % and Dark at 150 %, into the ignored `artifacts/screenshots/<timestamp>/` by default. It prints the folder and the files.
+- `-Filter hc` renders scenes under simulated Windows high contrast (Aquatic, Desert).
 - Scenes are code in `rust/desktop/src/screenshot_scenes.rs`: a disposable repository with fixed names and dates, reached through menus and buttons. Adding one is a function and a line in `SCENES`.
 - The renderer is egui-wgpu on WARP (or a GPU) and fails clearly without an adapter. Smoke renders one scene; it says SKIPPED, not failed, when no adapter exists.
 
