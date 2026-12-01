@@ -37,7 +37,7 @@ impl Workspace {
                             } else if self.initialization.busy {
                                 "RustRepositoryCreationBusy"
                             } else {
-                                "ActionExplainInit"
+                                "NewRepositoryTip"
                             }))
                             .clicked()
                         {
@@ -59,7 +59,7 @@ impl Workspace {
                             } else if self.initialization.busy {
                                 "RustRepositoryCreationBusy"
                             } else {
-                                "CloneReady"
+                                "CloneTip"
                             }))
                             .clicked()
                         {

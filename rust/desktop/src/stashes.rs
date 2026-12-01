@@ -477,7 +477,6 @@ impl View {
                                                     ],
                                                 ),
                                             )
-                                            .on_hover_text(&entry.hash)
                                             .clicked()
                                         {
                                             self.selected = Some(entry.hash.clone());
@@ -548,8 +547,7 @@ impl View {
                                 let entry = &confirmation.entry;
                                 ui.strong(entry.message.lines().next().unwrap_or_default());
                                 let hash = entry.hash.get(..8).unwrap_or(&entry.hash);
-                                ui.monospace(format!("{} · {hash}", entry.selector))
-                                    .on_hover_text(&entry.hash);
+                                ui.monospace(format!("{} · {hash}", entry.selector));
                                 ui.label(text("StashDropEffect"));
                             });
                             crate::workspace_style::dialog_footer(ui, |ui| {

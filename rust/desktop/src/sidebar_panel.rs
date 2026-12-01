@@ -96,7 +96,7 @@ impl Workspace {
                                                 for module in &value.submodules {
                                                     let row = format!("submodule:{}", module.path);
                                                     let state = RowState { selected: tab.view.sidebar_selection.as_ref() == Some(&row), ..Default::default() };
-                                                    let response = workspace_style::reference_row(ui, state, &module.path, key).on_hover_text(&module.path);
+                                                    let response = workspace_style::reference_row(ui, state, &module.path, key);
                                                     if response.clicked() || response.secondary_clicked() {
                                                         pick(&mut tab.view, row);
                                                     }
@@ -254,8 +254,7 @@ impl Workspace {
                                                                         .strip_prefix(&prefix)
                                                                         .unwrap_or(&reference.name),
                                                                     key,
-                                                                )
-                                                                .on_hover_text(&reference.name);
+                                                                );
                                                             if response.clicked() || response.secondary_clicked() {
                                                                 pick(&mut tab.view, reference.name.clone());
                                                             }
@@ -289,7 +288,6 @@ impl Workspace {
                                                 let clicked = remote.header_response.clicked();
                                                 remote
                                                     .header_response
-                                                    .on_hover_text(name)
                                                     .context_menu(|ui| {
                                                         if history
                                                             .snapshot
@@ -391,12 +389,12 @@ impl Workspace {
                                                 },
                                                 &label,
                                                 key,
-                                            )
-                                            .on_hover_text(if stash {
-                                                strings::text("StashSidebarSelect")
+                                            );
+                                            let response = if stash {
+                                                response.on_hover_text(strings::text("StashSidebarSelect"))
                                             } else {
-                                                reference.name.clone()
-                                            });
+                                                response
+                                            };
                                             let activated = response.double_clicked()
                                                 || response.has_focus()
                                                     && ui.input_mut(|i| {

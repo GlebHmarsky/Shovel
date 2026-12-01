@@ -565,8 +565,7 @@ impl Controller {
                     let repository = PathText::new(ctx, &path);
                     ui.add(
                         egui::Label::new(RichText::new(repository.visual()).strong()).truncate(),
-                    )
-                    .on_hover_text(repository.spoken());
+                    );
                     if options.remember && !already_confirmed {
                         ui.label(RichText::new(text("NetworkConfirmOptions")).color(palette.muted));
                     }

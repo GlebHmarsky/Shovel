@@ -706,7 +706,7 @@ fn show_branch(ui: &mut egui::Ui, rect: egui::Rect, branch: &str, palette: &Pale
         palette.muted,
     );
     let text_rect = egui::Rect::from_min_size(egui::pos2(left + icon + gap, rect.top()), egui::vec2(text_width, rect.height()));
-    ui.put(text_rect, egui::Label::new(RichText::new(branch).size(14.)).truncate()).on_hover_text(branch);
+    ui.put(text_rect, egui::Label::new(RichText::new(branch).size(14.)).truncate());
 }
 
 /// Spinner, the operation's name, then its muted context. Centred while it all fits; otherwise
