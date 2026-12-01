@@ -308,19 +308,30 @@ impl Editor {
         );
         let selected = index == self.selected;
         let row = &mut self.rows[index];
-        let painter = ui.painter();
+        // History's selected row: an inset rounded block; hover stays full width.
+        let hovered = !selected && response.hovered();
         if selected {
-            painter.rect_filled(rect, f32::from(workspace_style::radius::MEDIUM), if focused { palette.active_selection } else { palette.selected });
-        } else if response.hovered() {
-            painter.rect_filled(rect, f32::from(workspace_style::radius::MEDIUM), palette.row_hover);
+            let fill = if focused { palette.active_selection } else { palette.selected };
+            let (block, corners) = workspace_style::paint_row_selection(ui, rect, (false, false), fill);
+            if focused {
+                ui.painter().rect_stroke(block, corners, egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
+            }
+        } else if hovered {
+            ui.painter().rect_filled(rect, 0., palette.row_hover);
         }
-        if focused && selected {
-            painter.rect_stroke(rect, f32::from(workspace_style::radius::MEDIUM), egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
-        }
-        let foreground = if selected && focused { palette.selection_text } else { palette.text };
-        // A grip: rows can be dragged. It stays visible on the active selection.
+        let on_selection = selected && focused;
+        let foreground = if on_selection {
+            palette.selection_text
+        } else if hovered {
+            palette.row_hover_text(palette.text)
+        } else {
+            palette.text
+        };
+        // Secondary text (grip, hash, a dropped subject) keeps its contrast on the active selection.
+        let secondary = if on_selection { foreground } else { palette.muted };
+        // A grip: rows can be dragged.
         let grip = egui::pos2(rect.left() + 12., rect.center().y);
-        let grip_color = if selected && focused { foreground } else { palette.muted };
+        let grip_color = secondary;
         workspace_style::paint_icon(ui, grip, workspace_style::icon::DOTS_SIX_VERTICAL, 16., grip_color);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -341,10 +352,10 @@ impl Editor {
         let name = format("RebaseEditorStepFor", &[&step_label(row.step), &sha]);
         step.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
         step.on_hover_text(text(step_help(row.step)));
-        child.label(RichText::new(&sha).monospace().color(palette.muted));
+        child.label(RichText::new(&sha).monospace().color(secondary));
         let mut subject = RichText::new(row.commit.subject()).color(foreground);
         if row.step == Step::Drop {
-            subject = subject.strikethrough().color(palette.muted);
+            subject = subject.strikethrough().color(secondary);
         }
         child.add(egui::Label::new(subject).truncate().selectable(false));
         let label = format("RebaseEditorRow", &[&step_label(row.step), &sha, row.commit.subject()]);
