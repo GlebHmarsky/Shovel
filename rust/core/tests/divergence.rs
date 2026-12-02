@@ -145,7 +145,22 @@ fn native_counts_follow_captured_pull_upstream_and_preserve_repository_state() {
         }
     );
     records.push(serde_json::json!({"case":"immutable","state":"Available","ahead":2,"behind":1}));
-    fs::write(root.join(".git/shallow"), format!("{tip}\n")).unwrap();
+    fs::write(root.join(".git/shallow"), format!("{tip}
+")).unwrap();
+    // Equal tips are in sync whatever the cutoff; a cutoff on one side alone is not countable.
+    assert_eq!(
+        git.divergence(&git.inspect(&root, &cancel).unwrap(), &cancel)
+            .unwrap(),
+        State::Available {
+            ahead: 0,
+            behind: 0
+        }
+    );
+    command(
+        &git,
+        &root,
+        &["update-ref", "refs/remotes/team/topic", &right],
+    );
     assert_eq!(
         git.divergence(&git.inspect(&root, &cancel).unwrap(), &cancel)
             .unwrap(),

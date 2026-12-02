@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.80.1 - 2026-12-02
+
+- Sync works in shallow clones. It shows commit counts whenever the downloaded history is enough to know them, pulls and pushes without counts when it isn't, and explains when the clone is too shallow to combine your branch with the server's. It used to fail after Fetch.
+
 ## Rust 0.80.0 - 2026-12-01
 
 - File History no longer shows a read error now and then when Git finishes listing a file's history while the computer is busy.

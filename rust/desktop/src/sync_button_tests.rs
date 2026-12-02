@@ -340,6 +340,95 @@ fn sync_skips_idle_steps_pulls_then_pushes_and_stops_at_a_conflicted_pull() {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn sync_works_in_shallow_clones_and_refuses_only_without_a_shared_commit() {
+    use shovel_core::sync::Step;
+    let (temp, git, _) = tracked();
+    let full = temp.path();
+    let remote = full.join("remote.git");
+    for file in ["one.txt", "two.txt", "three.txt"] {
+        commit(&git, full, file, "x\n");
+    }
+    command(&git, full, &["push", "origin", "main"]);
+    let url = format!("file:///{}", remote.to_string_lossy().replace('\\', "/"));
+    let clones = tempfile::tempdir().unwrap();
+    let clone = |name: &str| {
+        let path = clones.path().join(name);
+        command(&git, clones.path(), &["clone", "--depth=1", "--branch", "main", &url, name]);
+        path
+    };
+    let tip = |path: &Path| command(&git, path, &["rev-parse", "main"]);
+    let work = clone("work");
+    let state = |path: &Path| {
+        let snapshot = git.inspect(path, &Cancellation::default()).unwrap();
+        assert!(snapshot.shallow);
+        git.divergence(&snapshot, &Cancellation::default()).unwrap()
+    };
+
+    // Equal tips on the cutoff commit itself.
+    assert_eq!(state(&work), State::Available { ahead: 0, behind: 0 });
+    let synced = sync(&git, &work);
+    assert!(synced.completed.succeeded() && synced.counted, "{:?}", synced.completed.message);
+    assert_eq!(synced.steps, [Step::Fetch]);
+
+    // Outgoing, incoming, then both.
+    commit(&git, &work, "mine.txt", "mine\n");
+    assert_eq!(state(&work), State::Available { ahead: 1, behind: 0 });
+    let synced = sync(&git, &work);
+    assert!(synced.completed.succeeded(), "{}", synced.completed.output);
+    assert_eq!((synced.outgoing, tip(&remote)), (1, tip(&work)));
+    command(&git, full, &["pull", "--ff-only"]);
+    commit(&git, full, "theirs.txt", "theirs\n");
+    command(&git, full, &["push", "origin", "main"]);
+    let synced = sync(&git, &work);
+    assert!(synced.completed.succeeded() && synced.incoming == 1, "{}", synced.completed.output);
+    assert_eq!(tip(&work), tip(&remote));
+    commit(&git, full, "more.txt", "more\n");
+    command(&git, full, &["push", "origin", "main"]);
+    commit(&git, &work, "local.txt", "local\n");
+    let synced = sync(&git, &work);
+    assert!(synced.completed.succeeded(), "{}", synced.completed.output);
+    assert_eq!(synced.steps, [Step::Fetch, Step::Pull, Step::Push]);
+    assert_eq!(tip(&remote), tip(&work));
+
+    // Uncountable but connected: upstream merged a branch that the clone cuts off.
+    command(&git, full, &["pull", "--ff-only"]);
+    command(&git, full, &["checkout", "-b", "old", "main~4"]);
+    commit(&git, full, "old.txt", "old\n");
+    command(&git, full, &["checkout", "main"]);
+    command(&git, full, &["merge", "--no-edit", "old"]);
+    command(&git, full, &["push", "origin", "main"]);
+    let old = command(&git, full, &["rev-parse", "old"]);
+    command(&git, &work, &["fetch", "origin"]);
+    let shallow = work.join(".git/shallow");
+    let mut cutoff = fs::read_to_string(&shallow).unwrap();
+    cutoff += &format!("{old}\n");
+    fs::write(&shallow, cutoff).unwrap();
+    commit(&git, &work, "again.txt", "again\n");
+    assert_eq!(state(&work), State::Shallow);
+    let synced = sync(&git, &work);
+    assert!(synced.completed.succeeded(), "{:?} {}", synced.completed.message, synced.completed.output);
+    assert_eq!(synced.steps, [Step::Fetch, Step::Pull, Step::Push]);
+    assert!(!synced.counted && synced.incoming == 0 && synced.outgoing == 0);
+    assert_eq!(tip(&remote), tip(&work));
+
+    // No shared commit: nothing is pulled or pushed, and the reason is plain.
+    let cut = clone("cut");
+    commit(&git, &cut, "cut.txt", "cut\n");
+    command(&git, full, &["pull", "--ff-only"]);
+    commit(&git, full, "last.txt", "last\n");
+    command(&git, full, &["push", "origin", "main"]);
+    command(&git, &cut, &["fetch", "--depth=1", "origin"]);
+    let (local, published) = (tip(&cut), tip(&remote));
+    assert_eq!(state(&cut), State::Shallow);
+    let synced = sync(&git, &cut);
+    assert_eq!(synced.steps, [Step::Fetch]);
+    assert!(!synced.completed.succeeded() && !synced.counted);
+    assert_eq!(synced.completed.message.as_deref(), Some("SyncShallow"));
+    assert_eq!((tip(&cut), tip(&remote)), (local, published));
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
     let (temp, git, _) = tracked();
     let work = temp.path().to_path_buf();

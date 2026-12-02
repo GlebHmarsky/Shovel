@@ -286,8 +286,10 @@ impl Controller {
                             force_push::after_push(&git, &review, &plan.push, &synced.completed, sequence, &sender);
                         }
                         let completed = synced.completed;
-                        let news = crate::activity_record::synced(synced.incoming, synced.outgoing);
-                        Ok((completed, Some(news)))
+                        let news = synced
+                            .counted
+                            .then(|| crate::activity_record::synced(synced.incoming, synced.outgoing));
+                        Ok((completed, news))
                     }
                 }
             })();

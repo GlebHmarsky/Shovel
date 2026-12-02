@@ -58,6 +58,49 @@ impl Git {
         self.compare_upstream(snapshot, cancel, true)
     }
 
+    /// Which steps a Sync may run when a shallow cutoff prevents exact counts:
+    /// `(pull, push)`, or None when the two sides share no downloaded commit.
+    /// A side with no commits of its own here has none in the full history either.
+    pub(crate) fn shallow_steps(
+        &self,
+        snapshot: &Snapshot,
+        cancel: &Cancellation,
+    ) -> Result<Option<(bool, bool)>, Error> {
+        let upstream = snapshot
+            .upstream
+            .as_ref()
+            .and_then(|name| snapshot.references.iter().find(|r| &r.name == name));
+        let (Some(head), Some(upstream)) = (&snapshot.head, upstream) else {
+            return Err(Error::Invalid);
+        };
+        let range = format!("{head}...{}", upstream.hash);
+        let output = self.read(
+            &snapshot.worktree,
+            ["rev-list", "--left-right", "--count", &range, "--"],
+            cancel,
+            4096,
+        )?;
+        let State::Available { ahead, behind } = parse(&output.stdout)? else {
+            return Err(Error::Invalid);
+        };
+        if ahead > 0 && behind > 0 {
+            let base = process::run(
+                &self.request(
+                    &snapshot.worktree,
+                    ["merge-base", head, &upstream.hash],
+                    Lifetime::Read,
+                    4096,
+                ),
+                cancel,
+                None,
+            )?;
+            if !base.success() {
+                return Ok(None);
+            }
+        }
+        Ok(Some((behind > 0, ahead > 0)))
+    }
+
     fn compare_upstream(
         &self,
         snapshot: &Snapshot,
@@ -77,9 +120,6 @@ impl Git {
         let Some(upstream) = snapshot.references.iter().find(|r| &r.name == upstream) else {
             return unavailable(State::MissingUpstream);
         };
-        if snapshot.shallow {
-            return unavailable(State::Shallow);
-        }
         if [head, &upstream.hash]
             .iter()
             .any(|h| !matches!(h.len(), 40 | 64) || !h.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -90,6 +130,19 @@ impl Git {
             return Err(Error::Changed);
         }
         let range = format!("{head}...{}", upstream.hash);
+        // A shallow clone's cutoff commits read as parentless. Counts are claimed only
+        // when no parentless commit is on one side alone, where history may be missing.
+        if snapshot.shallow && head != &upstream.hash {
+            let cutoff = self.read(
+                &snapshot.worktree,
+                ["rev-list", "--max-parents=0", "--max-count=1", &range, "--"],
+                cancel,
+                4096,
+            )?;
+            if !cutoff.stdout.is_empty() {
+                return unavailable(State::Shallow);
+            }
+        }
         let output = self.read(
             &snapshot.worktree,
             ["rev-list", "--left-right", "--count", &range, "--"],

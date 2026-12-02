@@ -64,6 +64,7 @@
   "SettingsNetworkButtons": "Network buttons",
   "SettingsNetworkSync": "Single Sync button",
   "SettingsNetworkSeparate": "Separate Pull and Push",
+  "SyncShallow": "This shallow clone doesn't have enough history to combine your branch with the server's. Download the full history, then Sync again.",
   "SettingsNetworkHelp": "Sync fetches, pulls incoming commits and pushes outgoing ones in one click. Fetch stays a separate button either way.",
   "NetworkButtonsRepository": "Buttons for this repository",
   "NetworkButtonsUseSync": "Use Sync button",
