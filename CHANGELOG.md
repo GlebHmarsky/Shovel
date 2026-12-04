@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.83.1 - 2026-12-05
+
+- Git LFS files written in the last 2 seconds are always hashed again on refresh, so a same-size change made right after a refresh is never missed.
+
 ## Rust 0.83.0 - 2026-12-04
 
 - Stage, unstage and discard move or hide their files the moment you click, while Git works in the background. A failed action puts the files back and shows the error. Changes from other tools and Shovel's own writes refresh only the files involved, and Git LFS files that did not change are no longer hashed again on every refresh. Discard starts about half as many Git processes and no longer rolls the header.

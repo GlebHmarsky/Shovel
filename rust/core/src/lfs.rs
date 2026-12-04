@@ -492,6 +492,15 @@ fn stamp(file: &fs::File) -> Option<Stamp> {
         ])
     })
 }
+/// Whether the last write and change in `stamp` are at least 2 s old.
+fn settled(stamp: &Stamp) -> bool {
+    const UNIX_EPOCH_AS_FILETIME: u64 = 116_444_736_000_000_000;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| UNIX_EPOCH_AS_FILETIME + (d.as_nanos() / 100) as u64);
+    let newest = stamp.0[4].max(stamp.0[5]);
+    newest.saturating_add(20_000_000) <= now
+}
 /// Hash results of status reads by file and pointer, with the file's [`Stamp`] when hashed.
 /// A file's stamp when hashed, the pointer object it was compared with, and whether it matched.
 type Hashed = (Stamp, String, bool);
@@ -528,9 +537,12 @@ fn remembered_content(
         .open(&file)
         .ok()
         .and_then(|handle| stamp(&handle));
-    // Remembered only when nothing moved while the file was read.
+    // Remembered only when nothing moved while the file was read, and only once its last
+    // write is older than the clock's granularity (as Git does for racily clean entries): a
+    // same-size write in the same tick would otherwise keep the stamp.
     if let (Some(before), Some(after)) = (before, after)
         && before == after
+        && settled(&after)
         && !cancel.is_cancelled()
     {
         let mut cache = HASHED.lock().unwrap_or_else(|e| e.into_inner());
@@ -590,6 +602,24 @@ fn matches_content(
 mod tests {
     use super::*;
 
+    /// Moves the file's write and change times an hour back, as if it settled long ago.
+    fn age(file: &Path) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx, SetFileInformationByHandle,
+        };
+        let handle = fs::File::options().write(true).open(file).unwrap();
+        let mut basic = FILE_BASIC_INFO::default();
+        let size = size_of::<FILE_BASIC_INFO>() as u32;
+        // Both use only the structure passed, sized as declared, for an open handle.
+        unsafe {
+            assert_ne!(GetFileInformationByHandleEx(handle.as_raw_handle(), FileBasicInfo, (&raw mut basic).cast(), size), 0);
+            basic.LastWriteTime -= 36_000_000_000;
+            basic.ChangeTime -= 36_000_000_000;
+            assert_ne!(SetFileInformationByHandle(handle.as_raw_handle(), FileBasicInfo, (&raw const basic).cast(), size), 0);
+        }
+    }
+
     #[test]
     fn remembered_hashes_follow_every_write_even_one_that_restores_size_and_time() {
         let temp = tempfile::tempdir().unwrap();
@@ -598,6 +628,10 @@ mod tests {
         let pointer = |bytes: &[u8]| Pointer { oid: format!("{:x}", Sha256::digest(bytes)), size: bytes.len() as u64 };
         let clean = pointer(b"original bytes");
         let cancel = Cancellation::default();
+        // A file written just now is hashed but not remembered.
+        assert_eq!(remembered_content(temp.path(), "asset.bin", &clean, &cancel), Some(true));
+        assert!(HASHED.lock().unwrap().get(&file).is_none());
+        age(&file);
         assert_eq!(remembered_content(temp.path(), "asset.bin", &clean, &cancel), Some(true));
         assert!(HASHED.lock().unwrap().get(&file).is_some_and(|(_, oid, clean)| *oid == pointer(b"original bytes").oid && *clean));
         assert_eq!(remembered_content(temp.path(), "asset.bin", &clean, &cancel), Some(true));

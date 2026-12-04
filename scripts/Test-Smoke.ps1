@@ -23,6 +23,13 @@ try{
     $passed=($log | Select-String 'test result: ok\. (\d+) passed' -AllMatches | ForEach-Object {[int]$_.Matches[0].Groups[1].Value} | Measure-Object -Sum).Sum
     if($exit -ne 0){
         $log | Select-String '\.\.\. FAILED|panicked at|^failures:|error: test failed' | ForEach-Object {Write-Host "$_"}
+        # CI logs need a sign-in; annotations are public, so failures stay readable without one.
+        if($env:GITHUB_ACTIONS){
+            $log | Select-String '\.\.\. FAILED|panicked at' -Context 0,3 | Select-Object -First 10 | ForEach-Object {
+                $text=(@($_.Line)+$_.Context.PostContext) -join ' | '
+                Write-Host "::error title=Smoke test failed::$($text -replace '%','%25' -replace "`r",'' -replace "`n",' ')"
+            }
+        }
         throw 'Smoke tests failed.'
     }
     if($seconds -gt $budget){throw "Smoke tests took $([Math]::Round($seconds,1)) s, over the $budget s budget. Move the slowest tests to the slow tier."}
