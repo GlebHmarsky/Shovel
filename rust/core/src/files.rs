@@ -189,6 +189,7 @@ impl Git {
         &self,
         previous: &Context,
         entries: &[Change],
+        attributes: &crate::lfs::Attributes,
         cancel: &Cancellation,
     ) -> Result<Context, working::Error> {
         let mut fresh = self.working_copy(&previous.repository.worktree, cancel)?;
@@ -197,7 +198,7 @@ impl Git {
             && fresh.repository.branch == previous.repository.branch
             && fresh.index_stamp == previous.index_stamp
             && fresh.config_stamp == previous.config_stamp
-            && let Some(changed) = crate::lfs::discard_changes(self, &fresh, entries, cancel)?
+            && let Some(changed) = crate::lfs::discard_changes(self, &fresh, entries, attributes, cancel)?
         {
             replace_unstaged(&mut fresh.entries, entries, &changed);
         }
@@ -212,13 +213,13 @@ impl Git {
         context: &Context,
         entries: &[Change],
         targets: &BTreeSet<&str>,
-        outside: &str,
+        (outside, attributes): (&str, &crate::lfs::Attributes),
         cancel: &Cancellation,
     ) -> Option<Context> {
         let mut updated = self
             .reconcile_index_paths(context, targets, outside, cancel)
             .ok()??;
-        if let Some(changed) = crate::lfs::discard_changes(self, &updated, entries, cancel).ok()? {
+        if let Some(changed) = crate::lfs::discard_changes(self, &updated, entries, attributes, cancel).ok()? {
             replace_unstaged(&mut updated.entries, entries, &changed);
         }
         Some(updated)
@@ -308,11 +309,17 @@ impl Git {
         }
         let targets = selected.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let cancel = Cancellation::default();
+        // One `check-attr` answers every attribute question below about unstaged files.
+        let attributes = if context.standard_lfs && entries.iter().any(|e| e.group == Group::Unstaged) {
+            crate::lfs::attributes(self, root, &selected.iter().map(String::as_str).collect::<Vec<_>>(), &cancel)?
+        } else {
+            Default::default()
+        };
         // The standard-LFS rows compare local pointer hashes rather than trusting a
         // stat-only clean result or executing observation filters. When that check covers
         // the whole selection, which it requires to be unstaged stage-0 modifications, Git's
         // status of those paths adds nothing and would hash every file once more.
-        let lfs = crate::lfs::discard_changes(self, context, entries, &cancel)?;
+        let lfs = crate::lfs::discard_changes(self, context, entries, &attributes, &cancel)?;
         // Identity, HEAD, operations, recovery, configuration and the whole index must
         // still have the reviewed stamps; then only the selection's status is read again.
         let (mut rows, outside) = self
@@ -323,7 +330,9 @@ impl Git {
             })?;
         match &lfs {
             Some(changed) => replace_unstaged(&mut rows, entries, changed),
-            None if context.standard_lfs => crate::lfs::normalize(self, root, &mut rows, &cancel)?,
+            None if context.standard_lfs => {
+                crate::lfs::normalize_known(self, root, &mut rows, Some(&attributes), &cancel)?
+            }
             None => {}
         }
         if entries.iter().any(|e| !rows.contains(e)) {
@@ -340,7 +349,7 @@ impl Git {
         let stdin = input(&tracked)?;
         if !staged && !tracked.is_empty() {
             // Staged discard's `restore` already lets Git LFS download in one batch.
-            let missing = crate::lfs::missing_objects(self, context, entries, lfs.as_deref(), &cancel)
+            let missing = crate::lfs::missing_objects(self, context, entries, lfs.as_deref(), &attributes, &cancel)
                 .unwrap_or_default();
             if !missing.is_empty() {
                 let _ = self.prefetch_lfs(context, &missing, output.clone());
@@ -413,10 +422,11 @@ impl Git {
         let (commands, output, output_truncated) = log.into_parts();
         let completed = result.is_ok() && commands.iter().all(Command::succeeded);
         let reconciled = completed
-            .then(|| self.discard_reconciled(context, entries, &targets, &outside, &cancel))
+            .then(|| self.discard_reconciled(context, entries, &targets, (&outside, &attributes), &cancel))
             .flatten();
         let needs_full_scan = reconciled.is_some();
-        let updated = reconciled.map_or_else(|| self.discard_context(context, entries, &cancel), Ok);
+        let updated = reconciled
+            .map_or_else(|| self.discard_context(context, entries, &attributes, &cancel), Ok);
         let warning = if completed
             && updated.as_ref().is_ok_and(|fresh| {
                 let selected = paths(entries).into_iter().collect::<BTreeSet<_>>();

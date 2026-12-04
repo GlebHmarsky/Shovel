@@ -7,12 +7,16 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsString,
     fs::{self, OpenOptions},
     io::Read,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
+    path::{Path, PathBuf},
+    sync::Mutex,
 };
 impl crate::working::Context {
     /// Whether this read found a Git LFS filter configured, so a command that writes
@@ -54,10 +58,65 @@ pub(crate) fn pointer(bytes: &[u8]) -> Option<Pointer> {
         size: size.parse().ok()?,
     })
 }
+/// `filter`, `text` and `working-tree-encoding` of each path, as `check-attr` printed them.
+pub(crate) type Attributes = BTreeMap<String, [String; 3]>;
+/// The [`Attributes`] of `paths` from one `check-attr`, so one action that asks several
+/// questions about the same files (discard: content check, status, downloads) starts Git once.
+pub(crate) fn attributes(
+    git: &Git,
+    root: &Path,
+    paths: &[&str],
+    cancel: &Cancellation,
+) -> Result<Attributes, Error> {
+    if paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut request = git.request(
+        root,
+        [
+            "--literal-pathspecs",
+            "check-attr",
+            "--stdin",
+            "-z",
+            "filter",
+            "text",
+            "working-tree-encoding",
+        ],
+        Lifetime::Read,
+        4 * 1024 * 1024,
+    );
+    request.input = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
+    let output = git::require(process::run(&request, cancel, None)?)?.stdout;
+    let fields = std::str::from_utf8(&output)
+        .map_err(|_| Error::Invalid)?
+        .split_terminator('\0')
+        .collect::<Vec<_>>();
+    if output.last() != Some(&0) || fields.len() != paths.len() * 9 {
+        return Err(Error::Invalid);
+    }
+    let mut known = BTreeMap::new();
+    for f in fields.as_chunks::<9>().0 {
+        if f[0] != f[3] || f[0] != f[6] || [f[1], f[4], f[7]] != ["filter", "text", "working-tree-encoding"] {
+            return Err(Error::Invalid);
+        }
+        known.insert(f[0].to_owned(), [f[2].to_owned(), f[5].to_owned(), f[8].to_owned()]);
+    }
+    Ok(known)
+}
 pub(crate) fn normalize(
     git: &Git,
     root: &Path,
     entries: &mut Vec<Change>,
+    cancel: &Cancellation,
+) -> Result<(), Error> {
+    normalize_known(git, root, entries, None, cancel)
+}
+/// [`normalize`], taking the `filter` of paths in `known` from it instead of `check-attr`.
+pub(crate) fn normalize_known(
+    git: &Git,
+    root: &Path,
+    entries: &mut Vec<Change>,
+    known: Option<&Attributes>,
     cancel: &Cancellation,
 ) -> Result<(), Error> {
     let candidates = entries
@@ -83,25 +142,41 @@ pub(crate) fn normalize(
         {
             continue;
         }
-        let mut args = ["--literal-pathspecs", "check-attr", "-z", "filter", "--"]
-            .map(OsString::from)
-            .to_vec();
-        args.extend(batch.iter().map(|e| OsString::from(&e.path)));
-        let attributes = git.read(root, args, cancel, 256 * 1024)?.stdout;
-        let fields = std::str::from_utf8(&attributes)
-            .map_err(|_| Error::Invalid)?
-            .split_terminator('\0')
-            .collect::<Vec<_>>();
-        if fields.len() % 3 != 0 {
-            return Err(Error::Invalid);
-        }
-        let lfs = fields
-            .as_chunks::<3>()
-            .0
+        let mut lfs = BTreeSet::new();
+        let unknown = batch
             .iter()
-            .filter(|f| f[1] == "filter" && f[2] == "lfs")
-            .map(|f| f[0])
-            .collect::<BTreeSet<_>>();
+            .filter(|e| match known.and_then(|known| known.get(&e.path)) {
+                Some([filter, ..]) => {
+                    if filter == "lfs" {
+                        lfs.insert(e.path.clone());
+                    }
+                    false
+                }
+                None => true,
+            })
+            .collect::<Vec<_>>();
+        if !unknown.is_empty() {
+            let mut args = ["--literal-pathspecs", "check-attr", "-z", "filter", "--"]
+                .map(OsString::from)
+                .to_vec();
+            args.extend(unknown.iter().map(|e| OsString::from(&e.path)));
+            let attributes = git.read(root, args, cancel, 256 * 1024)?.stdout;
+            let fields = std::str::from_utf8(&attributes)
+                .map_err(|_| Error::Invalid)?
+                .split_terminator('\0')
+                .collect::<Vec<_>>();
+            if fields.len() % 3 != 0 {
+                return Err(Error::Invalid);
+            }
+            lfs.extend(
+                fields
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .filter(|f| f[1] == "filter" && f[2] == "lfs")
+                    .map(|f| f[0].to_owned()),
+            );
+        }
         let selected = batch
             .iter()
             .filter(|e| lfs.contains(e.path.as_str()))
@@ -117,7 +192,7 @@ pub(crate) fn normalize(
                 return Err(Error::Io(std::io::ErrorKind::Interrupted.into()));
             }
             if let Some(Some(pointer)) = pointers.get(&entry.index_object)
-                && matches_content(root, &entry.path, pointer, cancel) == Some(true)
+                && remembered_content(root, &entry.path, pointer, cancel) == Some(true)
             {
                 clean.insert(entry.path.clone());
             }
@@ -133,6 +208,23 @@ fn read_pointers(
     pointers: &mut BTreeMap<String, Option<Pointer>>,
     cancel: &Cancellation,
 ) -> Result<(), Error> {
+    // An object's bytes never change, so neither does whether it is a pointer.
+    let hashes = {
+        let cache = POINTERS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut unknown = BTreeSet::new();
+        for hash in hashes {
+            match cache.get(hash) {
+                Some(pointer) => {
+                    pointers.insert(hash.clone(), pointer.clone());
+                }
+                None => {
+                    unknown.insert(hash.clone());
+                }
+            }
+        }
+        unknown
+    };
+    let hashes = &hashes;
     if !hashes.is_empty() {
         let mut request = git.request(
             root,
@@ -196,17 +288,31 @@ fn read_pointers(
                 return Err(Error::Invalid);
             }
         }
+        let mut cache = POINTERS.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() > 65536 {
+            cache.clear();
+        }
+        for hash in hashes {
+            if let Some(pointer) = pointers.get(hash) {
+                cache.insert(hash.clone(), pointer.clone());
+            }
+        }
     }
     Ok(())
 }
+/// Each object's pointer (or that it is none), process-wide: object IDs name immutable bytes.
+static POINTERS: std::sync::LazyLock<Mutex<HashMap<String, Option<Pointer>>>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// Recheck the reviewed standard-LFS subset independently of Git's stat cache:
 /// the selected rows whose files differ from their index pointer, each with that
 /// pointer. Unsupported attributes/index flags/objects fall back to normal status.
+/// `attributes` holds the selection's [`attributes`]; the files are always hashed again.
 pub(crate) fn discard_changes(
     git: &Git,
     context: &crate::working::Context,
     selected: &[Change],
+    attributes: &Attributes,
     cancel: &Cancellation,
 ) -> Result<Option<Vec<(Change, Pointer)>>, Error> {
     if !context.standard_lfs
@@ -236,6 +342,14 @@ pub(crate) fn discard_changes(
     {
         return Ok(None);
     }
+    // Attributes first: a selection without Git LFS needs no index read.
+    if paths.iter().any(|path| {
+        attributes.get(*path).is_none_or(|[filter, text, encoding]| {
+            filter != "lfs" || text != "unset" || encoding != "unspecified"
+        })
+    }) {
+        return Ok(None);
+    }
     let root = &context.repository.worktree;
     let mut args = vec![
         "--literal-pathspecs",
@@ -258,41 +372,6 @@ pub(crate) fn discard_changes(
         .collect();
     if index.last() != Some(&0) || actual != expected {
         return Ok(None);
-    }
-    let mut args = vec![
-        "--literal-pathspecs",
-        "check-attr",
-        "-z",
-        "filter",
-        "text",
-        "working-tree-encoding",
-        "--",
-    ];
-    args.extend(paths.iter().copied());
-    let attributes = git.read(root, args, cancel, 256 * 1024)?.stdout;
-    let fields = std::str::from_utf8(&attributes)
-        .map_err(|_| Error::Invalid)?
-        .split_terminator('\0')
-        .collect::<Vec<_>>();
-    if attributes.last() != Some(&0) || fields.len() != paths.len() * 9 {
-        return Ok(None);
-    }
-    for (path, fields) in paths.iter().zip(fields.as_chunks::<9>().0) {
-        if *fields
-            != [
-                *path,
-                "filter",
-                "lfs",
-                *path,
-                "text",
-                "unset",
-                *path,
-                "working-tree-encoding",
-                "unspecified",
-            ]
-        {
-            return Ok(None);
-        }
     }
     let mut pointers = BTreeMap::new();
     read_pointers(
@@ -320,13 +399,15 @@ pub(crate) fn discard_changes(
 }
 /// The selected unstaged rows whose index blob is a standard Git LFS pointer without a
 /// complete object in the local store, so writing them would download it. `known` is
-/// [`discard_changes`]'s result when it applied; otherwise attributes and pointers are read.
+/// [`discard_changes`]'s result when it applied; otherwise pointers are read, with the
+/// `filter` of each selected path from `attributes`.
 /// A store elsewhere (`lfs.storage`) only makes objects look missing, which costs time.
 pub(crate) fn missing_objects(
     git: &Git,
     context: &crate::working::Context,
     selected: &[Change],
     known: Option<&[(Change, Pointer)]>,
+    attributes: &Attributes,
     cancel: &Cancellation,
 ) -> Result<Vec<String>, Error> {
     if !context.standard_lfs {
@@ -346,38 +427,17 @@ pub(crate) fn missing_objects(
                     && e.index_object.bytes().all(|b| b.is_ascii_hexdigit())
             })
             .collect::<Vec<_>>();
+        let candidates = candidates
+            .into_iter()
+            .map(|e| match attributes.get(&e.path) {
+                Some([filter, ..]) => Ok((filter == "lfs").then_some(e)),
+                None => Err(Error::Invalid),
+            })
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>, _>>()?;
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
-        let mut request = git.request(
-            root,
-            ["--literal-pathspecs", "check-attr", "--stdin", "-z", "filter"],
-            Lifetime::Read,
-            4 * 1024 * 1024,
-        );
-        request.input = candidates
-            .iter()
-            .flat_map(|e| e.path.bytes().chain([0]))
-            .collect();
-        let attributes = git::require(process::run(&request, cancel, None)?)?.stdout;
-        let fields = std::str::from_utf8(&attributes)
-            .map_err(|_| Error::Invalid)?
-            .split_terminator('\0')
-            .collect::<Vec<_>>();
-        if fields.len() != candidates.len() * 3 {
-            return Err(Error::Invalid);
-        }
-        let lfs = fields
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .filter(|f| f[1] == "filter" && f[2] == "lfs")
-            .map(|f| f[0])
-            .collect::<BTreeSet<_>>();
-        let candidates = candidates
-            .into_iter()
-            .filter(|e| lfs.contains(e.path.as_str()))
-            .collect::<Vec<_>>();
         let mut pointers = BTreeMap::new();
         read_pointers(
             git,
@@ -401,6 +461,85 @@ pub(crate) fn missing_objects(
         })
         .map(|(path, _)| path)
         .collect())
+}
+/// The stat data that every write to a file changes: size, the file's identity on its volume,
+/// and its creation, last-write and change times. The change time (NTFS `ChangeTime`) also
+/// moves when a tool restores the last-write time afterwards.
+#[derive(Clone, PartialEq, Eq)]
+struct Stamp([u64; 7]);
+fn stamp(file: &fs::File) -> Option<Stamp> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
+    };
+    let handle = file.as_raw_handle();
+    let mut basic = FILE_BASIC_INFO::default();
+    let mut identity = BY_HANDLE_FILE_INFORMATION::default();
+    // Both write only into the structures passed, sized as declared, for an open handle.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(handle, FileBasicInfo, (&raw mut basic).cast(), size_of::<FILE_BASIC_INFO>() as u32) != 0
+            && GetFileInformationByHandle(handle, &mut identity) != 0
+    };
+    ok.then(|| {
+        Stamp([
+            u64::from(identity.nFileSizeHigh) << 32 | u64::from(identity.nFileSizeLow),
+            u64::from(identity.nFileIndexHigh) << 32 | u64::from(identity.nFileIndexLow),
+            u64::from(identity.dwVolumeSerialNumber),
+            basic.CreationTime as u64,
+            basic.LastWriteTime as u64,
+            basic.ChangeTime as u64,
+            u64::from(basic.FileAttributes),
+        ])
+    })
+}
+/// Hash results of status reads by file and pointer, with the file's [`Stamp`] when hashed.
+/// A file's stamp when hashed, the pointer object it was compared with, and whether it matched.
+type Hashed = (Stamp, String, bool);
+static HASHED: std::sync::LazyLock<Mutex<HashMap<PathBuf, Hashed>>> =
+    std::sync::LazyLock::new(Default::default);
+/// [`matches_content`] for a status read: a file whose [`Stamp`] is the one it had when it was
+/// last hashed against the same pointer keeps that answer instead of being read again. Every
+/// write moves the stamp, so this never hides a change; a file is hashed again after any write,
+/// rename over it or attribute change. Discard does not use it and always hashes.
+fn remembered_content(
+    root: &Path,
+    relative: &str,
+    pointer: &Pointer,
+    cancel: &Cancellation,
+) -> Option<bool> {
+    let file = path(root, relative).ok()?;
+    let before = OpenOptions::new()
+        .read(true)
+        .share_mode(7)
+        .open(&file)
+        .ok()
+        .and_then(|handle| stamp(&handle));
+    if let Some(before) = &before
+        && let Some((known, oid, clean)) = HASHED.lock().unwrap_or_else(|e| e.into_inner()).get(&file)
+        && known == before
+        && *oid == pointer.oid
+    {
+        return Some(*clean);
+    }
+    let result = matches_content(root, relative, pointer, cancel)?;
+    let after = OpenOptions::new()
+        .read(true)
+        .share_mode(7)
+        .open(&file)
+        .ok()
+        .and_then(|handle| stamp(&handle));
+    // Remembered only when nothing moved while the file was read.
+    if let (Some(before), Some(after)) = (before, after)
+        && before == after
+        && !cancel.is_cancelled()
+    {
+        let mut cache = HASHED.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() > 16384 {
+            cache.clear();
+        }
+        cache.insert(file, (after, pointer.oid.clone(), result));
+    }
+    Some(result)
 }
 fn matches_content(
     root: &Path,
@@ -445,4 +584,28 @@ fn matches_content(
             && format!("{:x}", digest.finalize()) == pointer.oid)
     }
     read(root, relative, pointer, cancel).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembered_hashes_follow_every_write_even_one_that_restores_size_and_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("asset.bin");
+        fs::write(&file, b"original bytes").unwrap();
+        let pointer = |bytes: &[u8]| Pointer { oid: format!("{:x}", Sha256::digest(bytes)), size: bytes.len() as u64 };
+        let clean = pointer(b"original bytes");
+        let cancel = Cancellation::default();
+        assert_eq!(remembered_content(temp.path(), "asset.bin", &clean, &cancel), Some(true));
+        assert!(HASHED.lock().unwrap().get(&file).is_some_and(|(_, oid, clean)| *oid == pointer(b"original bytes").oid && *clean));
+        assert_eq!(remembered_content(temp.path(), "asset.bin", &clean, &cancel), Some(true));
+        // Same size, and the last-write time put back as a careful tool would.
+        let modified = fs::metadata(&file).unwrap().modified().unwrap();
+        fs::write(&file, b"replaced bytes").unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(modified).unwrap();
+        assert_eq!(remembered_content(temp.path(), "asset.bin", &clean, &cancel), Some(false));
+        assert_eq!(remembered_content(temp.path(), "asset.bin", &pointer(b"replaced bytes"), &cancel), Some(true));
+    }
 }

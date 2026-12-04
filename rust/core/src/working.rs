@@ -56,9 +56,10 @@ pub struct Context {
     pub(crate) filters: Vec<OsString>,
     pub(crate) standard_lfs: bool,
     pub(crate) index_copy: IndexCopy,
-    /// A targeted reconciliation built this context right after its action and
-    /// re-confirmed the identity and configuration of `repository`, so the full
-    /// read that follows may take its directories instead of running `rev-parse`.
+    /// A targeted reconciliation built this context right after its action, which
+    /// confirmed the identity and configuration of `repository` under the mutation gate,
+    /// so the full read that follows may take its directories instead of running
+    /// `rev-parse` (that read compares the configuration stamp again).
     pub(crate) reconciled: bool,
 }
 /// The ordinary `.git/index` bytes that `index_stamp` was read from, with Git's
@@ -1420,12 +1421,14 @@ impl Git {
         if context.standard_lfs {
             crate::lfs::normalize(self, root, &mut actual, cancel)?;
         }
+        // The configuration was confirmed under the mutation gate right before the write and is
+        // not read again here: every later request validates it against this context's stamp
+        // before it writes, and the next full read compares it too.
         if actual
             .iter()
             .any(|entry| !ordinary_modification(entry) || !targets.contains(entry.path.as_str()))
             || identity::read(root)? != reviewed.identity
             || git::operation_markers(&reviewed.git_directory) != reviewed.operations
-            || self.config_stamp(root, cancel)? != context.config_stamp
             || index_copy.listing(self.regular_index_image(reviewed)).is_none()
                 && self.semantic_index(reviewed, cancel)? != after
             || identity::read(root)? != reviewed.identity
