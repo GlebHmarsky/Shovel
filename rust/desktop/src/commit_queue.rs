@@ -541,6 +541,12 @@ impl Editor {
                 }));
             }
         }
+        // A failed commit's message stays in the recent messages.
+        if !result.as_ref().is_ok_and(|r| r.succeeded())
+            && let Some((_, draft)) = &submitted
+        {
+            self.remember_message(draft.clone(), ctx);
+        }
         match result {
             Ok(result) => {
                 if result.succeeded() {

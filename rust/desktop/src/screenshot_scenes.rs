@@ -57,6 +57,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
     Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
     Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
+    Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
     Scene { name: "local-changes-minimum", size: MINIMUM, build: local_changes_minimum },
     Scene { name: "commit-window-minimum", size: MINIMUM, build: commit_window_minimum },
     Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
@@ -825,6 +826,29 @@ Fixes the fog test.";
     shot.keep(repo);
 }
 
+/// The subject's recent-messages list: Ada's own commits (the configured `user.email`) on
+/// every branch, newest first, under a typed message the user cleared, which is kept.
+fn local_changes_recent_messages(shot: &mut Shot) {
+    let repo = changes(shot);
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "");
+    click_subject(shot);
+    shot.key(egui::Key::A, egui::Modifiers { ctrl: true, command: true, ..Default::default() });
+    shot.key(egui::Key::Delete, egui::Modifiers::NONE);
+    shot.settle();
+    shot.click(&crate::strings::text("CommitRecentMessages"));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// Clicks into the commit subject field.
+fn click_subject(shot: &mut Shot) {
+    let filter = crate::strings::text("CommitFilterName");
+    let subject = shot
+        .find(|node| node.role() == egui::accesskit::Role::TextInput && node.label() != Some(filter.as_str()))
+        .expect("the subject field");
+    shot.click_at(subject.left_center() + egui::vec2(20., 0.), egui::PointerButton::Primary);
+}
 /// Local Changes in the smallest main window, with a short message.
 fn local_changes_minimum(shot: &mut Shot) {
     let repo = changes(shot);

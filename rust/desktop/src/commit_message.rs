@@ -1,5 +1,9 @@
 //! The commit message: subject and description fields, Commit and Amend, and the amend review.
 use super::*;
+#[path = "commit_message_keys.rs"]
+mod keys;
+#[path = "commit_recent_messages.rs"]
+mod recent;
 pub(super) struct CommitReview {
     context: Arc<Context>,
     draft: drafts::Text,
@@ -175,8 +179,17 @@ impl Editor {
                     }
                 });
             }
+            let ids = (ui.make_persistent_id("commit_subject"), ui.make_persistent_id("commit_description"));
+            // The keys an open popup took from this pass (see `keys`).
+            let owner = egui::Id::unique(("commit_message", &self.path));
+            let (popup, keys) = keys::take(&ctx, owner).unzip();
+            let keys = keys.unwrap_or_default();
+            self.undo_recent(ui, ids.0, ids.1);
+            let focused = ui.memory(|memory| memory.has_focus(ids.0) || memory.has_focus(ids.1));
+            let before = focused.then(|| self.draft.clone());
             let fields = message_box(
                 ui,
+                ids,
                 &mut self.draft,
                 Description {
                     height: box_height,
@@ -187,6 +200,17 @@ impl Editor {
             );
             if fields.changed {
                 self.edited();
+                // Text the user cleared stays in the recent messages.
+                if let Some(before) = before.filter(|before| !before.is_empty() && self.draft.is_empty()) {
+                    self.remember_message(before, &ctx);
+                }
+            }
+            let none: &[egui::Event] = &[];
+            let pick = |wanted| if popup == Some(wanted) { keys.as_slice() } else { none };
+            if let Some(chosen) =
+                self.show_recent(ui, owner, &fields.recent, fields.subject, pick(keys::Popup::Recent))
+            {
+                self.choose_recent(&ctx, chosen, ids.0, ids.1);
             }
             if let Some(push) = commit_shortcut {
                 self.request_primary_action(push, &ctx);
@@ -352,6 +376,10 @@ struct Measured {
 struct Fields {
     changed: bool,
     measured: Measured,
+    /// The recent-messages button inside the subject.
+    recent: egui::Response,
+    /// The subject's row: its field and the button.
+    subject: egui::Rect,
 }
 
 /// A field one row of `row` high: the subject, and the empty description.
@@ -384,9 +412,12 @@ fn place_caret(ctx: &egui::Context, id: egui::Id, index: usize) {
 /// placeholders inside. Enter in the subject moves to the description, Backspace at the
 /// very start of the description back to the end of the subject, and a multi-line paste
 /// into the subject keeps its first line there and puts the rest in the description.
-fn message_box(ui: &mut egui::Ui, draft: &mut drafts::Text, description: Description) -> Fields {
-    let subject_id = ui.make_persistent_id("commit_subject");
-    let description_id = ui.make_persistent_id("commit_description");
+fn message_box(
+    ui: &mut egui::Ui,
+    (subject_id, description_id): (egui::Id, egui::Id),
+    draft: &mut drafts::Text,
+    description: Description,
+) -> Fields {
     let mut changed = false;
     if ui.memory(|memory| memory.has_focus(description_id))
         && egui::TextEdit::load_state(ui.ctx(), description_id)
@@ -404,11 +435,11 @@ fn message_box(ui: &mut egui::Ui, draft: &mut drafts::Text, description: Descrip
     let palette = crate::workspace_style::Palette::current(ui);
     let background = ui.painter().add(egui::Shape::Noop);
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let (subject, measured, rect) = ui
+    let (subject, recent, measured, rect) = ui
         .scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             let top = ui.cursor().min.y;
-            let subject = subject_field(ui, subject_id, &mut draft.subject, font.clone());
+            let (subject, recent) = subject_field(ui, subject_id, &mut draft.subject, font.clone());
             let divider = ui.cursor().min.y;
             ui.painter().hline(
                 ui.max_rect().x_range(),
@@ -421,7 +452,7 @@ fn message_box(ui: &mut egui::Ui, draft: &mut drafts::Text, description: Descrip
             measured.line = subject.response.response.rect.height();
             let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.min_rect().bottom());
             changed |= output.response.response.changed();
-            (subject, measured, rect)
+            (subject, recent, measured, rect)
         })
         .inner;
     changed |= subject.response.response.changed();
@@ -463,7 +494,9 @@ fn message_box(ui: &mut egui::Ui, draft: &mut drafts::Text, description: Descrip
             egui::StrokeKind::Inside,
         ),
     );
-    Fields { changed, measured }
+    // The whole row, button included: the recent-messages list is as wide as the box.
+    let subject = subject.response.response.rect.union(recent.rect);
+    Fields { changed, measured, recent, subject }
 }
 
 /// A paste of several lines into the subject: the event keeps the first line, and the
@@ -544,18 +577,22 @@ fn description_field(
     (output, measured)
 }
 
-/// Room the subject keeps free at its right edge, right of the counter, for the
-/// recent-messages button (none yet).
-const SUBJECT_TRAILING: f32 = 0.;
+/// The recent-messages button's side, and its distance from the box's right edge.
+const RECENT_BUTTON: f32 = 22.;
+const RECENT_INSET: f32 = 3.;
+/// Room the subject's text field leaves at the box's right edge for the button, so typed
+/// text and the counter never run under it.
+const SUBJECT_TRAILING: f32 = RECENT_INSET + RECENT_BUTTON + 2.;
 
-/// The subject: any length, with its length against the recommended 50 ("12/50") inside
-/// the field at its right edge. Typed text never runs under the counter.
+/// The subject: any length, with its length against the recommended 50 ("12/50") at the
+/// text field's right edge, and right of it, still inside the box, the recent-messages
+/// button. Typed text never runs under the counter or the button.
 fn subject_field(
     ui: &mut egui::Ui,
     id: egui::Id,
     value: &mut String,
     font: egui::FontId,
-) -> egui::text_edit::TextEditOutput {
+) -> (egui::text_edit::TextEditOutput, egui::Response) {
     let label = spoken_label(ui, &text("CommitSubject"));
     let small = egui::TextStyle::Small.resolve(ui.style());
     let measure = |ui: &egui::Ui, count: &str| {
@@ -566,8 +603,10 @@ fn subject_field(
     let gap = ui.spacing().item_spacing.x;
     // Room for "999/50"; a longer count widens it in the next frame.
     let counter = measure(ui, &subject_counter(999)).max(measure(ui, &subject_counter(value.chars().count())));
-    let reserve = (FIELD_MARGIN.x + gap + counter + SUBJECT_TRAILING).ceil().min(f32::from(i8::MAX));
-    let output = egui::TextEdit::singleline(value)
+    let reserve = (FIELD_MARGIN.x + gap + counter).ceil().min(f32::from(i8::MAX));
+    let full = ui.available_rect_before_wrap();
+    let room = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - SUBJECT_TRAILING, full.bottom()));
+    let edit = egui::TextEdit::singleline(value)
         .id(id)
         .font(font)
         .hint_text(text("CommitSubject"))
@@ -577,15 +616,15 @@ fn subject_field(
             right: reserve as i8,
             top: FIELD_MARGIN.y as i8,
             bottom: FIELD_MARGIN.y as i8,
-        }))
-        .show(ui);
+        }));
+    let output = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| edit.show(ui)).inner;
     output.response.response.clone().labelled_by(label);
     let length = value.chars().count();
     if length > 0 {
         let rect = output.response.response.rect;
         let strip = egui::Rect::from_min_max(
             egui::pos2(rect.right() - reserve + gap, rect.top()),
-            egui::pos2(rect.right() - FIELD_MARGIN.x - SUBJECT_TRAILING, rect.bottom()),
+            egui::pos2(rect.right() - FIELD_MARGIN.x, rect.bottom()),
         );
         // A child UI leaves the parent layout cursor where it was.
         ui.new_child(
@@ -603,7 +642,28 @@ fn subject_field(
         )
         .on_hover_text(text("CommitCharactersRemaining"));
     }
-    output
+    let field = output.response.response.rect;
+    let recent = recent_button(ui, egui::Rect::from_x_y_ranges(field.left()..=full.right(), field.y_range()));
+    (output, recent)
+}
+
+/// The recent-messages button at the right edge of the subject's row `field`.
+fn recent_button(ui: &mut egui::Ui, field: egui::Rect) -> egui::Response {
+    let rect = egui::Rect::from_center_size(
+        egui::pos2(field.right() - RECENT_INSET - RECENT_BUTTON / 2., field.center().y),
+        egui::vec2(RECENT_BUTTON, RECENT_BUTTON.min(field.height() - 2.)),
+    );
+    let label = text("CommitRecentMessages");
+    let response = ui.interact(rect, ui.scope_id().with("commit_recent_button"), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+    let palette = crate::workspace_style::Palette::current(ui);
+    if response.hovered() || response.has_focus() {
+        let fill = if response.is_pointer_button_down_on() { palette.pressed } else { palette.hover };
+        ui.painter().rect_filled(rect, crate::workspace_style::radius::SMALL, fill);
+    }
+    let color = if ui.is_enabled() { ui.style().interact(&response).fg_stroke.color } else { palette.disabled };
+    crate::workspace_style::Icon::RecentMessages.paint(ui, rect.center(), 16., color);
+    response.on_hover_text(label)
 }
 
 /// The subject's length against the recommended 50: "12/50".

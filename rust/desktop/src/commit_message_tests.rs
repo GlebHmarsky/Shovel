@@ -68,8 +68,12 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
         let commit = node(&out, egui::Role::Button, Some(&text("Commit")));
         let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
         let column = node(&out, egui::Role::Splitter, Some("Resize panel"));
-        // One box: the description sits flush under the subject, as wide and, empty, as tall.
-        assert!((subject.left() - description.left()).abs() < 1. && (subject.right() - description.right()).abs() < 1., "{at}");
+        let recent = node(&out, egui::Role::Button, Some(&text("CommitRecentMessages")));
+        // One box: the description sits flush under the subject, as wide and, empty, as tall;
+        // the recent-messages button ends the subject's row at the box's right edge.
+        assert!((subject.left() - description.left()).abs() < 1. && recent.left() >= subject.right(), "{at}");
+        assert!((1. ..=5.).contains(&(description.right() - recent.right())), "{recent:?} {description:?} {at}");
+        assert!(recent.top() >= subject.top() && recent.bottom() <= subject.bottom(), "{recent:?} {subject:?} {at}");
         assert!((0. ..=2.).contains(&(description.top() - subject.bottom())), "{subject:?} {description:?} {at}");
         assert!((description.height() - subject.height()).abs() <= 0.5, "{subject:?} {description:?} {at}");
         // Placeholders inside the fields, and no labels anywhere else.
@@ -92,7 +96,7 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
         assert!((commit.right() - description.right()).abs() <= 1. && amend.left() <= subject.left() + 1., "{at}");
         assert!(subject.left() >= 14. && (14. ..=24.).contains(&(size.y - commit.bottom())), "{subject:?} {commit:?} {at}");
         assert!(commit.top() - description.bottom() >= 13., "{description:?} {commit:?} {at}");
-        let controls = [subject, description, amend, commit, node(&out, egui::Role::Button, Some(&text("CommitStage")))];
+        let controls = [subject, recent, description, amend, commit, node(&out, egui::Role::Button, Some(&text("CommitStage")))];
         for (index, a) in controls.iter().enumerate() {
             assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(*a), "{a:?} clipped {at}");
             for b in &controls[index + 1..] {
@@ -239,4 +243,59 @@ fn enter_backspace_and_a_pasted_message_move_between_subject_and_description() {
     assert!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
         if t.galley.text() == "15/50" && subject.contains_rect(t.visual_bounding_rect())
             && t.visual_bounding_rect().center().x > subject.center().x)), "15/50 in {subject:?}");
+}
+
+/// The labels of the buttons drawn in `out`, top to bottom: popup rows are buttons named by their text.
+fn buttons(out: &Released) -> Vec<String> {
+    let mut found: Vec<_> = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+        .filter(|(_, n)| n.role() == egui::Role::Button && n.bounds().is_some())
+        .filter_map(|(_, n)| Some((n.bounds()?.y0, n.label()?.to_owned())))
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|(_, label)| label).collect()
+}
+
+fn tap(h: &mut Harness, key: egui::Key, modifiers: egui::Modifiers) {
+    for pressed in [true, false] {
+        h.render(vec![egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }])
+            .drop_without_applying_deltas();
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn recent_messages_list_own_commits_and_a_failed_message_and_one_undo_restores_the_fields() {
+    let mut h = Harness::new();
+    h.git(&["commit", "--allow-empty", "--quiet", "--author", "Other <other@example.invalid>", "-m", "Not mine"]);
+    h.git(&["commit", "--allow-empty", "--quiet", "-m", "Own subject", "-m", "Own body"]);
+    // A commit the pre-commit hook refuses keeps its message among the recent ones.
+    fs::write(h.editor.path.join(".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+    h.refresh();
+    h.until(|e| !e.loading);
+    h.stage("one.txt");
+    h.until(|e| !e.busy && e.context.as_ref().is_some_and(|c| !c.group(Group::Staged).is_empty()));
+    h.submit_commit("Failed attempt");
+    h.until(|e| !e.busy && e.read_workers.idle());
+    h.editor.open = true;
+    h.editor.draft = drafts::Text { subject: "Work in progress".into(), description: "Half done".into() };
+    h.editor.edited();
+    // The button inside the subject opens the list: the failed message first (it is newest),
+    // then the user's own commits; someone else's commit is not listed.
+    h.click(&text("CommitRecentMessages"));
+    h.until(|e| e.read_workers.idle());
+    let listed = buttons(&released(h.render(vec![])));
+    let rows: Vec<_> = ["Failed attempt", "Own subject", "base", "Not mine"]
+        .iter()
+        .map(|subject| listed.iter().position(|label| label == subject))
+        .collect();
+    assert!(matches!(rows[..], [Some(a), Some(b), Some(c), None] if a < b && b < c), "{listed:?}");
+    // Down and Enter choose the second row: both fields are replaced.
+    tap(&mut h, egui::Key::ArrowDown, egui::Modifiers::NONE);
+    tap(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(h.editor.draft, drafts::Text { subject: "Own subject".into(), description: "Own body".into() });
+    assert!(h.editor.open, "Enter in the list neither commits nor closes the window");
+    assert!(!buttons(&released(h.render(vec![]))).iter().any(|label| label == "base"), "the list closed");
+    // One Ctrl+Z puts back both fields.
+    tap(&mut h, egui::Key::Z, egui::Modifiers { ctrl: true, command: true, ..Default::default() });
+    assert_eq!(h.editor.draft, drafts::Text { subject: "Work in progress".into(), description: "Half done".into() });
 }
