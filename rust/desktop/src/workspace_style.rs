@@ -1119,12 +1119,9 @@ pub fn tracked_reference_row(
     } else {
         p.muted
     };
-    let glyph = match kind {
-        "Tags" => Glyph::plain(icon::TAG),
-        "Stashes" => Glyph::plain(icon::STACK),
-        _ => BRANCH_GLYPH,
-    };
-    paint_glyph(ui, center, glyph, 14., color);
+    if let Some(icon) = section_icon(kind) {
+        icon.paint(ui, center, 14., color);
+    }
     let font = current
         .then(|| avatar_bold_font(ui.ctx(), type_scale::BODY))
         .flatten()
@@ -1397,6 +1394,7 @@ pub mod icon {
     pub const CARET_DOWN: char = '\u{e136}';
     pub const CARET_RIGHT: char = '\u{e13a}';
     pub const CHECK: char = '\u{e182}';
+    pub const CLOUD: char = '\u{e1aa}';
     pub const COPY: char = '\u{e1ca}';
     pub const DOTS_SIX_VERTICAL: char = '\u{eae2}';
     pub const FILE: char = '\u{e230}';
@@ -1417,8 +1415,8 @@ pub mod icon {
 
     /// Every glyph above, for the font and rendering checks.
     #[cfg(test)]
-    pub const ALL: [char; 25] = [
-        ARROW_BEND_UP_RIGHT, ARROW_DOWN, ARROW_RIGHT, ARROW_U_DOWN_LEFT, ARROW_UP, CARET_DOWN, CARET_RIGHT, CHECK, COPY, DOTS_SIX_VERTICAL,
+    pub const ALL: [char; 26] = [
+        ARROW_BEND_UP_RIGHT, ARROW_DOWN, ARROW_RIGHT, ARROW_U_DOWN_LEFT, ARROW_UP, CARET_DOWN, CARET_RIGHT, CHECK, CLOUD, COPY, DOTS_SIX_VERTICAL,
         FILE, FOLDER, FOLDER_OPEN, GIT_MERGE, LIST, LIST_CHECKS, MAGNIFYING_GLASS, MINUS, PROHIBIT,
         SQUARE, STACK, TAG, TERMINAL_WINDOW, TREE_VIEW, X,
     ];
@@ -1496,6 +1494,146 @@ pub fn paint_glyph(ui: &egui::Ui, center: egui::Pos2, glyph: Glyph, size: f32, c
         }
     }
     painter.galley(center - galley.size() / 2., std::sync::Arc::new(mirrored), color);
+}
+
+/// An icon Shovel paints: a Phosphor [`Glyph`], or one of Shovel's own shapes for what Phosphor
+/// has no icon for (a style-guide exception): the submarine for submodules and the tree with a
+/// branch for worktrees. Those are vector outlines on Phosphor's grid with its stroke, painted
+/// as one flat mesh, so they match the glyphs in size and weight at every scale and color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Glyph(Glyph),
+    Submarine,
+    Worktree,
+}
+
+impl Icon {
+    /// Paints the icon centred on `center`, `size` points tall like a glyph of that size.
+    pub fn paint(self, ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32) {
+        match self {
+            Icon::Glyph(glyph) => paint_glyph(ui, center, glyph, size, color),
+            shape => {
+                let painter = ui.painter();
+                painter.add(outline_icon(shape, center, size, color, painter.pixels_per_point()));
+            }
+        }
+    }
+}
+
+/// The icon of each sidebar section, on its header and on its rows. Only branches take the
+/// branch icon: remotes are a cloud, submodules a submarine and worktrees a tree with a branch.
+pub fn section_icon(kind: &str) -> Option<Icon> {
+    Some(match kind {
+        "Branches" => Icon::Glyph(BRANCH_GLYPH),
+        "Remotes" => Icon::Glyph(Glyph::plain(icon::CLOUD)),
+        "Tags" => Icon::Glyph(Glyph::plain(icon::TAG)),
+        "Stashes" => Icon::Glyph(Glyph::plain(icon::STACK)),
+        "Submodules" => Icon::Submarine,
+        "Worktrees" => Icon::Worktree,
+        _ => return None,
+    })
+}
+
+/// Room a sidebar header leaves before its title for the section icon.
+const HEADER_ICON_ROOM: f32 = 20.;
+
+/// A sidebar section or remote title for [`collapsing_header`], with room before it for the
+/// icon [`header_icon`] paints. The accessible name stays the title alone.
+pub fn header_title(ui: &egui::Ui, title: egui::RichText) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    title.append_to(&mut job, ui.style(), egui::FontSelection::Style(egui::TextStyle::Button), egui::Align::Center);
+    if let Some(first) = job.sections.first_mut() {
+        first.leading_space = HEADER_ICON_ROOM;
+    }
+    job
+}
+
+/// Paints `icon` in the room [`header_title`] left on a shown header, between caret and title.
+pub fn header_icon(ui: &egui::Ui, header: &egui::Response, icon: Icon, color: Color32) {
+    let center = egui::pos2(header.rect.left() + ui.spacing().indent + HEADER_ICON_ROOM / 2. - 2., header.rect.center().y);
+    icon.paint(ui, center, 14., color);
+}
+
+/// Distance from `p` to the segment `a`–`b`.
+fn segment_distance(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0., 1.);
+    (p - (a + ab * t)).length()
+}
+
+/// Signed distance from `p` to a custom icon, in units of Phosphor's 16-unit grid (y down),
+/// negative inside. Lines are Phosphor's stroke: one unit wide with round ends and joins.
+fn outline_distance(shape: Icon, p: egui::Pos2) -> f32 {
+    let pos = |(x, y): (f32, f32)| egui::pos2(x, y);
+    let lines = |points: &[(f32, f32)]| {
+        points.windows(2).map(|w| segment_distance(p, pos(w[0]), pos(w[1]))).fold(f32::MAX, f32::min) - 0.5
+    };
+    let ring = |center: (f32, f32), radius: f32| ((p - pos(center)).length() - radius).abs() - 0.5;
+    match shape {
+        Icon::Submarine => {
+            // A capsule hull with three portholes, the conning tower and periscope on top and
+            // the propeller at the stern.
+            let hull = (segment_distance(p, pos((4., 10.5)), pos((10., 10.5))) - 3.).abs() - 0.5;
+            let tower = lines(&[(6., 7.5), (6., 5.), (9.5, 5.), (9.5, 7.5)]);
+            let periscope = lines(&[(7.75, 5.), (7.75, 2.5), (10., 2.5)]);
+            let stern = lines(&[(13., 10.5), (14.5, 10.5)]).min(lines(&[(14.5, 8.5), (14.5, 12.5)]));
+            let ports = [4.5, 7., 9.5].into_iter().map(|x| (p - pos((x, 10.5))).length() - 0.75).fold(f32::MAX, f32::min);
+            hull.min(tower).min(periscope).min(stern).min(ports)
+        }
+        Icon::Worktree => {
+            // A tree, its round crown on a trunk, and a branch leaving the trunk for a commit node.
+            let crown = ring((6., 5.), 4.);
+            let trunk = lines(&[(6., 5.5), (6., 15.)]);
+            let node = ring((12., 10.5), 1.75);
+            // The branch: a quadratic curve from the trunk to the node's bottom.
+            let (a, c, b) = (pos((6., 14.5)), pos((12., 14.5)), pos((12., 12.25)));
+            let curve: Vec<egui::Pos2> = (0..=8)
+                .map(|i| {
+                    let t = i as f32 / 8.;
+                    let u = 1. - t;
+                    (a.to_vec2() * (u * u) + c.to_vec2() * (2. * u * t) + b.to_vec2() * (t * t)).to_pos2()
+                })
+                .collect();
+            let branch = curve.windows(2).map(|w| segment_distance(p, w[0], w[1])).fold(f32::MAX, f32::min) - 0.5;
+            crown.min(trunk).min(node).min(branch)
+        }
+        Icon::Glyph(_) => f32::MAX,
+    }
+}
+
+/// A custom icon as one mesh over the physical pixels around it: each vertex sits on a pixel
+/// centre and carries that pixel's coverage of the outline, so edges are anti-aliased like a
+/// glyph's, no two triangles overlap and a translucent color stays even.
+fn outline_icon(shape: Icon, center: egui::Pos2, size: f32, color: Color32, pixels_per_point: f32) -> egui::Shape {
+    let unit = size / 16.;
+    let left = ((center.x - size / 2.) * pixels_per_point).floor() - 1.;
+    let top = ((center.y - size / 2.) * pixels_per_point).floor() - 1.;
+    let n = (size * pixels_per_point).ceil() as usize + 3;
+    let mut mesh = egui::Mesh::default();
+    let mut coverage = Vec::with_capacity(n * n);
+    for row in 0..n {
+        for column in 0..n {
+            let pixel = egui::pos2(
+                (left + column as f32 + 0.5) / pixels_per_point,
+                (top + row as f32 + 0.5) / pixels_per_point,
+            );
+            let grid = ((pixel - center) / unit + egui::vec2(8., 8.)).to_pos2();
+            let alpha = (0.5 - outline_distance(shape, grid) * unit * pixels_per_point).clamp(0., 1.);
+            coverage.push(alpha);
+            mesh.colored_vertex(pixel, color.gamma_multiply(alpha));
+        }
+    }
+    for row in 0..n - 1 {
+        for column in 0..n - 1 {
+            let corners = [row * n + column, row * n + column + 1, (row + 1) * n + column, (row + 1) * n + column + 1];
+            if corners.iter().any(|&i| coverage[i] > 0.) {
+                let [a, b, c, d] = corners.map(|i| i as u32);
+                mesh.add_triangle(a, b, d);
+                mesh.add_triangle(a, d, c);
+            }
+        }
+    }
+    egui::Shape::mesh(mesh)
 }
 
 /// Size of the carets on disclosure headers, drop-down boxes and submenu items.
@@ -2068,6 +2206,32 @@ mod icon_tests {
     }
 
     #[test]
+    fn each_sidebar_section_has_its_own_icon_and_only_branches_take_the_branch_icon() {
+        let sections = ["Branches", "Remotes", "Tags", "Stashes", "Submodules", "Worktrees"];
+        let icons = sections.map(|key| section_icon(key).unwrap_or_else(|| panic!("{key} has no icon")));
+        assert_eq!(icons, [
+            Icon::Glyph(BRANCH_GLYPH),
+            Icon::Glyph(Glyph::plain(icon::CLOUD)),
+            Icon::Glyph(Glyph::plain(icon::TAG)),
+            Icon::Glyph(Glyph::plain(icon::STACK)),
+            Icon::Submarine,
+            Icon::Worktree,
+        ]);
+        // The custom shapes fill about as much of their box as Phosphor's glyphs: 12-16 of 16 units.
+        let ctx = icon_context(1.);
+        for shape in [Icon::Submarine, Icon::Worktree] {
+            let (meshes, _, _) = icon_meshes(&ctx, true, &|ui| shape.paint(ui, egui::pos2(40., 30.), 16., Color32::WHITE));
+            let ink = meshes
+                .iter()
+                .flat_map(|mesh| mesh.vertices.iter().filter(|v| v.color.a() > 127).map(|v| v.pos))
+                .fold(egui::Rect::NOTHING, |rect, pos| rect.union(egui::Rect::from_center_size(pos, egui::Vec2::ZERO)));
+            let center = ink.center() - egui::pos2(40., 30.);
+            assert!((11.0..=16.).contains(&ink.width()) && (11.0..=16.).contains(&ink.height()), "{shape:?} ink {ink:?}");
+            assert!(center.length() <= 1., "{shape:?} sits {center:?} off its centre");
+        }
+    }
+
+    #[test]
     fn the_bundled_icon_font_has_every_glyph_shovel_draws() {
         let ctx = egui::Context::default();
         install_icon_font(&ctx);
@@ -2165,6 +2329,12 @@ mod icon_tests {
             ("Branch row".into(), Box::new(move |ui, color| paint_glyph(ui, center, BRANCH_GLYPH, 14., color))),
             ("Options caret".into(), Box::new(move |ui, color| paint_icon(ui, center, icon::CARET_DOWN, OPTIONS_CARET, color))),
         ];
+        // Shovel's own sidebar shapes at the row and toolbar sizes.
+        for shape in [Icon::Submarine, Icon::Worktree] {
+            for size in [14., 20.] {
+                icons.push((format!("{shape:?} at {size}"), Box::new(move |ui, color| shape.paint(ui, center, size, color))));
+            }
+        }
         // Every Phosphor glyph at the small, row and toolbar sizes Shovel paints.
         for glyph in icon::ALL {
             for size in [9., 12., 16., 20., 36.] {
