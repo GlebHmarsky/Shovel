@@ -31,10 +31,6 @@ impl Options {
                         .is_some_and(|p| crate::Workspace::same_path(Path::new(p), path))
             })
     }
-    pub(super) fn confirmed(settings: &Settings, path: &Path, kind: Kind) -> bool {
-        Self::saved(settings, path, kind)
-            .is_some_and(|entry| entry["Confirmed"].as_bool() == Some(true))
-    }
     pub(super) fn queue_key(&self, snapshot: &Snapshot) -> String {
         use sha2::{Digest, Sha256};
         let bytes = serde_json::to_vec(&(&snapshot.branch, self.action()))
@@ -112,8 +108,8 @@ impl Options {
         }
         options
     }
-    pub(super) fn save(&self, settings: &mut Settings, snapshot: &Snapshot, confirmed_now: bool) {
-        let confirmed = confirmed_now || Self::confirmed(settings, &snapshot.worktree, self.kind);
+    /// Saves this form as the repository's choices for its action, newest first.
+    pub(super) fn save(&self, settings: &mut Settings, snapshot: &Snapshot) {
         let saved_upstream = Self::saved(settings, &snapshot.worktree, self.kind)
             .and_then(|entry| entry["SetUpstream"].as_bool())
             .unwrap_or(false);
@@ -144,10 +140,9 @@ impl Options {
                 "AllTags": self.all_tags,
                 "SetUpstream": if self.publish { saved_upstream } else { self.set_upstream },
                 "ExplicitTarget": self.explicit,
-                "Confirmed": confirmed,
             }),
         );
-        entries.truncate(60);
+        entries.truncate(shovel_core::settings::NETWORK_ACTIONS_LIMIT);
         settings.set("NetworkActions", serde_json::Value::Array(entries));
     }
     /// The target the header names, from the form or the cached upstream Git resolves for a
@@ -412,17 +407,28 @@ impl Controller {
                         .on_disabled_hover_text(text("ActionInspectionNeeded"));
                 }
                 let main_clicked = button.clicked();
-                let options_clicked = crate::workspace_style::options_button(
-                    ui,
-                    strings::format("RustNetworkOptions", &[&text(kind.key())]),
-                    available,
-                )
-                .clicked();
-                if (main_clicked || options_clicked)
-                    && let (Some(path), Some(git)) = (path, git)
-                {
+                // The chevron's dropdown: Fetch all open repositories (Fetch only), then the
+                // options dialog. The main button runs at once with the saved options.
+                let (mut fetch_all, mut options) = (false, false);
+                ui.add_enabled_ui(available, |ui| {
+                    let label = strings::format("NetworkMenu", &[&text(kind.key())]);
+                    crate::workspace_style::options_menu(ui, label, |ui| {
+                        use crate::context_menu::item;
+                        if kind == Kind::Fetch {
+                            fetch_all = item(ui, text("FetchAllOpen"), None, true).clicked();
+                        }
+                        options = item(ui, text(kind.options_key()), None, true).clicked();
+                    });
+                });
+                if let (Some(path), Some(git)) = (path, git) {
                     let ctx = ui.ctx().clone();
-                    self.network_clicked(kind, options_clicked, path, snapshot, settings, git, scheduler, &ctx);
+                    if main_clicked {
+                        self.network_clicked(kind, path, snapshot, settings, git, scheduler, &ctx);
+                    } else if options {
+                        self.open_network_options(kind, path, snapshot, settings, scheduler, &ctx);
+                    } else if fetch_all {
+                        self.fetch_all_requested = true;
+                    }
                 }
             });
         }
@@ -439,12 +445,12 @@ impl Controller {
         }
     }
 
-    /// A toolbar or Sync menu Fetch, Pull or Push: the options on first use per repository.
+    /// A toolbar or Sync menu Fetch, Pull or Push: runs at once with the repository's saved
+    /// options, or the defaults when none were saved. Only "… options…" opens the form.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn network_clicked(
         &mut self,
         kind: Kind,
-        options: bool,
         path: &Path,
         snapshot: Option<&Snapshot>,
         settings: &Settings,
@@ -452,17 +458,11 @@ impl Controller {
         scheduler: &Scheduler,
         ctx: &egui::Context,
     ) {
-        if options {
-            self.open_network_options(kind, path, snapshot, settings, scheduler, ctx);
-        } else if let Some(snapshot) = snapshot {
-            let options = Options::load(settings, snapshot, kind);
-            if Options::confirmed(settings, &snapshot.worktree, kind) {
-                self.submit(options, snapshot, git.clone(), scheduler, ctx);
-            } else {
-                self.options = Some((options, snapshot.clone()));
+        match snapshot {
+            Some(snapshot) => {
+                self.submit(Options::load(settings, snapshot, kind), snapshot, git.clone(), scheduler, ctx);
             }
-        } else {
-            self.defer(RequestKind::Toolbar(kind), path, settings, scheduler, ctx);
+            None => self.defer(RequestKind::Network(kind), path, settings, scheduler, ctx),
         }
     }
 
@@ -565,8 +565,7 @@ impl Controller {
         };
         let before = options.clone();
         let kind = options.kind;
-        let already_confirmed = Options::confirmed(settings, &snapshot.worktree, kind);
-        let mut confirmed_now = false;
+        let mut submitted = false;
         let mut close = false;
         let primary_key = if options.publish { "Publish" } else { kind.key() };
         let title = strings::format("RustNetworkOptions", &[&text(primary_key)]);
@@ -582,9 +581,6 @@ impl Controller {
                     ui.add(
                         egui::Label::new(RichText::new(repository.visual()).strong()).truncate(),
                     );
-                    if options.remember && !already_confirmed {
-                        ui.label(RichText::new(text("NetworkConfirmOptions")).color(palette.muted));
-                    }
                     ui.separator();
                     let label_width = 97.;
                     let gap = 12.;
@@ -660,17 +656,17 @@ impl Controller {
                         lease.continue_with(scheduler, command);
                     }
                     // A matching command can already be queued for this worktree.
-                    confirmed_now = true;
+                    submitted = true;
                     close = true;
                 } else if cancel.clicked() {
                     close = true;
                 }
             });
         });
-        let changed =
-            options.remember && (options != before || (confirmed_now && !already_confirmed));
+        // Saved on every change, run or not, and with the run, for later one-click runs.
+        let changed = options.remember && (options != before || submitted);
         if changed {
-            options.save(settings, &snapshot, confirmed_now);
+            options.save(settings, &snapshot);
         }
         if !dismissed && !close {
             self.options = Some((options, snapshot));

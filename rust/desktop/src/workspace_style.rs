@@ -1028,22 +1028,9 @@ pub fn action_with_count(
         response
     })
 }
-/// Size of the caret on the narrow options buttons beside a toolbar action.
+/// Size of the caret on the narrow dropdown buttons beside a toolbar action.
 const OPTIONS_CARET: f32 = 12.;
 
-/// A narrow button showing only a down caret, beside the action whose options it opens.
-pub fn options_button(ui: &mut egui::Ui, label: String, enabled: bool) -> egui::Response {
-    let response = ui.add_enabled(
-        enabled,
-        egui::Button::new("")
-            .min_size(egui::vec2(16., TOOLBAR_HEIGHT))
-            .frame_when_inactive(false),
-    );
-    let p = Palette::current(ui);
-    paint_icon(ui, response.rect.center(), icon::CARET_DOWN, OPTIONS_CARET, if enabled { p.text } else { p.disabled });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
-    response.on_hover_text(label)
-}
 /// How a sidebar row draws. Rows touch, so a selected neighbour shares the edge
 /// (`joined_above`, `joined_below`) and a multi-selection reads as one block.
 #[derive(Clone, Copy, Default)]
@@ -1210,15 +1197,19 @@ pub fn empty_state(ui: &mut egui::Ui, description: &str) -> egui::Response {
     response
 }
 
+/// The narrow chevron beside a toolbar action: a click (or Enter) opens `content` as its
+/// dropdown, the same for every toolbar button ([`crate::context_menu::dropdown`]). Use
+/// [`crate::context_menu`] items in it; a chevron never opens a dialog by itself.
 pub fn options_menu(
     ui: &mut egui::Ui,
     label: String,
     content: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let button = egui::Button::new("")
-        .min_size(egui::vec2(16., 40.))
+        .min_size(egui::vec2(16., TOOLBAR_HEIGHT))
         .frame_when_inactive(false);
-    let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, content);
+    let response = ui.add(button);
+    crate::context_menu::dropdown(&response, content);
     let p = Palette::current(ui);
     let color = if ui.is_enabled() { p.text } else { p.disabled };
     paint_icon(ui, response.rect.center(), icon::CARET_DOWN, OPTIONS_CARET, color);

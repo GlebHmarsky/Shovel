@@ -4,12 +4,12 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RequestKind {
-    Toolbar(Kind),
     Network(Kind),
+    /// One repository of Fetch all open repositories: a Fetch with its saved options that
+    /// skips a repository without remotes and starts when the batch has room.
+    FetchAll,
     Options(Kind),
     NewBranch,
-    /// Sync before the repository has loaded: runs or opens the dialog once bound.
-    SyncToolbar,
     Sync,
     SyncOptions,
     /// A tag push or remote tag deletion, labelled by its Activity text key.
@@ -19,25 +19,15 @@ pub(super) enum RequestKind {
     ForcePush,
 }
 impl RequestKind {
-    fn for_worktree(self, settings: &Settings, worktree: &Path) -> Self {
-        match self {
-            Self::Toolbar(kind) if Options::confirmed(settings, worktree, kind) => {
-                Self::Network(kind)
-            }
-            Self::Toolbar(kind) => Self::Options(kind),
-            Self::SyncToolbar if SyncForms::confirmed(settings, worktree) => Self::Sync,
-            Self::SyncToolbar => Self::SyncOptions,
-            action => action,
-        }
-    }
     fn label(self) -> &'static str {
         match self {
-            Self::Toolbar(kind) | Self::Network(kind) => kind.key(),
+            Self::Network(kind) => kind.key(),
+            Self::FetchAll => Kind::Fetch.key(),
             Self::Options(Kind::Fetch) => "RustFetchOptions",
             Self::Options(Kind::Pull) => "PullOptions",
             Self::Options(Kind::Push) => "PushOptions",
             Self::NewBranch => "ActionTitleNewBranch",
-            Self::SyncToolbar | Self::Sync => "Sync",
+            Self::Sync => "Sync",
             Self::SyncOptions => "SyncOptions",
             Self::Tag(label) => label,
             Self::ForceReview => "ForcePushReview",
@@ -46,9 +36,7 @@ impl RequestKind {
     }
     fn lane(self) -> Lane {
         match self {
-            Self::Toolbar(Kind::Fetch)
-            | Self::Network(Kind::Fetch)
-            | Self::Options(Kind::Fetch) => Lane::Fetch,
+            Self::Network(Kind::Fetch) | Self::FetchAll | Self::Options(Kind::Fetch) => Lane::Fetch,
             _ => Lane::Exclusive,
         }
     }
@@ -134,13 +122,20 @@ impl Controller {
     ) {
         let owner = Self::pending_owner(path);
         let key = match action {
-            RequestKind::Toolbar(kind) | RequestKind::Network(kind) => {
+            RequestKind::Network(Kind::Fetch) | RequestKind::FetchAll => {
+                // One pending Fetch per repository, from the toolbar or Fetch all.
+                use sha2::{Digest, Sha256};
+                let saved = serde_json::to_vec(&Options::saved(settings, path, Kind::Fetch))
+                    .expect("saved network preferences are JSON");
+                format!("Network(Fetch):pending:{:x}", Sha256::digest(saved))
+            }
+            RequestKind::Network(kind) => {
                 use sha2::{Digest, Sha256};
                 let saved = serde_json::to_vec(&Options::saved(settings, path, kind))
                     .expect("saved network preferences are JSON");
                 format!("{action:?}:pending:{:x}", Sha256::digest(saved))
             }
-            RequestKind::SyncToolbar | RequestKind::Sync => {
+            RequestKind::Sync => {
                 format!("{action:?}:pending:{}", SyncForms::saved_key(settings, path))
             }
             _ => format!("dialog:{action:?}"),
@@ -184,9 +179,12 @@ impl Controller {
                         || crate::Workspace::same_path(&p.path, &snapshot.worktree))
             })
             .map(|p| {
-                let key = match p.action.for_worktree(&p.settings, &snapshot.worktree) {
+                let key = match p.action {
                     RequestKind::Network(kind) => {
                         Options::load(&p.settings, snapshot, kind).queue_key(snapshot)
+                    }
+                    RequestKind::FetchAll => {
+                        Options::load(&p.settings, snapshot, Kind::Fetch).queue_key(snapshot)
                     }
                     RequestKind::Sync => SyncForms::load(&p.settings, snapshot).queue_key(snapshot),
                     action => format!("dialog:{action:?}"),
@@ -259,10 +257,17 @@ impl Controller {
                         });
                         continue;
                     }
-                    let action = request
-                        .action
-                        .for_worktree(&request.settings, &snapshot.worktree);
-                    if let RequestKind::Network(kind) = action {
+                    let action = request.action;
+                    if action == RequestKind::FetchAll {
+                        self.admit_fetch_all(
+                            (request.request, request.sequence),
+                            Options::load(&request.settings, snapshot, Kind::Fetch),
+                            snapshot,
+                            git,
+                            scheduler,
+                            ctx,
+                        );
+                    } else if let RequestKind::Network(kind) = action {
                         self.activate_network(
                             (request.request, request.sequence),
                             Options::load(&request.settings, snapshot, kind),

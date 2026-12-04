@@ -19,6 +19,19 @@ pub fn show<R>(response: &egui::Response, add: impl FnOnce(&mut egui::Ui) -> R) 
         .map(|inner| inner.inner)
 }
 
+/// Shows `add` as the dropdown of `response`, a toolbar chevron: a click on it opens or
+/// closes the list under its left edge. It looks and closes like a context menu. Down or
+/// Up from the chevron moves into the items, the arrows move between them, and Enter
+/// chooses one; a mouse click focuses the chevron so the keys work after it too.
+pub fn dropdown<R>(response: &egui::Response, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    if response.clicked() {
+        response.request_focus();
+    }
+    popup(egui::Popup::menu(response).align(egui::RectAlign::BOTTOM_START))
+        .show(add)
+        .map(|inner| inner.inner)
+}
+
 /// Gives a menu popup anchored elsewhere (such as the Local Changes file menu, which
 /// opens from cached selection state) the same look and close behavior as [`show`].
 pub fn popup(popup: egui::Popup<'_>) -> egui::Popup<'_> {
@@ -240,6 +253,104 @@ mod tests {
         h.click(choice, egui::PointerButton::Primary);
         assert_eq!(*h.chosen.borrow(), ["Row B"]);
         assert!(!h.shown("Row B open"));
+    }
+
+    /// A toolbar chevron with a dropdown, as `workspace_style::options_menu` draws it.
+    struct Dropdown {
+        ctx: egui::Context,
+        chosen: RefCell<Vec<&'static str>>,
+    }
+
+    impl Dropdown {
+        fn frame(&self, events: Vec<egui::Event>) -> egui::FullOutput {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 400.))),
+                events,
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.add_space(40.);
+                    ui.horizontal(|ui| {
+                        ui.add_space(100.);
+                        let chevron = ui.button("Chevron");
+                        dropdown(&chevron, |ui| {
+                            for (label, enabled) in [("First", true), ("Unavailable", false), ("Last", true)] {
+                                if item(ui, label, None, enabled).clicked() {
+                                    self.chosen.borrow_mut().push(label);
+                                }
+                            }
+                        });
+                    });
+                });
+            });
+            out.textures_delta.clear();
+            out
+        }
+        fn rect(&self, label: &str) -> Option<egui::Rect> {
+            let out = self.frame(vec![]);
+            let found = out.platform_output.accesskit_update.as_ref().and_then(|update| {
+                update.nodes.iter().find_map(|(_, node)| (node.label() == Some(label)).then(|| node.bounds()).flatten())
+            });
+            out.drop_without_applying_deltas();
+            found.map(|r| egui::Rect::from_min_max(egui::pos2(r.x0 as f32, r.y0 as f32), egui::pos2(r.x1 as f32, r.y1 as f32)))
+        }
+        fn click(&self, pos: egui::Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(pos)]).drop_without_applying_deltas();
+            for pressed in [true, false] {
+                let event = egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                self.frame(vec![event]).drop_without_applying_deltas();
+            }
+            self.frame(vec![]).drop_without_applying_deltas();
+        }
+        fn open(&self) -> egui::Rect {
+            let chevron = self.rect("Chevron").unwrap();
+            self.click(chevron.center());
+            assert!(self.rect("First").is_some(), "the dropdown did not open");
+            chevron
+        }
+        fn key(&self, key: egui::Key) {
+            for pressed in [true, false] {
+                let event = egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+                self.frame(vec![event]).drop_without_applying_deltas();
+            }
+            self.frame(vec![]).drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn dropdown_opens_under_its_chevron_closes_like_a_menu_and_follows_the_arrow_keys() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let h = Dropdown { ctx, chosen: RefCell::default() };
+        // Under the chevron, from its left edge.
+        let chevron = h.open();
+        let first = h.rect("First").unwrap();
+        assert!(first.top() >= chevron.bottom() - 1. && (first.left() - chevron.left()).abs() <= 12., "{first:?} {chevron:?}");
+        // Escape closes; so does a click outside; a disabled item keeps it open.
+        h.key(egui::Key::Escape);
+        assert!(h.rect("First").is_none());
+        h.open();
+        h.click(h.rect("Unavailable").unwrap().center());
+        assert!(h.rect("First").is_some());
+        h.click(egui::pos2(500., 350.));
+        assert!(h.rect("First").is_none() && !egui::Popup::is_any_open(&h.ctx));
+        // Down enters at the first item and skips the disabled one; Enter chooses and closes.
+        h.open();
+        h.key(egui::Key::ArrowDown);
+        h.key(egui::Key::ArrowDown);
+        h.key(egui::Key::Enter);
+        assert_eq!(*h.chosen.borrow(), ["Last"]);
+        assert!(h.rect("First").is_none());
+        // Up from the chevron wraps to the last item; a click on an item chooses it.
+        h.open();
+        h.key(egui::Key::ArrowUp);
+        h.key(egui::Key::ArrowUp);
+        h.key(egui::Key::Enter);
+        h.open();
+        h.click(h.rect("Last").unwrap().center());
+        assert_eq!(*h.chosen.borrow(), ["Last", "First", "Last"]);
+        assert!(!egui::Popup::is_any_open(&h.ctx));
     }
 
     #[test]

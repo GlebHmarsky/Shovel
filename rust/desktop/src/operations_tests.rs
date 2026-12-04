@@ -131,11 +131,6 @@ fn network_options_are_modal_persist_on_close_and_do_not_execute() {
         }
     }
     assert!(!controller.modal_open());
-    assert!(!Options::confirmed(
-        &settings,
-        &snapshot.worktree,
-        Kind::Pull
-    ));
     assert_eq!(
         Options::load(&settings, &snapshot, Kind::Pull).strategy,
         Strategy::Merge
@@ -323,11 +318,8 @@ fn network_form_aligns_fields_filters_branch_choices_and_activates_only_focused_
     frame(&mut controller, &mut settings, vec![]).drop_without_applying_deltas();
     tap(&mut controller, &mut settings, egui::Key::Enter);
     assert!(!controller.modal_open());
-    assert!(Options::confirmed(
-        &settings,
-        &snapshot.worktree,
-        Kind::Fetch
-    ));
+    // Running from the form saves its options, unchanged ones too.
+    assert!(Options::saved(&settings, &snapshot.worktree, Kind::Fetch).is_some());
     wait(|| {
         controller.poll(&ctx);
         controller.runs.last().is_some_and(|run| run.done)
@@ -428,7 +420,7 @@ fn remembered_flags_persist_and_explicit_targets_are_branch_bound() {
     let mut options = Options::load(&settings, &snapshot, Kind::Pull);
     options.auto_stash = true;
     options.strategy = Strategy::Merge;
-    options.save(&mut settings, &snapshot, true);
+    options.save(&mut settings, &snapshot);
     assert!(matches!(
         Options::load(&settings, &snapshot, Kind::Pull).action(),
         Action::Pull {
@@ -440,7 +432,7 @@ fn remembered_flags_persist_and_explicit_targets_are_branch_bound() {
     options.remote = "chosen".into();
     options.branch = "destination".into();
     options.explicit = true;
-    options.save(&mut settings, &snapshot, false);
+    options.save(&mut settings, &snapshot);
     let directory = temporary.path().join("profile");
     let mut store = shovel_core::settings::SettingsStore::new(directory.clone());
     store.load().unwrap();
@@ -449,11 +441,6 @@ fn remembered_flags_persist_and_explicit_targets_are_branch_bound() {
         .load()
         .unwrap();
     assert_eq!(Options::load(&restored, &snapshot, Kind::Pull), options);
-    assert!(Options::confirmed(
-        &restored,
-        &snapshot.worktree,
-        Kind::Pull
-    ));
     let mut other_branch = snapshot.clone();
     other_branch.branch = Some("next".into());
     let other = Options::load(&restored, &other_branch, Kind::Pull);
@@ -464,7 +451,7 @@ fn remembered_flags_persist_and_explicit_targets_are_branch_bound() {
     fetch.remote = "chosen".into();
     fetch.all_remotes = true;
     fetch.explicit = true;
-    fetch.save(&mut settings, &snapshot, false);
+    fetch.save(&mut settings, &snapshot);
     assert_eq!(Options::load(&settings, &other_branch, Kind::Fetch), fetch);
 }
 #[test]
@@ -487,7 +474,6 @@ fn toolbar_push_reaches_native_git_and_survives_leaving_its_view() {
         shovel_core::settings::NETWORK_BUTTONS,
         serde_json::json!(shovel_core::settings::SEPARATE_BUTTONS),
     );
-    Options::load(&settings, &snapshot, Kind::Push).save(&mut settings, &snapshot, true);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 400.));

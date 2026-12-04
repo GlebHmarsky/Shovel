@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.82.0 - 2026-12-04
+
+- Every toolbar arrow (Fetch, Pull, Push, Sync, Branch) opens a small menu instead of a window. Each has "<Action> options…", which opens the saved options. The menus close with Escape, a click outside or a choice, and work with the arrow keys and Enter.
+- New: Fetch → Fetch all open repositories fetches every open tab with its saved options, three at a time. It skips repositories without a remote, and one failing repository does not stop the others; failures are listed together in one window.
+- Fetch, Pull, Push, Sync and Publish run on the first click, with the defaults until you change the options. Saved options are kept for many more repositories.
+- Local Changes no longer disables Commit and Amend, or shows Continue, while Sync rebases cleanly.
+
 ## Rust 0.81.0 - 2026-12-04
 
 - Discard in Local Changes starts on a red Discard button, so Enter discards. Esc and Cancel still cancel, and a held Enter or Ctrl+Enter never answers it.

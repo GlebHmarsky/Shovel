@@ -37,6 +37,9 @@ mod operation_submission;
 pub(crate) mod sync_button;
 #[path = "force_push.rs"]
 mod force_push;
+#[path = "fetch_all.rs"]
+mod fetch_all;
+pub use fetch_all::OpenRepository;
 use network_forms::Options;
 use sync_button::SyncForms;
 use operation_admission::{PendingNetwork, RequestKind};
@@ -62,6 +65,14 @@ impl Kind {
             Self::Push => 4,
         }
     }
+    /// The dropdown item that opens the action's options form.
+    fn options_key(self) -> &'static str {
+        match self {
+            Self::Fetch => "FetchOptions",
+            Self::Pull => "PullOptions",
+            Self::Push => "PushOptions",
+        }
+    }
 }
 enum Event {
     Stage(u64, network::Stage),
@@ -84,6 +95,8 @@ enum Event {
     ForcePreview(Box<force_push::Review>),
     OptionsReady(u64, Box<ReadyOptions>),
     OptionsClosed(u64),
+    /// Ended without running Git, for the reason this text key gives.
+    Skipped(u64, &'static str),
 }
 impl Event {
     /// Built on the worker: the record and result line come from Git's output and `news`.
@@ -220,6 +233,10 @@ pub struct Controller {
     options_opened: bool,
     ready_options: VecDeque<ReadyOptions>,
     options_hold: Option<DialogLease>,
+    /// Fetch all open repositories was chosen; the workspace starts it with its tabs.
+    fetch_all_requested: bool,
+    /// The running Fetch all open repositories.
+    fetch_all: Option<fetch_all::Batch>,
     next: u64,
     runs: Vec<Run>,
     active_failure: Option<u64>,
@@ -254,6 +271,8 @@ impl Default for Controller {
             options_opened: false,
             ready_options: VecDeque::new(),
             options_hold: None,
+            fetch_all_requested: false,
+            fetch_all: None,
             next: 1,
             runs: vec![],
             active_failure: None,
@@ -490,6 +509,14 @@ impl Controller {
                         run.status = text("RustOptionsClosed");
                     }
                 }
+                Event::Skipped(id, reason) => {
+                    if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
+                        run.done = true;
+                        run.ending = Some(Ending::Other);
+                        run.status = text(reason);
+                        run.result = Some(text(reason));
+                    }
+                }
                 Event::SyncRejected(path, rejected) => self.record_push_rejected(path, rejected),
                 Event::WorktreeRemoved(path) => self.removed_worktrees.push(path),
                 Event::ForceOffer(offer) => self.record_force_offer(*offer),
@@ -530,6 +557,7 @@ impl Controller {
             }
         }
         self.prompts.retain(|q| !q.prompt.closed.is_cancelled());
+        self.advance_fetch_all(ctx);
         self.trim_finished();
         if !self.prompts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));

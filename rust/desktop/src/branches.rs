@@ -434,54 +434,45 @@ impl Dialogs {
                         deferred = true;
                     }
                 }
+                // New branch first, then a branch to switch to, the upstream, and deleting
+                // a branch last in red: the shared menu items, so it reads like the others.
                 crate::workspace_style::options_menu(ui, text("BranchMenu"), |ui| {
-                    if ui.button(text("ActionTitleNewBranch")).clicked() {
+                    use crate::context_menu::{danger_item, item, separator, submenu};
+                    if item(ui, text("BranchNewMenu"), None, true).clicked() {
                         if let Some(snapshot) = snapshot {
                             self.create(snapshot);
                         } else {
                             deferred = true;
                         }
-                        ui.close();
                     }
                     let Some(snapshot) = snapshot else {
                         return;
                     };
-                    ui.separator();
-                    for reference in snapshot
-                        .references
-                        .iter()
-                        .filter(|r| r.name.starts_with("refs/heads/"))
-                    {
-                        if ui
-                            .button(reference.name.trim_start_matches("refs/heads/"))
-                            .clicked()
-                        {
+                    let branches = || {
+                        snapshot.references.iter().filter(|r| r.name.starts_with("refs/heads/"))
+                    };
+                    separator(ui);
+                    for reference in branches() {
+                        let name = reference.name.trim_start_matches("refs/heads/");
+                        if item(ui, name, None, true).clicked() {
                             self.checkout(snapshot, Checkout::Branch(reference.clone()));
-                            ui.close();
                         }
                     }
-                    ui.separator();
-                    crate::workspace_style::submenu(ui, text("BranchManageTitleDeleteBranch"), |ui| {
-                        for reference in snapshot
-                            .references
-                            .iter()
-                            .filter(|r| r.name.starts_with("refs/heads/"))
-                        {
-                            if ui
-                                .button(reference.name.trim_start_matches("refs/heads/"))
-                                .clicked()
-                            {
+                    separator(ui);
+                    for action in [Management::SetUpstream, Management::UnsetUpstream] {
+                        if item(ui, text(action.title()), None, true).clicked() {
+                            self.manage(snapshot, action, None);
+                        }
+                    }
+                    separator(ui);
+                    submenu(ui, text("BranchManageTitleDeleteBranch"), true, |ui| {
+                        for reference in branches() {
+                            let name = reference.name.trim_start_matches("refs/heads/");
+                            if danger_item(ui, name, None, true).clicked() {
                                 self.confirm_delete(snapshot, reference);
-                                ui.close();
                             }
                         }
                     });
-                    for action in [Management::SetUpstream, Management::UnsetUpstream] {
-                        if ui.button(text(action.title())).clicked() {
-                            self.manage(snapshot, action, None);
-                            ui.close();
-                        }
-                    }
                 })
                 .on_disabled_hover_text(text("ActionInspectionNeeded"));
             },
