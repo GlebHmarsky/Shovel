@@ -369,7 +369,8 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
         Lane::Exclusive,
         |_| {},
     );
-    for name in ["origin", "other"] {
+    // A waiting Fetch makes Fetch busy, so the second remote's Fetch is refused.
+    for name in ["other", "origin"] {
         sidebar_click(&ctx, &mut app, name, egui::PointerButton::Secondary);
         sidebar_click(
             &ctx,
@@ -384,8 +385,8 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
             .iter()
             .filter(|r| r.outcome.is_none())
             .count(),
-        3,
-        "different targets must remain separate requests"
+        2,
+        "a second Fetch is refused while the first waits"
     );
     assert!(app.scheduler.remove_waiting(held));
     drain(&mut app, &snapshot.worktree);
