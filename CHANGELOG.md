@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.81.0 - 2026-12-04
+
+- Discard in Local Changes starts on a red Discard button, so Enter discards. Esc and Cancel still cancel, and a held Enter or Ctrl+Enter never answers it.
+- When the selected file leaves its list (discarded, staged, unstaged, committed or changed outside Shovel), the next file in that list is selected and its diff shown. An empty list clears the diff pane instead of showing changes that no longer exist.
+- The commit subject no longer stops at 72 characters. A counter inside the field shows the characters left of 50: grey, orange past 50 and red past 72. Committing is never blocked by length, and the 72-column guide shows only in the description.
+- Sync and Pull no longer flash a "rebase in progress" banner above History, or a paused Branch and Sync button, while a rebase runs normally. The banner appears only when the operation stops for you, and a rebase started outside Shovel shows it once it has stayed paused for 2 seconds.
+- The repository tab bar is exactly as tall as its tabs, with no dark band above them. Hovered and selected tabs fill the bar with rounded top corners.
+- Diagnostics: set the SHOVEL_FRAME_LOG environment variable to a folder to log frame timings while the window is dragged or resized. It is off by default.
+
 ## Rust 0.80.1 - 2026-12-02
 
 - Sync works in shallow clones. It shows commit counts whenever the downloaded history is enough to know them, pulls and pushes without counts when it isn't, and explains when the clone is too shallow to combine your branch with the server's. It used to fail after Fetch.

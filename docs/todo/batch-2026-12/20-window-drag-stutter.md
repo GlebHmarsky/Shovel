@@ -2,6 +2,13 @@
 
 **Priority:** P1 bug · **Size:** M · **Depends on:** none
 
+## Status (0.81.0)
+
+- Confirmed by reading: the drag is Windows' own move loop and the position is saved only on close. eframe repaints on every position change, so a paint's wall time limits how often the window follows the mouse.
+- Headless frames (debug, 22k commits): ui 6.9 ms median, +1.3 ms with AccessKit. Shovel's own frame cost is far below the 200 ms that 5 fps implies.
+- Suspects, in order: swap-chain/GPU wait (AutoVsync, frame latency 2, HighPerformance adapter on a hybrid laptop); extra native windows presenting each frame; AccessKit with a UI Automation client; very large histories.
+- [ ] The owner runs Shovel with `SHOVEL_FRAME_LOG` set to a folder, drags and resizes, and sends `shovel-frames-<pid>.log`. Headless comparison: `cargo test --locked -p shovel-desktop --features slow-tests frame_time_over -- --nocapture`.
+
 ## Plan (checked against 1595c2c, 0.80.1)
 
 **Touches:** Probe first: `caption.rs`, `renderer.rs`, `window_geometry.rs`; new headless frame-time test.

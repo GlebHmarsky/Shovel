@@ -45,9 +45,9 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 - Up and Down move the file selection (Shift extends it); in Tree, Left and Right close and open folders.
 - Lists conflicted, unstaged, untracked and staged files with multi-select (Ctrl, Shift, Ctrl+A). Stage or unstage selected files; hold Shift to act on the whole section.
 - Line staging: in a text diff, click a `+`/`−` line (Shift extends, Ctrl toggles, drag selects a range; with the diff focused, Up/Down move, Space toggles, Shift+Up/Down extends). Stage lines, Unstage lines and Discard lines (one review naming the file and line count, starting on Cancel) sit in the diff bar and the line context menu. New, deleted, CRLF and no-final-newline files work; renamed, binary, LFS and filtered files refuse. A diff that no longer matches the index or file is refused, not applied.
-- File menu: open, show in Explorer, copy paths, external diff, discard (confirmed), stash selected, ignore, LFS track, save patch, History, Blame.
+- File menu: open, show in Explorer, copy paths, external diff, discard (confirmed; the review starts on Discard, so Enter discards), stash selected, ignore, LFS track, save patch, History, Blame.
 - Ignore asks where to write the rule: the root `.gitignore` (default), the nearest nested `.gitignore` or a new one in the files' folder, `.git/info/exclude`, or the global excludes file (its actual path). It says who is affected, writes patterns relative to that file's folder and skips rules already in force.
-- Commit editor: 72-character guide (50 recommended), Ctrl+Enter to commit, amend, and Commit+Push. Drafts are saved per worktree and survive restarts and failed commits.
+- Commit editor: no length limit on the subject. A counter inside the subject field shows characters left of 50 once you type: grey, orange past 50, red past 72. The description shows a guide at column 72. Ctrl+Enter to commit, amend, and Commit+Push. Drafts are saved per worktree and survive restarts and failed commits.
 
 ## Network
 
@@ -60,7 +60,8 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 
 ## Recovery and conflicts
 
-- A banner above History shows a paused merge, rebase, cherry-pick or revert, with Resolve, Continue (once conflicts are verified clear) and Abort (confirmed). A paused rebase also offers Skip (confirmed), and one stopped at an Edit step names the commit to amend. Continuing an interactive rebase still uses the messages its plan prepared.
+- When a file leaves its list (staged, unstaged, discarded, committed or changed outside Shovel), the next file in that list is selected and its diff shown; an empty list clears the diff pane.
+- A banner above History shows a paused merge, rebase, cherry-pick or revert only when it needs you: never while Shovel's own Sync, Pull or action passes through it, and for a sequence started outside Shovel only once it has stayed paused for 2 seconds. Its log is in Activity (the top-center header button). It offers Resolve, Continue (once conflicts are verified clear) and Abort (confirmed). A paused rebase also offers Skip (confirmed), and one stopped at an Edit step names the commit to amend. Continuing an interactive rebase still uses the messages its plan prepared.
 - The conflict view shows two source cards with verified commit and author details. Pick one side, or both to open the configured external merge tool. An optional text editor is available.
 - Repository → Reflog… opens a modeless window listing what Git recorded for HEAD, or a chosen local branch, 200 entries per page: local time, the action (commit, checkout, reset, rebase…), short SHA and subject. Commits no branch, remote branch or tag reaches are marked Lost. Selecting a row shows the commit and its files. Create branch here… names a new branch at the commit and never replaces an existing one; Check out (detached)… uses the checkout review with its local-changes choices and starts on Cancel; Copy SHA copies the full SHA. The window refreshes when the repository changes.
 

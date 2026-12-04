@@ -35,6 +35,10 @@ While working, run a single test with `cargo test --locked -p <crate> <filter>`;
 - Tests use disposable repositories and isolated Git configuration. Never touch the owner's real repositories or global Git config.
 - Desktop tests are headless egui input tests and do not open visible windows. Some clone and hook fixtures need a normal shell, not a sandbox. If one is blocked, say so instead of skipping it silently.
 
+### Measurements
+
+`scripts/Measure-Performance.ps1` times History navigation; `scripts/Measure-FileOperations.ps1 [-Trace]` times stage, unstage and discard (click to row, Git starts) on generated normal and LFS fixtures. Both use isolated Git configuration and a release build; compare releases on one quiet machine.
+
 ### Screenshots
 
 `./scripts/Test-Screenshots.ps1 [-Filter <name>] [-Out <dir>]` renders Shovel screens offscreen to PNG files, without a window: each scene in Light and Dark at 100 % and Dark at 150 %, into the ignored `artifacts/screenshots/<timestamp>/` by default. It prints the folder and the files.

@@ -1,28 +1,25 @@
 # Batch 2026-12: 24 owner requests
 
-Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoKLerwagZ), 2026-12-04. One file per task, with the owner's requirements and the plan. Planning only: **do not implement until the owner approves.** Report-only until approved: 2, 10, 11 (structure) and 17 (step 1). Delete a file when its task ships.
+Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoKLerwagZ), 2026-12-04. One file per task, with the owner's requirements and the plan. Approved 2026-12-04 with the recommended answers; batches run in order. Report-only until approved: 2 (its changes), 10, 11 (structure) and 17 (step 2). Delete a file when its task ships.
 
 | Task | Priority | Size | Depends on |
 | --- | --- | --- | --- |
 | [1+4 toolbar dropdowns](01-04-toolbar-dropdowns.md) | P1 | M | none |
 | [2 auto fetch report](02-auto-fetch-report.md) | Report | S | none |
-| [3 tab bar shape](03-tab-bar-shape.md) | P2 | S | none |
-| [5 operation banner](05-operation-banner.md) | P1 bug | M | none |
+| [5 operation banner](05-operation-banner.md) | P1 bug: 5b left (Local Changes) | S | none |
 | [6 busy buttons](06-busy-buttons.md) | P1 | M | 1+4, 5 |
-| [7 branch icon](07-branch-icon.md) | P1 | S | none |
+| [7 branch icon](07-branch-icon.md) | P1 | S | the owner's pick (A–D) |
 | [8 menu icons](08-menu-icons.md) | P2 | M | 7, 1+4 |
 | [9 sidebar icons](09-sidebar-icons.md) | P2 | M | 7 |
 | [10 flash audit](10-flash-audit.md) | Report | L | best after 5, 6, 12, 13 and 17 |
 | [11 settings cleanup](11-settings-cleanup.md) | P2 | M | your approval of the structure |
-| [12 discard and stale diff](12-discard-and-stale-diff.md) | P1 bug | M | none |
 | [13 commit panel](13-commit-panel.md) | P1 | L | 16 |
 | [14 message assist](14-message-assist.md) | P2 | L | 13, 15, 16 |
 | [15 recent messages](15-recent-messages.md) | P1 | M | 13, 16 |
-| [16 subject limit](16-subject-limit.md) | P1 bug | S | none |
-| [17 fast file operations](17-fast-file-operations.md) | P1; step 1 report | L | step 2: report approval |
+| [17 fast file operations](17-fast-file-operations.md) | P1; step 1 measured, step 2 needs approval | L | step 2: report approval |
 | [18 compact filter bar](18-compact-filter-bar.md) | P2 | M | 13 |
 | [19 hunk staging](19-hunk-staging.md) | P1 | L | 12; best after 17 step 2 |
-| [20 window drag stutter](20-window-drag-stutter.md) | P1 bug | M | none |
+| [20 window drag stutter](20-window-drag-stutter.md) | P1 bug | M | the owner's frame log |
 | [21 status block width](21-status-block-width.md) | P2 | S | after 1+4 (same file); best with 6 |
 | [22 tab status](22-tab-status.md) | P1 | M | 2 (decisions), 3 |
 | [23 in sync cloud](23-in-sync-cloud.md) | P2 | S | 7, 9 |

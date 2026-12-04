@@ -2,6 +2,14 @@
 
 **Priority:** P1; step 1 report · **Size:** L · **Depends on:** step 2: report approval
 
+## Step 1 result (0.81.0, measured on a loaded machine; rerun `scripts/Measure-FileOperations.ps1` on a quiet one)
+
+- Click to moved row, stage / unstage / discard: normal 0.79 / 0.96 / 1.82 s (6 / 7 / 13 Git starts); LFS 1.62 / 1.51 / 3.43 s (6 / 9 / 17). Idle after 1.5–4.6 s. One Git start costs 120–250 ms here.
+- One batched Git command per action, then a re-read of the paths, then always one full scan. LFS staging uses one `filter-process`.
+- External changes show in 0.74 s (normal) and 1.4 s (LFS): the 80 ms debounce is negligible, the full scan is the cost.
+- Stat-dirty LFS files are hashed again on every scan (1.5 s against 0.64 s once Git refreshes the index). With the LFS filter configured globally, every scan runs `check-attr` even without `.gitattributes`.
+- Step 2 order: optimistic display layer; fewer helper processes around discard (12–16) and stage/unstage; cheaper full scans for working-tree-only changes; cache clean LFS hashes. untrackedCache and fsmonitor are not needed (`git status` is 127 ms on 5,000 files).
+
 ## Plan (checked against 1595c2c, 0.80.1)
 
 **Touches:** Step 1: test and script code only, or env-flagged spans. Step 2: `commit_queue.rs`, `commit.rs`, `commit_file_menu.rs`, `repository_watch.rs`, core `working.rs`, `files.rs`, `lfs.rs`.

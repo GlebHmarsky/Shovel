@@ -2,6 +2,11 @@
 
 **Priority:** P1 bug · **Size:** M · **Depends on:** none
 
+## Status (0.81.0)
+
+- Done: History's banner, Branch, Sync and menus ignore reads made while Shovel's own run passes through a rebase (`recovery_ui::PauseGate`); an outside pause shows after 2 s.
+- [ ] **5b:** Local Changes keeps its own context (`commit.rs` `refresh`/`apply`), so Commit, Amend and the Continue footer still look paused mid-Sync. Give `Editor` a `PauseGate`: record the scan start, observe `own_run` in `poll`, `admit` before `apply` in `Event::Loaded`, retry when held, `run_ended` when its own work or the workspace's changed paths finish.
+
 ## Plan (checked against 1595c2c, 0.80.1)
 
 **Touches:** `recovery_ui.rs`, `workspace_ui.rs`, `repository_watch.rs`, `workspace_events.rs`; tests `commit_conflict_tests`, `workspace_conflict_tests`, plus a new clean-rebase Sync test; style guide and product.md.
