@@ -7,24 +7,30 @@ pub(super) struct CommitReview {
 }
 const SUBJECT_RECOMMENDED: usize = 50;
 const MESSAGE_COLUMN: usize = 72;
-/// Room around the description's text inside its box, as at the original three-row height.
-const DESCRIPTION_PADDING: f32 = 8.;
-/// While the description grows, the file lists keep their headers and four rows each.
-/// The filter bar (28) above the panes, then each pane's header (28) and four rows (22).
-const FILE_LISTS_MINIMUM: f32 = 28. + 2. * (28. + 4. * 22.) + 8.;
+/// Room inside the message block around the fields and the Commit button.
+const BLOCK_PADDING: i8 = 10;
+/// Room around the text inside the subject and the description.
+const FIELD_MARGIN: egui::Vec2 = egui::vec2(8., 5.);
+/// Space between the message box and the Commit button row.
+const FOOTER_GAP: f32 = 8.;
+/// The description grows a line per line up to this many, then scrolls.
+const DESCRIPTION_ROWS: usize = 10;
 
-/// The description box's measured size. The box grows with its wrapped text, taking
-/// height from the file lists above, up to about half of the Local Changes area; then
-/// it scrolls. Kept in egui memory per panel. A pass that finds the box or the panel
-/// sized wrongly (typing, a restored draft, a new width) is discarded and laid out
-/// again before anything is shown, so the box never grows over several frames.
+/// The description's measured size. The box starts one line high, as high as the
+/// subject, and grows with its wrapped rows, taking height from the file lists above,
+/// up to [`DESCRIPTION_ROWS`] while the lists keep [`file_list::FILE_LISTS_MINIMUM`];
+/// then it scrolls. Kept in egui memory per panel. A pass that finds the box or the
+/// panel sized wrongly (typing, a restored draft, a new width) is discarded and laid
+/// out again before anything is shown, so the box never grows over several frames.
 #[derive(Clone, Copy, Default)]
 struct DescriptionLayout {
-    /// The laid-out text's height (wrapped rows) at the box's current width; zero for up to three rows.
-    text: f32,
+    /// The laid-out text's rows at the box's current width.
+    rows: usize,
+    /// One row's height, as measured; zero until measured.
+    row: f32,
     /// The height of the edit inside the scroll area.
     scrolled: f32,
-    /// The message panel's height without the description box; unknown until measured.
+    /// The message block's height without the description box; unknown until measured.
     chrome: Option<f32>,
     /// The description's scroll area.
     scroll: Option<egui::Id>,
@@ -33,12 +39,14 @@ struct DescriptionLayout {
 }
 
 impl DescriptionLayout {
-    /// The box height in a Local Changes `area` this tall: never below the original
-    /// three rows, at most half the area while the file lists keep their minimum.
-    fn height(&self, area: f32, minimum: f32) -> f32 {
-        let panel = (area * 0.5).min(area - FILE_LISTS_MINIMUM);
-        let cap = panel - self.chrome.unwrap_or(0.);
-        (self.text + DESCRIPTION_PADDING).min(cap).max(minimum)
+    /// The box height in a left column `area` this tall: one line (`line`, the subject's
+    /// height) for empty text, a row more per row up to the cap.
+    fn height(&self, area: f32, line: f32, row: f32) -> f32 {
+        let row = if self.row > 0. { self.row } else { row };
+        let rows = self.rows.clamp(1, DESCRIPTION_ROWS);
+        let wanted = line + (rows - 1) as f32 * row;
+        let cap = area - file_list::FILE_LISTS_MINIMUM - self.chrome.unwrap_or(0.);
+        wanted.min(cap).max(line)
     }
 }
 
@@ -111,6 +119,8 @@ impl Editor {
         };
         self.submit_captured(action, review.context, Some(review.draft), review.push, ctx);
     }
+    /// The message block at the bottom of the left column: the subject and description
+    /// joined in one box, then Amend and the right-aligned Commit button.
     pub(super) fn show_message_panel(&mut self, ui: &mut egui::Ui, commit_shortcut: Option<bool>) {
         let ctx = ui.ctx().clone();
         let panel_id = if self.inline {
@@ -118,145 +128,77 @@ impl Editor {
         } else {
             "commit_message"
         };
-        // The area the message shares with the file lists above it.
+        // The left column the message shares with the file lists above it.
         let area = ui.available_rect_before_wrap().height();
         let layout_id = ui.scope_id().with((panel_id, "description_layout"));
         let mut layout: DescriptionLayout = ui.data(|d| d.get_temp(layout_id)).unwrap_or_default();
-        let minimum = ui.text_style_height(&egui::TextStyle::Monospace) * 3. + DESCRIPTION_PADDING;
-        let box_height = layout.height(area, minimum);
-        // The panel's frame margins and the separator line it reserves above itself.
-        let margins = egui::Frame::side_top_panel(ui.style()).total_margin().sum().y
+        let row = ui.text_style_height(&egui::TextStyle::Monospace);
+        let line = field_height(ui, row);
+        // Whole physical pixels, so a measurement never drifts by a rounding fraction.
+        let pixels = ui.ctx().pixels_per_point();
+        let snap = move |points: f32| (points * pixels).round() / pixels;
+        let box_height = snap(layout.height(area, line, row));
+        let frame = egui::Frame::side_top_panel(ui.style()).inner_margin(BLOCK_PADDING);
+        // The frame's margins and the separator line the panel reserves above itself.
+        let margins = frame.total_margin().sum().y
             + ui.visuals().widgets.noninteractive.bg_stroke.width.round();
-        let mut panel = egui::Panel::bottom(panel_id).resizable(false);
+        let mut panel = egui::Panel::bottom(panel_id).resizable(false).frame(frame);
         if let Some(chrome) = layout.chrome {
             // Sized to its fields and buttons in this pass, so the panel neither overflows
-            // the window nor leaves an empty band under the Commit button.
+            // the column nor leaves an empty band under the Commit button.
             panel = panel.exact_size((chrome + box_height).min(area));
         }
         let mut measured = None;
         let message = panel.show(ui, |ui| {
             let top = ui.max_rect().top();
-            if let Some(error) = &self.draft_error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-                if self.draft_dirty
-                    && ui
-                        .add_enabled(
-                            !self.action_busy() && !self.draft_saving,
-                            egui::Button::new(text("CommitDraftCopy")),
-                        )
-                        .clicked()
-                {
-                    self.begin_draft_copy(ui.ctx(), rfd::FileDialog::pick_folder);
-                }
+            if let Some(error) = self.draft_error.clone() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                    if self.draft_dirty
+                        && ui
+                            .add_enabled(
+                                !self.action_busy() && !self.draft_saving,
+                                egui::Button::new(text("CommitDraftCopy")),
+                            )
+                            .clicked()
+                    {
+                        self.begin_draft_copy(ui.ctx(), rfd::FileDialog::pick_folder);
+                    }
+                });
             }
-            let subject = message_field(ui, &mut self.draft.subject, None).0;
-            let (description, sizes) = message_field(
+            let fields = message_box(
                 ui,
-                &mut self.draft.description,
-                Some(Description {
+                &mut self.draft,
+                Description {
                     height: box_height,
                     resized: layout.resized.then_some(layout.scroll).flatten(),
                     scrolled: layout.scrolled,
-                }),
+                },
             );
-            if subject.lost_focus()
-                && ui.input(|i| {
-                    i.events.iter().any(|event| matches!(event, egui::Event::Key {
-                        key: egui::Key::Enter, pressed: true, repeat: false, modifiers, ..
-                    } if *modifiers == egui::Modifiers::NONE))
-                })
-            {
-                description.request_focus();
-            }
-            if subject.changed() || description.changed() {
+            if fields.changed {
                 self.edited();
             }
             if let Some(push) = commit_shortcut {
                 self.request_primary_action(push, &ctx);
             }
-            let footer = ui.horizontal(|ui| {
-                if let Some(kind) = self.recovery_kind() {
-                    if self.can_continue() {
-                        if ui
-                            .button(crate::recovery_ui::continue_label(kind))
-                            .on_hover_text(text("RecoveryContinueHelp"))
-                            .clicked()
-                        {
-                            self.request_primary_action(false, &ctx);
-                        }
-                    } else {
-                        ui.weak(text(
-                            if !self.loading
-                                && !self.refresh_pending
-                                && self
-                                    .current_context()
-                                    .is_some_and(|c| !c.group(Group::Conflicted).is_empty())
-                            {
-                                "CommitUnresolved"
-                            } else {
-                                "RecoveryStatusChecking"
-                            },
-                        ));
-                    }
-                    return;
-                }
-                let allow_amend = self.context.as_ref().is_some_and(|c| {
-                    c.repository.head.is_some() && c.repository.operations.is_empty()
-                });
-                if ui
-                    .add_enabled(
-                        allow_amend && self.working_ready(),
-                        egui::Checkbox::new(&mut self.amend, text("CommitAmend")),
-                    )
-                    .changed()
-                    && self.amend
-                    && self.draft.is_empty()
-                    && let Some(context) = &self.context
-                {
-                    let (subject, body) = context
-                        .head_message
-                        .split_once('\n')
-                        .unwrap_or((&context.head_message, ""));
-                    self.draft = drafts::Text {
-                        subject: subject.into(),
-                        description: body.trim_start_matches(['\r', '\n']).into(),
-                    };
-                    self.edited();
-                }
-                let push = ui.input(|input| input.modifiers.shift);
-                let label = if push { "CommitAndPush" } else { "Commit" };
-                let target = self
-                    .push_target()
-                    .map(|t| strings::format("CommitPushTarget", &[&t.remote, &t.branch]));
-                let reason = self.commit_reason(push);
-                let button = ui.add_enabled(reason.is_none(), egui::Button::new(text(label)));
-                // With Shift held the push target is written beside the button.
-                let button = if push { button } else { button.on_hover_text(text("CommitReady")) };
-                if button.on_disabled_hover_text(text(reason.unwrap_or(label))).clicked() {
-                    self.request_commit(push, &ctx);
-                }
-                if push {
-                    let target = target.unwrap_or_else(|| text("CommitNoUpstream"));
-                    ui.add(egui::Label::new(egui::RichText::new(target).small()).truncate());
-                }
-            });
+            ui.add_space(FOOTER_GAP);
+            let footer = ui.horizontal(|ui| self.message_footer(ui, &ctx));
             // The content's own extent: the panel's minimum height would inflate `min_rect`.
-            // One item gap under the footer keeps the Commit button off the window's edge.
-            let chrome = footer.response.rect.bottom() - top - box_height + margins
-                + crate::workspace_style::spacing::ITEM.y;
-            measured = sizes.map(|sizes| (sizes, chrome));
+            let chrome = snap(footer.response.rect.bottom() - top - box_height + margins);
+            measured = Some((fields.measured, chrome));
         });
         self.message_height = message.response.rect.height();
         if let Some((measured, chrome)) = measured {
             let previous = layout;
             layout = DescriptionLayout {
-                text: measured.text,
+                rows: measured.rows,
+                row: measured.row,
                 scrolled: measured.scrolled,
                 chrome: Some(chrome),
                 scroll: Some(measured.scroll),
                 resized: false,
             };
-            let height = layout.height(area, minimum);
+            let height = snap(layout.height(area, line, row));
             let stale = (height - box_height).abs() > 0.5
                 || previous.chrome.is_none_or(|old| (old - chrome).abs() > 0.5);
             if stale {
@@ -267,6 +209,82 @@ impl Editor {
             }
             ui.data_mut(|d| d.insert_temp(layout_id, layout));
         }
+    }
+
+    /// Amend on the left and the right-aligned Commit button, or Continue while a
+    /// sequence is paused.
+    fn message_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if let Some(kind) = self.recovery_kind() {
+            if self.can_continue() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button(crate::recovery_ui::continue_label(kind))
+                        .on_hover_text(text("RecoveryContinueHelp"))
+                        .clicked()
+                    {
+                        self.request_primary_action(false, ctx);
+                    }
+                });
+            } else {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(text(
+                        if !self.loading
+                            && !self.refresh_pending
+                            && self
+                                .current_context()
+                                .is_some_and(|c| !c.group(Group::Conflicted).is_empty())
+                        {
+                            "CommitUnresolved"
+                        } else {
+                            "RecoveryStatusChecking"
+                        },
+                    )).weak())
+                    .truncate(),
+                );
+            }
+            return;
+        }
+        let allow_amend = self.context.as_ref().is_some_and(|c| {
+            c.repository.head.is_some() && c.repository.operations.is_empty()
+        });
+        if ui
+            .add_enabled(
+                allow_amend && self.working_ready(),
+                egui::Checkbox::new(&mut self.amend, text("CommitAmend")),
+            )
+            .changed()
+            && self.amend
+            && self.draft.is_empty()
+            && let Some(context) = &self.context
+        {
+            let (subject, body) = context
+                .head_message
+                .split_once('\n')
+                .unwrap_or((&context.head_message, ""));
+            self.draft = drafts::Text {
+                subject: subject.into(),
+                description: body.trim_start_matches(['\r', '\n']).into(),
+            };
+            self.edited();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let push = ui.input(|input| input.modifiers.shift);
+            let label = if push { "CommitAndPush" } else { "Commit" };
+            let reason = self.commit_reason(push);
+            let button = ui.add_enabled(reason.is_none(), egui::Button::new(text(label)));
+            // With Shift held the push target is written beside the button.
+            let button = if push { button } else { button.on_hover_text(text("CommitReady")) };
+            if button.on_disabled_hover_text(text(reason.unwrap_or(label))).clicked() {
+                self.request_commit(push, ctx);
+            }
+            if push {
+                let target = self
+                    .push_target()
+                    .map(|t| strings::format("CommitPushTarget", &[&t.remote, &t.branch]))
+                    .unwrap_or_else(|| text("CommitNoUpstream"));
+                ui.add(egui::Label::new(egui::RichText::new(target).small()).truncate());
+            }
+        });
     }
     pub(super) fn show_amend_review(&mut self, ctx: &egui::Context) {
         if let Some(review) = &self.confirm_amend {
@@ -309,85 +327,207 @@ struct Description {
 
 /// What laying out the description measured.
 struct Measured {
-    /// The wrapped text's height.
-    text: f32,
+    /// The wrapped text's rows.
+    rows: usize,
+    /// One row's height.
+    row: f32,
     /// The edit's height inside the scroll area.
     scrolled: f32,
     scroll: egui::Id,
 }
 
-/// Draws the subject (`None`) or the description field, which also reports its measurements.
-fn message_field(
-    ui: &mut egui::Ui,
-    value: &mut String,
-    description: Option<Description>,
-) -> (egui::Response, Option<Measured>) {
-    let mut measured = None;
-    let label = ui
-        .horizontal(|ui| {
-            ui.label(text(if description.is_some() {
-                "CommitDescription"
-            } else {
-                "CommitSubject"
-            }))
-            .id
+/// What the message box did in this pass.
+struct Fields {
+    changed: bool,
+    measured: Measured,
+}
+
+/// A field one row of `row` high: the subject, and the empty description.
+fn field_height(ui: &egui::Ui, row: f32) -> f32 {
+    (row + 2. * FIELD_MARGIN.y).max(ui.spacing().interact_size.y)
+}
+
+/// Names a field for screen readers with a label that is not drawn: the placeholder
+/// inside the field is its visible label, and it goes away as the user types.
+fn spoken_label(ui: &egui::Ui, name: &str) -> egui::Id {
+    let id = ui.scope_id().with(("spoken-label", name));
+    ui.ctx().accesskit_node_builder(id, |node| {
+        node.set_role(egui::accesskit::Role::Label);
+        node.set_value(name);
+    });
+    id
+}
+
+/// Puts the caret of the text field `id` at character `index`.
+fn place_caret(ctx: &egui::Context, id: egui::Id, index: usize) {
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(index))));
+    state.store(ctx, id);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+}
+
+/// The subject and the description as one box: a thin divider between them, their
+/// placeholders inside. Enter in the subject moves to the description, Backspace at the
+/// very start of the description back to the end of the subject, and a multi-line paste
+/// into the subject keeps its first line there and puts the rest in the description.
+fn message_box(ui: &mut egui::Ui, draft: &mut drafts::Text, description: Description) -> Fields {
+    let subject_id = ui.make_persistent_id("commit_subject");
+    let description_id = ui.make_persistent_id("commit_description");
+    let mut changed = false;
+    if ui.memory(|memory| memory.has_focus(description_id))
+        && egui::TextEdit::load_state(ui.ctx(), description_id)
+            .and_then(|state| state.cursor.char_range())
+            .is_some_and(|range| range.primary.index.0 == 0 && range.secondary.index.0 == 0)
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace))
+    {
+        place_caret(ui.ctx(), subject_id, draft.subject.chars().count());
+    }
+    let spill = if ui.memory(|memory| memory.has_focus(subject_id)) {
+        split_paste(ui)
+    } else {
+        None
+    };
+    let palette = crate::workspace_style::Palette::current(ui);
+    let background = ui.painter().add(egui::Shape::Noop);
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let (subject, measured, rect) = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            let top = ui.cursor().min.y;
+            let subject = subject_field(ui, subject_id, &mut draft.subject, font.clone());
+            let divider = ui.cursor().min.y;
+            ui.painter().hline(
+                ui.max_rect().x_range(),
+                divider + 0.5,
+                egui::Stroke::new(1., palette.border),
+            );
+            ui.add_space(1.);
+            let (output, measured) =
+                description_field(ui, description_id, &mut draft.description, font, description);
+            let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.min_rect().bottom());
+            changed |= output.response.response.changed();
+            (subject, measured, rect)
         })
         .inner;
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let output = if let Some(description) = description {
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("commit_description")
-            .auto_shrink([false, false])
-            .max_height(description.height)
-            .min_scrolled_height(description.height);
-        let limit = (description.scrolled - description.height).max(0.);
-        if let Some(id) = description.resized
-            && let Some(state) = egui::scroll_area::State::load(ui.ctx(), id)
-            && state.unclamped_offset().y > limit
-        {
-            // A box that grew to fit its text must not keep the offset it scrolled to
-            // in the discarded pass: that would draw a blank band under the text.
-            scroll = scroll.vertical_scroll_offset(limit);
-        }
-        let scroll = scroll.show(ui, |ui| {
-            // The box follows the caret in the same frame, without an animated scroll.
-            ui.style_mut().scroll_animation = egui::style::ScrollAnimation::none();
-            egui::TextEdit::multiline(value)
-                .desired_rows(3)
-                .font(font.clone())
-                .desired_width(f32::INFINITY)
-                .show(ui)
-        });
-        measured = Some(Measured {
-            // Up to three rows fit the original box. Measured rows can be a fraction of a
-            // pixel taller than the style's row height, which must not nudge that box.
-            text: if scroll.inner.galley.rows.len() > 3 {
-                scroll.inner.galley.size().y
-            } else {
-                0.
-            },
-            scrolled: scroll.content_size.y,
-            scroll: scroll.id,
-        });
-        // The 72-column guide of the description: Git's body wrap width, in the field's
-        // monospace font. Text may run past it.
-        let output = scroll.inner;
-        // Inside the box's frame, not just the text: the guide shows before text reaches it.
-        let inside = output.response.response.rect.shrink2(egui::vec2(ui.spacing().button_padding.x, 1.));
-        let clip = inside.intersect(scroll.inner_rect);
-        let guide = output.galley_pos.x
-            + ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')) * MESSAGE_COLUMN as f32;
-        if clip.x_range().contains(guide) && clip.is_positive() {
-            let border = crate::workspace_style::Palette::current(ui).border;
-            ui.painter()
-                .with_clip_rect(clip)
-                .vline(guide, clip.y_range(), egui::Stroke::new(1., border));
-        }
-        output
+    changed |= subject.response.response.changed();
+    if subject.response.response.lost_focus()
+        && ui.input(|input| {
+            input.events.iter().any(|event| matches!(event, egui::Event::Key {
+                key: egui::Key::Enter, pressed: true, repeat: false, modifiers, ..
+            } if *modifiers == egui::Modifiers::NONE))
+        })
+    {
+        // One Enter acts as two: the commit keeps a blank line under the subject.
+        place_caret(ui.ctx(), description_id, 0);
+    }
+    if let Some(rest) = spill {
+        draft.description = if draft.description.is_empty() {
+            rest
+        } else {
+            format!("{rest}\n{}", draft.description)
+        };
+        changed = true;
+    }
+    // One box: the fields have no frames of their own; this one shows hover and focus.
+    let visuals = ui.visuals();
+    let focused = ui.memory(|memory| memory.has_focus(subject_id) || memory.has_focus(description_id));
+    let stroke = if focused {
+        visuals.selection.stroke
+    } else if ui.rect_contains_pointer(rect) && ui.is_enabled() {
+        visuals.widgets.hovered.bg_stroke
     } else {
-        subject_field(ui, value, font)
+        visuals.widgets.inactive.bg_stroke
     };
-    (output.response.response.labelled_by(label), measured)
+    ui.painter().set(
+        background,
+        egui::epaint::RectShape::new(
+            rect,
+            visuals.widgets.inactive.corner_radius,
+            visuals.text_edit_bg_color(),
+            stroke,
+            egui::StrokeKind::Inside,
+        ),
+    );
+    Fields { changed, measured }
+}
+
+/// A paste of several lines into the subject: the event keeps the first line, and the
+/// rest, from its first non-empty line, is returned for the description.
+fn split_paste(ui: &egui::Ui) -> Option<String> {
+    ui.input_mut(|input| {
+        let mut rest = None;
+        for event in &mut input.events {
+            if let egui::Event::Paste(pasted) = event
+                && let Some((first, more)) = pasted.split_once('\n')
+            {
+                let more = more.trim_start_matches(['\r', '\n']).to_owned();
+                *pasted = first.trim_end_matches('\r').to_owned();
+                rest = Some(more).filter(|more| !more.is_empty());
+            }
+        }
+        rest
+    })
+}
+
+/// The description: one line high when empty, growing a row per row up to the box
+/// height it is given, then scrolling. Also reports its measurements.
+fn description_field(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    value: &mut String,
+    font: egui::FontId,
+    description: Description,
+) -> (egui::text_edit::TextEditOutput, Measured) {
+    let label = spoken_label(ui, &text("CommitDescription"));
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt("commit_description")
+        .auto_shrink([false, false])
+        .max_height(description.height)
+        .min_scrolled_height(description.height);
+    let limit = (description.scrolled - description.height).max(0.);
+    if let Some(scroll_id) = description.resized
+        && let Some(state) = egui::scroll_area::State::load(ui.ctx(), scroll_id)
+        && state.unclamped_offset().y > limit
+    {
+        // A box that grew to fit its text must not keep the offset it scrolled to
+        // in the discarded pass: that would draw a blank band under the text.
+        scroll = scroll.vertical_scroll_offset(limit);
+    }
+    let scroll = scroll.show(ui, |ui| {
+        // The box follows the caret in the same frame, without an animated scroll.
+        ui.style_mut().scroll_animation = egui::style::ScrollAnimation::none();
+        egui::TextEdit::multiline(value)
+            .id(id)
+            .desired_rows(1)
+            .font(font.clone())
+            .hint_text(text("CommitDescription"))
+            .frame(egui::Frame::NONE.inner_margin(FIELD_MARGIN))
+            .desired_width(f32::INFINITY)
+            .show(ui)
+    });
+    let rows = scroll.inner.galley.rows.len().max(1);
+    let measured = Measured {
+        rows,
+        row: scroll.inner.galley.size().y / rows as f32,
+        scrolled: scroll.content_size.y,
+        scroll: scroll.id,
+    };
+    // The 72-column guide of the description: Git's body wrap width, in the field's
+    // monospace font. Text may run past it.
+    let output = scroll.inner;
+    let clip = scroll.inner_rect.shrink2(egui::vec2(0., 1.));
+    let guide = output.galley_pos.x
+        + ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')) * MESSAGE_COLUMN as f32;
+    if clip.x_range().contains(guide) && clip.is_positive() {
+        let border = crate::workspace_style::Palette::current(ui).border;
+        ui.painter()
+            .with_clip_rect(clip)
+            .vline(guide, clip.y_range(), egui::Stroke::new(1., border));
+    }
+    output.response.response.clone().labelled_by(label);
+    (output, measured)
 }
 
 /// Room the subject keeps free at its right edge, right of the counter, for the
@@ -396,7 +536,13 @@ const SUBJECT_TRAILING: f32 = 0.;
 
 /// The subject: any length, with a counter of the characters left of the recommended 50
 /// inside the field at its right edge. Typed text never runs under the counter.
-fn subject_field(ui: &mut egui::Ui, value: &mut String, font: egui::FontId) -> egui::text_edit::TextEditOutput {
+fn subject_field(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    value: &mut String,
+    font: egui::FontId,
+) -> egui::text_edit::TextEditOutput {
+    let label = spoken_label(ui, &text("CommitSubject"));
     let small = egui::TextStyle::Small.resolve(ui.style());
     let measure = |ui: &egui::Ui, count: &str| {
         ui.fonts_mut(|fonts| fonts.layout_no_wrap(count.to_owned(), small.clone(), egui::Color32::PLACEHOLDER))
@@ -406,24 +552,26 @@ fn subject_field(ui: &mut egui::Ui, value: &mut String, font: egui::FontId) -> e
     let gap = ui.spacing().item_spacing.x;
     // Room for "-999"; a longer count widens it in the next frame.
     let counter = measure(ui, "-999").max(measure(ui, &subject_counter(value.chars().count())));
-    let padding = ui.spacing().button_padding;
-    let reserve = (padding.x + gap + counter + SUBJECT_TRAILING).ceil().min(f32::from(i8::MAX));
+    let reserve = (FIELD_MARGIN.x + gap + counter + SUBJECT_TRAILING).ceil().min(f32::from(i8::MAX));
     let output = egui::TextEdit::singleline(value)
+        .id(id)
         .font(font)
+        .hint_text(text("CommitSubject"))
         .desired_width(f32::INFINITY)
-        .margin(egui::Margin {
-            left: padding.x as i8,
+        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+            left: FIELD_MARGIN.x as i8,
             right: reserve as i8,
-            top: padding.y as i8,
-            bottom: padding.y as i8,
-        })
+            top: FIELD_MARGIN.y as i8,
+            bottom: FIELD_MARGIN.y as i8,
+        }))
         .show(ui);
+    output.response.response.clone().labelled_by(label);
     let length = value.chars().count();
     if length > 0 {
         let rect = output.response.response.rect;
         let strip = egui::Rect::from_min_max(
             egui::pos2(rect.right() - reserve + gap, rect.top()),
-            egui::pos2(rect.right() - padding.x - SUBJECT_TRAILING, rect.bottom()),
+            egui::pos2(rect.right() - FIELD_MARGIN.x - SUBJECT_TRAILING, rect.bottom()),
         );
         // A child UI leaves the parent layout cursor where it was.
         ui.new_child(

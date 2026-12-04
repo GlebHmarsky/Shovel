@@ -192,7 +192,9 @@ impl Editor {
                 });
             });
         }
-        self.show_message_panel(ui, commit_shortcut);
+        // Left column: the file lists and the message block; the diff takes the rest at
+        // full height, with Git's hook output under it.
+        self.show_file_lists(ui, commit_shortcut);
         if !self.operation_output.is_empty() {
             egui::Panel::bottom("commit-output").show(ui, |ui| {
                 crate::workspace_style::collapsing_header(text("ActionOutput")).show(ui, |ui| {
@@ -207,7 +209,6 @@ impl Editor {
                 });
             });
         }
-        self.show_file_lists(ui);
         self.open_conflict();
         self.show_diff_pane(ui);
         if enabled {
