@@ -331,7 +331,11 @@ pub(crate) fn news(git: &Git, before: &Snapshot, action: &Action, result: &Compl
             let tip = &after.references.iter().find(|r| r.name == tracking)?.hash;
             count(&format!("{}..{tip}", before.head.as_deref()?)).map(|commits| fetched(commits, 0, 0))
         }
-        Action::Push { .. } | Action::ForcePush { .. } | Action::PushTag { .. } | Action::DeleteTag { .. } => {
+        Action::Push { .. }
+        | Action::ForcePush { .. }
+        | Action::PushTag { .. }
+        | Action::DeleteTag { .. }
+        | Action::DeleteRemoteBranch { .. } => {
             pushed(&result.output, count)
         }
     }

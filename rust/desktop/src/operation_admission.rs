@@ -8,6 +8,8 @@ pub(super) enum RequestKind {
     /// One repository of Fetch all open repositories: a Fetch with its saved options that
     /// skips a repository without remotes and starts when the batch has room.
     FetchAll,
+    /// A sidebar Fetch of one remote: it queues behind a Fetch of another remote.
+    RemoteFetch,
     Options(Kind),
     NewBranch,
     Sync,
@@ -22,7 +24,7 @@ impl RequestKind {
     fn label(self) -> &'static str {
         match self {
             Self::Network(kind) => kind.key(),
-            Self::FetchAll => Kind::Fetch.key(),
+            Self::FetchAll | Self::RemoteFetch => Kind::Fetch.key(),
             Self::Options(Kind::Fetch) => "RustFetchOptions",
             Self::Options(Kind::Pull) => "PullOptions",
             Self::Options(Kind::Push) => "PushOptions",
@@ -45,7 +47,10 @@ impl RequestKind {
     }
     fn lane(self) -> Lane {
         match self {
-            Self::Network(Kind::Fetch) | Self::FetchAll | Self::Options(Kind::Fetch) => Lane::Fetch,
+            Self::Network(Kind::Fetch)
+            | Self::FetchAll
+            | Self::RemoteFetch
+            | Self::Options(Kind::Fetch) => Lane::Fetch,
             _ => Lane::Exclusive,
         }
     }
@@ -103,6 +108,41 @@ impl Controller {
         self.trim_finished();
         self.publish_busy(ctx);
         Some((request, sequence))
+    }
+
+    /// The sidebar's Fetch of one remote. It is refused only while a Fetch of the same
+    /// remote (or of all remotes) waits or runs here, where its menu item is greyed; a
+    /// Fetch of another remote does not stop it, so it queues behind that one.
+    pub fn fetch_remote(
+        &mut self,
+        name: &str,
+        snapshot: &Snapshot,
+        git: Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) -> Option<u64> {
+        if self.network_busy().fetch_remote_busy(name, &snapshot.worktree) {
+            return None;
+        }
+        // Exactly this remote: it neither inherits AllRemotes nor replaces the user's
+        // remembered toolbar preferences.
+        let mut options = Options::load(&Settings::default(), snapshot, Kind::Fetch);
+        options.remote = name.to_owned();
+        options.explicit = true;
+        options.all_remotes = false;
+        let common = shovel_core::case::path_key(&snapshot.common_directory);
+        let ticket = self.reserve_run(
+            RequestKind::RemoteFetch,
+            &snapshot.worktree,
+            (&snapshot.identity.fingerprint, &common),
+            options.queue_key(snapshot),
+            scheduler,
+            ctx,
+        )?;
+        self.activate_network(ticket, options, snapshot, git, scheduler, ctx);
+        // The run now names its remote, so the next frame greys only this remote's Fetch.
+        self.publish_busy(ctx);
+        Some(ticket.0)
     }
 
     #[cfg(test)]

@@ -206,6 +206,14 @@ pub enum Action {
         tag: String,
         target: String,
     },
+    /// Deletes `refs/heads/<branch>` on `remote` only while it still holds `expected`,
+    /// the commit of the remote-tracking branch the user confirmed. Git then drops the
+    /// remote-tracking branch too.
+    DeleteRemoteBranch {
+        remote: String,
+        branch: String,
+        expected: String,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -1034,6 +1042,32 @@ impl Git {
                     stage(Stage::Pushing);
                     write(args)?;
                 }
+                Action::DeleteRemoteBranch { remote, branch, expected } => {
+                    self.require_remote(context, remote, "ActionNoRemote")?;
+                    branch_name(branch)?;
+                    if !oid(expected) {
+                        return Err(Error::Code("ActionChanged"));
+                    }
+                    let destination = format!("refs/heads/{branch}");
+                    let args = vec![
+                        "-c".into(),
+                        format!("remote.{remote}.mirror=false"),
+                        "push".into(),
+                        "--porcelain".into(),
+                        "--progress".into(),
+                        // The lease refuses the deletion when the branch moved since the
+                        // user saw it, so a commit pushed meanwhile is never lost.
+                        format!("--force-with-lease={destination}:{expected}"),
+                        "--no-follow-tags".into(),
+                        "--recurse-submodules=no".into(),
+                        "--".into(),
+                        remote.clone(),
+                        format!(":{destination}"),
+                    ];
+                    self.validate_network(context, true, cancel)?;
+                    stage(Stage::Pushing);
+                    write(args)?;
+                }
                 Action::PushTag { remote, tag } | Action::DeleteTag { remote, tag, .. } => {
                     self.require_remote(context, remote, "ActionNoRemote")?;
                     Self::network_tag(tag)?;
@@ -1234,6 +1268,11 @@ impl Git {
                 if crate::force_push::lease_failed(&output, &target.destination.branch) =>
             {
                 Some("ForcePushLeaseFailed".into())
+            }
+            Action::DeleteRemoteBranch { branch, .. }
+                if crate::force_push::lease_failed(&output, branch) =>
+            {
+                Some("RemoteBranchDeleteChanged".into())
             }
             _ => None,
         });

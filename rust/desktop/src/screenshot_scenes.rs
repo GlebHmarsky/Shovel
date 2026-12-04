@@ -16,6 +16,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "history-row-menu", size: WINDOW, build: history_row_menu },
     Scene { name: "history-branch-submenus", size: WINDOW, build: history_branch_submenus },
+    Scene { name: "remote-branch-delete", size: WINDOW, build: remote_branch_delete },
     Scene { name: "local-changes-file-menu", size: WINDOW, build: local_changes_file_menu },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
     Scene { name: "sidebar-sections", size: WINDOW, build: sidebar_sections },
@@ -330,6 +331,22 @@ pub(crate) fn history_row_menu(shot: &mut Shot) {
 fn history_branch_submenus(shot: &mut Shot) {
     history_row_menu(shot);
     shot.click("origin/main");
+}
+
+/// Delete remote branch… from `origin/feature/dashboard`'s History submenu: the review
+/// naming the branch, its server and commit, with the red Delete and Cancel focused.
+fn remote_branch_delete(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    let subject = "Sketch the status dashboard";
+    select(shot, subject);
+    let row = shot
+        .find(|node| node.label().or(node.description()).is_some_and(|text| text.starts_with(subject)))
+        .unwrap_or_else(|| panic!("no History row for {subject:?}"));
+    shot.click_at(row.center(), egui::PointerButton::Secondary);
+    shot.click("origin/feature/dashboard");
+    shot.click(&strings::text("RemoteBranchDeleteMenu"));
+    shot.until("the remote branch review", |app| app.remotes.is_open());
+    shot.pointer_away();
 }
 
 /// The Local Changes file menu on an unstaged file, with its shortcut hints.

@@ -701,3 +701,42 @@ fn force_push_leases_the_reviewed_remote_commit_and_refuses_when_it_moved() {
     assert!(pushed.succeeded(), "{} {:?}", pushed.output, pushed.message);
     assert_eq!(command(&f.git, &f.remote, &["rev-parse", "main"]), local);
 }
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn remote_branch_deletion_leases_the_shown_commit_and_drops_the_tracking_branch() {
+    let f = Fixture::new();
+    command(&f.git, &f.root, &["push", "origin", "main:topic"]);
+    let delete = |expected: &str| Action::DeleteRemoteBranch {
+        remote: "origin".into(),
+        branch: "topic".into(),
+        expected: expected.into(),
+    };
+    // Someone pushed to `topic` after Shovel showed it: the lease refuses and keeps it.
+    fs::write(f.root.join("moved"), "moved
+").unwrap();
+    command(&f.git, &f.root, &["add", "moved"]);
+    command(&f.git, &f.root, &["commit", "-m", "moved"]);
+    let moved = command(&f.git, &f.root, &["rev-parse", "HEAD"]);
+    command(&f.git, &f.root, &["push", "--no-verify", "origin", &format!("{moved}:refs/heads/topic")]);
+    command(&f.git, &f.root, &["update-ref", "refs/remotes/origin/topic", &f.base]);
+    let refused = f.run(delete(&f.base));
+    assert_eq!(refused.message.as_deref(), Some("RemoteBranchDeleteChanged"), "{}", refused.output);
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "topic"]), moved);
+    // The remote refuses it (a protected branch): a real error, the branch stays.
+    let hook = f.remote.join("hooks/pre-receive");
+    fs::write(&hook, "#!/bin/sh
+echo protected-branch
+exit 1
+").unwrap();
+    let protected = f.run(delete(&moved));
+    assert!(!protected.succeeded());
+    assert!(protected.output.contains("protected-branch"), "{}", protected.output);
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "topic"]), moved);
+    fs::remove_file(&hook).unwrap();
+    let deleted = f.run(delete(&moved));
+    assert!(deleted.succeeded(), "{} {:?}", deleted.output, deleted.message);
+    assert_eq!(command(&f.git, &f.remote, &["branch", "--list", "topic"]), "");
+    assert_eq!(command(&f.git, &f.root, &["branch", "-r", "--list", "origin/topic"]), "");
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "main"]), f.base);
+}

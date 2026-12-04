@@ -319,3 +319,63 @@ fn history_menu_has_a_submenu_per_branch_and_checks_out_remote_branches() {
     switch(&mut app);
     assert_eq!(head(), "main");
 }
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn history_remote_branch_menu_deletes_the_branch_on_its_server_after_review() {
+    use crate::history_view::tests::wait;
+    // `origin` (bare `remote.git`) has `topic` on its own commit; only origin/topic shows it here.
+    let fixture = RepositoryFixture::from("workspace-delete-remote-branch", |fixture, dir| {
+        let remote = dir.join("remote.git");
+        fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()]);
+        fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        fixture.command(&["fetch", "origin"]);
+        fixture.command(&["switch", "-c", "topic"]);
+        fixture.command(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "topic change"]);
+        record(dir, "topic", &fixture.command(&["rev-parse", "HEAD"]));
+        fixture.command(&["push", "origin", "topic"]);
+        fixture.command(&["switch", "main"]);
+        fixture.command(&["branch", "-D", "topic"]);
+    });
+    let topic = String::from_utf8(fixture.recorded("topic")).unwrap().trim_end().to_owned();
+    let remote = fixture._temp.path().join("remote.git");
+    let on_server = || {
+        let listed = fixture.command(&["--git-dir", remote.to_str().unwrap(), "branch", "--list", "topic"]);
+        !listed.is_empty()
+    };
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = fixture.workspace();
+    app.operations.set_authentication_helper(crate::test_askpass());
+    app.open(fixture.root.clone(), &ctx);
+    wait(&mut app, &ctx);
+    let review = |app: &mut Workspace| {
+        let row = visible_label(&ctx, app, |node, label| node.role() == egui::Role::Button && label.contains(&topic)).unwrap();
+        sidebar_click(&ctx, app, &row, egui::PointerButton::Secondary);
+        sidebar_click(&ctx, app, "origin/topic", egui::PointerButton::Primary);
+        sidebar_click(&ctx, app, &strings::text("RemoteBranchDeleteMenu"), egui::PointerButton::Primary);
+        assert!(app.remotes.is_open());
+        // The review names the branch and the server it is deleted on.
+        let question = strings::format("RemoteBranchDeleteConfirmation", &["topic", "origin"]);
+        let texts: Vec<String> = accessibility(&ctx, app, vec![]).nodes.iter().filter_map(|(_, n)| n.value().map(str::to_owned)).collect();
+        assert!(texts.contains(&question), "{texts:?}");
+        let server = strings::format("RemoteBranchDeleteServer", &[&remote.to_string_lossy()]);
+        assert!(texts.contains(&server), "{server} {texts:?}");
+    };
+    review(&mut app);
+    sidebar_click(&ctx, &mut app, &strings::text("Cancel"), egui::PointerButton::Primary);
+    assert!(!app.remotes.is_open());
+    assert!(!app.scheduler.has_accepted_work());
+    assert!(on_server());
+
+    review(&mut app);
+    sidebar_click(&ctx, &mut app, &strings::text("RemoteBranchDeleteConfirm"), egui::PointerButton::Primary);
+    assert!(!app.remotes.is_open());
+    let tracking = "refs/remotes/origin/topic";
+    until(&mut app, &ctx, |app| {
+        !app.scheduler.has_accepted_work()
+            && app.tabs[0].history.as_ref().is_some_and(|h| !h.snapshot.references.iter().any(|r| r.name == tracking))
+    });
+    assert!(!on_server());
+    assert!(fixture.command(&["for-each-ref", tracking]).is_empty());
+}

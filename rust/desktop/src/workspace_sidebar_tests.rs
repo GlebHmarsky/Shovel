@@ -278,15 +278,23 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
         Lane::Exclusive,
         |_| {},
     );
-    for _ in 0..2 {
-        sidebar_click(&ctx, &mut app, "origin", egui::PointerButton::Secondary);
-        sidebar_click(
-            &ctx,
-            &mut app,
-            &strings::text("ActionTitleFetch"),
-            egui::PointerButton::Primary,
-        );
-    }
+    let fetch = strings::text("ActionTitleFetch");
+    sidebar_click(&ctx, &mut app, "origin", egui::PointerButton::Secondary);
+    sidebar_click(&ctx, &mut app, &fetch, egui::PointerButton::Primary);
+    // While origin's Fetch waits, its Fetch is greyed with the busy reason and refused.
+    sidebar_click(&ctx, &mut app, "origin", egui::PointerButton::Secondary);
+    let (_, disabled) = sidebar_point(&ctx, &mut app, &fetch).unwrap();
+    assert!(disabled, "a second Fetch of the same remote is greyed");
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&ctx, &mut app, vec![escape]).drop_without_applying_deltas();
+    let git = app.git.clone().unwrap();
+    app.operations.fetch_remote("origin", &snapshot, git, &app.scheduler, &ctx);
     assert_eq!(
         app.scheduler
             .records()
@@ -294,7 +302,7 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
             .filter(|r| r.outcome.is_none())
             .count(),
         2,
-        "duplicate same-remote request must coalesce"
+        "a second Fetch of the same remote is refused"
     );
     assert!(
         app.scheduler
@@ -369,15 +377,10 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
         Lane::Exclusive,
         |_| {},
     );
-    // A waiting Fetch makes Fetch busy, so the second remote's Fetch is refused.
-    for name in ["other", "origin"] {
+    // A Fetch of another remote is not refused: it queues behind the waiting one.
+    for name in ["origin", "other"] {
         sidebar_click(&ctx, &mut app, name, egui::PointerButton::Secondary);
-        sidebar_click(
-            &ctx,
-            &mut app,
-            &strings::text("ActionTitleFetch"),
-            egui::PointerButton::Primary,
-        );
+        sidebar_click(&ctx, &mut app, &fetch, egui::PointerButton::Primary);
     }
     assert_eq!(
         app.scheduler
@@ -385,8 +388,8 @@ fn sidebar_remote_fetch_uses_clicked_target_without_changing_toolbar_flags() {
             .iter()
             .filter(|r| r.outcome.is_none())
             .count(),
-        2,
-        "a second Fetch is refused while the first waits"
+        3,
+        "different remotes queue as separate requests"
     );
     assert!(app.scheduler.remove_waiting(held));
     drain(&mut app, &snapshot.worktree);
