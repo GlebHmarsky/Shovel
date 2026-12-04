@@ -299,16 +299,17 @@ fn history_menu_has_a_submenu_per_branch_and_checks_out_remote_branches() {
     sidebar_click(&ctx, &mut app, "origin/main", egui::PointerButton::Primary);
     assert!(sidebar_point(&ctx, &mut app, &strings::format("HistoryBranchSwitch", &["main"])).is_some_and(|(_, disabled)| disabled));
     sidebar_click(&ctx, &mut app, &current, egui::PointerButton::Primary);
-    for key in ["RepositoryPull", "RepositoryPush", "HistoryBranchSync"] {
+    for key in ["RepositoryPull", "RepositoryPush", "Sync"] {
         assert!(sidebar_point(&ctx, &mut app, &strings::text(key)).is_some_and(|(_, disabled)| !disabled), "{key}");
     }
 
-    // A remote branch with no local one creates it at the remote commit and switches to it.
+    // A remote branch with no local one creates it tracking the remote branch and switches to it.
     open_menu(&mut app, &topic);
     sidebar_click(&ctx, &mut app, "origin/topic", egui::PointerButton::Primary);
     sidebar_click(&ctx, &mut app, &strings::format("HistoryRemoteCheckout", &["topic"]), egui::PointerButton::Primary);
     switch(&mut app);
     assert_eq!(head(), "topic");
+    assert_eq!(String::from_utf8(fixture.command(&["rev-parse", "--abbrev-ref", "topic@{upstream}"])).unwrap().trim_end(), "origin/topic");
     assert_eq!(String::from_utf8(fixture.command(&["rev-parse", "HEAD"])).unwrap().trim_end(), topic);
 
     // origin/main switches to main, the local branch tracking it.

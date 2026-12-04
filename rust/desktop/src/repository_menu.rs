@@ -482,6 +482,13 @@ impl Dialog {
         dialog.fixed_commit = Some(commit);
         dialog
     }
+    /// The New worktree form for `branch` at `target`: `refs/heads/<branch>` checks out
+    /// that branch, a remote-tracking branch creates `branch` tracking it.
+    pub(super) fn worktree_for(snapshot: Snapshot, branch: &str, target: &str) -> Self {
+        let mut dialog = Self::new(Item::Worktree, snapshot, Some(target));
+        dialog.name = branch.to_owned();
+        dialog
+    }
     pub(super) fn review(snapshot: Snapshot, review: crate::management::Review) -> Self {
         let mut dialog = Self::new(review.item(), snapshot, None);
         dialog.review = Some(review);

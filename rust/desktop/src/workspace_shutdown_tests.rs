@@ -49,6 +49,7 @@ fn shutdown_save_completion_and_failed_save_exit_recheck_accepted_native_work() 
             target: Checkout::New {
                 name: "shutdown-held".into(),
                 start,
+                track: false,
             },
             review,
             changes: Changes::Keep,

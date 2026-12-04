@@ -121,6 +121,20 @@ fn creates_tags_and_worktrees_and_applies_patches() {
         String::from_utf8_lossy(&command(&f.git, &linked, &["branch", "--show-current"])).trim(),
         "menu-worktree"
     );
+    // A remote-tracking start becomes the new branch's upstream; `refs/heads/<branch>`
+    // checks out that existing branch.
+    f.git_command(&["remote", "add", "origin", "https://example.invalid/origin.git"]);
+    f.git_command(&["update-ref", "refs/remotes/origin/topic", "HEAD~1"]);
+    f.git_command(&["branch", "spare", "HEAD~1"]);
+    for (branch, target) in [("topic", "refs/remotes/origin/topic"), ("spare", "refs/heads/spare")] {
+        let linked = f.directory.path().join(branch);
+        f.invoke(Action::Worktree { path: linked.clone(), branch: branch.into(), target: target.into() });
+        assert_eq!(String::from_utf8_lossy(&command(&f.git, &linked, &["branch", "--show-current"])).trim(), branch);
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&f.git_command(&["rev-parse", "--abbrev-ref", "topic@{upstream}"])).trim(),
+        "origin/topic"
+    );
     let file = f.root.join("file.txt");
     fs::write(&file, "patched\n").unwrap();
     let patch = f.directory.path().join("reviewed patch.diff");

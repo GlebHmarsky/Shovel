@@ -117,6 +117,8 @@ pub(super) enum Command {
     Push(Reference),
     Sync,
     Switch(Checkout),
+    /// The New worktree form for a branch name and its start ref.
+    Worktree(String, String),
     Delete(Reference),
     ExportPatch(Option<String>),
     Compare,
@@ -168,6 +170,9 @@ impl HistoryMenu {
         if !active && button_text(ui, format("HistoryBranchSwitch", &[branch]), writable) {
             *choice = Some(Command::Switch(Checkout::Branch(reference.clone())));
         }
+        if !active && button(ui, "HistoryBranchWorktree", writable) {
+            *choice = Some(Command::Worktree(branch.to_owned(), reference.name.clone()));
+        }
         if active {
             if let Some(upstream) = reference.upstream.as_ref().and_then(|name| {
                 snapshot
@@ -196,7 +201,7 @@ impl HistoryMenu {
         if button(ui, "RepositoryPush", remotes) {
             *choice = Some(Command::Push(reference.clone()));
         }
-        if active && button(ui, "HistoryBranchSync", remotes) {
+        if active && button(ui, if snapshot.upstream.is_some() { "Sync" } else { "Publish" }, remotes) {
             *choice = Some(Command::Sync);
         }
         if !active && let Some(current) = snapshot.branch.as_deref() {
@@ -253,13 +258,20 @@ impl HistoryMenu {
                 } else if switch.clicked() {
                     *choice = Some(Command::Switch(Checkout::Branch(local.clone())));
                 }
+                if !current && button(ui, "HistoryBranchWorktree", writable) {
+                    *choice = Some(Command::Worktree(name.to_owned(), local.name.clone()));
+                }
             }
             None => {
                 if button_text(ui, format("HistoryRemoteCheckout", &[short]), writable) {
                     *choice = Some(Command::Switch(Checkout::New {
                         name: short.to_owned(),
                         start: remote.clone(),
+                        track: true,
                     }));
+                }
+                if button(ui, "HistoryBranchWorktree", writable) {
+                    *choice = Some(Command::Worktree(short.to_owned(), remote.name.clone()));
                 }
             }
         }
@@ -476,13 +488,10 @@ impl Workspace {
                 ctx,
             ),
             Command::Push(reference) => self.operations.open_branch_push(&snapshot, &reference),
-            Command::Sync => self.operations.open_sync_options(
-                &snapshot.worktree,
-                Some(&snapshot),
-                &self.settings,
-                &self.scheduler,
-                ctx,
-            ),
+            Command::Sync => self.operations.sync_or_publish(&self.settings, &snapshot, &git, &self.scheduler, ctx),
+            Command::Worktree(branch, target) => {
+                self.repository_dialog = Some(repository_menu::Dialog::worktree_for(snapshot, &branch, &target));
+            }
             Command::Switch(target) => self.branches.checkout(&snapshot, target),
             Command::Delete(reference) => self.branches.confirm_delete(&snapshot, &reference),
             Command::ExportPatch(parent) => {

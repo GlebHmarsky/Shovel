@@ -271,6 +271,7 @@ fn accepted_checkout_hook_finishes_with_no_tabs_and_reopening_observes_result() 
             target: Checkout::New {
                 name: "retained".into(),
                 start,
+                track: false,
             },
             review,
             changes: Changes::Keep,

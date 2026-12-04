@@ -106,7 +106,7 @@ impl Review {
                     .unwrap_or(&reference.name),
                 reference.hash
             ),
-            Checkout::New { name, start } => format!("{name} · {} · {}", start.name, start.hash),
+            Checkout::New { name, start, .. } => format!("{name} · {} · {}", start.name, start.hash),
             Checkout::Detached(hash) => hash.clone(),
         }
     }
@@ -730,6 +730,7 @@ impl Dialogs {
                                     Submission::ReviewCheckout(Checkout::New {
                                         name: name.clone(),
                                         start: start.clone(),
+                                        track: false,
                                     })
                                 } else {
                                     Submission::Branch(Action::Create {
