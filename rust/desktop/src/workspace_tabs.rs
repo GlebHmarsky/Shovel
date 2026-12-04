@@ -57,6 +57,8 @@ pub(super) enum TabAction {
     CloseOthers(u64),
     Move(u64, isize),
     Marker(u64, Option<tab_markers::Color>),
+    /// Show or hide the tab's ↓behind ↑ahead counts.
+    Counts(u64, bool),
 }
 
 impl Tab {
@@ -247,6 +249,7 @@ impl Workspace {
                 }
             }
             TabAction::Marker(id, marker) => self.set_tab_marker(id, marker, ctx),
+            TabAction::Counts(id, shown) => self.set_tab_counts(id, shown, ctx),
             TabAction::Refresh(id) => {
                 if let Some(index) = self.tabs.iter().position(|t| t.id == id) {
                     self.tab_markers.invalidate(id);

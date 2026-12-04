@@ -55,6 +55,7 @@ impl Workspace {
                         let root = tab.path.to_string_lossy();
                         let root = path_text::PathText::new(&ctx, &root);
                         let marker = tab_markers::color(&self.settings, &tab.path);
+                        let counts_on = tab_markers::counts_shown(&self.settings, &tab.path);
                         let status = if self.git.is_some() {
                             self.tab_markers.status(tab)
                         } else {
@@ -88,9 +89,10 @@ impl Workspace {
                             (false, _) => strip.muted,
                         };
                         let summary = self.tab_markers.summary(tab);
-                        let (behind, ahead) = summary.counts();
-                        // The chosen marker, else a neutral dot while the worktree has local changes.
-                        let dot = width > 20. && (marker.is_some() || status == tab_markers::Status::Changed);
+                        // Counts are opt-in per repository from the tab's context menu.
+                        let (behind, ahead) = if counts_on { summary.counts() } else { (0, 0) };
+                        // Only a chosen marker color shows a dot; it fills while there are local changes.
+                        let dot = width > 20. && marker.is_some();
                         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
                         // ↓behind ↑ahead right after the dot, a zero count left out. They hide when
                         // the name would keep less than COUNTS_TITLE_ROOM on a narrow tab.
@@ -133,9 +135,6 @@ impl Workspace {
                         let dot_center = response.rect.left_center() + egui::vec2(10., 0.);
                         if let Some(color) = marker {
                             tab_markers::paint_marker(ui.painter(), dot_center, color, status);
-                        } else if dot {
-                            let gray = if active { palette.muted } else { strip.muted };
-                            ui.painter().circle_filled(dot_center, 3.5, gray);
                         }
                         // Dividers part neighbouring inactive tabs only; the selected tab needs none.
                         if index + 1 < count && !active && index + 1 != self.selected {
@@ -211,6 +210,9 @@ impl Workspace {
                                 action = Some(TabAction::Marker(tab.id, color));
                                 ui.close();
                             }
+                            if check_item(ui, strings::text("TabShowCounts"), counts_on).clicked() {
+                                action = Some(TabAction::Counts(tab.id, !counts_on));
+                            }
                             context_menu::separator(ui);
                             if context_menu::item(ui, strings::text("CloseTab"), close.as_deref(), true).clicked() {
                                 action = Some(TabAction::Close(tab.id));
@@ -219,23 +221,26 @@ impl Workspace {
                                 action = Some(TabAction::CloseOthers(tab.id));
                             }
                         });
-                        // Path, branch, ahead/behind, Git's last fetch, then local changes.
+                        // Path; with counts on the branch, ahead/behind and Git's last fetch; then a
+                        // marked tab's local changes.
                         let mut tip = vec![root.visual().to_owned()];
-                        if let Some(branch) = &summary.branch {
-                            tip.push(strings::format("TabStatusBranch", &[branch]));
+                        if counts_on {
+                            if let Some(branch) = &summary.branch {
+                                tip.push(strings::format("TabStatusBranch", &[branch]));
+                            }
+                            if let shovel_core::divergence::State::Available { .. } = summary.state {
+                                tip.push(if spoken_counts.is_empty() { strings::text("TabStatusInSync") } else { spoken_counts.clone() });
+                            }
+                            match summary.fetched {
+                                Some(Some(time)) => tip.push(strings::format(
+                                    "TabStatusLastFetch",
+                                    &[&dates::local(&ctx, &chrono::DateTime::<chrono::Utc>::from(time))],
+                                )),
+                                Some(None) => tip.push(strings::text("TabStatusNeverFetched")),
+                                None => {}
+                            }
                         }
-                        if let shovel_core::divergence::State::Available { .. } = summary.state {
-                            tip.push(if spoken_counts.is_empty() { strings::text("TabStatusInSync") } else { spoken_counts.clone() });
-                        }
-                        match summary.fetched {
-                            Some(Some(time)) => tip.push(strings::format(
-                                "TabStatusLastFetch",
-                                &[&dates::local(&ctx, &chrono::DateTime::<chrono::Utc>::from(time))],
-                            )),
-                            Some(None) => tip.push(strings::text("TabStatusNeverFetched")),
-                            None => {}
-                        }
-                        if marker.is_some() || matches!(status, tab_markers::Status::Clean | tab_markers::Status::Changed) {
+                        if marker.is_some() {
                             tip.push(strings::text(status.label()));
                         }
                         response.on_hover_text(tip.join("\n"));
@@ -295,6 +300,22 @@ impl Workspace {
                 }
             });
     }
+}
+
+/// A menu item that turns a setting on or off: a check at its right end while on, spoken
+/// as a checked menu item. Choosing it closes the menu.
+fn check_item(ui: &mut egui::Ui, label: String, checked: bool) -> egui::Response {
+    let response = context_menu::item(ui, label.as_str(), None, true);
+    if checked {
+        let center = egui::pos2(response.rect.right() - 10., response.rect.center().y);
+        let color = ui.style().interact(&response).text_color();
+        workspace_style::paint_icon(ui, center, workspace_style::icon::CHECK, 13., color);
+    }
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::Role::MenuItemCheckBox);
+        node.set_toggled(checked.into());
+    });
+    response
 }
 
 #[cfg(test)]
@@ -388,13 +409,17 @@ mod tests {
         workspace_style::force_contrast(None);
     }
 
-    /// Each tab shows ↓behind ↑ahead from the last automatic fetch beside its dot: a neutral
-    /// dot when an unmarked worktree has local changes, nothing when clean and in sync, and
-    /// the counts hide when the tabs get too narrow.
+    /// Pull/push counts are off by default and turned on per repository from the tab's
+    /// context menu, remembered across restarts. With them on a tab shows ↓behind ↑ahead from
+    /// the last automatic fetch, a zero count left out and nothing when in sync; they hide when
+    /// the tabs get too narrow. Local changes never draw a dot on a tab without a marker color.
     #[test]
-    fn tabs_show_fetched_counts_beside_a_neutral_dot_and_hide_them_when_narrow() {
+    fn counts_show_only_when_turned_on_and_unmarked_tabs_have_no_dot() {
+        use crate::workspace_interaction_tests::{accessibility, sidebar_click};
         use shovel_core::divergence::State;
+        use std::path::Path;
         let ctx = egui::Context::default();
+        ctx.enable_accesskit();
         let mut app = workspace();
         app.settings.set("Appearance", serde_json::json!(0));
         theme(&ctx, &app.settings);
@@ -404,10 +429,10 @@ mod tests {
         app.tab_markers.record_fetch(1, Some(counts(1, 3)), None);
         app.tab_markers.record_fetch(2, Some(counts(0, 0)), None);
         app.tab_markers.record_fetch(3, Some(counts(0, 2)), None);
-        for (id, status) in [(1, tab_markers::Status::Changed), (2, tab_markers::Status::Clean), (3, tab_markers::Status::Clean)] {
+        for (id, status) in [(1, tab_markers::Status::Changed), (2, tab_markers::Status::Clean), (3, tab_markers::Status::Changed)] {
             app.tab_markers.observe(id, status);
         }
-        // The strip's texts left to right, and its neutral dots, read after the frame is released.
+        // The strip's texts left to right, and its filled dots, read after the frame is released.
         let painted = |app: &mut Workspace| {
             let mut output = frame(&ctx, app, vec![]);
             let shapes = std::mem::take(&mut output.shapes);
@@ -433,17 +458,43 @@ mod tests {
         };
         painted(&mut app);
         let (texts, dots) = painted(&mut app);
+        assert_eq!(texts, ["Alpha", "Bravo", "Charlie"], "counts are off by default");
+        assert!(dots.is_empty(), "no dot without a marker color, even with local changes");
+        // Turn counts on for Alpha and Bravo; Charlie keeps them off.
+        for name in ["Alpha", "Bravo"] {
+            sidebar_click(&ctx, &mut app, name, egui::PointerButton::Secondary);
+            let tree = accessibility(&ctx, &mut app, vec![]);
+            let item = tree.nodes.iter().find(|(_, n)| n.label() == Some("Show pull/push counts")).map(|(_, n)| (n.role(), n.toggled()));
+            assert_eq!(item, Some((egui::Role::MenuItemCheckBox, Some(false.into()))), "{name}");
+            sidebar_click(&ctx, &mut app, "Show pull/push counts", egui::PointerButton::Primary);
+        }
+        assert!(tab_markers::counts_shown(&app.settings, Path::new("Alpha")));
+        assert!(!tab_markers::counts_shown(&app.settings, Path::new("Charlie")));
+        let (texts, dots) = painted(&mut app);
         // Headless frames have no icon font, so the arrows are not painted here.
-        assert_eq!(texts, ["3", "1", "Alpha", "Bravo", "2", "Charlie"], "the in-sync tab shows no counts, a zero count is left out");
-        assert_eq!(dots, [10.], "only the unmarked tab with local changes has a dot");
-        // Thirteen tabs are too narrow for counts; the dot stays.
+        assert_eq!(texts, ["3", "1", "Alpha", "Bravo", "Charlie"], "in sync shows nothing, a zero count is left out");
+        assert!(dots.is_empty());
+        // Remembered across restarts; the menu shows it checked and turns it off again.
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::new(temp.path().to_owned());
+        store.load().unwrap();
+        store.save(&app.settings).unwrap();
+        let restored = SettingsStore::new(temp.path().to_owned()).load().unwrap();
+        assert!(tab_markers::counts_shown(&restored, Path::new("Alpha")));
+        assert!(!tab_markers::counts_shown(&restored, Path::new("Charlie")));
+        sidebar_click(&ctx, &mut app, "Bravo", egui::PointerButton::Secondary);
+        let tree = accessibility(&ctx, &mut app, vec![]);
+        let toggled = tree.nodes.iter().find(|(_, n)| n.label() == Some("Show pull/push counts")).and_then(|(_, n)| n.toggled());
+        assert_eq!(toggled, Some(true.into()));
+        sidebar_click(&ctx, &mut app, "Show pull/push counts", egui::PointerButton::Primary);
+        assert!(!tab_markers::counts_shown(&app.settings, Path::new("Bravo")));
+        // Thirteen tabs are too narrow for counts.
         for index in 4..=13 {
             let index = app.ensure_tab(PathBuf::from(format!("Tab{index}")));
             let id = app.tabs[index].id;
             app.tab_markers.observe(id, tab_markers::Status::Clean);
         }
-        let (texts, dots) = painted(&mut app);
+        let (texts, _) = painted(&mut app);
         assert!(!texts.iter().any(|t| ["1", "2", "3"].contains(&t.as_str())), "{texts:?}");
-        assert_eq!(dots.len(), 1);
     }
 }

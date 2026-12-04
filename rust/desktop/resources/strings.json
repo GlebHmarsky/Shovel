@@ -102,6 +102,7 @@
   "TabStatusInSync": "Up to date with its upstream",
   "TabStatusLastFetch": "Last fetch: {0}",
   "TabStatusNeverFetched": "Never fetched",
+  "TabShowCounts": "Show pull/push counts",
   "WorkspaceLocalChanges": "Local Changes",
   "WorkspaceLocalChangesCount": "Local Changes ({0})",
   "History": "History",
