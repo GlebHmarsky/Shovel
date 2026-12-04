@@ -561,7 +561,7 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
             tag_icon(ui, badge, badge_fg, badge_bg.is_some());
         }
         if matches!(label.kind, RefKind::Current | RefKind::Local) && badge.width() > BRANCH_MARK + 12. {
-            use crate::workspace_style::{BRANCH_GLYPH, icon, paint_glyph, paint_icon};
+            use crate::workspace_style::{Icon, icon, paint_icon};
             if label.remote.is_some() {
                 // In sync with its upstream: the name, then the cloud the sidebar gives remotes.
                 text_rect.max.x -= BRANCH_MARK;
@@ -571,7 +571,7 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
                 // Ahead, behind or with no upstream: the branch icon, then the name.
                 text_rect.min.x += BRANCH_MARK;
                 let center = egui::pos2(badge.left() + 3. + BRANCH_MARK / 2., badge.center().y);
-                paint_glyph(ui, center, BRANCH_GLYPH, 12., badge_fg);
+                Icon::Branch.paint(ui, center, 12., badge_fg);
             }
         }
         label_text(ui, text_rect, label.name, font.clone(), badge_fg);
@@ -928,7 +928,11 @@ mod tests {
             }).collect()
         };
         let clouds = bounds(&crate::workspace_style::icon::CLOUD.to_string());
-        let branches = bounds(&crate::workspace_style::BRANCH_GLYPH.code.to_string());
+        // The branch icon is Shovel's own outline, one flat mesh no bigger than its 12 points.
+        let branches: Vec<Rect> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Mesh(mesh) => Some(Rect::from_points(&mesh.vertices.iter().filter(|v| v.color.a() > 0).map(|v| v.pos).collect::<Vec<_>>())),
+            _ => None,
+        }).filter(|ink| ink.width() <= 12. && ink.height() <= 12.).collect();
         let names = ["master", "feature", "work"].map(|name| bounds(name).first().copied().unwrap_or_else(|| panic!("no {name} text")));
         // Only the graph's commit dot is a circle; ref labels have none.
         let circles = out.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Circle(c) if (c.radius - 3.3).abs() > 0.01)).count();
@@ -939,7 +943,8 @@ mod tests {
         assert!(clouds[0].left() > master.right() && (clouds[0].center().y - master.center().y).abs() < 3., "the cloud follows master");
         assert_eq!(branches.len(), 2, "feature and work lead with the branch icon: {branches:?}");
         for name in [feature, work] {
-            assert!(branches.iter().any(|icon| icon.right() < name.left() && name.left() - icon.right() < 6.), "branch icon before {name:?}");
+            // Measured from the icon's ink, which stops short of a glyph's box.
+            assert!(branches.iter().any(|icon| icon.right() < name.left() && name.left() - icon.right() < 8.), "branch icon before {name:?}");
         }
     }
 
