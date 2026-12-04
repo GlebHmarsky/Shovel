@@ -334,3 +334,103 @@ fn accepted_commit_closes_window_preserves_new_typing_and_reopens_failed_draft()
     editor.activate();
     assert!(editor.open);
 }
+
+/// A Sync whose rebase is clean never shows Local Changes paused: no disabled Commit or
+/// Amend and no Continue or "Checking" footer while the rebase passes through.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_clean_sync_rebase_never_shows_local_changes_paused() {
+    use crate::workspace_interaction_tests::{RepositoryFixture, frame, sidebar_click, sidebar_point};
+    // `main` is one commit behind `origin/main` and one ahead of it: Sync rebases it.
+    let fixture = RepositoryFixture::from("commit-diverged-sync", |fixture, dir| {
+        let remote = dir.join("remote.git");
+        fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()]);
+        fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        fixture.command(&["fetch", "origin"]);
+        fixture.command(&["branch", "--set-upstream-to=origin/main"]);
+        for file in ["incoming", "local"] {
+            std::fs::write(fixture.root.join(file), "x\n").unwrap();
+            fixture.command(&["add", file]);
+            fixture.command(&["-c", "commit.gpgsign=false", "commit", "-m", file]);
+            if file == "incoming" {
+                fixture.command(&["push", "origin", "main"]);
+                fixture.command(&["reset", "--hard", "HEAD~1"]);
+            }
+        }
+    });
+    // Git runs `post-rewrite` before it removes `rebase-merge`: the rebase waits there.
+    let git_dir = fixture.root.join(".git");
+    let (reached, release) = (git_dir.join("rewrite-reached"), git_dir.join("rewrite-release"));
+    std::fs::write(
+        git_dir.join("hooks/post-rewrite"),
+        "#!/bin/sh\ncat >/dev/null\n: > .git/rewrite-reached\n\
+         while [ ! -f .git/rewrite-release ]; do sleep 0.05; done\n",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = fixture.workspace();
+    // Sync's fetch needs the askpass helper built beside the tests (`cargo build -p shovel-askpass`).
+    app.operations.set_authentication_helper(crate::test_askpass());
+    app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    app.draft_store = Some(drafts::Store { directory: fixture._temp.path().join("drafts") });
+    app.settings.set(
+        shovel_core::settings::NETWORK_BUTTONS,
+        serde_json::json!(shovel_core::settings::SYNC_BUTTON),
+    );
+    app.settings.set(
+        "NetworkActions",
+        serde_json::json!([{ "Path": fixture.root.to_string_lossy(), "Action": 5, "Confirmed": true }]),
+    );
+    app.open(fixture.root.clone(), &ctx);
+    let paused = |app: &crate::Workspace| {
+        app.editors
+            .first()
+            .and_then(|editor| editor.context.as_ref())
+            .is_some_and(|context| !context.repository.operations.is_empty())
+    };
+    // Polls the workspace until `ready`, telling whether Local Changes looked paused.
+    let watch = |app: &mut crate::Workspace, ready: &dyn Fn(&crate::Workspace) -> bool| {
+        let start = Instant::now();
+        let mut shown = false;
+        loop {
+            app.receive(&ctx);
+            shown |= paused(app);
+            if ready(app) {
+                return shown;
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "hang guard");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let settled = |app: &crate::Workspace| {
+        let editor = &app.editors[0];
+        editor.current_context().is_some() && !editor.loading && !editor.refresh_pending
+    };
+    watch(&mut app, &|app| app.tabs.first().is_some_and(|tab| tab.history.is_some() && !tab.loading));
+    app.open_commit();
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    watch(&mut app, &settled);
+    sidebar_click(&ctx, &mut app, &strings::text("Sync"), egui::PointerButton::Primary);
+    assert!(!watch(&mut app, &|_| reached.exists()));
+
+    // A scan that starts and ends inside the run finds the rebase and is not shown.
+    let generation = app.editors[0].generation;
+    app.editors[0].request_refresh(&ctx);
+    let shown = watch(&mut app, &|app| app.editors[0].generation > generation && settled(app));
+    assert!(git_dir.join("rebase-merge").is_dir(), "the scan ran inside the rebase");
+    assert!(!shown);
+    for label in ["RecoveryStatusChecking", "CommitUnresolved"] {
+        assert!(sidebar_point(&ctx, &mut app, &strings::text(label)).is_none(), "{label}");
+    }
+
+    std::fs::write(&release, "").unwrap();
+    assert!(!watch(&mut app, &|app| {
+        !app.scheduler.has_accepted_work() && !app.operations.has_pending(&fixture.root)
+    }));
+    assert!(!watch(&mut app, &settled));
+    assert!(!git_dir.join("rebase-merge").exists());
+    let head = String::from_utf8(fixture.command(&["rev-parse", "HEAD"])).unwrap();
+    let context = app.editors[0].current_context().unwrap();
+    assert_eq!(context.repository.head.as_deref(), Some(head.trim()));
+}

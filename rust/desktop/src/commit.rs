@@ -79,6 +79,11 @@ pub struct Editor {
     initialized: bool,
     loading: bool,
     scan_cancel: Cancellation,
+    /// When the current scan started, for [`Self::pause_gate`].
+    scan_started: Instant,
+    /// Holds back a scan that found a paused sequence while Shovel's own run passes
+    /// through it (a clean Sync rebase), as History does.
+    pause_gate: crate::recovery_ui::PauseGate,
     snapshot_error: Option<String>,
     refresh_pending: bool,
     generation: u64,
@@ -185,6 +190,8 @@ impl Editor {
             initialized: false,
             loading: false,
             scan_cancel: Cancellation::default(),
+            scan_started: Instant::now(),
+            pause_gate: Default::default(),
             snapshot_error: None,
             refresh_pending: false,
             generation: 0,
@@ -342,8 +349,11 @@ impl Editor {
             || self.file_confirmation.is_some()
             || self.line_discard.is_some()
     }
+    /// The workspace saw this worktree change, also when a run's result arrived: scans
+    /// started from now on follow that run (see [`crate::recovery_ui::PauseGate`]).
     pub fn external_changed(&mut self) {
         self.refresh_pending = true;
+        self.pause_gate.run_ended(Instant::now());
     }
     pub fn blocks_exit(&self) -> bool {
         (self.initialized && !self.draft_loaded)
@@ -424,6 +434,7 @@ impl Editor {
         self.scan_cancel.cancel();
         self.scan_cancel = Cancellation::default();
         self.generation += 1;
+        self.scan_started = Instant::now();
         let generation = self.generation;
         let git = self.git.clone();
         let path = self.path.clone();
@@ -456,7 +467,23 @@ impl Editor {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(fingerprint) = self.owner_fingerprint.as_deref() {
+            let running =
+                crate::recovery_ui::own_run(&self.scheduler.active_records(), fingerprint);
+            self.pause_gate.observe(running, Instant::now());
+        }
         while let Ok(event) = self.receiver.try_recv() {
+            if matches!(
+                event,
+                Event::WorkingCompleted(..)
+                    | Event::WorkingRemoved(..)
+                    | Event::FileCompleted(..)
+                    | Event::PatchCompleted(..)
+                    | Event::Removed
+            ) {
+                // This editor's own work ended: its next scan shows the outcome at once.
+                self.pause_gate.run_ended(Instant::now());
+            }
             match event {
                 Event::Loaded(generation, result, removed) if generation == self.generation => {
                     self.loading = false;
@@ -465,6 +492,10 @@ impl Editor {
                     }
                     match *result {
                         Ok(context) => {
+                            if !self.admit_scan(&context) {
+                                // Kept as if interrupted; repeated below once it can be believed.
+                                continue;
+                            }
                             self.apply(context, ctx);
                             if self.displayed_file.as_ref().is_some_and(|(_, path)| {
                                 removed.as_ref() == Some(path)
@@ -527,6 +558,9 @@ impl Editor {
             }
         }
         if let Some(refresh) = self.conflict.as_mut().and_then(|pane| pane.poll(ctx)) {
+            // The resolver's own write ended. Its re-read cannot find a new pause: a
+            // conflict is only resolved inside one, or after a stash, which has none.
+            self.pause_gate.run_ended(Instant::now());
             self.failed_operation = refresh.failed.then_some("ConflictResolving");
             self.status = Some(refresh.status);
             self.output = refresh.output;
@@ -547,6 +581,12 @@ impl Editor {
             } else {
                 ctx.request_repaint_after(remaining);
             }
+        }
+        match self.pause_gate.retry(Instant::now()) {
+            // Not while a scan runs: a pending refresh would drop that scan's result.
+            Some(due) if due.is_zero() => self.refresh_pending |= !self.loading,
+            Some(due) => ctx.request_repaint_after(due),
+            None => {}
         }
         if self.refresh_pending
             && self.open
@@ -601,6 +641,20 @@ impl Editor {
             None => detail.clone(),
         });
         self.snapshot_error = Some(detail);
+    }
+    /// Whether a scan may replace the shown context: not one that found a paused
+    /// sequence the shown one lacked while Shovel's own run passes through it.
+    fn admit_scan(&mut self, context: &Context) -> bool {
+        let paused = !context.repository.operations.is_empty()
+            && self
+                .context
+                .as_ref()
+                .is_some_and(|shown| shown.repository.operations.is_empty());
+        let running = crate::recovery_ui::own_run(
+            &self.scheduler.active_records(),
+            &context.repository.identity.fingerprint,
+        );
+        self.pause_gate.admit(self.scan_started, paused, running)
     }
     fn apply(&mut self, context: Context, ctx: &egui::Context) {
         if !self.accept_identity(&context.repository.identity) {
