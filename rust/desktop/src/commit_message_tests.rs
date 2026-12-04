@@ -82,14 +82,16 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
         }
         // The block sits under the Staged list in the left column; the diff column splitter
         // runs the full height. Commit is at the box's right edge, Amend at its left, and
-        // nothing touches the column's borders.
+        // nothing touches the column's borders: the block keeps 16 points of padding and
+        // 14 between the box and the buttons.
         let top = size.y - h.editor.message_height;
-        assert!(staged.bottom() <= top + 1. && subject.top() >= top + 6., "{staged:?} above {top}, {subject:?} {at}");
+        assert!(staged.bottom() <= top + 1. && subject.top() >= top + 14., "{staged:?} above {top}, {subject:?} {at}");
         assert!(column.bottom() >= size.y - 1., "{column:?} {at}");
         let edge = column.center().x;
-        assert!((6. ..=16.).contains(&(edge - commit.right())), "Commit ends at {} of {edge} {at}", commit.right());
+        assert!((14. ..=24.).contains(&(edge - commit.right())), "Commit ends at {} of {edge} {at}", commit.right());
         assert!((commit.right() - description.right()).abs() <= 1. && amend.left() <= subject.left() + 1., "{at}");
-        assert!(subject.left() >= 6. && (6. ..=16.).contains(&(size.y - commit.bottom())), "{subject:?} {commit:?} {at}");
+        assert!(subject.left() >= 14. && (14. ..=24.).contains(&(size.y - commit.bottom())), "{subject:?} {commit:?} {at}");
+        assert!(commit.top() - description.bottom() >= 13., "{description:?} {commit:?} {at}");
         let controls = [subject, description, amend, commit, node(&out, egui::Role::Button, Some(&text("CommitStage")))];
         for (index, a) in controls.iter().enumerate() {
             assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(*a), "{a:?} clipped {at}");
@@ -231,4 +233,10 @@ fn enter_backspace_and_a_pasted_message_move_between_subject_and_description() {
     assert_eq!(h.editor.draft.description, "Body.It pulses twice.\nThen waits.");
     // The commit message is the subject, a blank line and the description.
     assert_eq!(h.editor.draft.message(), "Fix the beacon!\n\nBody.It pulses twice.\nThen waits.");
+    // The subject's length against the recommended 50, inside the subject at its right.
+    let out = released(h.render(vec![]));
+    let subject = node(&out, egui::Role::TextInput, None);
+    assert!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
+        if t.galley.text() == "15/50" && subject.contains_rect(t.visual_bounding_rect())
+            && t.visual_bounding_rect().center().x > subject.center().x)), "15/50 in {subject:?}");
 }

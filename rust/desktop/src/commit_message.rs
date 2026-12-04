@@ -8,11 +8,13 @@ pub(super) struct CommitReview {
 const SUBJECT_RECOMMENDED: usize = 50;
 const MESSAGE_COLUMN: usize = 72;
 /// Room inside the message block around the fields and the Commit button.
-const BLOCK_PADDING: i8 = 10;
-/// Room around the text inside the subject and the description.
-const FIELD_MARGIN: egui::Vec2 = egui::vec2(8., 5.);
+const BLOCK_PADDING: i8 = 16;
+/// Room around the text inside the subject and the description. Tall enough that a
+/// field's own one-line height, not the theme's minimum, decides it, so the subject, the
+/// empty description and every added row measure the same.
+const FIELD_MARGIN: egui::Vec2 = egui::vec2(8., 6.);
 /// Space between the message box and the Commit button row.
-const FOOTER_GAP: f32 = 8.;
+const FOOTER_GAP: f32 = 14.;
 /// The description grows a line per line up to this many, then scrolls.
 const DESCRIPTION_ROWS: usize = 10;
 
@@ -24,11 +26,11 @@ const DESCRIPTION_ROWS: usize = 10;
 /// out again before anything is shown, so the box never grows over several frames.
 #[derive(Clone, Copy, Default)]
 struct DescriptionLayout {
-    /// The laid-out text's rows at the box's current width.
-    rows: usize,
-    /// One row's height, as measured; zero until measured.
+    /// The subject's height as drawn: the empty description's height; zero until measured.
+    line: f32,
+    /// One text row's height, as measured; zero until measured.
     row: f32,
-    /// The height of the edit inside the scroll area.
+    /// The height of the edit inside the scroll area: its text and margins.
     scrolled: f32,
     /// The message block's height without the description box; unknown until measured.
     chrome: Option<f32>,
@@ -39,12 +41,17 @@ struct DescriptionLayout {
 }
 
 impl DescriptionLayout {
-    /// The box height in a left column `area` this tall: one line (`line`, the subject's
-    /// height) for empty text, a row more per row up to the cap.
+    /// The subject's height, or `line` until it is measured.
+    fn line(&self, line: f32) -> f32 {
+        if self.line > 0. { self.line } else { line }
+    }
+
+    /// The box height in a left column `area` this tall: one line (the subject's height)
+    /// for empty text, a row more per row up to [`DESCRIPTION_ROWS`].
     fn height(&self, area: f32, line: f32, row: f32) -> f32 {
+        let line = self.line(line);
         let row = if self.row > 0. { self.row } else { row };
-        let rows = self.rows.clamp(1, DESCRIPTION_ROWS);
-        let wanted = line + (rows - 1) as f32 * row;
+        let wanted = self.scrolled.min(line + (DESCRIPTION_ROWS - 1) as f32 * row);
         let cap = area - file_list::FILE_LISTS_MINIMUM - self.chrome.unwrap_or(0.);
         wanted.min(cap).max(line)
     }
@@ -171,6 +178,7 @@ impl Editor {
                 &mut self.draft,
                 Description {
                     height: box_height,
+                    line: layout.line(line),
                     resized: layout.resized.then_some(layout.scroll).flatten(),
                     scrolled: layout.scrolled,
                 },
@@ -191,7 +199,7 @@ impl Editor {
         if let Some((measured, chrome)) = measured {
             let previous = layout;
             layout = DescriptionLayout {
-                rows: measured.rows,
+                line: snap(measured.line),
                 row: measured.row,
                 scrolled: measured.scrolled,
                 chrome: Some(chrome),
@@ -319,6 +327,8 @@ impl Editor {
 /// The description box for this pass, from [`DescriptionLayout`].
 struct Description {
     height: f32,
+    /// The subject's height: the empty description is as high.
+    line: f32,
     /// The scroll area of a box that was just resized: its offset may point past the end.
     resized: Option<egui::Id>,
     /// The edit's height inside the scroll area at the last measurement.
@@ -327,8 +337,8 @@ struct Description {
 
 /// What laying out the description measured.
 struct Measured {
-    /// The wrapped text's rows.
-    rows: usize,
+    /// The subject's height as drawn.
+    line: f32,
     /// One row's height.
     row: f32,
     /// The edit's height inside the scroll area.
@@ -404,8 +414,9 @@ fn message_box(ui: &mut egui::Ui, draft: &mut drafts::Text, description: Descrip
                 egui::Stroke::new(1., palette.border),
             );
             ui.add_space(1.);
-            let (output, measured) =
+            let (output, mut measured) =
                 description_field(ui, description_id, &mut draft.description, font, description);
+            measured.line = subject.response.response.rect.height();
             let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.min_rect().bottom());
             changed |= output.response.response.changed();
             (subject, measured, rect)
@@ -501,6 +512,7 @@ fn description_field(
         egui::TextEdit::multiline(value)
             .id(id)
             .desired_rows(1)
+            .min_size(egui::vec2(0., description.line))
             .font(font.clone())
             .hint_text(text("CommitDescription"))
             .frame(egui::Frame::NONE.inner_margin(FIELD_MARGIN))
@@ -509,7 +521,7 @@ fn description_field(
     });
     let rows = scroll.inner.galley.rows.len().max(1);
     let measured = Measured {
-        rows,
+        line: description.line,
         row: scroll.inner.galley.size().y / rows as f32,
         scrolled: scroll.content_size.y,
         scroll: scroll.id,
@@ -534,8 +546,8 @@ fn description_field(
 /// recent-messages button (none yet).
 const SUBJECT_TRAILING: f32 = 0.;
 
-/// The subject: any length, with a counter of the characters left of the recommended 50
-/// inside the field at its right edge. Typed text never runs under the counter.
+/// The subject: any length, with its length against the recommended 50 ("12/50") inside
+/// the field at its right edge. Typed text never runs under the counter.
 fn subject_field(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -550,8 +562,8 @@ fn subject_field(
             .x
     };
     let gap = ui.spacing().item_spacing.x;
-    // Room for "-999"; a longer count widens it in the next frame.
-    let counter = measure(ui, "-999").max(measure(ui, &subject_counter(value.chars().count())));
+    // Room for "999/50"; a longer count widens it in the next frame.
+    let counter = measure(ui, &subject_counter(999)).max(measure(ui, &subject_counter(value.chars().count())));
     let reserve = (FIELD_MARGIN.x + gap + counter + SUBJECT_TRAILING).ceil().min(f32::from(i8::MAX));
     let output = egui::TextEdit::singleline(value)
         .id(id)
@@ -592,9 +604,9 @@ fn subject_field(
     output
 }
 
-/// Characters left of the recommended subject length; negative past it.
+/// The subject's length against the recommended 50: "12/50".
 fn subject_counter(length: usize) -> String {
-    (SUBJECT_RECOMMENDED as i64 - length as i64).to_string()
+    format!("{length}/{SUBJECT_RECOMMENDED}")
 }
 
 /// A quiet grey up to 50, then yellow-orange, and red past 72 (50 + 22). High contrast
