@@ -63,6 +63,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "repository-tab-marker-picker", size: WINDOW, build: repository_tab_marker_picker },
     Scene { name: "repository-tabs-hover", size: WINDOW, build: repository_tabs_hover },
     Scene { name: "repository-tabs-status", size: WINDOW, build: repository_tabs_status },
+    Scene { name: "repository-tab-counts-menu", size: WINDOW, build: repository_tab_counts_menu },
     Scene { name: "header-idle", size: WINDOW, build: header_idle },
     Scene { name: "header-pull-progress", size: WINDOW, build: header_pull_progress },
     Scene { name: "header-sync-pushing", size: WINDOW, build: header_sync_pushing },
@@ -271,21 +272,32 @@ fn repository_tabs_hover(shot: &mut Shot) {
     shot.hover = Some("compass".into());
 }
 
-/// The three tabs after an automatic fetch: the marked first one 2 behind and 1 ahead with
-/// local changes, the last 3 behind with a neutral local-changes dot and its tooltip open.
+/// The three tabs after an automatic fetch, all with local changes: the first marked green
+/// with counts on (2 behind, 1 ahead); the middle one with neither, so no dot and no counts
+/// although it is 4 behind; the last with counts on and no marker (3 behind, no dot) and its
+/// tooltip open.
 fn repository_tabs_status(shot: &mut Shot) {
     use shovel_core::divergence::State;
     repository_tabs(shot);
     shot.settle();
+    let ctx = shot.ctx.clone();
     let fetched = chrono::Local::now().date_naive().and_hms_opt(9, 41, 7).unwrap();
     let fetched: std::time::SystemTime = fetched.and_local_timezone(chrono::Local).earliest().unwrap().into();
-    for (index, ahead, behind) in [(0, 1, 2), (2, 0, 3)] {
+    for (index, ahead, behind, shown) in [(0, 1, 2, true), (1, 0, 4, false), (2, 0, 3, true)] {
         let id = shot.app.tabs[index].id;
+        shot.app.set_tab_counts(id, shown, &ctx);
         let counts = crate::auto_fetch::Counts { branch: Some("main".into()), state: State::Available { ahead, behind } };
         shot.app.tab_markers.record_fetch(id, Some(counts), Some(fetched));
         shot.app.tab_markers.observe(id, tab_markers::Status::Changed);
     }
     shot.hover = Some("compass".into());
+}
+
+/// The first tab's context menu with counts on: "Show pull/push counts" is checked.
+fn repository_tab_counts_menu(shot: &mut Shot) {
+    repository_tabs_status(shot);
+    shot.hover = None;
+    shot.right_click("lighthouse");
 }
 
 /// The first tab's context menu with its marker colors, green chosen.

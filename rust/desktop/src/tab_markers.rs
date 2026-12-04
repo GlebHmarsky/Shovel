@@ -1,5 +1,6 @@
-//! Opt-in worktree markers, and every tab's local-change, ahead/behind and last-fetch
-//! status. The tab strip only consumes published status.
+//! Opt-in worktree markers and opt-in ahead/behind counts per repository tab. Only tabs with
+//! a marker color are scanned for local changes; tabs with counts on only read Git's last
+//! fetch time. The tab strip only consumes published status.
 use super::*;
 use egui::Color32;
 use shovel_core::divergence::State;
@@ -10,10 +11,12 @@ use std::{
 };
 
 const KEY: &str = "RepositoryTabMarkers";
+/// Repositories whose tab shows ↓behind ↑ahead, by path key; absent means off.
+const COUNTS_KEY: &str = "RepositoryTabCounts";
 /// How often a tab with a chosen marker color is checked for local changes.
 const INTERVAL: Duration = Duration::from_secs(15);
-/// The same for every other tab, for its neutral dot; scans still run one at a time.
-const UNMARKED_INTERVAL: Duration = Duration::from_secs(60);
+/// How often a tab with counts on and no marker rereads Git's last fetch time.
+const FETCH_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Color {
@@ -57,6 +60,16 @@ pub(super) fn color(settings: &Settings, path: &Path) -> Option<Color> {
     Color::ALL
         .into_iter()
         .find(|color| color.properties().0 == saved)
+}
+
+/// Whether the tab for `path` shows its pull/push counts.
+pub(super) fn counts_shown(settings: &Settings, path: &Path) -> bool {
+    let key = shovel_core::case::path_key(path);
+    settings
+        .get(COUNTS_KEY)
+        .and_then(|values| values.get(key))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,6 +136,8 @@ struct Observation {
 enum Read {
     Marker(Status),
     Count(Option<usize>),
+    /// Only Git's last fetch time was read: a tab with counts on and no marker.
+    Fetch,
 }
 
 struct Scan {
@@ -228,6 +243,7 @@ impl Controller {
                 Read::Count(Some(0)) => Status::Clean,
                 Read::Count(Some(_)) => Status::Changed,
                 Read::Count(None) => Status::Unavailable,
+                Read::Fetch => Status::Checking,
             })
     }
 
@@ -238,7 +254,7 @@ impl Controller {
         match self.observations.get(&tab.id)?.read {
             Read::Count(count) => count,
             Read::Marker(Status::Clean) => Some(0),
-            Read::Marker(_) => None,
+            Read::Marker(_) | Read::Fetch => None,
         }
     }
 
@@ -289,11 +305,35 @@ impl Workspace {
             .unwrap_or_default();
         if let Some(color) = marker {
             values.insert(key, serde_json::json!(color.properties().0));
+            // Scan it for local changes now rather than when a counts-only read falls due.
+            self.tab_markers.invalidate(id);
         } else {
             values.remove(&key);
             self.tab_markers.forget(id);
         }
         self.settings.set(KEY, serde_json::Value::Object(values));
+        self.preferences_dirty = true;
+        ctx.request_repaint();
+    }
+
+    pub(super) fn set_tab_counts(&mut self, id: u64, shown: bool, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        let key = shovel_core::case::path_key(&tab.path);
+        let mut values = self
+            .settings
+            .get(COUNTS_KEY)
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if shown {
+            values.insert(key, serde_json::json!(true));
+            self.tab_markers.invalidate(id);
+        } else {
+            values.remove(&key);
+        }
+        self.settings.set(COUNTS_KEY, serde_json::Value::Object(values));
         self.preferences_dirty = true;
         ctx.request_repaint();
     }
@@ -304,7 +344,9 @@ impl Workspace {
             (!tab.view.identity_blocked && tab.history.is_some()).then_some(tab.id)
         });
         let marked = |tab: &Tab| color(&self.settings, &tab.path).is_some();
-        let watched = |tab: &Tab| !tab.view.identity_blocked;
+        let counted = |tab: &Tab| counts_shown(&self.settings, &tab.path);
+        // Tabs that need nothing are never scanned; the selected tab's count is separate.
+        let watched = |tab: &Tab| !tab.view.identity_blocked && (marked(tab) || counted(tab));
         let markers = &mut self.tab_markers;
         if let Some(scan) = &markers.scan {
             match scan.result.try_recv() {
@@ -313,7 +355,8 @@ impl Workspace {
                     if !scan.cancel.is_cancelled()
                         && let Some(tab) = self.tabs.iter().find(|tab| {
                             tab.id == scan.id
-                                && watched(tab)
+                                && !tab.view.identity_blocked
+                                && (Some(tab.id) == active || watched(tab))
                         })
                     {
                         let result = result.unwrap_or(ScanResult {
@@ -356,7 +399,11 @@ impl Workspace {
                             scan.id,
                             Observation {
                                 read,
-                                due: Some(now + if marked(tab) { INTERVAL } else { UNMARKED_INTERVAL }),
+                                due: if marked(tab) || retry {
+                                    Some(now + INTERVAL)
+                                } else {
+                                    counted(tab).then_some(now + FETCH_INTERVAL)
+                                },
                             },
                         );
                     }
@@ -382,7 +429,7 @@ impl Workspace {
         let count = selected.filter(|tab| {
             markers.observations.get(&tab.id).is_none_or(|observation| {
                 observation.due.is_some_and(|due| due <= now)
-                    || matches!(observation.read, Read::Marker(_))
+                    || !matches!(observation.read, Read::Count(_))
             })
         });
         let next = self
@@ -411,6 +458,7 @@ impl Workspace {
         let (tx, result) = mpsc::channel();
         let cancel = Cancellation::default();
         let count = Some(tab.id) == active;
+        let marker = marked(tab);
         if count
             && markers
                 .preview
@@ -438,6 +486,7 @@ impl Workspace {
             let _lease = lease;
             let fetched = git_directory.map(|directory| crate::auto_fetch::last_fetch(&directory));
             let mut result = match expected.as_deref().filter(|_| count) {
+                None if !marker && !count => ScanResult { read: Read::Fetch, rows: None, fetched: None },
                 Some(expected) => {
                     let rows = git.local_change_rows(&path, expected, &cancel).ok();
                     let count = rows.as_ref().map(|rows| {
@@ -515,6 +564,7 @@ mod tests {
         let other_path = fixture._temp.path().join("unmarked");
         app.ensure_tab(other_path.clone());
         let id = app.tabs[0].id;
+        let other = app.tabs[1].id;
         let marker_color = Color::Blue.properties().2;
         let painted = |app: &mut Workspace| {
             let output = frame(&ctx, app, vec![]);
@@ -594,8 +644,9 @@ mod tests {
                 );
                 thread::sleep(Duration::from_millis(5));
             }
-            // Every tab is watched; this one is the marked one.
+            // Only the marked tab is scanned: the other has no marker and no counts.
             assert!(app.tab_markers.observations.contains_key(&id));
+            assert!(!app.tab_markers.observations.contains_key(&other));
         };
         let poll_due = |app: &mut Workspace| {
             app.tab_markers.observations.get_mut(&id).unwrap().due = Some(Instant::now());
