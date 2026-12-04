@@ -100,23 +100,6 @@ impl Controller {
         }
     }
 
-    pub fn fetch_remote(
-        &mut self,
-        name: &str,
-        snapshot: &Snapshot,
-        git: Arc<Git>,
-        scheduler: &Scheduler,
-        ctx: &egui::Context,
-    ) {
-        // A sidebar action selects exactly this remote. It neither inherits
-        // AllRemotes nor replaces the user's remembered toolbar preferences.
-        let mut options = Options::load(&Settings::default(), snapshot, Kind::Fetch);
-        options.remote = name.to_owned();
-        options.explicit = true;
-        options.all_remotes = false;
-        self.submit(options, snapshot, git, scheduler, ctx);
-    }
-
     /// Pushes or deletes one tag on a remote through the Push pipeline: an accepted
     /// Activity entry naming the tag and remote, sign-in prompts, and exit rules.
     #[allow(clippy::too_many_arguments)]

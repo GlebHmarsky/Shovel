@@ -120,6 +120,8 @@ pub(super) enum Command {
     /// The New worktree form for a branch name and its start ref.
     Worktree(String, String),
     Delete(Reference),
+    /// Delete a remote-tracking branch's branch on its server, after a review.
+    DeleteRemote(Reference),
     ExportPatch(Option<String>),
     Compare,
 }
@@ -245,7 +247,8 @@ impl HistoryMenu {
         }
     }
 
-    /// A remote branch's submenu: check it out as its local branch, then copy its name.
+    /// A remote branch's submenu: check it out as its local branch, copy its name, and
+    /// delete it on its server last in red.
     fn remote_branch(&self, ui: &mut egui::Ui, label: &Label, writable: bool, choice: &mut Option<Command>) {
         let snapshot = &self.snapshot;
         let remote = label.reference;
@@ -282,6 +285,13 @@ impl HistoryMenu {
         context_menu::separator(ui);
         if button(ui, "HistoryCopyBranchName", true) {
             ui.ctx().copy_text(label.name.to_owned());
+        }
+        // Only a configured remote has a server to delete it on.
+        if crate::remotes::split_remote_branch(snapshot, &remote.name).is_some() {
+            context_menu::separator(ui);
+            if context_menu::danger_item(ui, text("RemoteBranchDeleteMenu"), None, true).clicked() {
+                *choice = Some(Command::DeleteRemote(remote.clone()));
+            }
         }
     }
 
@@ -507,6 +517,9 @@ impl Workspace {
             }
             Command::Switch(target) => self.branches.checkout(&snapshot, target),
             Command::Delete(reference) => self.branches.confirm_delete(&snapshot, &reference),
+            Command::DeleteRemote(reference) => {
+                self.remotes.delete_branch(&snapshot, Some(&tab.remotes), &reference)
+            }
             Command::ExportPatch(parent) => {
                 self.repository_dialog = Some(repository_menu::Dialog::export_patch(
                     snapshot,

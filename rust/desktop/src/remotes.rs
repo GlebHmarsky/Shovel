@@ -6,7 +6,7 @@ use crate::{
 };
 use eframe::egui;
 use shovel_core::{
-    git::{Git, Snapshot},
+    git::{Git, Reference, Snapshot},
     process::Cancellation,
     remotes::{Action, Configuration, valid},
     scheduler::Scheduler,
@@ -122,6 +122,29 @@ enum Form {
         push: String,
         confirm: bool,
     },
+    /// The review before `git push <remote> --delete <branch>`.
+    DeleteBranch {
+        remote: String,
+        branch: String,
+        /// Where the deletion goes (the push URL), credentials redacted; empty until the
+        /// remote configuration has been read.
+        server: String,
+        /// The remote-tracking commit shown; the deletion leases it.
+        expected: String,
+    },
+}
+/// The configured remote and branch of a remote-tracking branch, matching the longest
+/// remote name so `team/a` with branch `x` wins over `team` with `a/x`.
+pub fn split_remote_branch<'a>(snapshot: &'a Snapshot, reference: &'a str) -> Option<(&'a str, &'a str)> {
+    let rest = reference.strip_prefix("refs/remotes/")?;
+    snapshot
+        .remotes
+        .iter()
+        .filter_map(|remote| {
+            let branch = rest.strip_prefix(remote.as_str())?.strip_prefix('/')?;
+            (!branch.is_empty() && branch != "HEAD").then_some((remote.as_str(), branch))
+        })
+        .max_by_key(|(remote, _)| remote.len())
 }
 struct Dialog {
     snapshot: Snapshot,
@@ -167,6 +190,27 @@ impl Dialogs {
                 location: remote.map(|r| r.location.clone()).unwrap_or_default(),
                 push: remote.map(|r| r.push_location.clone()).unwrap_or_default(),
                 confirm: false,
+            },
+        );
+    }
+    /// Opens the review deleting `reference` (a remote-tracking branch) on its server.
+    pub fn delete_branch(&mut self, snapshot: &Snapshot, cache: Option<&Cache>, reference: &Reference) {
+        let Some((remote, branch)) = split_remote_branch(snapshot, &reference.name) else {
+            return;
+        };
+        let server = cache
+            .and_then(|c| c.value.as_ref())
+            .and_then(|value| value.remotes.iter().find(|r| r.name == remote))
+            .map(|r| if r.push_location.is_empty() { &r.location } else { &r.push_location })
+            .map(|location| shovel_core::network::redact(location))
+            .unwrap_or_default();
+        self.open(
+            snapshot,
+            Form::DeleteBranch {
+                remote: remote.to_owned(),
+                branch: branch.to_owned(),
+                server,
+                expected: reference.hash.clone(),
             },
         );
     }
@@ -222,9 +266,11 @@ impl Dialogs {
         let Some(git) = git else { return };
         let mut close = false;
         let mut submitted = None;
+        let mut deletion = None;
         let mut visible = false;
         let title = match dialog.form {
             Form::Add { .. } => "RemoteAddTitle",
+            Form::DeleteBranch { .. } => "RemoteBranchDeleteTitle",
             Form::Manage { confirm: true, .. } => "ActionTitleRemoveRemote",
             Form::Manage { .. } => "RemoteManageTitle",
         };
@@ -234,6 +280,36 @@ impl Dialogs {
                 let path = dialog.snapshot.worktree.to_string_lossy();
                 ui.add(egui::Label::new(path.as_ref()).truncate());
                 match &mut dialog.form {
+                    Form::DeleteBranch { remote, branch, server, expected } => {
+                        workspace_style::dialog_body(ui, |ui| {
+                            ui.add(egui::Label::new(strings::format(
+                                "RemoteBranchDeleteConfirmation",
+                                &[branch, remote],
+                            )).wrap());
+                            if !server.is_empty() {
+                                ui.add(egui::Label::new(strings::format("RemoteBranchDeleteServer", &[server])).wrap());
+                            }
+                            let short: String = expected.chars().take(8).collect();
+                            ui.add(egui::Label::new(strings::format("RemoteBranchDeleteDetail", &[&short])).wrap());
+                        });
+                        workspace_style::dialog_footer(ui, |ui| {
+                            let delete = danger_button::show(ui, true, text("RemoteBranchDeleteConfirm"));
+                            let cancel = ui.button(text("Cancel"));
+                            // A destructive review starts on Cancel: Enter never deletes unprompted.
+                            workspace_style::dialog_initial_focus(ui, "delete-branch", &[&cancel]);
+                            close |= cancel.clicked();
+                            if delete.clicked() {
+                                deletion = Some((
+                                    format!("{remote}/{branch}"),
+                                    shovel_core::network::Action::DeleteRemoteBranch {
+                                        remote: remote.clone(),
+                                        branch: branch.clone(),
+                                        expected: expected.clone(),
+                                    },
+                                ));
+                            }
+                        });
+                    }
                     Form::Add {
                         names,
                         name,
@@ -403,6 +479,10 @@ impl Dialogs {
         if visible {
             dialog.focus = false;
         }
+        if let Some((target, action)) = deletion {
+            operations.submit_tag("RemoteBranchDeleteActivity", action, target, &dialog.snapshot, git.clone(), scheduler, ctx);
+            close = true;
+        }
         if let Some((title, action)) = submitted {
             operations.submit_remote(title, action, &dialog.snapshot, git.clone(), scheduler, ctx);
             close = true;
@@ -418,6 +498,11 @@ fn remote_field(ui: &mut egui::Ui, key: &str, value: &mut String) -> egui::Respo
     ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY))
         .labelled_by(label.id)
 }
+
+// The Local Changes Discard button: the same red fill for this destructive review.
+#[path = "commit_danger_button.rs"]
+#[allow(clippy::duplicate_mod)]
+mod danger_button;
 
 #[cfg(test)]
 #[path = "remote_tests.rs"]

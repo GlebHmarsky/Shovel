@@ -122,7 +122,8 @@ impl From<Kind> for NetworkAction {
 /// refuses it from any other path. Automatic fetch is not a user action and never counts.
 #[derive(Clone, Debug, Default)]
 pub struct NetworkBusy {
-    runs: Vec<(PathBuf, &'static str)>,
+    /// Each run's worktree, Activity label and, for a Fetch of one known remote, that remote.
+    runs: Vec<(PathBuf, &'static str, Option<String>)>,
     /// Fetch all open repositories keeps Fetch busy everywhere until every repository is done.
     fetch_all: bool,
 }
@@ -132,8 +133,19 @@ impl NetworkBusy {
     }
     pub fn busy(&self, action: NetworkAction, path: &Path) -> bool {
         (action == NetworkAction::Fetch && self.fetch_all)
-            || self.runs.iter().any(|(run, label)| {
+            || self.runs.iter().any(|(run, label, _)| {
                 action.blocking().contains(label) && crate::Workspace::same_path(run, path)
+            })
+    }
+    /// A sidebar Fetch of `remote`: busy only while a Fetch of that remote, of all
+    /// remotes, or of a remote not yet known waits or runs here. A Fetch of another
+    /// remote does not make it busy; the new one queues behind it.
+    pub fn fetch_remote_busy(&self, remote: &str, path: &Path) -> bool {
+        self.fetch_all
+            || self.runs.iter().any(|(run, label, fetched)| {
+                *label == "Fetch"
+                    && crate::Workspace::same_path(run, path)
+                    && fetched.as_deref().is_none_or(|fetched| fetched == remote)
             })
     }
     /// What the controller last published, for views that do not hold it (History menus).
@@ -403,12 +415,21 @@ impl Controller {
     }
     /// The user's network actions that wait or run now.
     pub fn network_busy(&self) -> NetworkBusy {
+        // A Fetch names its one remote as its target; "all remotes" or no target yet
+        // (a request waiting for its repository) could be any remote.
+        let all = text("HeaderAllRemotes");
         NetworkBusy {
             runs: self
                 .runs
                 .iter()
                 .filter(|run| !run.done && !run.background)
-                .map(|run| (run.path.clone(), run.label))
+                .map(|run| {
+                    let remote = (run.label == "Fetch")
+                        .then(|| run.target.clone())
+                        .flatten()
+                        .filter(|target| *target != all);
+                    (run.path.clone(), run.label, remote)
+                })
                 .collect(),
             fetch_all: self.fetch_all.is_some(),
         }

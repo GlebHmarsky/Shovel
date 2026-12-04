@@ -273,6 +273,17 @@ impl Workspace {
                                                                 if context_menu::item(ui, strings::text("SidebarLocate"), None, true).clicked() {
                                                                     locate_request = Some(reference.hash.clone());
                                                                 }
+                                                                // Only a configured remote has a server to delete it on.
+                                                                if history.snapshot.remotes.iter().any(|r| r == name) {
+                                                                    context_menu::separator(ui);
+                                                                    let refusal = if self.git.is_none() { Some("GitErrorMissingGit") } else { None };
+                                                                    if context_menu::danger_item(ui, strings::text("RemoteBranchDeleteMenu"), None, refusal.is_none())
+                                                                        .on_disabled_hover_text(strings::text(refusal.unwrap_or_default()))
+                                                                        .clicked()
+                                                                    {
+                                                                        self.remotes.delete_branch(&history.snapshot, Some(&tab.remotes), reference);
+                                                                    }
+                                                                }
                                                             });
                                                         }
                                                     });
@@ -282,8 +293,18 @@ impl Workspace {
                                                 let clicked = remote.header_response.clicked();
                                                 context_menu::show(&remote.header_response, |ui| {
                                                         if history.snapshot.remotes.iter().any(|r| r == name) {
-                                                            if context_menu::item(ui, strings::text("ActionTitleFetch"), None, self.git.is_some())
-                                                                .on_disabled_hover_text(strings::text("GitErrorMissingGit"))
+                                                            // A Fetch of this remote that waits or runs greys it; one of
+                                                            // another remote does not, and this one queues behind it.
+                                                            let busy = self.operations.network_busy().fetch_remote_busy(name, &history.snapshot.worktree);
+                                                            let refusal = if self.git.is_none() {
+                                                                Some("GitErrorMissingGit")
+                                                            } else if busy {
+                                                                Some(crate::operations::NetworkAction::Fetch.running_key())
+                                                            } else {
+                                                                None
+                                                            };
+                                                            if context_menu::item(ui, strings::text("ActionTitleFetch"), None, refusal.is_none())
+                                                                .on_disabled_hover_text(strings::text(refusal.unwrap_or_default()))
                                                                 .clicked()
                                                                 && let Some(git) = &self.git
                                                             {
