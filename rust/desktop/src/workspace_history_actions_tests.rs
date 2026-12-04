@@ -1,4 +1,5 @@
-//! History and repository menu actions: stash apply, pop and drop, undo last commit, cherry-pick.
+//! History and repository menu actions: stash apply, pop and drop, undo last commit, cherry-pick,
+//! and the branch submenus of a commit.
 use super::*;
 use crate::workspace_interaction_tests::{RepositoryFixture, accessibility, record, sidebar_click, sidebar_point, until, visible_label};
 
@@ -237,4 +238,83 @@ fn history_cherry_pick_opens_review_and_can_apply_without_committing() {
     });
     assert_eq!(fixture.command(&["rev-parse", "HEAD"]), head);
     assert_eq!(fixture.command(&["show", ":picked"]), b"picked\n");
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn history_menu_has_a_submenu_per_branch_and_checks_out_remote_branches() {
+    use crate::history_view::tests::wait;
+    // `main` and `origin/main` on `base`; `origin/topic` alone on a later commit.
+    let fixture = RepositoryFixture::from("workspace-branch-submenus", |fixture, dir| {
+        record(dir, "base", &fixture.command(&["rev-parse", "HEAD"]));
+        fixture.command(&["remote", "add", "origin", "https://example.invalid/origin.git"]);
+        fixture.command(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        fixture.command(&["branch", "--set-upstream-to=origin/main", "main"]);
+        fixture.command(&["switch", "-c", "topic"]);
+        fixture.command(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "topic change"]);
+        record(dir, "topic", &fixture.command(&["rev-parse", "HEAD"]));
+        fixture.command(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+        fixture.command(&["switch", "main"]);
+        fixture.command(&["branch", "-D", "topic"]);
+    });
+    let recorded = |name| String::from_utf8(fixture.recorded(name)).unwrap().trim_end().to_owned();
+    let (base, topic) = (recorded("base"), recorded("topic"));
+    let head = || String::from_utf8(fixture.command(&["symbolic-ref", "--short", "HEAD"])).unwrap().trim_end().to_owned();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = fixture.workspace();
+    app.open(fixture.root.clone(), &ctx);
+    wait(&mut app, &ctx);
+    let open_menu = |app: &mut Workspace, hash: &str| {
+        let row = visible_label(&ctx, app, |node, label| node.role() == egui::Role::Button && label.contains(hash)).unwrap();
+        sidebar_click(&ctx, app, &row, egui::PointerButton::Secondary);
+    };
+    // Checking out runs through the reviewed Switch branch dialog.
+    let switch = |app: &mut Workspace| {
+        assert!(app.branches.is_open());
+        let confirm = strings::text("ActionTitleSwitchBranch");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while sidebar_point(&ctx, app, &confirm).is_none_or(|(_, disabled)| disabled) {
+            app.receive(&ctx);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        sidebar_click(&ctx, app, &confirm, egui::PointerButton::Primary);
+        until(app, &ctx, |app| !app.scheduler.has_accepted_work() && !app.operations.has_pending(&fixture.root));
+        app.receive(&ctx);
+        wait(app, &ctx);
+    };
+
+    // Both branches on `base` read as both being there: main (current), then origin/main,
+    // above the commit's own actions.
+    open_menu(&mut app, &base);
+    let current = strings::format("HistoryBranchCurrentLabel", &["main"]);
+    let y = |app: &mut Workspace, label: &str| sidebar_point(&ctx, app, label).unwrap_or_else(|| panic!("Missing {label}")).0.y;
+    let (local, remote, checkout) = (
+        y(&mut app, &current),
+        y(&mut app, "origin/main"),
+        y(&mut app, &strings::text("HistoryMenuCheckoutCommit")),
+    );
+    assert!(local < remote && remote < checkout, "{local} {remote} {checkout}");
+    sidebar_click(&ctx, &mut app, "origin/main", egui::PointerButton::Primary);
+    assert!(sidebar_point(&ctx, &mut app, &strings::format("HistoryBranchSwitch", &["main"])).is_some_and(|(_, disabled)| disabled));
+    sidebar_click(&ctx, &mut app, &current, egui::PointerButton::Primary);
+    for key in ["RepositoryPull", "RepositoryPush", "HistoryBranchSync"] {
+        assert!(sidebar_point(&ctx, &mut app, &strings::text(key)).is_some_and(|(_, disabled)| !disabled), "{key}");
+    }
+
+    // A remote branch with no local one creates it at the remote commit and switches to it.
+    open_menu(&mut app, &topic);
+    sidebar_click(&ctx, &mut app, "origin/topic", egui::PointerButton::Primary);
+    sidebar_click(&ctx, &mut app, &strings::format("HistoryRemoteCheckout", &["topic"]), egui::PointerButton::Primary);
+    switch(&mut app);
+    assert_eq!(head(), "topic");
+    assert_eq!(String::from_utf8(fixture.command(&["rev-parse", "HEAD"])).unwrap().trim_end(), topic);
+
+    // origin/main switches to main, the local branch tracking it.
+    open_menu(&mut app, &base);
+    sidebar_click(&ctx, &mut app, "origin/main", egui::PointerButton::Primary);
+    sidebar_click(&ctx, &mut app, &strings::format("HistoryBranchSwitch", &["main"]), egui::PointerButton::Primary);
+    switch(&mut app);
+    assert_eq!(head(), "main");
 }
