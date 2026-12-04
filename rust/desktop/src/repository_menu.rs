@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace_style::MenuIcon;
 use shovel_core::{
     git::Snapshot,
     repository_actions::{Action, Bisect},
@@ -64,6 +65,29 @@ impl Item {
             Self::LfsPattern(false) => "RepositoryLfsUntrack",
             Self::Tool("Explorer") => "RepositoryOpenExplorer",
             Self::Tool(_) => "RepositoryOpenConsole",
+        }
+    }
+
+    /// The row's icon in the menu's icon column: the toolbar's own where the toolbar has the
+    /// same action, otherwise a Phosphor glyph only where one clearly fits.
+    pub(super) fn icon(self) -> Option<MenuIcon> {
+        use operations::Kind;
+        use workspace_style::{Icon, icon};
+        match self {
+            Self::Refresh => Some(MenuIcon::glyph(icon::ARROW_CLOCKWISE)),
+            Self::UndoLastCommit => Some(MenuIcon::glyph(icon::ARROW_U_DOWN_LEFT)),
+            Self::Network(Kind::Fetch) => MenuIcon::action("Fetch"),
+            Self::Network(Kind::Pull) => MenuIcon::action("Pull"),
+            Self::Network(Kind::Push) => MenuIcon::action("Push"),
+            Self::Stash => Some(MenuIcon::glyph(icon::STACK_PLUS)),
+            Self::Branch => MenuIcon::action("BranchToolbar"),
+            Self::Tag => Some(MenuIcon::glyph(icon::TAG)),
+            Self::Worktree => Some(MenuIcon::Icon(Icon::Worktree)),
+            Self::PruneWorktrees => Some(MenuIcon::glyph(icon::BROOM)),
+            // The toolbar's Console and Open In buttons.
+            Self::Tool("Explorer") => Some(MenuIcon::glyph(icon::ARROW_BEND_UP_RIGHT)),
+            Self::Tool(_) => Some(MenuIcon::glyph(icon::TERMINAL_WINDOW)),
+            _ => None,
         }
     }
 }
@@ -216,8 +240,9 @@ impl Workspace {
             .iter()
             .find(|(candidate, _, _)| candidate.label() == item.label())
             .map(|&(_, modifiers, key)| shortcut_text(ui.ctx(), modifiers, key));
-        let response = context_menu::item(
+        let response = context_menu::icon_item(
             ui,
+            item.icon(),
             strings::text(item.label()),
             shortcut.as_deref(),
             unavailable.is_none(),
@@ -294,8 +319,9 @@ impl Workspace {
     /// Filter opens the History filter bar; Ctrl+F does the same from History.
     fn repository_row_filter(&mut self, ui: &mut egui::Ui) {
         let keys = shortcut_text(ui.ctx(), egui::Modifiers::CTRL, egui::Key::F);
-        if context_menu::item(
+        if context_menu::icon_item(
             ui,
+            Some(MenuIcon::glyph(workspace_style::icon::FUNNEL)),
             strings::text("RepositoryFilter"),
             Some(&keys),
             self.tabs.get(self.selected).is_some(),
@@ -313,7 +339,7 @@ impl Workspace {
                 .tabs
                 .get(self.selected)
                 .is_some_and(|tab| tab.history.is_some() && !tab.view.identity_blocked);
-        if context_menu::item(ui, strings::text("Stashes"), None, available)
+        if context_menu::icon_item(ui, MenuIcon::action("Stashes"), strings::text("Stashes"), None, available)
             .on_disabled_hover_text(strings::text("RepositorySelectFirst"))
             .clicked()
         {

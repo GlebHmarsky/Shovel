@@ -974,19 +974,8 @@ pub fn action_with_count(
             ui.painter()
                 .rect_stroke(rect, f32::from(radius::SMALL), Stroke::new(1., p.focus), egui::StrokeKind::Inside);
         }
-        let glyph = match key {
-            "OpenRepository" => Some(Icon::Glyph(icon::FOLDER_OPEN)),
-            "Commit" => Some(Icon::Glyph(icon::CHECK)),
-            "BranchToolbar" => Some(Icon::Branch),
-            "Stashes" => Some(Icon::Glyph(icon::STACK)),
-            _ => None,
-        };
-        if let Some(glyph) = glyph {
-            glyph.paint(ui, egui::pos2(rect.center().x, rect.top() + 11.), 20., color);
-        }
-        if matches!(key, "Fetch" | "Pull" | "Push") {
-            let origin = egui::pos2(rect.center().x - 10., rect.top() + 1.);
-            network_arrow(ui.painter(), origin, color, key == "Fetch", key == "Push");
+        if let Some(icon) = MenuIcon::action(key) {
+            icon.paint(ui, egui::pos2(rect.center().x, rect.top() + 11.), 20., color);
         }
         if let (Some((value, name)), Some(badge)) = (count, count_galley) {
             let size = egui::vec2((badge.size().x + 8.).max(15.), 15.);
@@ -1253,6 +1242,7 @@ fn network_arrow_outline(origin: egui::Pos2, scale: f32, upwards: bool) -> Vec<e
 }
 
 /// Pull and Push draw a filled curved arrow; Fetch draws the same arrow as a hollow outline.
+#[cfg(test)]
 fn network_arrow(
     painter: &egui::Painter,
     origin: egui::Pos2,
@@ -1260,12 +1250,82 @@ fn network_arrow(
     hollow: bool,
     upwards: bool,
 ) {
-    let mut outline = network_arrow_outline(origin, 1., upwards);
+    network_arrow_scaled(painter, origin, 1., color, hollow, upwards);
+}
+
+/// [`network_arrow`] in a box `20 * scale` points square, its outline thinned in proportion.
+fn network_arrow_scaled(painter: &egui::Painter, origin: egui::Pos2, scale: f32, color: Color32, hollow: bool, upwards: bool) {
+    let mut outline = network_arrow_outline(origin, scale, upwards);
     if hollow {
         outline.push(outline[0]);
-        painter.add(egui::Shape::line(outline, Stroke::new(1.1, color)));
+        painter.add(egui::Shape::line(outline, Stroke::new(1.1 * scale, color)));
     } else {
         painter.add(flat_polygons(&[outline], color, painter.pixels_per_point()));
+    }
+}
+
+/// Size of the icons in a menu's icon column: Phosphor's 16-unit grid at one point a unit.
+pub const MENU_ICON: f32 = 16.;
+
+/// An icon a toolbar action or a menu item paints: any [`Icon`], or the toolbar's own Fetch,
+/// Pull and Push arrows, drawn at any size so a menu shows them exactly as the toolbar does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuIcon {
+    Icon(Icon),
+    Fetch,
+    Pull,
+    Push,
+}
+
+impl MenuIcon {
+    pub const fn glyph(glyph: char) -> Self {
+        Self::Icon(Icon::Glyph(glyph))
+    }
+
+    /// The icon of the toolbar action `key` ([`action`]); a menu item for the same action uses it.
+    pub fn action(key: &str) -> Option<Self> {
+        Some(match key {
+            "OpenRepository" => Self::glyph(icon::FOLDER_OPEN),
+            "Commit" => Self::glyph(icon::CHECK),
+            "BranchToolbar" => Self::Icon(Icon::Branch),
+            "Stashes" => Self::glyph(icon::STACK),
+            "Fetch" => Self::Fetch,
+            "Pull" => Self::Pull,
+            "Push" => Self::Push,
+            _ => return None,
+        })
+    }
+
+    /// Paints the icon centred on `center`, `size` points tall: 20 in the toolbar, [`MENU_ICON`]
+    /// in menus. The network arrows fill a 20-point box at 20 and scale with it.
+    pub fn paint(self, ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32) {
+        let scale = size / 20.;
+        let origin = center - egui::Vec2::splat(10. * scale);
+        match self {
+            Self::Icon(icon) => icon.paint(ui, center, size, color),
+            Self::Fetch => network_arrow_scaled(ui.painter(), origin, scale, color, true, false),
+            Self::Pull => network_arrow_scaled(ui.painter(), origin, scale, color, false, false),
+            Self::Push => network_arrow_scaled(ui.painter(), origin, scale, color, false, true),
+        }
+    }
+
+    /// The icon column cell of a menu item: [`MENU_ICON`] square, empty for `None`, so every
+    /// label in the menu starts at the same place. It paints in the item's text color, which
+    /// follows hover, high contrast and a disabled item's fade.
+    pub fn cell(icon: Option<Self>) -> egui::Atom<'static> {
+        egui::AtomKind::closure(move |_, _| {
+            let size = egui::Vec2::splat(MENU_ICON);
+            let paint = move |ui: &egui::Ui, args: egui::AtomPaintArgs| {
+                if let Some(icon) = icon {
+                    icon.paint(ui, args.rect.center(), MENU_ICON, args.fallback_text_color);
+                }
+            };
+            egui::IntoSizedResult {
+                intrinsic_size: size,
+                sized: egui::SizedAtomKind::Paint { paint: std::sync::Arc::new(paint), size },
+            }
+        })
+        .into()
     }
 }
 
@@ -1387,26 +1447,41 @@ const ICON_FAMILY: &str = "icons";
 /// Phosphor codepoints (`@phosphor-icons/web` 2.1.2, `src/regular/style.css`).
 pub mod icon {
     pub const ARROW_BEND_UP_RIGHT: char = '\u{e026}';
+    pub const ARROW_CIRCLE_UP: char = '\u{e030}';
+    pub const ARROW_CLOCKWISE: char = '\u{e036}';
     pub const ARROW_DOWN: char = '\u{e03e}';
     pub const ARROW_RIGHT: char = '\u{e06c}';
     pub const ARROW_U_DOWN_LEFT: char = '\u{e07e}';
     pub const ARROW_UP: char = '\u{e08e}';
+    pub const BROOM: char = '\u{ec54}';
     pub const CARET_DOWN: char = '\u{e136}';
     pub const CARET_RIGHT: char = '\u{e13a}';
     pub const CHECK: char = '\u{e182}';
+    pub const CIRCLE_HALF: char = '\u{e18c}';
+    pub const CLOCK_COUNTER_CLOCKWISE: char = '\u{e1a0}';
     pub const CLOUD: char = '\u{e1aa}';
+    pub const CLOUD_ARROW_DOWN: char = '\u{e1ac}';
     pub const COPY: char = '\u{e1ca}';
     pub const DOTS_SIX_VERTICAL: char = '\u{eae2}';
     pub const FILE: char = '\u{e230}';
+    pub const FILE_TEXT: char = '\u{e23a}';
     pub const FOLDER: char = '\u{e24a}';
     pub const FOLDER_OPEN: char = '\u{e256}';
+    pub const FOLDER_PLUS: char = '\u{e258}';
+    pub const FUNNEL: char = '\u{e266}';
+    pub const GEAR: char = '\u{e270}';
+    pub const KEYBOARD: char = '\u{e2d8}';
     pub const LIST: char = '\u{e2f0}';
     pub const LIST_CHECKS: char = '\u{eadc}';
     pub const MAGNIFYING_GLASS: char = '\u{e30c}';
     pub const MINUS: char = '\u{e32a}';
+    pub const MOON: char = '\u{e330}';
     pub const PROHIBIT: char = '\u{e3de}';
+    pub const PULSE: char = '\u{e000}';
     pub const SQUARE: char = '\u{e45e}';
     pub const STACK: char = '\u{e466}';
+    pub const STACK_PLUS: char = '\u{edf6}';
+    pub const SUN: char = '\u{e472}';
     pub const TAG: char = '\u{e478}';
     pub const TERMINAL_WINDOW: char = '\u{eae8}';
     pub const TREE_VIEW: char = '\u{ee48}';
@@ -1418,6 +1493,12 @@ pub mod icon {
         ARROW_BEND_UP_RIGHT, ARROW_DOWN, ARROW_RIGHT, ARROW_U_DOWN_LEFT, ARROW_UP, CARET_DOWN, CARET_RIGHT, CHECK, CLOUD, COPY, DOTS_SIX_VERTICAL,
         FILE, FOLDER, FOLDER_OPEN, LIST, LIST_CHECKS, MAGNIFYING_GLASS, MINUS, PROHIBIT,
         SQUARE, STACK, TAG, TERMINAL_WINDOW, TREE_VIEW, X,
+    ];
+    /// The glyphs only menus use, at [`super::MENU_ICON`].
+    #[cfg(test)]
+    pub const MENU: [char; 15] = [
+        ARROW_CIRCLE_UP, ARROW_CLOCKWISE, BROOM, CIRCLE_HALF, CLOCK_COUNTER_CLOCKWISE, CLOUD_ARROW_DOWN, FILE_TEXT,
+        FOLDER_PLUS, FUNNEL, GEAR, KEYBOARD, MOON, PULSE, STACK_PLUS, SUN,
     ];
 }
 
@@ -2250,7 +2331,7 @@ mod icon_tests {
         install_icon_font(&ctx);
         ctx.run_ui(Default::default(), |_| {}).drop_without_applying_deltas();
         let font = egui::FontId::new(16., egui::FontFamily::Name(ICON_FAMILY.into()));
-        for glyph in icon::ALL {
+        for glyph in icon::ALL.into_iter().chain(icon::MENU) {
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&font, glyph)), "missing U+{:04X}", glyph as u32);
         }
     }
@@ -2338,6 +2419,8 @@ mod icon_tests {
             ("Sync".into(), Box::new(move |ui, color| paint_sync_icon(ui.painter(), center, color))),
             ("Pull".into(), Box::new(move |ui, color| network_arrow(ui.painter(), center, color, false, false))),
             ("Push".into(), Box::new(move |ui, color| network_arrow(ui.painter(), center, color, false, true))),
+            ("Menu Pull".into(), Box::new(move |ui, color| MenuIcon::Pull.paint(ui, center, MENU_ICON, color))),
+            ("Menu Push".into(), Box::new(move |ui, color| MenuIcon::Push.paint(ui, center, MENU_ICON, color))),
             ("Options caret".into(), Box::new(move |ui, color| paint_icon(ui, center, icon::CARET_DOWN, OPTIONS_CARET, color))),
         ];
         // Shovel's own icons at the History label, row and toolbar sizes.
@@ -2347,7 +2430,7 @@ mod icon_tests {
             }
         }
         // Every Phosphor glyph at the small, row and toolbar sizes Shovel paints.
-        for glyph in icon::ALL {
+        for glyph in icon::ALL.into_iter().chain(icon::MENU) {
             for size in [9., 12., 16., 20., 36.] {
                 let paint = move |ui: &mut egui::Ui, color| paint_icon(ui, center, glyph, size, color);
                 icons.push((format!("U+{:04X} at {size}", glyph as u32), Box::new(paint)));

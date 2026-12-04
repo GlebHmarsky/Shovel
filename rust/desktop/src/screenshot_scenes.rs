@@ -13,6 +13,11 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history-hover-card", size: WINDOW, build: history_hover_card },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
     Scene { name: "menu-submenu", size: WINDOW, build: menu_submenu },
+    Scene { name: "menu-file", size: WINDOW, build: menu_file },
+    Scene { name: "menu-view", size: WINDOW, build: menu_view },
+    Scene { name: "menu-repository", size: WINDOW, build: menu_repository },
+    Scene { name: "menu-window", size: WINDOW, build: menu_window },
+    Scene { name: "menu-help", size: WINDOW, build: menu_help },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "history-row-menu", size: WINDOW, build: history_row_menu },
     Scene { name: "history-branch-submenus", size: WINDOW, build: history_branch_submenus },
@@ -429,6 +434,29 @@ fn history_sync_labels(shot: &mut Shot) {
 fn menu_submenu(shot: &mut Shot) {
     open(shot, Repo::tracked());
     menu(shot, "ViewMenu", "WorkspaceAppearance");
+}
+
+/// File, with Recent repositories open: the icon column, in the submenu too.
+fn menu_file(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    menu(shot, "FileMenu", "RecentRepositories");
+}
+/// A top menu open on a repository, for its icon column.
+fn top_menu(shot: &mut Shot, title: &str) {
+    open(shot, Repo::tracked());
+    shot.click(&strings::text(title));
+}
+fn menu_view(shot: &mut Shot) {
+    top_menu(shot, "ViewMenu");
+}
+fn menu_repository(shot: &mut Shot) {
+    top_menu(shot, "RepositoryMenu");
+}
+fn menu_window(shot: &mut Shot) {
+    top_menu(shot, "WindowMenu");
+}
+fn menu_help(shot: &mut Shot) {
+    top_menu(shot, "HelpMenu");
 }
 
 /// Repository → Filter, with a message typed.

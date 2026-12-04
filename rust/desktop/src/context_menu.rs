@@ -10,7 +10,52 @@
 //! the header keeps it open, as in Windows menus; choosing an item closes it. Opening a
 //! menu closes any other, because egui keeps one context menu open per viewport and a
 //! right click elsewhere is a click outside the open one.
-use eframe::egui::{self, PopupCloseBehavior};
+//!
+//! A menu shown inside [`with_icons`] (the top menu bar's) has an icon column before its
+//! labels: every item, choice and submenu gets a [`MenuIcon::cell`], empty where no icon
+//! fits, so all labels line up. Menus outside it keep no column.
+use crate::workspace_style::MenuIcon;
+use eframe::egui::{self, IntoAtoms, PopupCloseBehavior};
+
+/// Context key of the open [`with_icons`] scopes. Submenus show inside their parent's call,
+/// so the scope reaches them, and items from other modules (Remotes) join the column too.
+fn icon_column_id() -> egui::Id {
+    egui::Id::unique("context-menu-icon-column")
+}
+
+/// Shows `add` with an icon column: items inside it, in submenus too, start with an icon
+/// cell, given or empty.
+pub fn with_icons<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let id = icon_column_id();
+    let depth = ui.ctx().data(|d| d.get_temp::<u32>(id)).unwrap_or(0);
+    ui.ctx().data_mut(|d| d.insert_temp(id, depth + 1));
+    let inner = add(ui);
+    ui.ctx().data_mut(|d| d.insert_temp(id, depth));
+    inner
+}
+
+fn icon_column(ui: &egui::Ui) -> bool {
+    ui.ctx().data(|d| d.get_temp::<u32>(icon_column_id())).unwrap_or(0) > 0
+}
+
+/// The label's atoms: the icon cell first when the column is on.
+fn atoms(ui: &egui::Ui, icon: Option<MenuIcon>, text: impl Into<egui::WidgetText>) -> egui::Atoms<'static> {
+    let text: egui::WidgetText = text.into();
+    if icon.is_some() || icon_column(ui) {
+        (MenuIcon::cell(icon), text).into_atoms()
+    } else {
+        text.into_atoms()
+    }
+}
+
+/// Where an item's label starts inside the menu when the column is on, for text rows.
+fn column_indent(ui: &egui::Ui) -> f32 {
+    if icon_column(ui) {
+        ui.spacing().button_padding.x + crate::workspace_style::MENU_ICON + ui.spacing().icon_spacing
+    } else {
+        0.
+    }
+}
 
 /// Shows `add` as the context menu of `response` (opened by a right click on it).
 pub fn show<R>(response: &egui::Response, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
@@ -50,7 +95,18 @@ pub fn keys(ctx: &egui::Context, modifiers: egui::Modifiers, key: egui::Key) -> 
 
 /// A menu item. Choosing it closes the menu.
 pub fn item(ui: &mut egui::Ui, label: impl Into<String>, shortcut: Option<&str>, enabled: bool) -> egui::Response {
-    add(ui, label.into(), shortcut, enabled, false)
+    add(ui, None, label.into(), shortcut, enabled, false)
+}
+
+/// An [`item`] with `icon` in the icon column (inside [`with_icons`] only).
+pub fn icon_item(
+    ui: &mut egui::Ui,
+    icon: Option<MenuIcon>,
+    label: impl Into<String>,
+    shortcut: Option<&str>,
+    enabled: bool,
+) -> egui::Response {
+    add(ui, icon, label.into(), shortcut, enabled, false)
 }
 
 /// A destructive item, painted in the error color; place it last, after a separator.
@@ -60,14 +116,19 @@ pub fn danger_item(
     shortcut: Option<&str>,
     enabled: bool,
 ) -> egui::Response {
-    add(ui, label.into(), shortcut, enabled, true)
+    add(ui, None, label.into(), shortcut, enabled, true)
 }
 
 /// One of several exclusive options, highlighted and spoken as selected when it is the
 /// current one. Choosing it closes the menu.
 pub fn choice(ui: &mut egui::Ui, label: impl Into<String>, selected: bool) -> egui::Response {
+    icon_choice(ui, None, label, selected)
+}
+
+/// A [`choice`] with `icon` in the icon column (inside [`with_icons`] only).
+pub fn icon_choice(ui: &mut egui::Ui, icon: Option<MenuIcon>, label: impl Into<String>, selected: bool) -> egui::Response {
     let label = label.into();
-    let response = ui.add(egui::Button::selectable(selected, label.as_str()));
+    let response = ui.add(egui::Button::selectable(selected, atoms(ui, icon, label.as_str())));
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, &label));
     if response.clicked() {
         ui.close();
@@ -82,7 +143,21 @@ pub fn separator(ui: &mut egui::Ui) {
 
 /// A muted, non-interactive line above the items, such as the selection count.
 pub fn header(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.add(egui::Label::new(egui::RichText::new(text.into()).weak()).selectable(false));
+    note(ui, egui::RichText::new(text.into()).weak());
+}
+
+/// A non-interactive line of text in a menu, such as a status note. In the icon column's
+/// menus it starts where the item labels start.
+pub fn note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
+    let indent = column_indent(ui);
+    let label = egui::Label::new(text).selectable(false);
+    if indent > 0. {
+        egui::Frame::new()
+            .inner_margin(egui::Margin { left: indent.round() as i8, ..Default::default() })
+            .show(ui, |ui| ui.add(label));
+    } else {
+        ui.add(label);
+    }
 }
 
 /// A submenu that opens on hover, with the shared Phosphor caret
@@ -94,12 +169,43 @@ pub fn submenu(
     enabled: bool,
     add: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
+    icon_submenu(ui, None, label, enabled, add)
+}
+
+/// A [`submenu`] with `icon` in the icon column (inside [`with_icons`] only).
+pub fn icon_submenu(
+    ui: &mut egui::Ui,
+    icon: Option<MenuIcon>,
+    label: impl Into<String>,
+    enabled: bool,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let label = label.into();
-    ui.add_enabled_ui(enabled, |ui| crate::workspace_style::submenu(ui, label, add).response)
+    let atoms = atoms(ui, icon, label);
+    ui.add_enabled_ui(enabled, |ui| crate::workspace_style::submenu(ui, atoms, add).response)
         .inner
 }
 
-fn add(ui: &mut egui::Ui, label: String, shortcut: Option<&str>, enabled: bool, danger: bool) -> egui::Response {
+/// An item that cuts its label short to fit, such as a recent repository's path; the
+/// accessible name is the whole label.
+pub fn truncated_item(ui: &mut egui::Ui, icon: Option<MenuIcon>, label: impl Into<String>, enabled: bool) -> egui::Response {
+    let label = label.into();
+    let response = ui.add_enabled(enabled, egui::Button::new(atoms(ui, icon, label.as_str())).truncate());
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(label.as_str()));
+    if response.clicked() {
+        ui.close();
+    }
+    response
+}
+
+fn add(
+    ui: &mut egui::Ui,
+    icon: Option<MenuIcon>,
+    label: String,
+    shortcut: Option<&str>,
+    enabled: bool,
+    danger: bool,
+) -> egui::Response {
     // High contrast has no red: the item keeps the system text colors, so hover shows it in
     // highlight text on the highlight like every other item.
     let text = if danger && enabled && !crate::workspace_style::Palette::current(ui).high_contrast {
@@ -107,7 +213,7 @@ fn add(ui: &mut egui::Ui, label: String, shortcut: Option<&str>, enabled: bool, 
     } else {
         egui::RichText::new(&label)
     };
-    let mut button = egui::Button::new(text);
+    let mut button = egui::Button::new(atoms(ui, icon, text));
     if let Some(shortcut) = shortcut {
         // Pushed after a growing gap, so it ends at the item's right edge in weak text.
         button = button.shortcut_text(shortcut);
