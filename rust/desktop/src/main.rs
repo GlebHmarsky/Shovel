@@ -17,6 +17,7 @@ mod divergence;
 mod file_history;
 mod file_picker;
 mod file_shell;
+mod frame_probe;
 mod git_identity;
 mod git_selection;
 mod header_status;
@@ -100,6 +101,7 @@ fn main() -> eframe::Result {
         let (profile, attempt) = (profile.clone(), attempt.clone());
         let mut options = native_options(&attempt);
         options.viewport = options.viewport.with_inner_size(layout.size);
+        let surface = options.wgpu_options.surface;
         eframe::run_native(
             &strings::text("AppTitle"),
             options,
@@ -113,7 +115,7 @@ fn main() -> eframe::Result {
                 if let Some((status, output)) = update_check::ignored_keys_report(keys) {
                     app.operations.record_update_keys(status, output);
                 }
-                Ok(Box::new(app))
+                Ok(frame_probe::wrap(Box::new(app), context, &attempt, surface))
             }),
         )
     })
