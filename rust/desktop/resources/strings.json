@@ -577,6 +577,7 @@
   "CommitFilterHint": "Filter",
   "CommitFilterName": "Filter files by path",
   "CommitFilterClear": "Clear filter",
+  "CommitFilterOpen": "Filter files",
   "CommitViewMenu": "File view: {0}",
   "CommitViewList": "Plain list",
   "CommitViewTree": "Tree",

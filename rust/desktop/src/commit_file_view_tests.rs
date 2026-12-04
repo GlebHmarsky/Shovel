@@ -146,6 +146,7 @@ fn combined_list_marks_each_paths_staged_state_and_stages_from_its_check_box() {
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn filter_counts_matches_drops_hidden_files_from_selection_and_clears_on_escape() {
+    crate::header_status::REDUCED_MOTION.with(|reduced| reduced.set(Some(true)));
     let mut h = Harness::new();
     fs::write(h.editor.path.join("new.txt"), "new\n").unwrap();
     h.refresh();
@@ -162,6 +163,7 @@ fn filter_counts_matches_drops_hidden_files_from_selection_and_clears_on_escape(
             _ => None,
         }).unwrap()
     };
+    h.click(&text("CommitFilterOpen"));
     let before = header(&mut h);
 
     let field = node(&mut h, &text("CommitFilterName"));
@@ -189,6 +191,51 @@ fn filter_counts_matches_drops_hidden_files_from_selection_and_clears_on_escape(
     assert!(h.editor.open);
     let all = labels(&mut h);
     assert!(all.contains(&"Unstaged (2)".into()) && all.contains(&"Staged (1)".into()), "{all:?}");
+}
+
+/// The bar starts compact with a magnifier; the magnifier or Ctrl+F opens the field with
+/// focus, Esc or leaving it empty folds it, and a typed filter keeps it open.
+#[test]
+fn filter_bar_opens_from_the_magnifier_or_ctrl_f_and_folds_when_left_empty() {
+    crate::header_status::REDUCED_MOTION.with(|reduced| reduced.set(Some(true)));
+    let mut h = Harness::new();
+    let header = |h: &mut Harness| {
+        let out = released(h.render(vec![]));
+        out.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text().starts_with("Unstaged (") => Some(text.pos.y),
+            _ => None,
+        }).unwrap()
+    };
+    let field_shown = |h: &mut Harness| labels(h).contains(&text("CommitFilterName"));
+    let compact = header(&mut h);
+    assert!(!field_shown(&mut h), "no field by default");
+    h.click(&text("CommitFilterOpen"));
+    assert!(field_shown(&mut h) && h.editor.file_view.search_focused, "the magnifier opens and focuses the field");
+    assert_eq!(header(&mut h) - compact, file_filter::BAR_HEIGHT - file_filter::COMPACT_HEIGHT);
+    tap(&mut h, egui::Key::Escape);
+    assert!(!field_shown(&mut h) && h.editor.open, "Esc folds the field and keeps the window");
+    assert_eq!(header(&mut h), compact);
+
+    h.modifiers.ctrl = true;
+    tap(&mut h, egui::Key::F);
+    h.modifiers.ctrl = false;
+    assert!(field_shown(&mut h) && h.editor.file_view.search_focused, "Ctrl+F opens and focuses the field");
+    h.render(vec![egui::Event::Text("one".into())]).drop_without_applying_deltas();
+    h.click("Unstaged · Modified · one.txt");
+    assert!(field_shown(&mut h) && !h.editor.file_view.search_focused, "a typed filter keeps the field");
+    h.click(&text("CommitFilterClear"));
+    assert!(field_shown(&mut h) && h.editor.file_view.filter.is_empty() && h.editor.file_view.search_focused, "Clear keeps the field focused");
+    h.click("Unstaged · Modified · two.txt");
+    assert!(!field_shown(&mut h), "leaving the empty field folds it");
+
+    // The small mode button lists each mode, the current one selected.
+    h.click(&strings::format("CommitViewMenu", &[&text("CommitViewList")]));
+    assert_eq!(node(&mut h, &text("CommitViewList")).toggled(), Some(Toggled::True));
+    assert_eq!(node(&mut h, &text("CommitViewCombined")).toggled(), Some(Toggled::False));
+    let combined = node(&mut h, &text("CommitViewCombined"));
+    press(&mut h, center(&combined), 1);
+    assert_eq!(h.editor.take_file_view_change(), Some("Combined"));
+    assert!(labels(&mut h).iter().any(|label| label.starts_with("Changes (")));
 }
 
 #[test]

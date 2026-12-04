@@ -54,6 +54,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "stashes-inspector", size: WINDOW, build: stashes_inspector },
     Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
     Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
+    Scene { name: "local-changes-search-open", size: WINDOW, build: local_changes_search_open },
+    Scene { name: "local-changes-view-menu", size: WINDOW, build: local_changes_view_menu },
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
     Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
     Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
@@ -796,6 +798,22 @@ pub fn open() {}
 fn local_changes_filter(shot: &mut Shot) {
     let repo = changes_in(shot, "Tree", |_| ());
     commit::screenshot_hooks::set_filter(&mut shot.app.editors[0], "female");
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// Ctrl+F opened the compact bar's empty filter field, focused.
+fn local_changes_search_open(shot: &mut Shot) {
+    let repo = changes_in(shot, "Tree", |_| ());
+    shot.key(egui::Key::F, egui::Modifiers::CTRL);
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// The small view mode button's dropdown: each mode with its icon, Tree checked.
+fn local_changes_view_menu(shot: &mut Shot) {
+    let repo = changes_in(shot, "Tree", |_| ());
+    shot.click("File view: Tree");
     shot.settle();
     shot.keep(repo);
 }
