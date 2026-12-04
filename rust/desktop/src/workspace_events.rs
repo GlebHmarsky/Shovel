@@ -15,6 +15,7 @@ impl Workspace {
         self.sync_ui_scale(ctx);
         self.poll_git_selection(ctx);
         self.poll_repository_changes(ctx);
+        self.observe_own_runs(ctx);
         if let Some(result) = self
             .repository_picker
             .as_ref()
@@ -241,6 +242,10 @@ impl Workspace {
                     else {
                         continue;
                     };
+                    // A pause found while Shovel's own run passes through it stays hidden.
+                    if !self.admit_read(id, read.snapshot(), ctx) {
+                        continue;
+                    }
                     let snapshot = read.snapshot();
                     self.remember_identity(&owner_path, &snapshot.identity.fingerprint);
                     let shown = self.tabs.get(self.selected).is_some_and(|tab| tab.id == id);
@@ -743,6 +748,7 @@ impl Workspace {
             }
             view.poll(ctx, &self.scheduler);
         }
+        self.own_runs_ended(&changed, ctx);
         for path in changed {
             if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
                 self.tab_markers.invalidate(self.tabs[index].id);
@@ -780,6 +786,7 @@ impl Workspace {
                 self.file_windows.append(&mut pane.actions.windows);
             }
         }
+        self.retry_held_reads(ctx);
         let pending = self
             .tabs
             .iter_mut()

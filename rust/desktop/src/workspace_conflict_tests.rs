@@ -112,3 +112,6 @@ fn conflict_banner_opens_the_inline_editor_and_footer_continues_the_verified_mer
 fn conflict_banner_opens_the_commit_window_and_ctrl_enter_continues_the_verified_merge() {
     conflict_banner_opens_the_configured_editor_and_footer_continues_the_verified_merge(false);
 }
+
+#[path = "workspace_operation_banner_tests.rs"]
+mod operation_banner;

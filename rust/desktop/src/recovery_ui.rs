@@ -3,8 +3,107 @@ use super::*;
 use shovel_core::{
     git::Snapshot,
     recovery,
-    scheduler::{Lane, Scheduler},
+    scheduler::{Lane, Record, Scheduler},
 };
+use std::time::{Duration, Instant};
+
+/// How long a pause from outside Shovel must last before History shows it: a rebase
+/// running in a terminal looks paused between its steps.
+pub(super) const EXTERNAL_PAUSE: Duration = Duration::from_secs(2);
+
+/// Whether Shovel's own accepted write for this worktree (identity `fingerprint`) is
+/// running now. Waiting work and other worktrees of the repository do not count.
+pub(super) fn own_run(records: &[Record], fingerprint: &str) -> bool {
+    records.iter().any(|record| {
+        record.running
+            && record.repository == fingerprint
+            && matches!(record.lane, Lane::Exclusive | Lane::WorkingCopy)
+    })
+}
+
+/// Decides when a read that found a paused sequence (rebase, merge, cherry-pick,
+/// revert, bisect) may replace a shown snapshot that had none. Shovel's own runs pass
+/// through that state on every clean rebase, and a read made meanwhile would show the
+/// banner, a paused Sync and a disabled Branch button. So a read that started while
+/// Shovel's run was running is held back, and the first read that started after the
+/// run ended is believed at once. A pause from outside Shovel is believed once reads
+/// have found it for [`EXTERNAL_PAUSE`]. Reads without a new pause always apply.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct PauseGate {
+    /// Shovel's own run for the worktree was running at the last look.
+    running: bool,
+    /// When that run was seen to end.
+    ended: Option<Instant>,
+    /// When a read outside Shovel's runs first found the pause.
+    external: Option<Instant>,
+    /// A paused read was held back and must be repeated.
+    held: bool,
+}
+
+impl PauseGate {
+    /// Notes whether Shovel's own run is running now.
+    pub(super) fn observe(&mut self, running: bool, now: Instant) {
+        if self.running && !running {
+            self.ended = Some(now);
+        }
+        self.running = running;
+    }
+
+    /// Shovel's own run just delivered its result; reads started from now on follow it.
+    pub(super) fn run_ended(&mut self, now: Instant) {
+        self.running = false;
+        self.ended = Some(now);
+    }
+
+    /// A read that started at `started` arrived; `paused` when it found a sequence the
+    /// shown snapshot did not have, `running` when Shovel's own run is running now.
+    /// Returns whether the read may be shown.
+    pub(super) fn admit(&mut self, started: Instant, paused: bool, running: bool) -> bool {
+        let after_run = self.ended.is_some_and(|ended| started >= ended);
+        self.running |= running;
+        let admitted = if !paused {
+            true
+        } else if self.running || self.ended.is_some_and(|ended| started < ended) {
+            false
+        } else if after_run {
+            true
+        } else {
+            let since = *self.external.get_or_insert(started);
+            started.saturating_duration_since(since) >= EXTERNAL_PAUSE
+        };
+        if admitted {
+            self.external = None;
+            self.held = false;
+            if after_run {
+                self.ended = None;
+            }
+        } else {
+            self.held = true;
+        }
+        admitted
+    }
+
+    /// How long until a held read should be repeated, if one should.
+    pub(super) fn retry(&self, now: Instant) -> Option<Duration> {
+        if !self.held || self.running {
+            None
+        } else if self.ended.is_some() {
+            Some(Duration::ZERO)
+        } else {
+            self.external
+                .map(|since| (since + EXTERNAL_PAUSE).saturating_duration_since(now))
+        }
+    }
+}
+
+/// Each tab's gate lives in egui memory beside the tab's other per-frame state.
+fn gate_id(tab: u64) -> egui::Id {
+    egui::Id::unique(("history-pause-gate", tab))
+}
+
+fn with_gate<R>(ctx: &egui::Context, tab: u64, change: impl FnOnce(&mut PauseGate) -> R) -> R {
+    ctx.data_mut(|data| change(data.get_temp_mut_or_default::<PauseGate>(gate_id(tab))))
+}
 
 pub(super) fn continue_label(kind: recovery::Kind) -> String {
     strings::format(
@@ -41,6 +140,74 @@ pub(super) fn submit_continue(
 }
 
 impl Workspace {
+    /// Once a frame, before results apply: whose own runs are running (see [`PauseGate`]).
+    pub(super) fn observe_own_runs(&self, ctx: &egui::Context) {
+        let records = self.scheduler.active_records();
+        let now = Instant::now();
+        for tab in self.tabs.iter().chain(self.retained_tabs.iter()) {
+            if let Some(snapshot) = tab.observed_snapshot() {
+                let running = own_run(&records, &snapshot.identity.fingerprint);
+                with_gate(ctx, tab.id, |gate| gate.observe(running, now));
+            }
+        }
+    }
+
+    /// Runs that delivered their results for these paths ended now; the reads they
+    /// start next show their outcome, a paused sequence included, at once.
+    pub(super) fn own_runs_ended(&self, paths: &[PathBuf], ctx: &egui::Context) {
+        let now = Instant::now();
+        for tab in self.tabs.iter().chain(self.retained_tabs.iter()) {
+            if paths.iter().any(|path| tab.matches_path(path)) {
+                with_gate(ctx, tab.id, |gate| gate.run_ended(now));
+            }
+        }
+    }
+
+    /// A history read of tab `id` found `snapshot`. False when it must not replace the
+    /// shown one yet: the read is dropped as if interrupted and repeated later.
+    pub(super) fn admit_read(&mut self, id: u64, snapshot: &Snapshot, ctx: &egui::Context) -> bool {
+        let records = self.scheduler.active_records();
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .chain(self.retained_tabs.iter_mut())
+            .find(|tab| tab.id == id)
+        else {
+            return true;
+        };
+        let paused = !snapshot.operations.is_empty()
+            && tab
+                .observed_snapshot()
+                .is_some_and(|shown| shown.operations.is_empty());
+        let started = tab.view.read_started.unwrap_or_else(Instant::now);
+        let running = own_run(&records, &snapshot.identity.fingerprint);
+        let admitted = with_gate(ctx, id, |gate| gate.admit(started, paused, running));
+        if !admitted {
+            tab.loading = false;
+            tab.view.read_cancel.cancel();
+            tab.view.filter.interrupted();
+            ctx.request_repaint();
+        }
+        admitted
+    }
+
+    /// Repeats held reads once they can be believed: as soon as Shovel's run ended, or
+    /// when an outside pause has lasted [`EXTERNAL_PAUSE`].
+    pub(super) fn retry_held_reads(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
+            match with_gate(ctx, tab.id, |gate| gate.retry(now)) {
+                Some(due) if due.is_zero() => {
+                    if !tab.loading {
+                        tab.refresh_again = true;
+                    }
+                }
+                Some(due) => ctx.request_repaint_after(due),
+                None => {}
+            }
+        }
+    }
+
     pub(super) fn show_recovery_banner(&mut self, ui: &mut egui::Ui, enabled: bool) {
         let Some(tab) = self.tabs.get(self.selected) else {
             return;
@@ -157,5 +324,40 @@ impl Workspace {
             }
             ui.ctx().request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pause_shows_after_shovels_run_at_once_and_from_outside_after_two_seconds() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut gate = PauseGate::default();
+        // Shovel's clean rebase: reads during the run, or started before it ended, are held.
+        gate.observe(true, at(0));
+        assert!(!gate.admit(at(10), true, false));
+        assert_eq!(gate.retry(at(20)), None);
+        gate.observe(false, at(100));
+        assert!(!gate.admit(at(50), true, false));
+        assert_eq!(gate.retry(at(110)), Some(Duration::ZERO));
+        // The first read after the run is believed, paused (a conflict) or not.
+        assert!(gate.admit(at(120), true, false));
+        assert_eq!(gate.retry(at(130)), None);
+        // A run seen only by its result: its paused outcome shows at once too.
+        gate.run_ended(at(200));
+        assert!(gate.admit(at(200), true, false));
+        // A pause from outside Shovel shows once reads have found it for two seconds.
+        assert!(!gate.admit(at(1_000), true, false));
+        assert_eq!(gate.retry(at(1_500)), Some(Duration::from_millis(1_500)));
+        assert!(!gate.admit(at(2_900), true, false));
+        assert!(gate.admit(at(3_000), true, false));
+        // One that ended sooner never shows; reads without a new pause always apply.
+        assert!(!gate.admit(at(4_000), true, false));
+        assert!(gate.admit(at(4_500), false, false));
+        assert!(!gate.admit(at(6_000), true, false));
+        assert_eq!(gate.retry(at(6_000)), Some(EXTERNAL_PAUSE));
     }
 }
