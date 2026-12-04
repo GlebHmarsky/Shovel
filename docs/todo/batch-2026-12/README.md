@@ -4,7 +4,6 @@ Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoK
 
 | Task | Priority | Size | Depends on |
 | --- | --- | --- | --- |
-| [6 busy buttons](06-busy-buttons.md) | P1 | M | 1+4, 5 |
 | [8 menu icons](08-menu-icons.md) | P2 | M | 7, 1+4 |
 | [10 flash audit](10-flash-audit.md) | Report | L | best after 5, 6, 12, 13 and 17 |
 | [11 settings cleanup](11-settings-cleanup.md) | P2 | M | parked: the owner discusses it last |
@@ -12,9 +11,7 @@ Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoK
 | [15 recent messages](15-recent-messages.md) | P1 | M | 13, 16 |
 | [17 fast file operations](17-fast-file-operations.md) | P1; steps 1 and 2 shipped (0.83.0) | L | follow-ups only |
 | [18 compact filter bar](18-compact-filter-bar.md) | P2 | M | 13 |
-| [19 hunk staging](19-hunk-staging.md) | P1 | L | 12; best after 17 step 2 |
 | [20 window drag stutter](20-window-drag-stutter.md) | P1 bug | M | the owner checks on their side first |
-| [21 status block width](21-status-block-width.md) | P2 | S | after 1+4 (same file); best with 6 |
 
 ## Order
 

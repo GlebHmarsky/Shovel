@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.85.0 - 2026-12-05
+
+- Local Changes diff reads clean again: hover a block of changes for Stage and Discard (Unstage in Staged) in its corner, or select any text, even part of a line, to stage, unstage or discard every line it touches. Ctrl+C copies the selected text; with the diff focused, Enter stages and Delete discards. A new file stages or discards as one block.
+- While Fetch, Pull, Push or Sync runs, its toolbar button shows a grey spinner, ignores clicks and disables its menu, and Sync also disables Pull and Push. A second run is refused from menus, shortcuts, History branch menus, the sidebar and open option dialogs. Commit greys out while a commit runs, not while files stage.
+- The top-center status block is wider (up to 320 px), stays centered, and its progress bar is a subtle grey.
+- Repository tabs: pull/push counts are off by default; turn them on per repository with right-click → Show pull/push counts. The grey local-changes dot is gone: only a marker color you chose shows local changes, and only those tabs are checked in the background.
+
 ## Rust 0.84.0 - 2026-12-05
 
 - Local Changes: the commit message box joins subject and description in one box with hints inside, sits under the file lists in the left column, and leaves the diff the full height on the right. The empty description is one line high and grows up to about 10 lines. Enter in the subject moves to the description, Backspace at its start goes back, and a multi-line paste into the subject fills both. Commit sits at the right, Git hook output shows under the diff, and the subject counter reads its length against 50 (for example 35/50).
