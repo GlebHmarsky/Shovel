@@ -61,6 +61,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "header-sync-pushing", size: WINDOW, build: header_sync_pushing },
     Scene { name: "header-housekeeping", size: WINDOW, build: header_housekeeping },
     Scene { name: "sync-running-busy", size: WINDOW, build: sync_running_busy },
+    Scene { name: "header-narrow", size: egui::vec2(900., 620.), build: header_narrow },
 ];
 
 /// Authors, so the names and generated avatars in the pictures stay the same.
@@ -888,6 +889,11 @@ fn sync_running_busy(shot: &mut Shot) {
     let root = shot.app.tabs[shot.app.selected].path.clone();
     shot.app.operations.screenshot_running(root, "Sync", "origin/main");
     shot.settle();
+}
+
+/// The smallest window: the header block between the network actions and Branch.
+fn header_narrow(shot: &mut Shot) {
+    open(shot, Repo::tracked());
 }
 
 /// A history or status read: only the small spinner beside the project name.
