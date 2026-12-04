@@ -309,6 +309,8 @@ fn hold_index(h: &Harness) -> HookRelease {
 
 #[path = "commit_queue_view_tests.rs"]
 mod view_tests;
+#[path = "commit_message_tests.rs"]
+mod message_tests;
 #[path = "commit_queue_push_tests.rs"]
 mod push_tests;
 #[path = "commit_queue_draft_tests.rs"]

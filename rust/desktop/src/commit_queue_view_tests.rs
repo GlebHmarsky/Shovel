@@ -1,10 +1,15 @@
-//! Local Changes view: message fields, splitter, diff cards, hunks, LFS and file selection.
+//! Local Changes view: message fields, diff cards, hunks, LFS and file selection.
 use super::*;
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_upstream() {
     let mut h = Harness::new();
+    // A left column wide enough for the description's 72-column guide.
+    h.ctx = egui::Context::default();
+    h.ctx.enable_accesskit();
+    h.ctx.set_embed_viewports(true);
+    h.editor.files_width = 900.;
     h.stage("one.txt");
     h.until(|e| !e.action_busy());
     // The subject counter counts from 50 inside the field: hidden while empty, grey up to
@@ -20,7 +25,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
             egui::Shape::Text(s) if field.contains_rect(s.visual_bounding_rect()) => Some(s),
             _ => None,
         });
-        let count = texts.find(|s| s.galley.text().parse::<i64>().is_ok())?;
+        let count = texts.find(|s| s.galley.text().ends_with("/50"))?;
         // Right of the typed text, which ends before it.
         let rect = count.visual_bounding_rect();
         assert!(rect.left() > field.center().x && field.right() - rect.right() < 12., "{rect:?} in {field:?}");
@@ -34,7 +39,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     assert_eq!(counter(&mut h, ""), None);
     let [(quiet, grey), (at, grey_too), (warn, orange), (still, orange_too), (over, red)] =
         [10, 50, 51, 72, 73].map(|length| counter(&mut h, &"S".repeat(length)).unwrap());
-    assert_eq!([&*quiet, &*at, &*warn, &*still, &*over], ["40", "0", "-1", "-22", "-23"]);
+    assert_eq!([&*quiet, &*at, &*warn, &*still, &*over], ["10/50", "50/50", "51/50", "72/50", "73/50"]);
     let palette = crate::workspace_style::Palette::current_in(&h.ctx);
     assert!(grey == palette.disabled && grey_too == grey);
     assert!(orange == orange_too && orange != grey && red != orange && red != grey);
@@ -45,7 +50,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     let out = released(h.render(vec![]));
     assert_eq!(h.editor.draft.subject, legacy_subject);
     assert!(out.shapes.iter().any(
-        |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-32")
+        |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "82/50")
     ));
     let tree = out.platform_output.accesskit_update.as_ref().unwrap();
     let filter = text("CommitFilterName");
@@ -88,7 +93,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     assert!(
         out.shapes
             .iter()
-            .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-32"))
+            .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "82/50"))
     );
     h.select_all();
     h.render(vec![egui::Event::Paste("é".repeat(90))])
@@ -156,159 +161,6 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
         format!("{title}\n\n{body}")
     );
     assert_eq!(h.git(&["log", "-1", "--format=%s"]), title);
-}
-
-#[test]
-fn file_lists_end_at_the_commit_editor_whose_description_grows_with_its_text_up_to_a_cap() {
-    let mut h = Harness::new();
-    h.editor.inline = true;
-    for (size, zoom) in [(egui::vec2(1100., 680.), 1.), (egui::vec2(650., 310.), 2.)] {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        ctx.set_zoom_factor(zoom);
-        let render = |h: &mut Harness, events| {
-            let mut output = ctx.run_ui(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events,
-                ..Default::default()
-            }, |ui| {
-                h.editor.show_inline(ui, true);
-            });
-            output.textures_delta.clear();
-            output
-        };
-        render(&mut h, vec![]).drop_without_applying_deltas();
-        let output = released(render(&mut h, vec![]));
-        // The editor is sized to its content: the Commit button ends within normal padding of its bottom.
-        let editor = h.editor.message_height;
-        assert!((100. ..200.).contains(&editor), "commit editor is {editor} px tall");
-        let commit = output.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
-            .find(|(_, node)| node.label() == Some(text("Commit").as_str()) && node.role() == egui::Role::Button)
-            .and_then(|(_, node)| node.bounds()).expect("Commit button");
-        let gap = size.y - commit.y1 as f32;
-        assert!((0. ..=16.).contains(&gap), "{gap} px of empty space under the Commit button");
-        let nodes = &output.platform_output.accesskit_update.as_ref().unwrap().nodes;
-        // The panel splitter between the file lists and the diff; the Staged header is the other.
-        let mut splitters = nodes
-            .iter()
-            .filter(|(_, node)| node.role() == egui::Role::Splitter && node.label() != Some(text("CommitResizeLists").as_str()));
-        let bounds = splitters.next().unwrap().1.bounds().unwrap();
-        assert!(splitters.next().is_none());
-        let x = ((bounds.x0 + bounds.x1) / 2.) as f32;
-        let mut render_at = |y| render(&mut h, vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
-        let boundary = size.y - editor;
-        let above = released(render_at(boundary - 12.));
-        assert_eq!(above.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
-        assert!(above.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::LineSegment { points, .. } if
-                (points[0].x - x).abs() < 3. && points[0].x == points[1].x
-                && points[1].y.min(shape.clip_rect.bottom()) <= boundary + 1.
-                && points[1].y.min(shape.clip_rect.bottom()) >= boundary - 1.
-        )));
-        let below = released(render_at(boundary + 12.));
-        assert_ne!(below.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
-        assert!(boundary > 0.);
-    }
-    // The same 1100 × 680 point layout at 100% and at 150%; bounds are in points.
-    for zoom in [1., 1.5] {
-        let size = egui::vec2(1100., 680.);
-        let area = 680.;
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        ctx.set_zoom_factor(zoom);
-        let render = |h: &mut Harness, events| {
-            let mut output = ctx.run_ui(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events,
-                ..Default::default()
-            }, |ui| h.editor.show_inline(ui, true));
-            output.textures_delta.clear();
-            released(output)
-        };
-        // One frame per draft, as a restored draft gets: the message panel is at its final
-        // height at once, stays there, and the file splitter ends exactly where it starts.
-        let show = |h: &mut Harness, description: String, again: bool| {
-            h.editor.draft.description = description;
-            let out = render(h, vec![]);
-            let height = h.editor.message_height;
-            let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
-            let bounds = |role: egui::Role, label: Option<&str>| {
-                nodes.iter()
-                    .find(|(_, n)| n.role() == role && label.is_none_or(|l| n.label() == Some(l)))
-                    .and_then(|(_, n)| n.bounds())
-                    .unwrap_or_else(|| panic!("missing {role:?}"))
-            };
-            let files = bounds(egui::Role::Splitter, Some("Resize panel")).y1 as f32;
-            assert!((files + height - area).abs() <= 1., "files {files} + message {height} at {zoom}");
-            let commit = bounds(egui::Role::Button, Some(&text("Commit"))).y1 as f32;
-            assert!(commit <= area && area - commit <= 16., "Commit ends at {commit} at {zoom}");
-            if again {
-                render(h, vec![]);
-                assert_eq!(h.editor.message_height, height, "the box grew over frames at {zoom}");
-            }
-            (height, out)
-        };
-        // The new context applies its zoom in its first frame.
-        render(&mut h, vec![]);
-        let lines = |count: usize| (0..count).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
-        let minimum = show(&mut h, String::new(), false).0;
-        assert_eq!(show(&mut h, lines(3), false).0, minimum);
-        let four = show(&mut h, lines(4), false).0;
-        let row = show(&mut h, lines(5), false).0 - four;
-        assert!(row > 10. && (four - minimum - row).abs() <= 1., "row {row}, {minimum} → {four}");
-        // One long line wraps at the box's width and grows it by its wrapped rows.
-        let wrapped = show(&mut h, "x".repeat(700), true).0;
-        assert!(wrapped >= minimum + 2. * row - 0.5, "{wrapped} for a wrapped line at {zoom}");
-        // A long draft stops at half the area, the lists keep four rows each, and the box scrolls.
-        let (capped, out) = show(&mut h, lines(200), true);
-        assert!(capped <= area / 2. + 0.5 && area - capped >= 240., "capped at {capped}");
-        let description = |out: &crate::workspace_interaction_tests::Released| {
-            out.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(t) if t.galley.text().starts_with("line 0\n") => {
-                    Some((t.pos.y + t.galley.size().y, shape.clip_rect))
-                }
-                _ => None,
-            }).expect("description text")
-        };
-        let (bottom, clip) = description(&out);
-        assert!(bottom > clip.bottom() + 100., "the capped box scrolls");
-        // Typing at the end scrolls the caret into view without resizing anything.
-        let node = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
-            .find(|(_, n)| n.role() == egui::Role::MultilineTextInput)
-            .and_then(|(_, n)| n.bounds()).unwrap();
-        let point = egui::pos2(node.x0 as f32 + 20., node.y0 as f32 + 8.);
-        render(&mut h, vec![egui::Event::PointerMoved(point)]);
-        for pressed in [true, false] {
-            render(&mut h, vec![crate::workspace_interaction_tests::button(point, pressed)]);
-        }
-        let end = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
-        render(&mut h, vec![egui::Event::Key {
-            key: egui::Key::End, physical_key: Some(egui::Key::End), pressed: true, repeat: false, modifiers: end,
-        }]);
-        render(&mut h, vec![egui::Event::Text("!".into())]);
-        let out = render(&mut h, vec![]);
-        assert!(h.editor.draft.description.ends_with("line 199!"));
-        assert_eq!(h.editor.message_height, capped);
-        let (bottom, clip) = description(&out);
-        assert!((clip.top()..=clip.bottom() + 1.).contains(&bottom), "caret row {bottom} in {clip:?}");
-        // Removing the text shrinks the box back to its original height.
-        assert_eq!(show(&mut h, String::new(), false).0, minimum);
-    }
-    // The separate Commit window takes the extra height from its file lists the same way.
-    h.editor.inline = false;
-    let measure = |h: &mut Harness, description: &str| {
-        h.editor.draft.description = description.into();
-        let out = released(h.render(vec![]));
-        let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
-        // The file panel's splitter, not the embedded window's resize edges.
-        let splitter = nodes.iter().find(|(_, n)| n.role() == egui::Role::Splitter && n.label() == Some("Resize panel"))
-            .and_then(|(_, n)| n.bounds()).unwrap();
-        (h.editor.message_height, splitter.y1 as f32)
-    };
-    let (short, files) = measure(&mut h, "");
-    let (tall, shorter_files) = measure(&mut h, &"more\n".repeat(12));
-    assert!(tall > short + 50., "{short} → {tall}");
-    assert!((files - shorter_files - (tall - short)).abs() <= 1., "{files} → {shorter_files}");
 }
 
 #[test]

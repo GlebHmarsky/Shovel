@@ -52,6 +52,9 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
     Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
+    Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
+    Scene { name: "local-changes-minimum", size: MINIMUM, build: local_changes_minimum },
+    Scene { name: "commit-window-minimum", size: MINIMUM, build: commit_window_minimum },
     Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
     Scene { name: "repository-tab-marker-picker", size: WINDOW, build: repository_tab_marker_picker },
     Scene { name: "repository-tabs-hover", size: WINDOW, build: repository_tabs_hover },
@@ -671,6 +674,38 @@ fn local_changes_long_description(shot: &mut Shot) {
     let body = (1..=40).map(|n| format!("Line {n}: the beacon pulses twice, waits, then retries with backoff.")).collect::<Vec<_>>().join("
 ");
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", &body);
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// The smallest main window (and Commit window) Windows allows Shovel.
+const MINIMUM: egui::Vec2 = egui::vec2(900., 620.);
+
+/// A subject and a four-line description: the joined message box grows a line per line.
+fn local_changes_message(shot: &mut Shot) {
+    let repo = changes(shot);
+    let body = "The beacon pulses twice, then waits.
+A failed pulse retries with backoff.
+
+Fixes the fog test.";
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", body);
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// Local Changes in the smallest main window, with a short message.
+fn local_changes_minimum(shot: &mut Shot) {
+    let repo = changes(shot);
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "With backoff.");
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// The separate Commit window at its smallest size.
+fn commit_window_minimum(shot: &mut Shot) {
+    shot.app.settings.set("CommitLayout", serde_json::json!({ "Width": MINIMUM.x, "Height": MINIMUM.y }));
+    let repo = changes_opened(shot, false);
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "With backoff.");
     shot.settle();
     shot.keep(repo);
 }

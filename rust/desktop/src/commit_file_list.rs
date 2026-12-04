@@ -50,6 +50,9 @@ impl<'a> FileList<'a> {
 const HEADER_HEIGHT: f32 = 28.;
 /// Neither file list gets shorter than three rows by dragging the splitter.
 pub(super) const MIN_LIST_HEIGHT: f32 = 3. * ROW_HEIGHT;
+/// While the message box grows, the file lists keep their headers and four rows each:
+/// the filter bar above the panes, then each pane's header and four rows.
+pub(super) const FILE_LISTS_MINIMUM: f32 = file_filter::BAR_HEIGHT + 2. * (HEADER_HEIGHT + 4. * ROW_HEIGHT) + 8.;
 
 /// The Unstaged list's height for its saved share of `lists`, leaving both lists their
 /// minimum height when there is room for it.
@@ -67,12 +70,12 @@ struct Picked {
 }
 
 impl Editor {
-    /// The filter bar, then the Unstaged and Staged panes (or the one combined pane) with
-    /// their Stage and Unstage buttons.
-    pub(super) fn show_file_lists(&mut self, ui: &mut egui::Ui) {
+    /// The left column: the filter bar, then the Unstaged and Staged panes (or the one
+    /// combined pane) with their Stage and Unstage buttons, and the message block under them.
+    pub(super) fn show_file_lists(&mut self, ui: &mut egui::Ui, commit_shortcut: Option<bool>) {
         let ctx = ui.ctx().clone();
         // A scroll area's content can extend its panel's frame beyond the reserved space.
-        // Clip both the egui splitter's paint and its input to the area above the editor.
+        // Clip both the egui splitter's paint and its input to the Local Changes area.
         let clip = ui.clip_rect();
         ui.shrink_clip_rect(ui.available_rect_before_wrap());
         // The status-error panel above only appears on failure and would shift the
@@ -90,6 +93,7 @@ impl Editor {
         // No inner margin: the filter bar and the pane headers span the pane edge to edge.
         .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(0))
         .show(ui, |ui| ui.scope_builder(egui::UiBuilder::new().scope_id(rows_scope), |ui| {
+            self.show_message_panel(ui, commit_shortcut);
             // Headers and lists are placed at exact rectangles below the filter bar, so each
             // header sits flush against what is above it and nothing moves with the content.
             let mut region = ui.available_rect_before_wrap();
