@@ -3,6 +3,11 @@ use super::*;
 
 /// Height of one repository tab, and of the strip: no band above or below the tabs.
 const TAB_HEIGHT: f32 = 21.;
+/// Room for one ahead or behind arrow before its count, and the gap between the counts.
+const COUNT_ARROW: f32 = 10.;
+const COUNT_GAP: f32 = 4.;
+/// The ahead/behind counts hide when the name would keep less room than this.
+const COUNTS_TITLE_ROOM: f32 = 48.;
 
 impl Workspace {
     pub(super) fn show_repository_tabs(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
@@ -75,11 +80,6 @@ impl Workspace {
                             let focus = if active { palette.focus } else { strip.focus };
                             ui.painter().rect_stroke(rect.shrink(1.), corners, egui::Stroke::new(1., focus), egui::StrokeKind::Inside);
                         }
-                        let mut title_rect = rect.shrink2(egui::vec2(4., 0.));
-                        if marker.is_some() && width > 20. {
-                            title_rect.min.x = rect.left() + 19.;
-                            if width >= 64. { title_rect.max.x = rect.right() - 19.; }
-                        }
                         let color = match (active, palette.high_contrast) {
                             (true, true) => palette.selection_text,
                             (true, false) => palette.text,
@@ -87,7 +87,42 @@ impl Workspace {
                             (false, _) if hovered => strip.text,
                             (false, _) => strip.muted,
                         };
+                        let summary = self.tab_markers.summary(tab);
+                        let (behind, ahead) = summary.counts();
+                        // The chosen marker, else a neutral dot while the worktree has local changes.
+                        let dot = width > 20. && (marker.is_some() || status == tab_markers::Status::Changed);
                         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                        // ↓behind ↑ahead right after the dot, a zero count left out. They hide when
+                        // the name would keep less than COUNTS_TITLE_ROOM on a narrow tab.
+                        let small = egui::FontId::proportional(workspace_style::type_scale::SMALL);
+                        let counts: Vec<_> = [(true, behind), (false, ahead)]
+                            .into_iter()
+                            .filter(|(_, count)| *count > 0)
+                            .map(|(down, count)| (down, painter.layout_no_wrap(count.to_string(), small.clone(), color)))
+                            .collect();
+                        let counts_left = rect.left() + if dot { 17. } else { 5. };
+                        let counts_width: f32 = counts.iter().map(|(_, g)| COUNT_ARROW + g.size().x).sum::<f32>()
+                            + COUNT_GAP * counts.len().saturating_sub(1) as f32;
+                        let lead = if dot { 19. } else { 4. };
+                        let counted_lead = counts_left - rect.left() + counts_width + 5.;
+                        let show_counts = !counts.is_empty() && width - 2. * counted_lead >= COUNTS_TITLE_ROOM;
+                        let lead = if show_counts { counted_lead } else { lead };
+                        let mut title_rect = rect.shrink2(egui::vec2(4., 0.));
+                        title_rect.min.x = rect.left() + lead;
+                        if lead > 4. && width >= 64. {
+                            title_rect.max.x = rect.right() - lead;
+                        }
+                        if show_counts {
+                            let mut x = counts_left;
+                            for (down, galley) in counts {
+                                let arrow = if down { workspace_style::icon::ARROW_DOWN } else { workspace_style::icon::ARROW_UP };
+                                workspace_style::paint_icon(ui, egui::pos2(x + COUNT_ARROW / 2., rect.center().y), arrow, 11., color);
+                                x += COUNT_ARROW;
+                                let size = galley.size();
+                                painter.galley(egui::pos2(x, rect.center().y - size.y / 2.), galley, color);
+                                x += size.x + COUNT_GAP;
+                            }
+                        }
                         let mut job = egui::text::LayoutJob::simple_singleline(name.visual().to_owned(), egui::FontId::proportional(workspace_style::type_scale::SMALL), color);
                         job.wrap.max_width = title_rect.width().max(1.);
                         job.wrap.max_rows = 1;
@@ -95,8 +130,12 @@ impl Workspace {
                         painter.galley(title_rect.center() - galley.size()/2., galley, color);
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, ui.is_enabled(), name.spoken()));
                         workspace_style::report_selected(&ctx, response.id, active);
+                        let dot_center = response.rect.left_center() + egui::vec2(10., 0.);
                         if let Some(color) = marker {
-                            tab_markers::paint_marker(ui.painter(), response.rect.left_center() + egui::vec2(10., 0.), color, status);
+                            tab_markers::paint_marker(ui.painter(), dot_center, color, status);
+                        } else if dot {
+                            let gray = if active { palette.muted } else { strip.muted };
+                            ui.painter().circle_filled(dot_center, 3.5, gray);
                         }
                         // Dividers part neighbouring inactive tabs only; the selected tab needs none.
                         if index + 1 < count && !active && index + 1 != self.selected {
@@ -106,11 +145,21 @@ impl Workspace {
                                 egui::Stroke::new(1., strip.border),
                             );
                         }
+                        let spoken_counts = [("SidebarBehind", behind), ("SidebarAhead", ahead)]
+                            .into_iter()
+                            .filter(|(_, count)| *count > 0)
+                            .map(|(key, count)| strings::format(key, &[&count.to_string()]))
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         ctx.accesskit_node_builder(response.id, |node| {
                             if name.reordered() {
                                 node.set_label(name.spoken());
                             }
-                            node.set_description(root.spoken());
+                            if spoken_counts.is_empty() {
+                                node.set_description(root.spoken());
+                            } else {
+                                node.set_description(format!("{}, {spoken_counts}", root.spoken()));
+                            }
                         });
                         if response.drag_started() {
                             self.tab_drag =
@@ -170,15 +219,26 @@ impl Workspace {
                                 action = Some(TabAction::CloseOthers(tab.id));
                             }
                         });
-                        if marker.is_some() {
-                            response.on_hover_text(format!(
-                                "{}\n{}",
-                                root.visual(),
-                                strings::text(status.label())
-                            ));
-                        } else {
-                            response.on_hover_text(root.visual());
+                        // Path, branch, ahead/behind, Git's last fetch, then local changes.
+                        let mut tip = vec![root.visual().to_owned()];
+                        if let Some(branch) = &summary.branch {
+                            tip.push(strings::format("TabStatusBranch", &[branch]));
                         }
+                        if let shovel_core::divergence::State::Available { .. } = summary.state {
+                            tip.push(if spoken_counts.is_empty() { strings::text("TabStatusInSync") } else { spoken_counts.clone() });
+                        }
+                        match summary.fetched {
+                            Some(Some(time)) => tip.push(strings::format(
+                                "TabStatusLastFetch",
+                                &[&dates::local(&ctx, &chrono::DateTime::<chrono::Utc>::from(time))],
+                            )),
+                            Some(None) => tip.push(strings::text("TabStatusNeverFetched")),
+                            None => {}
+                        }
+                        if marker.is_some() || matches!(status, tab_markers::Status::Clean | tab_markers::Status::Changed) {
+                            tip.push(strings::text(status.label()));
+                        }
+                        response.on_hover_text(tip.join("\n"));
                     }
                 });
                 if let Some((drag, original)) = &self.tab_drag {
@@ -326,5 +386,64 @@ mod tests {
             assert_eq!(strip(&rects).height(), TAB_HEIGHT, "{case}");
         }
         workspace_style::force_contrast(None);
+    }
+
+    /// Each tab shows ↓behind ↑ahead from the last automatic fetch beside its dot: a neutral
+    /// dot when an unmarked worktree has local changes, nothing when clean and in sync, and
+    /// the counts hide when the tabs get too narrow.
+    #[test]
+    fn tabs_show_fetched_counts_beside_a_neutral_dot_and_hide_them_when_narrow() {
+        use shovel_core::divergence::State;
+        let ctx = egui::Context::default();
+        let mut app = workspace();
+        app.settings.set("Appearance", serde_json::json!(0));
+        theme(&ctx, &app.settings);
+        app.git = Some(Arc::new(shovel_core::git::Git::discover(None, &Cancellation::default()).unwrap()));
+        app.selected = 1;
+        let counts = |ahead, behind| crate::auto_fetch::Counts { branch: Some("main".into()), state: State::Available { ahead, behind } };
+        app.tab_markers.record_fetch(1, Some(counts(1, 3)), None);
+        app.tab_markers.record_fetch(2, Some(counts(0, 0)), None);
+        app.tab_markers.record_fetch(3, Some(counts(0, 2)), None);
+        for (id, status) in [(1, tab_markers::Status::Changed), (2, tab_markers::Status::Clean), (3, tab_markers::Status::Clean)] {
+            app.tab_markers.observe(id, status);
+        }
+        // The strip's texts left to right, and its neutral dots, read after the frame is released.
+        let painted = |app: &mut Workspace| {
+            let mut output = frame(&ctx, app, vec![]);
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            let strip = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == egui::Color32::from_gray(16) && r.rect.width() == 900. => Some(r.rect),
+                    _ => None,
+                })
+                .expect("the tab strip");
+            let mut texts = Vec::new();
+            let mut dots = Vec::new();
+            for shape in shapes {
+                match shape.shape {
+                    egui::Shape::Text(text) if strip.y_range().contains(text.pos.y) => texts.push((text.pos.x, text.galley.text().to_owned())),
+                    egui::Shape::Circle(circle) if strip.contains(circle.center) && circle.fill != egui::Color32::TRANSPARENT => dots.push(circle.center.x),
+                    _ => {}
+                }
+            }
+            texts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            (texts.into_iter().map(|(_, t)| t).collect::<Vec<_>>(), dots)
+        };
+        painted(&mut app);
+        let (texts, dots) = painted(&mut app);
+        // Headless frames have no icon font, so the arrows are not painted here.
+        assert_eq!(texts, ["3", "1", "Alpha", "Bravo", "2", "Charlie"], "the in-sync tab shows no counts, a zero count is left out");
+        assert_eq!(dots, [10.], "only the unmarked tab with local changes has a dot");
+        // Thirteen tabs are too narrow for counts; the dot stays.
+        for index in 4..=13 {
+            let index = app.ensure_tab(PathBuf::from(format!("Tab{index}")));
+            let id = app.tabs[index].id;
+            app.tab_markers.observe(id, tab_markers::Status::Clean);
+        }
+        let (texts, dots) = painted(&mut app);
+        assert!(!texts.iter().any(|t| ["1", "2", "3"].contains(&t.as_str())), "{texts:?}");
+        assert_eq!(dots.len(), 1);
     }
 }

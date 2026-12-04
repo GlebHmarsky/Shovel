@@ -4,6 +4,7 @@
 //! staggered, then every interval. After the PC sleeps every tab is fetched soon again.
 use eframe::egui;
 use shovel_core::{
+    divergence::State,
     git::{Git, Snapshot},
     process::Cancellation,
     scheduler::{Lane, Outcome, Scheduler},
@@ -25,6 +26,13 @@ const STAGGER: Duration = Duration::from_secs(3);
 /// or a frame arriving this late, means the PC slept.
 const RESUME_JUMP: Duration = Duration::from_secs(60);
 
+/// The checked-out branch's comparison right after an automatic fetch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Counts {
+    pub branch: Option<String>,
+    pub state: State,
+}
+
 #[derive(Default)]
 pub struct Finished {
     pub path: PathBuf,
@@ -35,6 +43,17 @@ pub struct Finished {
     pub remote: Option<String>,
     /// Its one-line result ("Already up to date", "3 new commits", "Failed: …").
     pub result: Option<String>,
+    /// Ahead and behind after a successful fetch, for the tab strip.
+    pub counts: Option<Counts>,
+    /// When Git last wrote `FETCH_HEAD`, after this fetch.
+    pub fetched_at: Option<SystemTime>,
+}
+
+/// When Git last fetched in this worktree, by anyone: `FETCH_HEAD`'s modification time.
+pub fn last_fetch(git_directory: &Path) -> Option<SystemTime> {
+    std::fs::metadata(git_directory.join("FETCH_HEAD"))
+        .and_then(|metadata| metadata.modified())
+        .ok()
 }
 
 /// The remote saved in the repository's Fetch options, when it still exists.
@@ -265,12 +284,22 @@ impl Controller {
                     })();
                     board.forget(&key);
                     let mut line;
+                    let mut counts = None;
+                    let mut fetched_at = None;
                     let (succeeded, mut status, output) = match result {
                         Ok(mut result) => {
                             let fetch = shovel_core::network::Action::Fetch { remote: chosen, all: false };
                             let news = before.as_ref().and_then(|before| crate::activity_record::news(&g, before, &fetch, &result));
                             line = Some(crate::activity_record::prepare_git(&mut result, news));
                             let ok = result.succeeded() && !result.has_conflicts;
+                            if ok && let Ok(updated) = &result.updated {
+                                // Every open tab's counts come from here, not only the selected one's.
+                                counts = g.divergence(updated, &token).ok().map(|state| Counts {
+                                    branch: updated.branch.clone(),
+                                    state,
+                                });
+                                fetched_at = last_fetch(&updated.git_directory);
+                            }
                             let status = match (ok, result.warning.is_some()) {
                                 (true, true) => "RustActionWarning",
                                 (true, false) => "RustAutoFetchDone",
@@ -297,6 +326,8 @@ impl Controller {
                             output,
                             remote,
                             result: line,
+                            counts,
+                            fetched_at,
                         },
                     ));
                     ctx.request_repaint();
@@ -611,7 +642,7 @@ mod tests {
 
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-    fn fetches_the_saved_fetch_remote() {
+    fn fetches_the_saved_fetch_remote_and_reports_counts_and_fetch_time() {
         use crate::history_view::tests::Fixture;
         let fixture = Fixture::with_origin();
         let remote = fixture._temp.path().join("remote.git");
@@ -647,5 +678,7 @@ mod tests {
             "refs/remotes/mirror/main",
             "Git's default remote, origin, was not fetched"
         );
+        assert_eq!(result.counts, Some(Counts { branch: Some("main".into()), state: State::NoUpstream }));
+        assert!(result.fetched_at.is_some_and(|time| time == last_fetch(&snapshot.git_directory).unwrap()));
     }
 }

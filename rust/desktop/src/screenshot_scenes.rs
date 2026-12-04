@@ -54,6 +54,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
     Scene { name: "repository-tab-marker-picker", size: WINDOW, build: repository_tab_marker_picker },
     Scene { name: "repository-tabs-hover", size: WINDOW, build: repository_tabs_hover },
+    Scene { name: "repository-tabs-status", size: WINDOW, build: repository_tabs_status },
     Scene { name: "header-idle", size: WINDOW, build: header_idle },
     Scene { name: "header-pull-progress", size: WINDOW, build: header_pull_progress },
     Scene { name: "header-sync-pushing", size: WINDOW, build: header_sync_pushing },
@@ -259,6 +260,23 @@ fn repository_tabs(shot: &mut Shot) {
 /// The same three tabs with the pointer over the last, inactive one.
 fn repository_tabs_hover(shot: &mut Shot) {
     repository_tabs(shot);
+    shot.hover = Some("compass".into());
+}
+
+/// The three tabs after an automatic fetch: the marked first one 2 behind and 1 ahead with
+/// local changes, the last 3 behind with a neutral local-changes dot and its tooltip open.
+fn repository_tabs_status(shot: &mut Shot) {
+    use shovel_core::divergence::State;
+    repository_tabs(shot);
+    shot.settle();
+    let fetched = chrono::Local::now().date_naive().and_hms_opt(9, 41, 7).unwrap();
+    let fetched: std::time::SystemTime = fetched.and_local_timezone(chrono::Local).earliest().unwrap().into();
+    for (index, ahead, behind) in [(0, 1, 2), (2, 0, 3)] {
+        let id = shot.app.tabs[index].id;
+        let counts = crate::auto_fetch::Counts { branch: Some("main".into()), state: State::Available { ahead, behind } };
+        shot.app.tab_markers.record_fetch(id, Some(counts), Some(fetched));
+        shot.app.tab_markers.observe(id, tab_markers::Status::Changed);
+    }
     shot.hover = Some("compass".into());
 }
 
@@ -717,6 +735,7 @@ fn background_runs(shot: &mut Shot, root: &Path) {
             output: output.into(),
             remote: Some("origin".into()),
             result: Some(result),
+            ..Default::default()
         });
     }
 }
