@@ -7,6 +7,7 @@
 - Local Changes: the filter bar is compact, with a magnifier and a smaller view-mode button. Click the magnifier or press Ctrl+F to open the filter; Esc or leaving it empty folds it back, and a typed filter keeps it open. The view-mode menu shows each mode's icon.
 - New: Delete remote branch… in the History remote-branch submenu and the sidebar's remote-branch menu. The review names the branch, the server and its commit; nothing is deleted if someone pushed to the branch since.
 - Fetching a remote from the sidebar while another remote's Fetch runs now queues it; a Fetch of the same remote is greyed with the reason.
+- The File, View, Repository, Window and Help menus show an icon column. Fetch, Pull, Push, New branch, Open, Stashes, Console and Open In use the same icons as the toolbar; items without a clear icon leave the slot empty so labels line up.
 
 ## Rust 0.85.0 - 2026-12-05
 
