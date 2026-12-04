@@ -675,11 +675,10 @@ fn show_branch(ui: &mut egui::Ui, rect: egui::Rect, branch: &str, palette: &Pale
         + 1.;
     let text_width = measured.min(rect.width() - icon - gap).max(1.);
     let left = rect.center().x - (icon + gap + text_width) / 2.;
-    workspace_style::paint_glyph(
+    workspace_style::Icon::Branch.paint(
         ui,
         // A point low, so the icon sits on the text's baseline rather than its line box.
         egui::pos2(left + icon / 2., rect.center().y + 1.),
-        workspace_style::BRANCH_GLYPH,
         icon,
         palette.muted,
     );

@@ -17,6 +17,7 @@ fn sidebar_opens_with_nothing_selected_and_saves_section_choices_per_repository(
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     ctx.set_embed_viewports(true);
+    crate::workspace_style::install_icon_font(&ctx);
     let mut app = f.workspace();
     app.open(f.root.clone(), &ctx);
     until(&mut app, &ctx, |app| {
@@ -50,6 +51,16 @@ fn sidebar_opens_with_nothing_selected_and_saves_section_choices_per_repository(
     }
     // The current branch, its remote branch, the tag on HEAD and this worktree stay unselected.
     assert_eq!(shown(&mut app), (rows.map(str::to_owned).to_vec(), false));
+    // Remotes carry the cloud on the section header, on `origin` and on `origin/main`.
+    let painted = frame(&ctx, &mut app, vec![]);
+    let cloud = crate::workspace_style::icon::CLOUD.to_string();
+    let clouds = painted
+        .shapes
+        .iter()
+        .filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == cloud))
+        .count();
+    painted.drop_without_applying_deltas();
+    assert_eq!(clouds, 3, "the Remotes header, the remote and its branch");
     // The choice is saved for this repository only.
     assert!(app.preferences_dirty && app.settings.sidebar_section_open(&f.root, "Tags"));
     assert!(!app.settings.sidebar_section_open(&f.root.join("other"), "Tags"));

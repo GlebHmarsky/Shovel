@@ -74,11 +74,11 @@ impl Workspace {
                             // The guide line beside an open section marks its rows; with none it
                             // would be a stray stub under the header.
                             ui.visuals_mut().indent_has_left_vline = count > 0;
-                            let group = crate::workspace_style::collapsing_header(
-                                RichText::new(format!("{}  {}", strings::text(key), count))
-                                .strong()
-                                .color(palette.muted),
-                            )
+                            let title = workspace_style::header_title(
+                                ui,
+                                RichText::new(format!("{}  {}", strings::text(key), count)).strong().color(palette.muted),
+                            );
+                            let group = crate::workspace_style::collapsing_header(title)
                             .open(Some(open))
                             .id_salt((tab.id, key))
                             .show(ui, |ui| {
@@ -229,7 +229,8 @@ impl Workspace {
                                                 let prefix = format!("refs/remotes/{name}/");
                                                 let remote_section = format!("Remotes/{name}");
                                                 let remote_open = self.settings.sidebar_section_open(&tab.path, &remote_section);
-                                                let remote = crate::workspace_style::collapsing_header(name)
+                                                let remote_title = workspace_style::header_title(ui, RichText::new(name));
+                                                let remote = crate::workspace_style::collapsing_header(remote_title)
                                                     .open(Some(remote_open))
                                                     .id_salt((tab.id, "remote", name))
                                                     .show(ui, |ui| {
@@ -275,6 +276,9 @@ impl Workspace {
                                                             });
                                                         }
                                                     });
+                                                if let Some(icon) = workspace_style::section_icon(key) {
+                                                    workspace_style::header_icon(ui, &remote.header_response, icon, palette.muted);
+                                                }
                                                 let clicked = remote.header_response.clicked();
                                                 context_menu::show(&remote.header_response, |ui| {
                                                         if history.snapshot.remotes.iter().any(|r| r == name) {
@@ -511,6 +515,9 @@ impl Workspace {
                                         }
                                     });
                             });
+                            if let Some(icon) = workspace_style::section_icon(key) {
+                                workspace_style::header_icon(ui, &group.header_response, icon, palette.muted);
+                            }
                             if key == "Worktrees" {
                                 context_menu::show(&group.header_response, |ui| {
                                     if context_menu::item(ui, strings::text("RepositoryNewWorktree"), None, true).clicked() {

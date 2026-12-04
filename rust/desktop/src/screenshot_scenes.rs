@@ -18,6 +18,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history-branch-submenus", size: WINDOW, build: history_branch_submenus },
     Scene { name: "local-changes-file-menu", size: WINDOW, build: local_changes_file_menu },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
+    Scene { name: "sidebar-sections", size: WINDOW, build: sidebar_sections },
+    Scene { name: "history-sync-labels", size: WINDOW, build: history_sync_labels },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
     Scene { name: "sync-no-upstream", size: WINDOW, build: sync_no_upstream },
@@ -370,6 +372,41 @@ fn sidebar_stashes(shot: &mut Shot) {
     let second = references.iter().find(|r| r.name == "stash@{1}").unwrap();
     tab.view.stash_selection.select(second, &references, egui::Modifiers::SHIFT);
     shot.pointer_away();
+}
+
+/// Every sidebar section open, each with a row: a remote, a submodule, a second
+/// worktree and a stash beside the branches and the tag.
+fn sidebar_sections(shot: &mut Shot) {
+    let repo = Repo::with_submodule();
+    let remote = repo.temp.path().join("origin.git");
+    repo.git(&["init", "--quiet", "--bare", remote.to_str().unwrap()]);
+    repo.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    repo.git(&["push", "--quiet", "--set-upstream", "origin", "main", "feature/dashboard"]);
+    let beacon = repo.temp.path().join("lighthouse-beacon");
+    repo.git(&["worktree", "add", "--quiet", beacon.to_str().unwrap(), "feature/beacon"]);
+    repo.write("README.md", "# Lighthouse\n\nDraft\n");
+    repo.git(&["stash", "push", "--quiet", "-m", "Try a brighter beam"]);
+    open(shot, repo);
+    for section in ["Remotes", "Tags", "Submodules", "Worktrees"] {
+        let title = format!("{}  ", strings::text(section));
+        let header = shot
+            .find(|node| node.label().is_some_and(|label| label.starts_with(&title)))
+            .unwrap_or_else(|| panic!("no {section} header"));
+        shot.click_at(header.center(), egui::PointerButton::Primary);
+    }
+    shot.settle();
+    shot.pointer_away();
+}
+
+/// History labels: `main` in sync with `origin/main` (one label with a cloud),
+/// `feature/dashboard` one commit ahead of its upstream, `fix/timeout` with none.
+fn history_sync_labels(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    repo.git(&["switch", "--quiet", "feature/dashboard"]);
+    repo.commit(GRACE, "Dashboard: show beacon health", &[("src/dashboard.rs", b"pub fn draw() { health() }\nfn health() {}\n")]);
+    repo.git(&["switch", "--quiet", "main"]);
+    open(shot, repo);
+    select(shot, "Merge branch 'fix/timeout'");
 }
 
 /// View → Appearance: a menu with its submenu open.
