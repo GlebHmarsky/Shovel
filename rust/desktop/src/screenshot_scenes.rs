@@ -50,6 +50,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
     Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
     Scene { name: "repository-tab-marker-picker", size: WINDOW, build: repository_tab_marker_picker },
+    Scene { name: "repository-tabs-hover", size: WINDOW, build: repository_tabs_hover },
     Scene { name: "header-idle", size: WINDOW, build: header_idle },
     Scene { name: "header-pull-progress", size: WINDOW, build: header_pull_progress },
     Scene { name: "header-sync-pushing", size: WINDOW, build: header_sync_pushing },
@@ -250,6 +251,12 @@ fn repository_tabs(shot: &mut Shot) {
     let ctx = shot.ctx.clone();
     shot.app.set_tab_marker(first, Some(tab_markers::Color::Green), &ctx);
     shot.click("harbor");
+}
+
+/// The same three tabs with the pointer over the last, inactive one.
+fn repository_tabs_hover(shot: &mut Shot) {
+    repository_tabs(shot);
+    shot.hover = Some("compass".into());
 }
 
 /// The first tab's context menu with its marker colors, green chosen.

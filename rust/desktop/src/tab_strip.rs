@@ -1,10 +1,8 @@
 //! Repository tab strip above the workspace.
 use super::*;
 
-/// Height of one repository tab.
+/// Height of one repository tab, and of the strip: no band above or below the tabs.
 const TAB_HEIGHT: f32 = 21.;
-/// Near-black strip above the tabs, which shows behind the selected tab's rounded corners.
-const STRIP_TOP: i8 = 3;
 
 impl Workspace {
     pub(super) fn show_repository_tabs(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
@@ -16,12 +14,11 @@ impl Workspace {
         }
         // The strip is near-black in both themes, so its inactive tabs use the dark palette.
         let strip = if palette.high_contrast { palette } else { workspace_style::Palette::for_mode(true) };
-        // The selected tab is the workspace's own gray and flows into it: no line or gap below.
+        // The strip is exactly one tab tall. The selected tab is the workspace's own gray and
+        // flows into it: no line or gap below.
         egui::Panel::top("repository-tabs")
-            .frame(workspace_style::pane(palette.tab_strip, 0, 0).inner_margin(egui::Margin {
-                top: STRIP_TOP,
-                ..Default::default()
-            }))
+            .frame(workspace_style::pane(palette.tab_strip, 0, 0))
+            .exact_size(TAB_HEIGHT)
             .resizable(false)
             .show_separator_line(false)
             .show(ui, |ui| {
@@ -61,13 +58,11 @@ impl Workspace {
                         let (rect, response) = ui.allocate_exact_size(egui::vec2(width, TAB_HEIGHT), egui::Sense::click_and_drag());
                         let active = index == self.selected;
                         let hovered = response.hovered() || response.has_focus();
-                        // Only the selected tab is rounded, on its top corners; the rest stay square.
-                        let corners = if active {
-                            let r = workspace_style::radius::MEDIUM;
-                            egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 }
-                        } else {
-                            egui::CornerRadius::ZERO
-                        };
+                        // Selected and hovered highlights fill the whole strip height, rounded on
+                        // their top corners only so the selected tab flows into the workspace.
+                        // The selected tab keeps the same shape and fill when hovered.
+                        let r = workspace_style::radius::MEDIUM;
+                        let corners = egui::CornerRadius { nw: r, ne: r, sw: 0, se: 0 };
                         let fill = match (active, palette.high_contrast) {
                             (true, true) => Some(palette.selected),
                             (true, false) => Some(palette.sidebar),
@@ -247,58 +242,89 @@ mod tests {
     use super::*;
     use crate::workspace_interaction_tests::{frame, workspace};
 
-    /// The selected tab is the workspace's gray, rounded on its top corners only, and meets
-    /// the workspace with no line or gap; the strip behind it is near-black in both themes.
+    /// The strip is exactly one tab tall at any tab count. Selected and hovered highlights fill
+    /// that height with rounded top corners only; the selected tab is the workspace's gray, meets
+    /// the workspace with no line or gap, and keeps its shape when hovered. Light, Dark and
+    /// high contrast.
     #[test]
-    fn selected_tab_flows_into_the_workspace_in_both_themes() {
-        for dark in [true, false] {
+    fn strip_is_one_tab_tall_and_highlights_round_their_top_corners() {
+        let medium = workspace_style::radius::MEDIUM;
+        let top_only = egui::CornerRadius { nw: medium, ne: medium, sw: 0, se: 0 };
+        for (dark, contrast) in [(true, None), (false, None), (true, Some(workspace_style::ContrastColors::AQUATIC))] {
+            workspace_style::force_contrast(contrast);
+            let case = format!("dark: {dark}, high contrast: {}", contrast.is_some());
             let ctx = egui::Context::default();
             let mut app = workspace();
             app.settings.set("Appearance", serde_json::json!(u64::from(!dark)));
             theme(&ctx, &app.settings);
             app.selected = 1;
-            frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
-            let output = frame(&ctx, &mut app, vec![]);
+            // What a frame painted, read after the frame is released.
+            let painted = |app: &mut Workspace, events| {
+                let mut output = frame(&ctx, app, events);
+                let shapes = std::mem::take(&mut output.shapes);
+                output.drop_without_applying_deltas();
+                shapes
+                    .into_iter()
+                    .filter_map(|s| match s.shape {
+                        egui::Shape::Rect(rect) => Some(rect),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            painted(&mut app, vec![]);
+            let rects = painted(&mut app, vec![]);
             let palette = ctx
                 .data(|d| d.get_temp::<workspace_style::Palette>(egui::Id::unique("workspace-palette")))
                 .unwrap();
-            let rects: Vec<_> = output
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Rect(rect) => Some(rect.clone()),
-                    _ => None,
-                })
-                .collect();
-            let medium = workspace_style::radius::MEDIUM;
-            let tabs: Vec<_> = rects
-                .iter()
-                .filter(|r| r.corner_radius.nw != 0 && r.rect.height() == TAB_HEIGHT)
-                .collect();
-            assert_eq!(tabs.len(), 1, "only the selected tab is rounded, dark: {dark}");
-            let tab = tabs[0];
-            assert_eq!(tab.fill, palette.sidebar);
+            assert_eq!(palette.high_contrast, contrast.is_some(), "{case}");
+            let strip_palette = if palette.high_contrast { palette } else { workspace_style::Palette::for_mode(true) };
+            let selected_fill = if palette.high_contrast { palette.selected } else { palette.sidebar };
+            let highlights = |rects: &[egui::epaint::RectShape], fill| -> Vec<egui::epaint::RectShape> {
+                rects.iter().filter(|r| r.fill == fill && r.rect.height() == TAB_HEIGHT && r.rect.width() == 300.).cloned().collect()
+            };
+            let selected = highlights(&rects, selected_fill);
+            assert_eq!(selected.len(), 1, "the selected tab shows its highlight unhovered, {case}");
+            let tab = &selected[0];
             assert_eq!(tab.rect.center().x, 450., "the middle of three tabs");
-            assert_eq!((tab.corner_radius.ne, tab.corner_radius.sw, tab.corner_radius.se), (medium, 0, 0));
-            let strip = rects
-                .iter()
-                .find(|r| r.fill == palette.tab_strip && r.rect.bottom() == tab.rect.bottom())
-                .expect("near-black strip behind the tabs");
-            assert_eq!(strip.fill, egui::Color32::from_gray(16));
-            assert!(strip.rect.top() < tab.rect.top(), "the strip shows above the selected tab");
+            assert_eq!(tab.corner_radius, top_only, "{case}");
+            let strip = |rects: &[egui::epaint::RectShape]| {
+                rects
+                    .iter()
+                    .find(|r| r.fill == palette.tab_strip && r.rect.width() == 900. && r.rect.bottom() == tab.rect.bottom())
+                    .map(|r| r.rect)
+                    .unwrap_or_else(|| panic!("strip behind the tabs, {case}"))
+            };
+            assert_eq!(strip(&rects), egui::Rect::from_x_y_ranges(0.0..=900., tab.rect.y_range()), "no band above or below, {case}");
+            if !palette.high_contrast {
+                assert_eq!(palette.tab_strip, egui::Color32::from_gray(16));
+            }
             let sidebar = rects
                 .iter()
-                .find(|r| r.fill == palette.sidebar && r.rect.left() == 0. && r.rect.top() >= tab.rect.top())
+                .find(|r| r.fill == palette.sidebar && r.rect.left() == 0. && r.rect.top() >= tab.rect.top() && r.rect.height() > TAB_HEIGHT)
                 .expect("sidebar panel");
-            assert_eq!(sidebar.rect.top(), tab.rect.bottom(), "no gap under the strip, dark: {dark}");
-            let bottom = tab.rect.bottom();
-            let divider = output.shapes.iter().any(|s| {
-                matches!(&s.shape, egui::Shape::LineSegment { points, .. }
-                    if points.iter().all(|p| (p.y - bottom).abs() <= 2.)
-                        && (points[1].x - points[0].x).abs() > 100.)
-            });
-            assert!(!divider, "no divider line under the strip, dark: {dark}");
-            output.drop_without_applying_deltas();
+            assert_eq!(sidebar.rect.top(), tab.rect.bottom(), "no gap under the strip, {case}");
+            // Hovering an inactive tab fills the full strip height, rounded on top only.
+            let first = egui::pos2(150., tab.rect.center().y);
+            painted(&mut app, vec![egui::Event::PointerMoved(first)]);
+            let rects = painted(&mut app, vec![]);
+            // In high contrast the hover and selected fills can be the same color.
+            let hover: Vec<_> = highlights(&rects, strip_palette.hover).into_iter().filter(|r| r.rect != tab.rect).collect();
+            assert_eq!(hover.len(), 1, "{case}");
+            assert_eq!((hover[0].rect.center().x, hover[0].rect.y_range()), (150., tab.rect.y_range()), "{case}");
+            assert_eq!(hover[0].corner_radius, top_only, "{case}");
+            assert!(highlights(&rects, selected_fill).contains(tab), "{case}");
+            // Hovering the selected tab changes neither its shape nor its size.
+            painted(&mut app, vec![egui::Event::PointerMoved(tab.rect.center())]);
+            let rects = painted(&mut app, vec![]);
+            assert_eq!(highlights(&rects, selected_fill), selected, "{case}");
+            assert!(highlights(&rects, strip_palette.hover).iter().all(|r| r.rect == tab.rect), "{case}");
+            // One tab spans the window; the strip is still exactly one tab tall.
+            app.tabs.truncate(1);
+            app.selected = 0;
+            painted(&mut app, vec![egui::Event::PointerGone]);
+            let rects = painted(&mut app, vec![]);
+            assert_eq!(strip(&rects).height(), TAB_HEIGHT, "{case}");
         }
+        workspace_style::force_contrast(None);
     }
 }
