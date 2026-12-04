@@ -633,6 +633,7 @@ impl Workspace {
                 .and_then(|v| v.as_u64())
                 .unwrap_or(shovel_core::settings::AUTO_FETCH_DEFAULT_SECONDS)
                 .clamp(10, 3600),
+            &self.settings,
             self.tabs.iter().filter_map(Tab::observed_snapshot),
             self.git.clone(),
             &self.scheduler,
