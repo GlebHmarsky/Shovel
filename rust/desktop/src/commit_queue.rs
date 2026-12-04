@@ -1,7 +1,7 @@
 //! Captured working-copy requests remain owned by the editor after its view closes.
 use super::*;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 pub(super) struct WorkingResult {
@@ -138,35 +138,63 @@ impl Queue {
     }
 }
 
+/// The context a request runs against: the newer result of this editor's previous request
+/// when it still holds every reviewed row, else the captured one. A `provisional` row (one the
+/// optimistic display drew, see `commit_optimistic`) is taken by group and path from the
+/// context chosen, so a click on a row that a pending request just moved acts on the row Git
+/// produced; a row neither context has stays as drawn and the request is refused as stale.
 fn adopt_owned(
     captured: &Arc<Context>,
     owned: Option<&Arc<Context>>,
-    action: &Action,
-) -> Arc<Context> {
-    let Some(owned) = owned else {
-        return captured.clone();
-    };
-    let entries = match action {
+    action: Action,
+    provisional: &BTreeSet<(Group, String)>,
+) -> (Arc<Context>, Action) {
+    let entries = match &action {
         Action::Stage(entries) | Action::Unstage(entries) => entries.as_slice(),
         Action::Commit { .. } => &[],
-        Action::Hunks { .. } | Action::Lines { .. } => return captured.clone(),
+        Action::Hunks { .. } | Action::Lines { .. } => return (captured.clone(), action),
     };
-    if owned.index_stamp != captured.index_stamp
-        && owned.repository.identity == captured.repository.identity
-        && owned.repository.branch == captured.repository.branch
-        && owned.repository.head == captured.repository.head
-        && owned.config_stamp == captured.config_stamp
-        && entries
-            .iter()
-            .all(|entry| owned.change(entry.group, &entry.path) == Some(entry))
-    {
-        owned.clone()
-    } else {
-        captured.clone()
+    let held = |context: &Context, entry: &Change| {
+        if provisional.contains(&(entry.group, entry.path.clone())) {
+            context.change(entry.group, &entry.path).is_some()
+        } else {
+            context.change(entry.group, &entry.path) == Some(entry)
+        }
+    };
+    let context = match owned {
+        Some(owned)
+            if owned.index_stamp != captured.index_stamp
+                && owned.repository.identity == captured.repository.identity
+                && owned.repository.branch == captured.repository.branch
+                && owned.repository.head == captured.repository.head
+                && owned.config_stamp == captured.config_stamp
+                && entries.iter().all(|entry| held(owned, entry)) =>
+        {
+            owned.clone()
+        }
+        _ => captured.clone(),
+    };
+    if provisional.is_empty() {
+        return (context, action);
     }
+    let resolve = |entries: Vec<Change>| {
+        entries
+            .into_iter()
+            .map(|entry| match context.change(entry.group, &entry.path) {
+                Some(real) if provisional.contains(&(entry.group, entry.path.clone())) => real.clone(),
+                _ => entry,
+            })
+            .collect()
+    };
+    let action = match action {
+        Action::Stage(entries) => Action::Stage(resolve(entries)),
+        Action::Unstage(entries) => Action::Unstage(resolve(entries)),
+        action => action,
+    };
+    (context, action)
 }
 
-fn action_key(action: &Action) -> String {
+fn action_key(action: &Action, id: u64) -> String {
     let mut digest = Sha256::new();
     match action {
         Action::Stage(entries) | Action::Unstage(entries) => {
@@ -175,6 +203,9 @@ fn action_key(action: &Action) -> String {
             } else {
                 b"unstage".as_slice()
             });
+            // The display moves a row once it is accepted, so a repeat is a new request: stage,
+            // unstage and stage again must all run, not fold into the first waiting one.
+            digest.update(id.to_le_bytes());
             for entry in entries {
                 digest.update(entry.path.len().to_le_bytes());
                 digest.update(entry.path.as_bytes());
@@ -270,6 +301,15 @@ impl Editor {
             self.status = Some(text("CommitWaitForRead"));
             return;
         }
+        // Requests are validated against the real snapshot, never the optimistic display.
+        let context = match (&self.verified, &self.context) {
+            (Some(real), Some(shown)) if Arc::ptr_eq(&context, shown) => real.clone(),
+            _ => context,
+        };
+        let provisional = match &action {
+            Action::Stage(entries) | Action::Unstage(entries) => self.provisional(entries),
+            _ => BTreeSet::new(),
+        };
         if !self.has_working_queue() {
             // A completed batch no longer owns the current review. In particular,
             // never replace a fresh scan of external staging with an older result.
@@ -280,7 +320,7 @@ impl Editor {
         let dropped = self.sender.clone();
         let drop_ctx = ctx.clone();
         // Hash immutable options; scheduler keys never retain commit text or paths.
-        let key = action_key(&action);
+        let key = action_key(&action, id);
         let (request, accepted) = self.scheduler.reserve(
             context.repository.identity.fingerprint.clone(),
             shovel_core::case::path_key(&context.repository.common_directory),
@@ -328,6 +368,11 @@ impl Editor {
                 dirty: true,
             },
         );
+        match &action {
+            Action::Stage(entries) => self.begin_optimistic(optimistic::Owner::Queue(id), optimistic::Kind::Stage, entries.clone(), ctx),
+            Action::Unstage(entries) => self.begin_optimistic(optimistic::Owner::Queue(id), optimistic::Kind::Unstage, entries.clone(), ctx),
+            _ => {}
+        }
         self.busy = true;
         self.status = Some(text("OperationWaiting"));
         if committing {
@@ -344,7 +389,8 @@ impl Editor {
         self.scheduler.activate(request, move || {
             let _ = tx.send(Event::WorkingStarted(id));
             ctx.request_repaint();
-            let context = adopt_owned(&context, owned.lock().unwrap().as_ref(), &action);
+            let owned_context = owned.lock().unwrap().clone();
+            let (context, action) = adopt_owned(&context, owned_context.as_ref(), action, &provisional);
             let output_tx = tx.clone();
             let output_ctx = ctx.clone();
             let stream = Arc::new(crate::activity_output::OutputStream::default());
@@ -469,6 +515,7 @@ impl Editor {
             push,
         } = completed;
         self.refresh_history = true;
+        self.end_optimistic(optimistic::Owner::Queue(id), ctx);
         if let Some(entry) = self.queue.entries.get_mut(&id) {
             entry.activity.failed = push.as_ref().is_some_and(|p| p.failed)
                 || !(matches!(result, Err(working::Error::SelectionGone))
@@ -528,7 +575,8 @@ impl Editor {
         }
         self.finish_working(id, output);
     }
-    pub(super) fn working_removed(&mut self, id: u64, outcome: Outcome) {
+    pub(super) fn working_removed(&mut self, id: u64, outcome: Outcome, ctx: &egui::Context) {
+        self.end_optimistic(optimistic::Owner::Queue(id), ctx);
         let Some(entry) = self
             .queue
             .entries

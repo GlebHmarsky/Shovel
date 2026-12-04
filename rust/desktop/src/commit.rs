@@ -53,7 +53,12 @@ pub struct Editor {
     pub path: PathBuf,
     pub open: bool,
     pub inline: bool,
+    /// The snapshot the file lists draw: the real one, or while Stage, Unstage or Discard
+    /// requests are pending, the real one with their rows already moved (`optimistic`).
     pub context: Option<Arc<Context>>,
+    /// The real snapshot while `context` shows pending changes; `None` when they are the same.
+    verified: Option<Arc<Context>>,
+    optimistic: Vec<optimistic::Pending>,
     preview_rows: Option<Arc<[Change]>>,
     pub failed_commit: bool,
     pub failed_operation: Option<&'static str>,
@@ -168,6 +173,8 @@ impl Editor {
             open: true,
             inline: false,
             context: None,
+            verified: None,
+            optimistic: Vec::new(),
             preview_rows: None,
             failed_commit: false,
             failed_operation: None,
@@ -439,7 +446,7 @@ impl Editor {
         let git = self.git.clone();
         let path = self.path.clone();
         let displayed = self.displayed_file.as_ref().map(|(_, path)| path.clone());
-        let previous = self.context.clone();
+        let previous = self.real_context().cloned();
         let tx = self.sender.clone();
         let ctx = ctx.clone();
         let cancel = self.scan_cancel.clone();
@@ -536,7 +543,7 @@ impl Editor {
                 Event::WorkingPushing(id) => self.working_pushing(id),
                 Event::WorkingOutput(id, stream) => self.working_output(id, &stream.take_pending()),
                 Event::WorkingCompleted(id, result) => self.working_completed(id, *result, ctx),
-                Event::WorkingRemoved(id, outcome) => self.working_removed(id, outcome),
+                Event::WorkingRemoved(id, outcome) => self.working_removed(id, outcome, ctx),
                 Event::FileStarted(action) => {
                     self.status = Some(text(action.phase()));
                     self.update_file_activity(|activity| activity.status = text(action.phase()));
@@ -548,6 +555,7 @@ impl Editor {
                 Event::PatchCompleted(result) => self.patch_completed(result, ctx),
                 Event::Removed => {
                     self.busy = false;
+                    self.end_optimistic(optimistic::Owner::File, ctx);
                     self.status = Some(text("ActionStoppedShort"));
                     self.update_file_activity(|activity| {
                         activity.status = text("ActionStoppedShort");
@@ -661,6 +669,17 @@ impl Editor {
             return;
         }
         self.snapshot_error = None;
+        let context = Arc::new(context);
+        if self.verified.is_some() {
+            // Pending changes stay drawn on top of each newer real snapshot.
+            self.verified = Some(context);
+            self.redisplay(ctx);
+        } else {
+            self.show_context(context, ctx);
+        }
+    }
+    /// Draws `context`, keeping the selection and focus on rows that are still in their list.
+    fn show_context(&mut self, context: Arc<Context>, ctx: &egui::Context) {
         let resolved_path = self
             .conflict
             .as_ref()
@@ -720,7 +739,7 @@ impl Editor {
             self.diff = None;
             self.displayed_file = None;
         }
-        self.context = Some(Arc::new(context));
+        self.context = Some(context);
         self.preview_rows = None;
         // Keep edited text even when an external operation removes this conflict.
         // The captured preview cannot execute against the changed index/state.
@@ -852,6 +871,8 @@ mod file_rows;
 mod file_tree;
 #[path = "commit_message.rs"]
 mod message;
+#[path = "commit_optimistic.rs"]
+mod optimistic;
 #[path = "commit_patch.rs"]
 mod patch;
 #[path = "commit_queue.rs"]

@@ -788,6 +788,7 @@ impl Editor {
             self.status = Some(text("FileMenuStale"));
             return;
         }
+        let shown_ctx = ctx.clone();
         let (git, tx, dropped, ctx, drop_ctx) = (
             self.git.clone(),
             self.sender.clone(),
@@ -797,6 +798,7 @@ impl Editor {
         );
         let context = selection.context;
         let entries = selection.entries;
+        let shown = (action == FileAction::Discard).then(|| entries.clone());
         let (request, accepted) = self.scheduler.reserve(
             context.repository.identity.fingerprint.clone(),
             shovel_core::case::path_key(&context.repository.common_directory),
@@ -873,6 +875,10 @@ impl Editor {
         self.status = Some(text("OperationWaiting"));
         self.output.clear();
         self.operation_output.clear();
+        if let Some(entries) = shown {
+            // The rows go at once; the discard itself runs exactly as reviewed.
+            self.begin_optimistic(super::optimistic::Owner::File, super::optimistic::Kind::Discard, entries, &shown_ctx);
+        }
         if action == FileAction::Discard {
             self.start_file_activity(crate::commit::OwnedActivity {
                 request,
@@ -893,6 +899,7 @@ impl Editor {
     ) {
         self.busy = false;
         self.refresh_history = true;
+        self.end_optimistic(super::optimistic::Owner::File, ctx);
         self.failed_operation = (!result
             .as_ref()
             .is_ok_and(|r| r.succeeded() && r.updated.is_ok()))
