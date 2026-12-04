@@ -615,6 +615,9 @@ impl Editor {
         if resolved_path.is_some() {
             self.conflict = None;
         }
+        // A row stays while its path is still in the same list. Staging or unstaging a whole
+        // file moves it to the other list, which it does not follow; a resolved conflict does.
+        let mode = self.file_view.mode;
         let matching_row = |group, path: &str| {
             context.change(group, path).or_else(|| {
                 [
@@ -624,6 +627,10 @@ impl Editor {
                     Group::Staged,
                 ]
                 .into_iter()
+                .filter(|&other| {
+                    list_of(mode, other) == list_of(mode, group)
+                        || resolved_path.as_deref() == Some(path)
+                })
                 .find_map(|other| context.change(other, path))
             })
         };
@@ -634,11 +641,22 @@ impl Editor {
         self.selection_anchor = self.selection_anchor.take().and_then(|(group, path)| {
             matching_row(group, &path).map(|entry| (entry.group, path))
         });
-        let focus = self
+        let kept = self
             .focused
             .as_ref()
             .and_then(|old| matching_row(old.group, &old.path))
             .cloned();
+        // The focused file left its list: the next file there takes its place.
+        let moved = if kept.is_none() && self.focused.is_some() {
+            self.focus_neighbours()
+                .into_iter()
+                .find_map(|(group, path)| context.change(group, &path))
+                .cloned()
+        } else {
+            None
+        };
+        let moved_focus = moved.is_some();
+        let focus = kept.or(moved);
         // A resolved conflict must not reveal the previous comparison behind its resolver.
         if self.focused.as_ref().is_some_and(|entry| {
             entry.group == Group::Conflicted && context.change(Group::Conflicted, &entry.path).is_none()
@@ -667,6 +685,13 @@ impl Editor {
             if resolved_path.as_ref() == Some(&focus.path) {
                 self.selection.insert((focus.group, focus.path.clone()));
             }
+            if moved_focus {
+                let key = (focus.group, focus.path.clone());
+                self.selection = BTreeSet::from([key.clone()]);
+                self.selection_anchor = Some(key);
+                // The departed file's changes are gone: never show them under the new focus.
+                self.clear_diff();
+            }
             self.show_diff(focus, ctx);
         } else {
             self.focused = None;
@@ -675,7 +700,50 @@ impl Editor {
             self.diff_current = false;
             self.diff_deferred = false;
             self.diff_error = None;
+            // Nothing is focused: the diff pane shows its empty state at once.
+            self.clear_diff();
         }
+    }
+    fn clear_diff(&mut self) {
+        self.diff = None;
+        self.displayed_file = None;
+        self.diff_view.selection.clear();
+    }
+    /// The files around the focused one in its list as drawn, nearest first: those below
+    /// it, then those above it from the closest up.
+    fn focus_neighbours(&self) -> Vec<(Group, String)> {
+        let Some(focus) = &self.focused else {
+            return Vec::new();
+        };
+        let around = |entries: &[Change], panes: &[file_tree::PaneModel]| {
+            panes.iter().find_map(|pane| {
+                let files = pane.files().collect::<Vec<_>>();
+                let at = files.iter().position(|&entry| {
+                    entries[entry].group == focus.group && entries[entry].path == focus.path
+                })?;
+                Some(
+                    files[at + 1..]
+                        .iter()
+                        .chain(files[..at].iter().rev())
+                        .map(|&entry| (entries[entry].group, entries[entry].path.clone()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+        if let Some(rows) = &self.file_view.rows
+            && let Some(found) = around(rows.entries(), &rows.panes)
+        {
+            return found;
+        }
+        // Rows not drawn for this snapshot (a hidden editor): lay its lists out once.
+        let Some(context) = &self.context else {
+            return Vec::new();
+        };
+        let entries = &context.entries;
+        let panes = file_tree::build(entries, self.file_view.mode, &|entry| {
+            self.file_view.shows(&entries[entry].path)
+        });
+        around(entries, &panes).unwrap_or_default()
     }
     fn stage(&mut self, unstage: bool, all: bool, ctx: &egui::Context) {
         let Some(context) = &self.context else {
@@ -744,6 +812,16 @@ mod shell;
 pub(crate) mod screenshot_hooks;
 #[path = "commit_window.rs"]
 mod window;
+#[path = "commit_danger_button.rs"]
+mod danger_button;
+/// The file list a row of `group` is drawn in under `mode`.
+fn list_of(mode: file_tree::ViewMode, group: Group) -> file_tree::Pane {
+    match (mode, group) {
+        (file_tree::ViewMode::Combined, _) => file_tree::Pane::Combined,
+        (_, Group::Staged) => file_tree::Pane::Staged,
+        _ => file_tree::Pane::Unstaged,
+    }
+}
 fn error_text(error: working::Error) -> String {
     crate::operations::error_log(&error.into())
 }

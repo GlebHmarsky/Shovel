@@ -323,22 +323,18 @@ fn message_field(
     description: Option<Description>,
 ) -> (egui::Response, Option<Measured>) {
     let mut measured = None;
-    let (label, count_rect) = ui
+    let label = ui
         .horizontal(|ui| {
-            let label = ui.label(text(if description.is_some() {
+            ui.label(text(if description.is_some() {
                 "CommitDescription"
             } else {
                 "CommitSubject"
-            }));
-            let rect = description.is_none().then(|| {
-                ui.allocate_space(egui::vec2(ui.available_width(), label.rect.height()))
-                    .1
-            });
-            (label.id, rect)
+            }))
+            .id
         })
         .inner;
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let (output, viewport) = if let Some(description) = description {
+    let output = if let Some(description) = description {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("commit_description")
             .auto_shrink([false, false])
@@ -373,45 +369,104 @@ fn message_field(
             scrolled: scroll.content_size.y,
             scroll: scroll.id,
         });
-        (scroll.inner, scroll.inner_rect)
+        // The 72-column guide of the description: Git's body wrap width, in the field's
+        // monospace font. Text may run past it.
+        let output = scroll.inner;
+        // Inside the box's frame, not just the text: the guide shows before text reaches it.
+        let inside = output.response.response.rect.shrink2(egui::vec2(ui.spacing().button_padding.x, 1.));
+        let clip = inside.intersect(scroll.inner_rect);
+        let guide = output.galley_pos.x
+            + ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')) * MESSAGE_COLUMN as f32;
+        if clip.x_range().contains(guide) && clip.is_positive() {
+            let border = crate::workspace_style::Palette::current(ui).border;
+            ui.painter()
+                .with_clip_rect(clip)
+                .vline(guide, clip.y_range(), egui::Stroke::new(1., border));
+        }
+        output
     } else {
-        let output = egui::TextEdit::singleline(value)
-            .char_limit(MESSAGE_COLUMN)
-            .font(font.clone())
-            .desired_width(f32::INFINITY)
-            .show(ui);
-        (output, ui.clip_rect())
+        subject_field(ui, value, font)
     };
-    let clip = output.text_clip_rect.intersect(viewport);
-    let guide = output.galley_pos.x
-        + ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')) * MESSAGE_COLUMN as f32;
-    let palette = crate::workspace_style::Palette::current(ui);
-    if clip.x_range().contains(guide) && clip.is_positive() {
-        ui.painter().with_clip_rect(clip).vline(
-            guide,
-            clip.y_range(),
-            egui::Stroke::new(1., palette.border),
+    (output.response.response.labelled_by(label), measured)
+}
+
+/// Room the subject keeps free at its right edge, right of the counter, for the
+/// recent-messages button (none yet).
+const SUBJECT_TRAILING: f32 = 0.;
+
+/// The subject: any length, with a counter of the characters left of the recommended 50
+/// inside the field at its right edge. Typed text never runs under the counter.
+fn subject_field(ui: &mut egui::Ui, value: &mut String, font: egui::FontId) -> egui::text_edit::TextEditOutput {
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let measure = |ui: &egui::Ui, count: &str| {
+        ui.fonts_mut(|fonts| fonts.layout_no_wrap(count.to_owned(), small.clone(), egui::Color32::PLACEHOLDER))
+            .size()
+            .x
+    };
+    let gap = ui.spacing().item_spacing.x;
+    // Room for "-999"; a longer count widens it in the next frame.
+    let counter = measure(ui, "-999").max(measure(ui, &subject_counter(value.chars().count())));
+    let padding = ui.spacing().button_padding;
+    let reserve = (padding.x + gap + counter + SUBJECT_TRAILING).ceil().min(f32::from(i8::MAX));
+    let output = egui::TextEdit::singleline(value)
+        .font(font)
+        .desired_width(f32::INFINITY)
+        .margin(egui::Margin {
+            left: padding.x as i8,
+            right: reserve as i8,
+            top: padding.y as i8,
+            bottom: padding.y as i8,
+        })
+        .show(ui);
+    let length = value.chars().count();
+    if length > 0 {
+        let rect = output.response.response.rect;
+        let strip = egui::Rect::from_min_max(
+            egui::pos2(rect.right() - reserve + gap, rect.top()),
+            egui::pos2(rect.right() - padding.x - SUBJECT_TRAILING, rect.bottom()),
         );
-    }
-    if let Some(count_rect) = count_rect {
-        let length = value.chars().count();
-        let remaining = MESSAGE_COLUMN as i64 - length as i64;
-        let color = if length > MESSAGE_COLUMN {
-            palette.diff_removed_text
-        } else if length > SUBJECT_RECOMMENDED {
-            crate::workspace_style::Palette::change_status('M', ui.visuals().dark_mode)
-        } else {
-            palette.text
-        };
-        // The count belongs to the label above the edit and ends at the field's right edge.
         // A child UI leaves the parent layout cursor where it was.
         ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(count_rect)
+                .max_rect(strip)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         )
-        .label(egui::RichText::new(remaining.to_string()).color(color))
+        .add(
+            egui::Label::new(
+                egui::RichText::new(subject_counter(length))
+                    .text_style(egui::TextStyle::Small)
+                    .color(counter_color(ui, length)),
+            )
+            .selectable(false),
+        )
         .on_hover_text(text("CommitCharactersRemaining"));
     }
-    (output.response.response.labelled_by(label), measured)
+    output
+}
+
+/// Characters left of the recommended subject length; negative past it.
+fn subject_counter(length: usize) -> String {
+    (SUBJECT_RECOMMENDED as i64 - length as i64).to_string()
+}
+
+/// A quiet grey up to 50, then yellow-orange, and red past 72 (50 + 22). High contrast
+/// has no status colors: past 50 the counter takes the full text color.
+fn counter_color(ui: &egui::Ui, length: usize) -> egui::Color32 {
+    let palette = crate::workspace_style::Palette::current(ui);
+    let dark = ui.visuals().dark_mode;
+    if length <= SUBJECT_RECOMMENDED {
+        palette.disabled
+    } else if palette.high_contrast {
+        palette.text
+    } else if length <= MESSAGE_COLUMN {
+        if dark {
+            egui::Color32::from_rgb(0xF5, 0xA6, 0x23)
+        } else {
+            egui::Color32::from_rgb(0xB3, 0x5F, 0x00)
+        }
+    } else if dark {
+        egui::Color32::from_rgb(0xFF, 0x6B, 0x6B)
+    } else {
+        egui::Color32::from_rgb(0xC4, 0x2B, 0x1C)
+    }
 }

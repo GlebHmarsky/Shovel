@@ -33,7 +33,7 @@ impl Harness {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_cancel() {
+fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_discard() {
     use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
     let mut h = Harness::new();
     let file = h.editor.path.join("lines.txt");
@@ -53,7 +53,7 @@ fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_cancel() 
     assert_eq!(h.git(&["show", ":lines.txt"]), "a\nB\nb\nc");
     assert_eq!(fs::read_to_string(&file).unwrap(), "a\nB\nb\nc\nd\n");
 
-    // Discard asks once with the file and line count and starts on Cancel.
+    // Discard asks once with the file and line count and starts on Discard.
     h.click("Unstaged · Modified · lines.txt");
     h.lines_diff("d");
     h.press("Line 5 added: d");
@@ -66,13 +66,13 @@ fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_cancel() 
     assert!(names.contains(&"lines.txt".to_owned()) && names.contains(&strings::format("LineDiscardCount", &["1"])), "{names:?}");
     let (close, discard, cancel) = (text("WindowClose"), text("LineDiscardButton"), text("ActionCancel"));
     let mut render = |events| h.render(events);
-    assert_keyboard_path(&mut render, &cancel, &[&*close, &*discard, &*cancel]);
-    tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_keyboard_path(&mut render, &discard, &[&*close, &*discard, &*cancel]);
+    tap(&mut render, egui::Key::Escape, egui::Modifiers::NONE);
     drop(render);
     assert!(h.editor.line_discard.is_none() && !h.editor.busy);
-    assert_eq!(fs::read_to_string(&file).unwrap(), "a\nB\nb\nc\nd\n", "Cancel keeps the file");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "a\nB\nb\nc\nd\n", "Escape keeps the file");
 
-    // The selection survives the review; confirming discards only that line.
+    // The selection survives the review; Enter on its Discard removes only that line.
     h.press(&text("LineDiscard"));
     let buttons = |h: &mut Harness| {
         let out = h.render(vec![]);
@@ -83,8 +83,11 @@ fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_cancel() 
         count
     };
     assert_eq!(buttons(&mut h), 1, "only the review's button is live behind the modal");
-    h.press(&discard);
+    tap(&mut |events| h.render(events), egui::Key::Enter, egui::Modifiers::NONE);
     h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Unstaged, "lines.txt").is_none()));
     assert_eq!(fs::read_to_string(&file).unwrap(), "a\nB\nb\nc\n");
     assert_eq!(h.git(&["show", ":lines.txt"]), "a\nB\nb\nc");
+    // lines.txt left Unstaged: the next file there takes the focus, with its own diff.
+    h.until(|e| e.diff_current);
+    assert_eq!(h.editor.displayed_file, Some((Group::Unstaged, "one.txt".into())));
 }

@@ -168,10 +168,11 @@ impl Editor {
                     }
                 });
                 crate::workspace_style::dialog_footer(ui, |ui| {
-                    let primary = ui.add_enabled(enabled, egui::Button::new(text("LineDiscardButton")));
+                    let primary = super::danger_button::show(ui, enabled, text("LineDiscardButton"));
                     let dismiss = ui.button(text("ActionCancel"));
-                    // Enter never discards unprompted: the review starts on Cancel.
-                    crate::workspace_style::dialog_initial_focus(ui, ("discard-lines", enabled), &[&dismiss]);
+                    // The review starts on its red Discard, so a fresh plain Enter discards (the
+                    // window drops held and Ctrl+Enter presses); stale lines move focus to Cancel.
+                    crate::workspace_style::dialog_initial_focus(ui, ("discard-lines", enabled), &[&primary, &dismiss]);
                     accept = primary.clicked();
                     cancel = dismiss.clicked();
                 });
