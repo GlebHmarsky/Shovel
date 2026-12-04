@@ -32,7 +32,7 @@ fn stage_and_unstage_keep_the_focused_file_while_an_older_full_read_is_held() {
     // Both a successful stale event and the cancelled native read must be ignored.
     h.editor
         .sender
-        .send(Event::Loaded(stale_generation, Box::new(Ok(stale)), None))
+        .send(Event::Loaded(stale_generation, Box::new(Ok(stale)), None, None))
         .unwrap();
     release.send(()).unwrap();
     h.until(|e| !e.loading);

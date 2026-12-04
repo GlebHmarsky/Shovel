@@ -773,3 +773,73 @@ fn shift_selects_a_file_range_window_focus_controls_its_color_and_select_all_tak
     assert_eq!(h.editor.focused.as_ref().unwrap().path, "one.txt");
     assert!(!h.editor.scheduler.has_accepted_work());
 }
+
+/// The file rows painted, by their accessible labels.
+fn file_rows(h: &mut Harness) -> Vec<String> {
+    let out = released(h.render(vec![]));
+    out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .filter(|label| ["Unstaged · ", "Staged · ", "Untracked · "].iter().any(|group| label.starts_with(group)))
+        .collect()
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn stage_moves_the_row_before_git_runs_and_a_failed_stage_puts_it_back_with_its_error() {
+    let mut h = Harness::new();
+    // The held lane keeps Git from starting: whatever moves now is the display alone.
+    let release = h.barrier();
+    h.stage("one.txt");
+    let shown = file_rows(&mut h);
+    assert!(shown.iter().any(|l| l == "Staged · Modified · one.txt"), "{shown:?}");
+    assert!(!shown.iter().any(|l| l == "Unstaged · Modified · one.txt"), "{shown:?}");
+    assert_eq!(h.editor.focused.as_ref().map(|e| (e.group, e.path.as_str())), Some((Group::Unstaged, "two.txt")));
+    assert!(h.editor.real_context().unwrap().change(Group::Unstaged, "one.txt").is_some());
+    // Another process holds the index lock, so `git add` fails.
+    let lock = h.editor.path.join(".git/index.lock");
+    fs::write(&lock, "").unwrap();
+    release.send(()).unwrap();
+    h.until(|e| !e.busy);
+    let shown = file_rows(&mut h);
+    assert!(shown.iter().any(|l| l == "Unstaged · Modified · one.txt"), "{shown:?}");
+    assert!(!shown.iter().any(|l| l == "Staged · Modified · one.txt"), "{shown:?}");
+    assert_eq!(h.editor.status, Some(text("ActionFailedShort")));
+    assert!(h.editor.verified.is_none() && h.editor.optimistic.is_empty());
+    fs::remove_file(lock).unwrap();
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn rapid_stage_and_unstage_clicks_on_moved_rows_end_exactly_as_git_status() {
+    let mut h = Harness::new();
+    fs::write(h.editor.path.join("new.txt"), "new\n").unwrap();
+    h.refresh();
+    h.until(|e| !e.loading && e.context.as_ref().is_some_and(|c| c.change(Group::Untracked, "new.txt").is_some()));
+    let release = h.barrier();
+    // Every click lands while Git has not run yet; the unstages act on rows only the display has.
+    h.stage("one.txt");
+    h.click("Staged · Modified · one.txt");
+    h.click(&text("CommitUnstage"));
+    h.click("Untracked · new.txt");
+    h.click(&text("CommitStage"));
+    h.stage("two.txt");
+    h.click("Staged · Modified · two.txt");
+    h.click(&text("CommitUnstage"));
+    h.stage("two.txt");
+    let shown = file_rows(&mut h);
+    for expected in ["Unstaged · Modified · one.txt", "Staged · Added · new.txt", "Staged · Modified · two.txt"] {
+        assert!(shown.iter().any(|l| l == expected), "{expected}: {shown:?}");
+    }
+    release.send(()).unwrap();
+    h.until(|e| !e.busy && !e.loading && !e.refresh_pending);
+    assert!(h.editor.status.as_deref() != Some(&text("ActionFailedShort")), "{:?}", h.editor.status);
+    let fresh = h.editor.git.working_copy(&h.editor.path, &Cancellation::default()).unwrap();
+    let rows = |entries: &[Change]| entries.iter().map(|e| (e.group, e.path.clone(), e.code)).collect::<Vec<_>>();
+    assert_eq!(rows(&h.editor.context.as_ref().unwrap().entries), rows(&fresh.entries));
+    assert_eq!(rows(&fresh.entries), [
+        (Group::Staged, "new.txt".into(), 'A'),
+        (Group::Staged, "two.txt".into(), 'M'),
+        (Group::Unstaged, "one.txt".into(), 'M'),
+    ]);
+    assert!(h.editor.verified.is_none());
+}

@@ -652,3 +652,43 @@ fn reused_directories_still_read_fresh_refs_and_reject_another_repository() {
     assert_eq!(review.repository.identity, verified.identity);
     assert_eq!(review.repository.head.as_deref(), Some(head.trim()));
 }
+
+#[test]
+fn reading_named_paths_again_equals_a_full_read_or_asks_for_one() {
+    let (temp, git) = fixture();
+    let root = temp.path();
+    for name in ["kept.txt", "edited.txt", "gone.txt", "staged.txt"] {
+        fs::write(root.join(name), "base
+").unwrap();
+    }
+    command(&git, root, &["add", "."]);
+    command(&git, root, &["commit", "-qm", "base"]);
+    fs::write(root.join("kept.txt"), "kept edit
+").unwrap();
+    fs::write(root.join("staged.txt"), "staged
+").unwrap();
+    command(&git, root, &["add", "staged.txt"]);
+    let cancel = Cancellation::default();
+    let context = git.working_copy(root, &cancel).unwrap();
+    // Worktree-only changes: an edit, a deletion, a new file in a new folder.
+    fs::write(root.join("edited.txt"), "edit
+").unwrap();
+    fs::remove_file(root.join("gone.txt")).unwrap();
+    fs::create_dir(root.join("new")).unwrap();
+    fs::write(root.join("new/file.txt"), "new
+").unwrap();
+    fs::write(root.join("staged.txt"), "staged, then edited
+").unwrap();
+    let paths = ["edited.txt", "gone.txt", "new", "staged.txt"].map(String::from).into();
+    let targeted = git.refresh_paths(&context, &paths, &cancel).unwrap().unwrap();
+    let full = git.working_copy(root, &cancel).unwrap();
+    assert_eq!(targeted.entries, full.entries);
+    assert!(full.entries.iter().any(|e| e.group == Group::Unstaged && e.path == "kept.txt"));
+    // Only the index was written, with the bytes the context has: nothing to read.
+    assert_eq!(git.refresh_paths(&full, &Default::default(), &cancel).unwrap().unwrap().entries, full.entries);
+    // An ignore file, or an index another tool changed, needs the full read.
+    let ignore = [".gitignore"].map(String::from).into();
+    assert!(git.refresh_paths(&full, &ignore, &cancel).unwrap().is_none());
+    command(&git, root, &["add", "edited.txt"]);
+    assert!(git.refresh_paths(&full, &paths, &cancel).unwrap().is_none());
+}
