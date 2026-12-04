@@ -71,8 +71,9 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
     painter.galley(egui::pos2(rect.left() + used + 6., rect.center().y - galley.size().y / 2.), galley, color);
 }
 
-/// Room for the merged-remote dot inside a local branch label.
-const REMOTE_MARK: f32 = 9.;
+/// Room for the icon inside a local branch label: the cloud after the name when the branch is
+/// in sync with its upstream, else the branch icon before it.
+const BRANCH_MARK: f32 = 13.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum RefKind {
@@ -496,7 +497,7 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
     let chip_width = |label: &RefLabel| {
         let text = ui.painter().layout_no_wrap(label.name.to_owned(), font.clone(), fg).size().x;
         text + 12.
-            + if label.remote.is_some() { REMOTE_MARK } else { 0. }
+            + if matches!(label.kind, RefKind::Current | RefKind::Local) { BRANCH_MARK } else { 0. }
             + if label.kind == RefKind::Tag { TAG_ICON } else { 0. }
     };
     let more_width = |hidden: usize| {
@@ -559,12 +560,19 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
             text_rect.min.x += TAG_ICON;
             tag_icon(ui, badge, badge_fg, badge_bg.is_some());
         }
-        if label.remote.is_some() {
-            // The merged remote: a small red-outlined dot at the label's end.
-            text_rect.max.x -= REMOTE_MARK;
-            let dot = egui::pos2(badge.right() - 4. - REMOTE_MARK / 2., badge.center().y);
-            let remote = if p.high_contrast { fg } else { p.diff_removed_text };
-            ui.painter().circle(dot, 3., p.diff_removed_background, Stroke::new(1.2, remote));
+        if matches!(label.kind, RefKind::Current | RefKind::Local) && badge.width() > BRANCH_MARK + 12. {
+            use crate::workspace_style::{BRANCH_GLYPH, icon, paint_glyph, paint_icon};
+            if label.remote.is_some() {
+                // In sync with its upstream: the name, then the cloud the sidebar gives remotes.
+                text_rect.max.x -= BRANCH_MARK;
+                let center = egui::pos2(badge.right() - 3. - BRANCH_MARK / 2., badge.center().y);
+                paint_icon(ui, center, icon::CLOUD, 12., badge_fg);
+            } else {
+                // Ahead, behind or with no upstream: the branch icon, then the name.
+                text_rect.min.x += BRANCH_MARK;
+                let center = egui::pos2(badge.left() + 3. + BRANCH_MARK / 2., badge.center().y);
+                paint_glyph(ui, center, BRANCH_GLYPH, 12., badge_fg);
+            }
         }
         label_text(ui, text_rect, label.name, font.clone(), badge_fg);
         x += width + 4.;
@@ -884,6 +892,55 @@ mod tests {
             (RefKind::Remote, "origin/feature", None),
             (RefKind::Tag, "v1", None),
         ]);
+    }
+
+    #[test]
+    fn in_sync_branches_end_in_a_cloud_and_other_local_branches_lead_with_the_branch_icon() {
+        let mut entry = entry();
+        entry.references = vec![
+            reference("refs/remotes/origin/master", None),
+            reference("refs/heads/master", Some("refs/remotes/origin/master")),
+            // Its upstream is on another commit: diverged, so its own label stays elsewhere.
+            reference("refs/heads/feature", Some("refs/remotes/origin/feature")),
+            reference("refs/heads/work", None),
+        ];
+        let ctx = egui::Context::default();
+        crate::workspace_style::install_icon_font(&ctx);
+        let palette = Palette::for_mode(false);
+        let out = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(900.);
+            show(ui, &entry, 1, Style {
+                list_focused: false,
+                worktree: std::path::Path::new(""),
+                selected: false,
+                peer: false,
+                incoming: false,
+                current_ref: Some("refs/heads/work"),
+                inline_description: false,
+                current_lane_color: None,
+                refs_right: false,
+            }, &palette);
+        });
+        let bounds = |wanted: &str| -> Vec<Rect> {
+            out.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.galley.mesh_bounds.translate(text.pos.to_vec2())),
+                _ => None,
+            }).collect()
+        };
+        let clouds = bounds(&crate::workspace_style::icon::CLOUD.to_string());
+        let branches = bounds(&crate::workspace_style::BRANCH_GLYPH.code.to_string());
+        let names = ["master", "feature", "work"].map(|name| bounds(name).first().copied().unwrap_or_else(|| panic!("no {name} text")));
+        // Only the graph's commit dot is a circle; ref labels have none.
+        let circles = out.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Circle(c) if (c.radius - 3.3).abs() > 0.01)).count();
+        out.drop_without_applying_deltas();
+        assert_eq!(circles, 0, "a ref label drew a circle");
+        let [master, feature, work] = names;
+        assert_eq!(clouds.len(), 1, "one cloud, on the in-sync master: {clouds:?}");
+        assert!(clouds[0].left() > master.right() && (clouds[0].center().y - master.center().y).abs() < 3., "the cloud follows master");
+        assert_eq!(branches.len(), 2, "feature and work lead with the branch icon: {branches:?}");
+        for name in [feature, work] {
+            assert!(branches.iter().any(|icon| icon.right() < name.left() && name.left() - icon.right() < 6.), "branch icon before {name:?}");
+        }
     }
 
     #[test]
