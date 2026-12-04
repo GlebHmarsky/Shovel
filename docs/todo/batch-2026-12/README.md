@@ -4,16 +4,14 @@ Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoK
 
 | Task | Priority | Size | Depends on |
 | --- | --- | --- | --- |
-| [1+4 toolbar dropdowns](01-04-toolbar-dropdowns.md) | P1 | M | none |
 | [2 auto fetch report](02-auto-fetch-report.md) | Report | S | none |
-| [5 operation banner](05-operation-banner.md) | P1 bug: 5b left (Local Changes) | S | none |
 | [6 busy buttons](06-busy-buttons.md) | P1 | M | 1+4, 5 |
 | [7 branch icon](07-branch-icon.md) | P1 | S | the owner's pick (A–D) |
 | [8 menu icons](08-menu-icons.md) | P2 | M | 7, 1+4 |
 | [9 sidebar icons](09-sidebar-icons.md) | P2 | M | 7 |
 | [10 flash audit](10-flash-audit.md) | Report | L | best after 5, 6, 12, 13 and 17 |
 | [11 settings cleanup](11-settings-cleanup.md) | P2 | M | your approval of the structure |
-| [13 commit panel](13-commit-panel.md) | P1 | L | 16 |
+| [13 commit panel](13-commit-panel.md) | P1 | L | built; the owner's OK on screenshots |
 | [14 message assist](14-message-assist.md) | P2 | L | 13, 15, 16 |
 | [15 recent messages](15-recent-messages.md) | P1 | M | 13, 16 |
 | [17 fast file operations](17-fast-file-operations.md) | P1; step 1 measured, step 2 needs approval | L | step 2: report approval |
