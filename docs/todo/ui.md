@@ -9,6 +9,8 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 - [ ] (owner) **P1** Owner review: the first tag color (muted blue-violet) is in; adjust it if it reads wrong.
 
+- [ ] **P2** Light theme: the commit message box shows no focus border, because `selection.stroke` uses the white selection text color.
+
 ## Toolbar and icons
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.86.0 - 2026-12-05
+
+- The commit subject has a Recent messages button: your own recent commits on any branch and messages you typed but did not commit (a failed commit, cleared or replaced text). Choosing one fills subject and description; Ctrl+Z puts back what was there.
+- While you type a commit message, Shovel suggests changed file names and names from the diff on screen; Tab or Enter inserts, Esc closes.
+- Local Changes: the filter bar is compact, with a magnifier and a smaller view-mode button. Click the magnifier or press Ctrl+F to open the filter; Esc or leaving it empty folds it back, and a typed filter keeps it open. The view-mode menu shows each mode's icon.
+- New: Delete remote branch… in the History remote-branch submenu and the sidebar's remote-branch menu. The review names the branch, the server and its commit; nothing is deleted if someone pushed to the branch since.
+- Fetching a remote from the sidebar while another remote's Fetch runs now queues it; a Fetch of the same remote is greyed with the reason.
+
 ## Rust 0.85.0 - 2026-12-05
 
 - Local Changes diff reads clean again: hover a block of changes for Stage and Discard (Unstage in Staged) in its corner, or select any text, even part of a line, to stage, unstage or discard every line it touches. Ctrl+C copies the selected text; with the diff focused, Enter stages and Delete discards. A new file stages or discards as one block.
