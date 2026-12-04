@@ -7,12 +7,45 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     let mut h = Harness::new();
     h.stage("one.txt");
     h.until(|e| !e.action_busy());
+    // The subject counter counts from 50 inside the field: hidden while empty, grey up to
+    // 50, yellow-orange from 51 and red from 73, and it never limits typing.
+    let counter = |h: &mut Harness, subject: &str| {
+        h.editor.draft.subject = subject.into();
+        let out = released(h.render(vec![]));
+        let field = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .find(|(_, node)| node.role() == egui::Role::TextInput && node.label() != Some(text("CommitFilterName").as_str()))
+            .and_then(|(_, node)| node.bounds()).unwrap();
+        let field = egui::Rect::from_min_max(egui::pos2(field.x0 as f32, field.y0 as f32), egui::pos2(field.x1 as f32, field.y1 as f32));
+        let mut texts = out.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(s) if field.contains_rect(s.visual_bounding_rect()) => Some(s),
+            _ => None,
+        });
+        let count = texts.find(|s| s.galley.text().parse::<i64>().is_ok())?;
+        // Right of the typed text, which ends before it.
+        let rect = count.visual_bounding_rect();
+        assert!(rect.left() > field.center().x && field.right() - rect.right() < 12., "{rect:?} in {field:?}");
+        let typed = out.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(s) if s.galley.text() == subject => Some(shape.clip_rect.intersect(s.visual_bounding_rect())),
+            _ => None,
+        }).unwrap();
+        assert!(typed.right() < rect.left(), "typed text {typed:?} runs under the counter {rect:?}");
+        Some((count.galley.text().to_owned(), count.galley.job.sections[0].format.color))
+    };
+    assert_eq!(counter(&mut h, ""), None);
+    let [(quiet, grey), (at, grey_too), (warn, orange), (still, orange_too), (over, red)] =
+        [10, 50, 51, 72, 73].map(|length| counter(&mut h, &"S".repeat(length)).unwrap());
+    assert_eq!([&*quiet, &*at, &*warn, &*still, &*over], ["40", "0", "-1", "-22", "-23"]);
+    let palette = crate::workspace_style::Palette::current_in(&h.ctx);
+    assert!(grey == palette.disabled && grey_too == grey);
+    assert!(orange == orange_too && orange != grey && red != orange && red != grey);
+    // A subject far past the field's width still keeps clear of the counter.
+    counter(&mut h, &"W".repeat(400)).unwrap();
     let legacy_subject = "S".repeat(82);
     h.editor.draft.subject = legacy_subject.clone();
     let out = released(h.render(vec![]));
     assert_eq!(h.editor.draft.subject, legacy_subject);
     assert!(out.shapes.iter().any(
-        |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-10")
+        |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-32")
     ));
     let tree = out.platform_output.accesskit_update.as_ref().unwrap();
     let filter = text("CommitFilterName");
@@ -27,6 +60,13 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     let description = bounds(egui::Role::MultilineTextInput);
     let amend = bounds(egui::Role::CheckBox);
     assert!(subject.y1 <= description.y0 && description.y1 <= amend.y0);
+    // The 72-column guide is drawn in the empty description only, not in the subject.
+    let guides = |top: f64, bottom: f64| out.shapes.iter().filter(|shape| matches!(&shape.shape,
+        egui::Shape::LineSegment { points, .. } if points[0].x == points[1].x
+            && f64::from(points[0].x) > subject.x0 + 300. && f64::from(points[0].x) < subject.x1 - 60.
+            && f64::from(points[0].y.max(shape.clip_rect.top())) >= top - 1.
+            && f64::from(points[1].y.min(shape.clip_rect.bottom())) <= bottom + 1.)).count();
+    assert_eq!((guides(subject.y0, subject.y1), guides(description.y0, description.y1)), (0, 1));
     let point = egui::pos2(
         (subject.x0 + 15.) as f32,
         ((subject.y0 + subject.y1) / 2.) as f32,
@@ -44,16 +84,17 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     }
     h.select_all();
     let out = released(h.render(vec![egui::Event::Text("S".repeat(82))]));
-    assert_eq!(h.editor.draft.subject, "S".repeat(72));
+    assert_eq!(h.editor.draft.subject, "S".repeat(82));
     assert!(
         out.shapes
             .iter()
-            .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "0"))
+            .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-32"))
     );
     h.select_all();
     h.render(vec![egui::Event::Paste("é".repeat(90))])
         .drop_without_applying_deltas();
-    let title = "é".repeat(72);
+    // No hard limit: the whole 90-character subject is kept and committed.
+    let title = "é".repeat(90);
     assert_eq!(h.editor.draft.subject, title);
     for pressed in [true, false] {
         h.render(vec![egui::Event::Key {
@@ -385,11 +426,55 @@ fn diff_remains_visible_during_selection_refresh_and_after_the_file_becomes_clea
     }));
     assert_visible(&mut h, "updated");
 
+    // A file that leaves the list outside Shovel hands the focus to its neighbour at once.
     fs::write(h.editor.path.join("two.txt"), "base\n").unwrap();
     h.refresh();
-    h.until(|editor| editor.focused.is_none() && !editor.loading);
-    assert!(!h.editor.diff_current);
-    assert_visible(&mut h, "updated");
+    h.until(|editor| !editor.loading && editor.focused.as_ref().is_some_and(|entry| entry.path == "one.txt"));
+    assert!(h.editor.diff.is_none() && h.editor.displayed_file.is_none(), "the removed file's diff is gone");
+    assert_eq!(h.editor.selection, BTreeSet::from([(Group::Unstaged, "one.txt".into())]));
+    h.until(|editor| editor.diff_current);
+    assert_visible(&mut h, "one");
+    // The last file leaving empties the pane at once.
+    fs::write(h.editor.path.join("one.txt"), "base\n").unwrap();
+    h.refresh();
+    h.until(|editor| !editor.loading && editor.focused.is_none());
+    assert!(h.editor.diff.is_none() && h.editor.displayed_file.is_none() && h.editor.selection.is_empty());
+    let output = released(h.render(vec![]));
+    let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Text(label) => Some(label.galley.text()),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert!(!texts.iter().any(|line| line.ends_with(" + one") || line.contains("one.txt")), "{texts:?}");
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn staging_or_unstaging_the_focused_file_moves_focus_to_the_next_file_in_its_list() {
+    let mut h = Harness::new();
+    let focus = |h: &Harness| h.editor.focused.as_ref().map(|entry| (entry.group, entry.path.clone()));
+    let diff_shows = |h: &mut Harness, line: &str| {
+        let output = released(h.render(vec![]));
+        output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(label) if label.galley.text().ends_with(line)))
+    };
+    // Staging one.txt selects two.txt below it in Unstaged, not one.txt in Staged.
+    h.stage("one.txt");
+    h.until(|e| !e.busy && e.diff_current);
+    assert_eq!(focus(&h), Some((Group::Unstaged, "two.txt".into())));
+    assert_eq!(h.editor.selection, BTreeSet::from([(Group::Unstaged, "two.txt".into())]));
+    assert!(diff_shows(&mut h, " + two") && !diff_shows(&mut h, " + one"));
+    // Staging the last unstaged file leaves Unstaged empty: no focus, an empty diff pane.
+    h.click(&text("CommitStage"));
+    h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.group(Group::Unstaged).is_empty()));
+    assert_eq!(focus(&h), None);
+    assert!(h.editor.diff.is_none() && !diff_shows(&mut h, " + two"));
+    // Unstaging moves along Staged the same way, to the file above when none is below.
+    h.click("Staged · Modified · two.txt");
+    h.until(|e| e.diff_current);
+    h.click(&text("CommitUnstage"));
+    h.until(|e| !e.busy && e.diff_current);
+    assert_eq!(focus(&h), Some((Group::Staged, "one.txt".into())));
+    assert!(diff_shows(&mut h, " + one") && !diff_shows(&mut h, " + two"));
 }
 
 #[test]

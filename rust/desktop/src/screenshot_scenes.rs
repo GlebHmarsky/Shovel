@@ -48,6 +48,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-combined", size: WINDOW, build: local_changes_combined },
     Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
+    Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
     Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
     Scene { name: "repository-tab-marker-picker", size: WINDOW, build: repository_tab_marker_picker },
     Scene { name: "repository-tabs-hover", size: WINDOW, build: repository_tabs_hover },
@@ -627,6 +628,15 @@ fn local_changes_long_description(shot: &mut Shot) {
     let body = (1..=40).map(|n| format!("Line {n}: the beacon pulses twice, waits, then retries with backoff.")).collect::<Vec<_>>().join("
 ");
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", &body);
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// A subject past 72 characters: it is kept whole, and the counter inside the field turns red.
+fn local_changes_long_subject(shot: &mut Shot) {
+    let repo = changes(shot);
+    let subject = "Retry the beacon pulse with exponential backoff when the harbour fog is thick";
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], subject, "");
     shot.settle();
     shot.keep(repo);
 }

@@ -87,7 +87,8 @@ fn stale_confirmation_disables_discard_and_delete_does_not_allow_commit_shortcut
             ..Default::default()
         },
     );
-    assert!(!h.editor.busy && h.editor.open);
+    // Discard has the focus, yet Ctrl+Enter neither commits nor discards.
+    assert!(!h.editor.busy && h.editor.open && h.editor.file_confirmation.is_some());
     assert_eq!(h.editor.context.as_ref().unwrap().repository.head, head);
     let result = process::run(
         &h.editor.git.request(&h.editor.path, ["add", "--", "file.txt"], Lifetime::AcceptedCommand, 65536),
@@ -234,7 +235,7 @@ fn selected_stash_confirms_frozen_paths_and_message_then_finishes_after_view_clo
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn commit_window_reviews_start_safe_and_tab_in_footer_order() {
+fn commit_window_reviews_start_on_their_answer_and_tab_in_footer_order() {
     use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
     use egui::{Key, Modifiers};
     let mut h = Harness::new();
@@ -265,27 +266,50 @@ fn commit_window_reviews_start_safe_and_tab_in_footer_order() {
     drop(render);
     assert!(h.editor.file_confirmation.is_none() && !h.editor.busy);
 
-    // A discard starts on Cancel: Enter and Escape both keep the file and
-    // return focus to the list, so Delete reviews again without a click.
+    // A discard starts on its Discard button. Escape and Cancel keep the file and return
+    // focus to the list, so Delete reviews again without a click.
     let discard = text("FileDiscardButton");
     h.click("Unstaged · Modified · file.txt");
-    for key in [Key::Enter, Key::Escape] {
+    for cancelled in [Key::Escape, Key::Tab] {
         h.key(Key::Delete, Modifiers::NONE);
         assert!(h.editor.file_confirmation.is_some());
         let mut render = |e| h.render(e);
-        assert_keyboard_path(&mut render, &cancel, &[&*close, &*discard, &*cancel]);
-        tap(&mut render, key, Modifiers::NONE);
+        assert_keyboard_path(&mut render, &discard, &[&*close, &*discard, &*cancel]);
+        if cancelled == Key::Tab {
+            // Cancel, the next control after Discard.
+            tap(&mut render, Key::Tab, Modifiers::NONE);
+            tap(&mut render, Key::Enter, Modifiers::NONE);
+        } else {
+            tap(&mut render, Key::Escape, Modifiers::NONE);
+        }
         drop(render);
         assert!(h.editor.file_confirmation.is_none() && !h.editor.busy);
     }
     assert_eq!(fs::read(h.editor.path.join("file.txt")).unwrap(), b"worktree\n");
     assert_eq!(h.editor.context.as_ref().unwrap().repository.head, head);
 
-    // Moving to Discard first is the deliberate confirmation.
+    // A Ctrl+Enter held from before the review (with no message, so nothing commits) does
+    // not answer it, even once Ctrl is let go; a fresh Enter discards.
+    h.editor.draft = Default::default();
+    h.editor.edited();
+    let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+    let enter = |pressed, modifiers| egui::Event::Key {
+        key: Key::Enter, physical_key: Some(Key::Enter), pressed, repeat: false, modifiers,
+    };
+    h.render(vec![enter(true, ctrl)]).drop_without_applying_deltas();
     h.key(Key::Delete, Modifiers::NONE);
-    h.key(Key::Tab, Modifiers::SHIFT);
+    assert!(h.editor.file_confirmation.is_some());
+    for modifiers in [ctrl, Modifiers::NONE, Modifiers::NONE] {
+        h.render(vec![enter(true, modifiers)]).drop_without_applying_deltas();
+    }
+    assert!(h.editor.file_confirmation.is_some() && !h.editor.busy);
+    h.render(vec![enter(false, Modifiers::NONE)]).drop_without_applying_deltas();
     h.key(Key::Enter, Modifiers::NONE);
     assert!(h.editor.file_confirmation.is_none() && h.editor.busy);
     h.until(|editor| !editor.busy);
     assert_eq!(fs::read(h.editor.path.join("file.txt")).unwrap(), b"staged\n");
+    // The discarded row left Unstaged: its neighbour there takes the focus and the diff.
+    h.until(|editor| editor.diff_current);
+    assert_eq!(h.editor.focused.as_ref().map(|entry| (entry.group, entry.path.as_str())), Some((Group::Unstaged, "other.txt")));
+    assert_eq!(h.editor.displayed_file, Some((Group::Unstaged, "other.txt".into())));
 }

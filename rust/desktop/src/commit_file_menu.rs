@@ -741,18 +741,15 @@ impl Editor {
                         || confirmation.message.len() <= 4096
                             && !confirmation.message.contains('\0'));
                 crate::workspace_style::dialog_footer(ui, |ui| {
-                    let primary = ui.add_enabled(
-                        enabled,
-                        egui::Button::new(text(if stash {
-                            "FileStashButton"
-                        } else {
-                            "FileDiscardButton"
-                        })),
-                    );
+                    let primary = if stash {
+                        ui.add_enabled(enabled, egui::Button::new(text("FileStashButton")))
+                    } else {
+                        super::danger_button::show(ui, enabled, text("FileDiscardButton"))
+                    };
                     let dismiss = ui.button(text("ActionCancel"));
-                    // A stash starts on its message. A discard starts on Cancel, so
-                    // Enter never discards unprompted, and returns there whenever the
-                    // reviewed targets turn stale or current again.
+                    // A stash starts on its message. A discard starts on its red Discard,
+                    // so a fresh plain Enter discards (the window drops held and Ctrl+Enter
+                    // presses while a review is open); stale targets move focus to Cancel.
                     match &field {
                         Some(field) => {
                             crate::workspace_style::dialog_initial_focus(ui, "stash", &[field])
@@ -760,7 +757,7 @@ impl Editor {
                         None => crate::workspace_style::dialog_initial_focus(
                             ui,
                             ("discard", enabled),
-                            &[&dismiss],
+                            &[&primary, &dismiss],
                         ),
                     }
                     accept = primary.clicked();
