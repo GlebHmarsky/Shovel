@@ -293,7 +293,7 @@ impl Dialogs {
                             ui.add(egui::Label::new(strings::format("RemoteBranchDeleteDetail", &[&short])).wrap());
                         });
                         workspace_style::dialog_footer(ui, |ui| {
-                            let delete = danger_button::show(ui, true, text("RemoteBranchDeleteConfirm"));
+                            let delete = crate::commit::danger_button::show(ui, true, text("RemoteBranchDeleteConfirm"));
                             let cancel = ui.button(text("Cancel"));
                             // A destructive review starts on Cancel: Enter never deletes unprompted.
                             workspace_style::dialog_initial_focus(ui, "delete-branch", &[&cancel]);
@@ -498,11 +498,6 @@ fn remote_field(ui: &mut egui::Ui, key: &str, value: &mut String) -> egui::Respo
     ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY))
         .labelled_by(label.id)
 }
-
-// The Local Changes Discard button: the same red fill for this destructive review.
-#[path = "commit_danger_button.rs"]
-#[allow(clippy::duplicate_mod)]
-mod danger_button;
 
 #[cfg(test)]
 #[path = "remote_tests.rs"]

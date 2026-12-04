@@ -982,7 +982,7 @@ pub(crate) mod screenshot_hooks;
 #[path = "commit_window.rs"]
 mod window;
 #[path = "commit_danger_button.rs"]
-mod danger_button;
+pub(crate) mod danger_button;
 /// The file list a row of `group` is drawn in under `mode`.
 fn list_of(mode: file_tree::ViewMode, group: Group) -> file_tree::Pane {
     match (mode, group) {

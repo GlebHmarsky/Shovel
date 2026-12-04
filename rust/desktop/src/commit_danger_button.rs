@@ -7,7 +7,7 @@ const FILL: egui::Color32 = egui::Color32::from_rgb(0xC4, 0x2B, 0x1C);
 
 /// Adds the destructive button. Disabled, or in high contrast (which has no red), it is an
 /// ordinary button. Hover lightens it, a press darkens it, and focus draws the outline.
-pub(super) fn show(ui: &mut egui::Ui, enabled: bool, label: String) -> egui::Response {
+pub(crate) fn show(ui: &mut egui::Ui, enabled: bool, label: String) -> egui::Response {
     let palette = crate::workspace_style::Palette::current(ui);
     let red = enabled && !palette.high_contrast;
     let button = if red {
