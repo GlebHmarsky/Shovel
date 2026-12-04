@@ -165,6 +165,14 @@ impl Editor {
         } else {
             None
         };
+        // Ctrl+F anywhere in Local Changes opens the file filter (History keeps its own).
+        if enabled
+            && !protected
+            && self.file_menu.is_none()
+            && ctx.input(|i| i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt && i.key_pressed(egui::Key::F))
+        {
+            self.open_file_search(&ctx);
+        }
         if !self.inline
             && enabled
             && self.confirm_amend.is_none()

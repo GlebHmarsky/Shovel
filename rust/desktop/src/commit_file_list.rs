@@ -51,7 +51,7 @@ const HEADER_HEIGHT: f32 = 28.;
 /// Neither file list gets shorter than three rows by dragging the splitter.
 pub(super) const MIN_LIST_HEIGHT: f32 = 3. * ROW_HEIGHT;
 /// While the message box grows, the file lists keep their headers and four rows each:
-/// the filter bar above the panes, then each pane's header and four rows.
+/// the filter bar above the panes (at its open height), then each pane's header and four rows.
 pub(super) const FILE_LISTS_MINIMUM: f32 = file_filter::BAR_HEIGHT + 2. * (HEADER_HEIGHT + 4. * ROW_HEIGHT) + 8.;
 
 /// The Unstaged list's height for its saved share of `lists`, leaving both lists their
@@ -97,8 +97,7 @@ impl Editor {
             // Headers and lists are placed at exact rectangles below the filter bar, so each
             // header sits flush against what is above it and nothing moves with the content.
             let mut region = ui.available_rect_before_wrap();
-            region.min.y += file_filter::BAR_HEIGHT;
-            self.show_file_toolbar(ui);
+            region.min.y += self.show_file_toolbar(ui);
             self.prepare_file_rows();
             let Some(mut rows) = self.file_view.rows.take() else { return };
             let mut picked = Picked::default();

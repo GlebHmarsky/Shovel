@@ -1,12 +1,20 @@
-//! The bar above the Local Changes file panes: a path filter at the left and the view
-//! mode menu at the right, plus the cached rows they produce (see `file_tree`).
+//! The bar above the Local Changes file panes, plus the cached rows it produces (see
+//! `file_tree`). Compact, it shows a magnifier and the view mode button at its right.
+//! The magnifier or Ctrl+F opens the path filter: the bar grows to [`BAR_HEIGHT`] and
+//! the magnifier slides left to lead the field (at once under Windows "reduce
+//! animations"). Esc, or leaving the field while it is empty, folds it back; a typed
+//! filter keeps it open so a filtered list is never hidden.
 use super::*;
 use crate::workspace_style::{Palette, icon, paint_icon};
 use file_tree::{Pane, PaneModel, ViewMode};
 use std::collections::HashSet;
 
-/// Height of the bar; it never changes, filtered or not.
+/// Height of the bar while the filter field shows.
 pub(super) const BAR_HEIGHT: f32 = 28.;
+/// Height of the bar with the field folded away.
+pub(super) const COMPACT_HEIGHT: f32 = 18.;
+/// Duration of the bar's growth and the magnifier's slide.
+const SLIDE_SECONDS: f32 = 0.12;
 
 #[derive(Clone)]
 enum Source {
@@ -67,9 +75,37 @@ pub(super) struct State {
     viewports: Vec<(Pane, f32, f32)>,
     /// The filter box ended the last frame focused. An Esc right after a click arrives
     /// before egui applies the box's lock, which would drop its focus first.
-    search_focused: bool,
+    pub search_focused: bool,
+    /// The magnifier or Ctrl+F opened the field; a typed filter keeps it open as well.
+    search_open: bool,
+    /// Give the field focus when it is next drawn.
+    focus_search: bool,
+    /// The last open or fold happens at once (Windows "reduce animations").
+    instant: bool,
 }
 impl State {
+    /// Whether the bar shows the filter field.
+    pub fn search_shown(&self) -> bool {
+        self.search_open || !self.filter.is_empty()
+    }
+    /// Shows the field and focuses it (the magnifier, Ctrl+F).
+    pub fn open_search(&mut self) {
+        if !self.search_shown() {
+            self.instant = crate::header_status::reduced_motion();
+        }
+        self.search_open = true;
+        self.focus_search = true;
+    }
+    /// Clears the filter and folds the field away.
+    fn close_search(&mut self) {
+        if self.search_shown() {
+            self.instant = crate::header_status::reduced_motion();
+        }
+        self.search_open = false;
+        self.focus_search = false;
+        self.search_focused = false;
+        self.filter.clear();
+    }
     fn lowered_filter(&self) -> String {
         self.filter.to_lowercase()
     }
@@ -148,9 +184,14 @@ impl Editor {
     pub fn take_file_view_change(&mut self) -> Option<&'static str> {
         std::mem::take(&mut self.file_view.mode_changed).then(|| self.file_view.mode.id())
     }
-    /// Esc in a filled filter box clears it instead of closing the Commit window.
+    /// Ctrl+F in Local Changes: show the filter field and focus it.
+    pub(super) fn open_file_search(&mut self, ctx: &egui::Context) {
+        self.file_view.open_search();
+        ctx.request_repaint();
+    }
+    /// Esc in the open filter field clears and folds it instead of closing the Commit window.
     pub(super) fn filter_takes_escape(&self, ctx: &egui::Context) -> bool {
-        !self.file_view.filter.is_empty()
+        self.file_view.search_shown()
             && (self.file_view.search_focused
                 || ctx.memory(|memory| memory.has_focus(State::search_id(&self.path, self.inline))))
     }
@@ -195,34 +236,72 @@ impl Editor {
             .collect()
     }
 
-    /// The filter box and the mode menu, in a bar of fixed height.
-    pub(super) fn show_file_toolbar(&mut self, ui: &mut egui::Ui) {
+    /// The bar: compact, or growing to [`BAR_HEIGHT`] while the filter field shows.
+    /// Returns its height this frame.
+    pub(super) fn show_file_toolbar(&mut self, ui: &mut egui::Ui) -> f32 {
         let p = Palette::current(ui);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), BAR_HEIGHT), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 0., p.panel);
-        ui.painter().hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1., p.border));
-        let menu = egui::Rect::from_center_size(egui::pos2(rect.right() - 20., rect.center().y), egui::vec2(32., 22.));
-        let field = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 5., rect.center().y - 11.),
-            egui::pos2(menu.left() - 6., rect.center().y + 11.),
-        );
-        self.filter_field(ui, field, &p);
-        self.mode_menu(ui, menu, &p);
-    }
-
-    fn filter_field(&mut self, ui: &mut egui::Ui, field: egui::Rect, p: &Palette) {
         let id = State::search_id(&self.path, self.inline);
         let focused = self.file_view.search_focused || ui.memory(|memory| memory.has_focus(id));
-        if focused && !self.file_view.filter.is_empty() && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.file_view.filter.clear();
-            ui.memory_mut(|memory| memory.request_focus(id));
+        if self.file_view.search_shown() && focused && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.file_view.close_search();
+            ui.memory_mut(|memory| memory.surrender_focus(id));
         }
-        let painter = ui.painter().with_clip_rect(field.intersect(ui.clip_rect()));
-        painter.rect(field, f32::from(crate::workspace_style::radius::SMALL), p.input, egui::Stroke::new(1., if focused { p.focus } else { p.border }), egui::StrokeKind::Inside);
-        paint_icon(ui, egui::pos2(field.left() + 11., field.center().y), icon::MAGNIFYING_GLASS, 13., p.muted);
+        let duration = if self.file_view.instant { 0. } else { SLIDE_SECONDS };
+        // Asked every frame, folded too, so the first opening already slides.
+        let shown = ui.ctx().animate_bool_with_time_and_easing(id.with("slide"), self.file_view.search_shown(), duration, egui::emath::easing::cubic_out);
+        let height = egui::lerp(COMPACT_HEIGHT..=BAR_HEIGHT, shown);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0., p.panel);
+        ui.painter().hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1., p.border));
+        let menu = egui::Rect::from_center_size(egui::pos2(rect.right() - 18., rect.center().y), egui::vec2(28., 16.));
+        // The field keeps 4 points above and below at full height and grows with the bar.
+        let half = (height - 8.) / 2.;
+        let field = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 5., rect.center().y - half),
+            egui::pos2(menu.left() - 6., rect.center().y + half),
+        );
+        self.filter_field(ui, (rect, field, menu), shown, &p);
+        self.mode_menu(ui, menu, &p);
+        height
+    }
+
+    /// The magnifier button while folded; the field it leads while open. `shown` runs
+    /// from 0 (folded) to 1 (open) as the bar grows.
+    fn filter_field(&mut self, ui: &mut egui::Ui, (bar, field, menu): (egui::Rect, egui::Rect, egui::Rect), shown: f32, p: &Palette) {
+        let id = State::search_id(&self.path, self.inline);
+        let corner = egui::pos2(menu.left() - 12., bar.center().y);
+        let glass = corner.lerp(egui::pos2(field.left() + 11., field.center().y), shown);
+        let focused = self.file_view.search_focused || ui.memory(|memory| memory.has_focus(id));
+        if shown > 0. {
+            let mut painter = ui.painter().with_clip_rect(bar.intersect(ui.clip_rect()));
+            painter.set_opacity(shown);
+            painter.rect(field, f32::from(crate::workspace_style::radius::SMALL), p.input, egui::Stroke::new(1., if focused { p.focus } else { p.border }), egui::StrokeKind::Inside);
+        }
+        if !self.file_view.search_shown() {
+            self.file_view.search_focused = false;
+            let button = ui.interact(egui::Rect::from_center_size(glass, egui::vec2(20., 16.)), id.with("open"), egui::Sense::click());
+            let name = text("CommitFilterOpen");
+            let keys = crate::context_menu::keys(ui.ctx(), egui::Modifiers::CTRL, egui::Key::F);
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
+            ui.ctx().accesskit_node_builder(button.id, |node| node.set_keyboard_shortcut(keys.as_str()));
+            hover_fill(ui, &button, false, p);
+            let color = if !ui.is_enabled() { p.disabled } else if button.hovered() { p.text } else { p.muted };
+            paint_icon(ui, glass, icon::MAGNIFYING_GLASS, 13., color);
+            if button.on_hover_text(format!("{name} ({keys})")).clicked() {
+                self.file_view.open_search();
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+        paint_icon(ui, glass, icon::MAGNIFYING_GLASS, 13., p.muted);
         let clear = egui::Rect::from_center_size(egui::pos2(field.right() - 11., field.center().y), egui::vec2(18., 18.));
         let text_rect = egui::Rect::from_min_max(egui::pos2(field.left() + 20., field.top() + 1.), egui::pos2(clear.left() - 2., field.bottom() - 1.));
+        if std::mem::take(&mut self.file_view.focus_search) {
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
         let hint = text("CommitFilterHint");
+        let opacity = ui.opacity();
+        ui.set_opacity(opacity * shown);
         let response = ui.put(
             text_rect,
             egui::TextEdit::singleline(&mut self.file_view.filter)
@@ -236,22 +315,22 @@ impl Editor {
                 .event_filter(egui::EventFilter { horizontal_arrows: true, escape: true, ..Default::default() })
                 .desired_width(text_rect.width()),
         );
-        self.file_view.search_focused = response.has_focus();
+        ui.set_opacity(opacity);
+        let had_focus = std::mem::replace(&mut self.file_view.search_focused, response.has_focus());
         let label = text("CommitFilterName");
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(label));
         if self.file_view.filter.is_empty() {
+            // Leaving an empty field folds it.
+            if had_focus && !response.has_focus() {
+                self.file_view.close_search();
+            }
             return;
         }
         // The clear control occupies reserved space, so the field never changes size.
         let clear = ui.interact(clear, id.with("clear"), egui::Sense::click());
         let name = text("CommitFilterClear");
         clear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &name));
-        if clear.hovered() || clear.has_focus() {
-            ui.painter().rect_filled(clear.rect.shrink(1.), f32::from(crate::workspace_style::radius::SMALL), if clear.is_pointer_button_down_on() { p.pressed } else { p.hover });
-        }
-        if clear.has_focus() {
-            ui.painter().rect_stroke(clear.rect.shrink(1.), f32::from(crate::workspace_style::radius::SMALL), egui::Stroke::new(1., p.focus), egui::StrokeKind::Inside);
-        }
+        hover_fill(ui, &clear, false, p);
         let color = if clear.hovered() { p.text } else { p.muted };
         paint_icon(ui, clear.rect.center(), icon::X, 13., color);
         if clear.on_hover_text(name).clicked() {
@@ -260,6 +339,8 @@ impl Editor {
         }
     }
 
+    /// A small icon button with a caret; its dropdown lists each mode with its icon and
+    /// name, the current one checked.
     fn mode_menu(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: &Palette) {
         let id = egui::Id::unique(("commit-file-view", &self.path, self.inline));
         let response = ui.interact(rect, id, egui::Sense::click());
@@ -267,30 +348,64 @@ impl Editor {
         let label = strings::format("CommitViewMenu", &[&text(current.label())]);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
-        if ui.is_enabled() && (open || response.hovered() || response.is_pointer_button_down_on()) {
-            ui.painter().rect_filled(rect, f32::from(crate::workspace_style::radius::SMALL), if open || response.is_pointer_button_down_on() { p.pressed } else { p.hover });
-        }
-        if response.has_focus() {
-            ui.painter().rect_stroke(rect, f32::from(crate::workspace_style::radius::SMALL), egui::Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
-        }
-        let color = if ui.is_enabled() { p.text } else { p.disabled };
-        paint_icon(ui, egui::pos2(rect.left() + 11., rect.center().y), mode_glyph(current), 16., color);
-        paint_icon(ui, egui::pos2(rect.right() - 8., rect.center().y + 1.), icon::CARET_DOWN, 9., color);
+        hover_fill(ui, &response, open, p);
+        let color = if !ui.is_enabled() { p.disabled } else if open || response.hovered() { p.text } else { p.muted };
+        paint_icon(ui, egui::pos2(rect.left() + 10., rect.center().y), mode_glyph(current), 14., color);
+        paint_icon(ui, egui::pos2(rect.right() - 7., rect.center().y + 1.), icon::CARET_DOWN, 8., color);
         let response = response.on_hover_text(&label);
-        let mut chosen = None;
-        egui::Popup::menu(&response).show(|ui| {
-            for mode in ViewMode::ALL {
-                if ui.add(egui::Button::selectable(mode == current, text(mode.label()))).clicked() {
+        let chosen = crate::context_menu::dropdown(&response, |ui| {
+            let names = ViewMode::ALL.map(|mode| text(mode.label()));
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let widest = names.iter().map(|name| ui.fonts_mut(|fonts| fonts.layout_no_wrap(name.clone(), font.clone(), egui::Color32::PLACEHOLDER).size().x)).fold(0., f32::max);
+            let mut chosen = None;
+            for (mode, name) in ViewMode::ALL.into_iter().zip(names) {
+                if mode_item(ui, mode, &name, mode == current, widest).clicked() {
                     chosen = Some(mode);
+                    ui.close();
                 }
             }
-        });
+            chosen
+        })
+        .flatten();
         if let Some(mode) = chosen.filter(|mode| *mode != current) {
             self.file_view.mode = mode;
             self.file_view.mode_changed = true;
             ui.ctx().request_repaint();
         }
     }
+}
+
+/// The hover, pressed and focus look of the bar's small buttons.
+fn hover_fill(ui: &egui::Ui, response: &egui::Response, open: bool, p: &Palette) {
+    let radius = f32::from(crate::workspace_style::radius::SMALL);
+    let rect = response.rect;
+    if ui.is_enabled() && (open || response.hovered() || response.is_pointer_button_down_on()) {
+        ui.painter().rect_filled(rect, radius, if open || response.is_pointer_button_down_on() { p.pressed } else { p.hover });
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
+    }
+}
+
+/// One mode in the dropdown: a check on the current one, the mode's icon, its name.
+fn mode_item(ui: &mut egui::Ui, mode: ViewMode, name: &str, selected: bool, widest: f32) -> egui::Response {
+    let height = ui.spacing().interact_size.y.max(22.);
+    // Sized to the longest name; the menu shrinks around it.
+    let width = widest + 58.;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
+    let visuals = ui.style().interact(&response);
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
+    }
+    let color = visuals.text_color();
+    if selected {
+        paint_icon(ui, egui::pos2(rect.left() + 11., rect.center().y), icon::CHECK, 12., color);
+    }
+    paint_icon(ui, egui::pos2(rect.left() + 31., rect.center().y), mode_glyph(mode), 14., color);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    ui.painter().text(egui::pos2(rect.left() + 44., rect.center().y), egui::Align2::LEFT_CENTER, name, font, color);
+    response
 }
 
 /// Each mode's icon: a list, a tree, or a list with check marks.
