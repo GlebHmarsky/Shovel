@@ -1573,11 +1573,11 @@ fn outline_distance(shape: Icon, p: egui::Pos2) -> f32 {
         Icon::Submarine => {
             // A capsule hull with three portholes, the conning tower and periscope on top and
             // the propeller at the stern.
-            let hull = (segment_distance(p, pos((4., 10.5)), pos((10., 10.5))) - 3.).abs() - 0.5;
-            let tower = lines(&[(6., 7.5), (6., 5.), (9.5, 5.), (9.5, 7.5)]);
-            let periscope = lines(&[(7.75, 5.), (7.75, 2.5), (10., 2.5)]);
-            let stern = lines(&[(13., 10.5), (14.5, 10.5)]).min(lines(&[(14.5, 8.5), (14.5, 12.5)]));
-            let ports = [4.5, 7., 9.5].into_iter().map(|x| (p - pos((x, 10.5))).length() - 0.75).fold(f32::MAX, f32::min);
+            let hull = (segment_distance(p, pos((4.5, 10.25)), pos((10., 10.25))) - 3.5).abs() - 0.5;
+            let tower = lines(&[(6., 6.75), (6., 4.25), (9.5, 4.25), (9.5, 6.75)]);
+            let periscope = lines(&[(7.75, 4.25), (7.75, 1.75), (10., 1.75)]);
+            let stern = lines(&[(13.5, 10.25), (15., 10.25)]).min(lines(&[(15., 8.25), (15., 12.25)]));
+            let ports = [5., 7.75, 10.5].into_iter().map(|x| (p - pos((x, 10.25))).length() - 0.8).fold(f32::MAX, f32::min);
             hull.min(tower).min(periscope).min(stern).min(ports)
         }
         Icon::Worktree => {
