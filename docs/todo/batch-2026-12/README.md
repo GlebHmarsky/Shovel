@@ -5,12 +5,9 @@ Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoK
 | Task | Priority | Size | Depends on |
 | --- | --- | --- | --- |
 | [6 busy buttons](06-busy-buttons.md) | P1 | M | 1+4, 5 |
-| [7 branch icon](07-branch-icon.md) | P1 | S | built (custom, owner's drawing); the owner's OK on screenshots |
 | [8 menu icons](08-menu-icons.md) | P2 | M | 7, 1+4 |
-| [9 sidebar icons](09-sidebar-icons.md) | P2 | M | built; the owner's OK on screenshots |
 | [10 flash audit](10-flash-audit.md) | Report | L | best after 5, 6, 12, 13 and 17 |
 | [11 settings cleanup](11-settings-cleanup.md) | P2 | M | parked: the owner discusses it last |
-| [13 commit panel](13-commit-panel.md) | P1 | L | rebuilt after feedback; the owner's OK on screenshots |
 | [14 message assist](14-message-assist.md) | P2 | L | 13, 15, 16 |
 | [15 recent messages](15-recent-messages.md) | P1 | M | 13, 16 |
 | [17 fast file operations](17-fast-file-operations.md) | P1; steps 1 and 2 shipped (0.83.0) | L | follow-ups only |
@@ -18,7 +15,6 @@ Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoK
 | [19 hunk staging](19-hunk-staging.md) | P1 | L | 12; best after 17 step 2 |
 | [20 window drag stutter](20-window-drag-stutter.md) | P1 bug | M | the owner checks on their side first |
 | [21 status block width](21-status-block-width.md) | P2 | S | after 1+4 (same file); best with 6 |
-| [23 in sync cloud](23-in-sync-cloud.md) | P2 | S | built with 9; the owner's OK |
 
 ## Order
 

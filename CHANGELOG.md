@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.84.0 - 2026-12-05
+
+- Local Changes: the commit message box joins subject and description in one box with hints inside, sits under the file lists in the left column, and leaves the diff the full height on the right. The empty description is one line high and grows up to about 10 lines. Enter in the subject moves to the description, Backspace at its start goes back, and a multi-line paste into the subject fills both. Commit sits at the right, Git hook output shows under the diff, and the subject counter reads its length against 50 (for example 35/50).
+- New branch icon, drawn after the owner's sketch, everywhere a branch is shown. Sidebar sections have their own icons: clouds for remotes, a submarine for submodules and a twig with commit rings for worktrees. In History, a branch in sync with its upstream ends in a small cloud instead of a red circle, and one that is ahead, behind or unpublished starts with the branch icon.
+
 ## Rust 0.83.1 - 2026-12-05
 
 - Git LFS files written in the last 2 seconds are always hashed again on refresh, so a same-size change made right after a refresh is never missed.
