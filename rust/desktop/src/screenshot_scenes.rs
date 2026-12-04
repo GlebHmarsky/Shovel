@@ -41,6 +41,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "activity-push-progress", size: WINDOW, build: activity_push_progress },
     Scene { name: "local-changes", size: WINDOW, build: local_changes },
     Scene { name: "local-changes-empty", size: WINDOW, build: local_changes_empty },
+    Scene { name: "local-changes-hunk-hover", size: WINDOW, build: local_changes_hunk_hover },
+    Scene { name: "local-changes-line-pick", size: WINDOW, build: local_changes_line_pick },
     Scene { name: "commit-window", size: WINDOW, build: commit_window },
     Scene { name: "conflict", size: WINDOW, build: conflict },
     Scene { name: "history-empty-repository", size: WINDOW, build: history_empty_repository },
@@ -560,6 +562,85 @@ fn local_changes_empty(shot: &mut Shot) {
     shot.app.open_commit();
     shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
     shot.settle();
+    shot.keep(repo);
+}
+
+/// Local Changes with `src/beacon.rs` changed in several blocks and its diff open.
+fn hunk_diff(shot: &mut Shot) -> Repo {
+    let repo = Repo::project();
+    let before = "pub fn pulse() {
+    retry()
+}
+
+fn retry() {
+    let delay = 1;
+    send(delay);
+}
+
+fn send(delay: u32) {
+    println!(\"pulse after {delay} s\");
+}
+";
+    repo.commit(ADA, "Send one pulse", &[("src/beacon.rs", before.as_bytes())]);
+    repo.write(
+        "src/beacon.rs",
+        "//! The harbour beacon.
+pub fn pulse() {
+    retry()
+}
+
+fn retry() {
+    let mut delay = 1;
+    while delay < 32 {
+        send(delay);
+        delay *= 2;
+    }
+}
+
+fn send(delay: u32) {
+    println!(\"pulse after {delay} s\");
+}
+",
+    );
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    repo.settle_index();
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.app.open_commit();
+    shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
+    shot.click("Unstaged · Modified · src/beacon.rs");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while shot.find(|node| node.label().is_some_and(|label| label.starts_with("Line 8 added:"))).is_none() {
+        assert!(std::time::Instant::now() < deadline, "the beacon diff did not show");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    shot.settle();
+    repo
+}
+
+/// The pointer on a block of changes: the block is outlined and offers Stage and Discard.
+fn local_changes_hunk_hover(shot: &mut Shot) {
+    let repo = hunk_diff(shot);
+    shot.hover = Some("Line 8 added:".into());
+    shot.keep(repo);
+}
+
+/// Text picked from inside one changed line to inside another: the characters are
+/// highlighted, every touched line is selected whole and the lines' buttons show.
+fn local_changes_line_pick(shot: &mut Shot) {
+    let repo = hunk_diff(shot);
+    let row = |shot: &mut Shot, prefix: &str| shot.find(|node| node.label().is_some_and(|label| label.starts_with(prefix))).expect("the diff line");
+    let advance = shot.ctx.fonts_mut(|fonts| fonts.glyph_width(&egui::FontId::monospace(12.), '0'));
+    // Two-digit old and new numbers and the marker come before the text.
+    let at = |rect: egui::Rect, column: usize| egui::pos2(rect.left() + 4. + (8 + column) as f32 * advance + 1., rect.center().y);
+    let (first, last) = (row(shot, "Line 7 added:"), row(shot, "Line 9 added:"));
+    let (from, to) = (at(first, 8), at(last, 12));
+    let press = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    shot.paint(vec![egui::Event::PointerMoved(from)]);
+    shot.paint(vec![press(true, from)]);
+    for step in 1..=6 {
+        shot.paint(vec![egui::Event::PointerMoved(from + (to - from) * step as f32 / 6.)]);
+    }
+    shot.paint(vec![press(false, to)]);
     shot.keep(repo);
 }
 

@@ -1,24 +1,48 @@
-//! Local Changes line staging: selected diff lines stage and discard through the queue.
+//! Local Changes hunk and line staging: hovered blocks and picked lines stage and discard through the queue.
 use super::*;
 
 impl Harness {
-    /// Clicks the enabled control or diff line whose accessible name is `label`.
-    fn press(&mut self, label: &str) {
+    /// The bounds of the (enabled, with `enabled`) control or diff line whose accessible name is `label`.
+    fn bounds(&mut self, label: &str, enabled: bool) -> egui::Rect {
         let out = self.render(vec![]);
         let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
-        let found = nodes.iter().find(|(_, node)| node.label() == Some(label) && !node.is_disabled() && node.bounds().is_some());
+        let found = nodes.iter().find(|(_, node)| node.label() == Some(label) && !(enabled && node.is_disabled()) && node.bounds().is_some());
         let Some(bounds) = found.and_then(|(_, node)| node.bounds()) else {
             let names = nodes.iter().filter_map(|(_, node)| node.label().map(str::to_owned)).collect::<Vec<_>>();
             out.drop_without_applying_deltas();
-            panic!("missing enabled {label}: {names:?}");
+            panic!("missing {label}: {names:?}");
         };
         out.drop_without_applying_deltas();
-        let at = egui::pos2((bounds.x0 + bounds.x1) as f32 / 2., (bounds.y0 + bounds.y1) as f32 / 2.);
+        egui::Rect::from_min_max(egui::pos2(bounds.x0 as f32, bounds.y0 as f32), egui::pos2(bounds.x1 as f32, bounds.y1 as f32))
+    }
+    /// Clicks the enabled control or diff line whose accessible name is `label`.
+    fn press(&mut self, label: &str) {
+        let at = self.bounds(label, true).center();
         self.render(vec![egui::Event::PointerMoved(at)]).drop_without_applying_deltas();
         for pressed in [true, false] {
             let event = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: self.modifiers };
             self.render(vec![event]).drop_without_applying_deltas();
         }
+    }
+    /// Rests the pointer on the diff line `label`, as hovering its block does.
+    fn hover(&mut self, label: &str) {
+        let at = self.bounds(label, false).center();
+        self.render(vec![egui::Event::PointerMoved(at)]).drop_without_applying_deltas();
+    }
+    /// Drags across characters `from..to` of the text of unified diff line `label`.
+    fn pick(&mut self, label: &str, from: usize, to: usize) {
+        let row = self.bounds(label, false);
+        let font = egui::FontId::monospace(self.editor.diff_view.font_size);
+        let advance = self.ctx.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+        // Two-digit old and new numbers and the marker come before the text.
+        let at = |column: usize| egui::pos2(row.left() + 4. + (8 + column) as f32 * advance + 1., row.center().y);
+        let press = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        self.render(vec![egui::Event::PointerMoved(at(from))]).drop_without_applying_deltas();
+        self.render(vec![press(true, at(from))]).drop_without_applying_deltas();
+        for column in from + 1..=to {
+            self.render(vec![egui::Event::PointerMoved(at(column))]).drop_without_applying_deltas();
+        }
+        self.render(vec![press(false, at(to))]).drop_without_applying_deltas();
     }
     fn lines_diff(&mut self, expected: &str) {
         let expected = expected.to_owned();
@@ -33,30 +57,47 @@ impl Harness {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_discard() {
+fn a_hovered_block_and_partly_picked_lines_stage_and_discard_exactly_those_lines() {
     use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
     let mut h = Harness::new();
     let file = h.editor.path.join("lines.txt");
-    fs::write(&file, "a\nb\nc\n").unwrap();
+    fs::write(&file, "alpha\nbeta\ngamma\n").unwrap();
     h.git(&["add", "lines.txt"]);
     h.git(&["commit", "-m", "lines"]);
-    fs::write(&file, "a\nB\nb\nc\nd\n").unwrap();
+    let changed = "alpha\nBETA one\nbeta\ngamma\ndelta two\nepsilon\n";
+    fs::write(&file, changed).unwrap();
     h.refresh();
     h.until(|e| !e.loading && e.current_context().is_some_and(|c| c.change(Group::Unstaged, "lines.txt").is_some()));
     h.click("Unstaged · Modified · lines.txt");
-    h.lines_diff("B");
+    h.lines_diff("BETA one");
 
-    // One added line of two is staged; the worktree keeps both.
-    h.press("Line 2 added: B");
-    h.press(&text("LineStage"));
+    // The first block's Stage takes that block only; the worktree keeps everything.
+    h.hover("Line 2 added: BETA one");
+    h.press(&text("HunkStageName"));
     h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Staged, "lines.txt").is_some()));
-    assert_eq!(h.git(&["show", ":lines.txt"]), "a\nB\nb\nc");
-    assert_eq!(fs::read_to_string(&file).unwrap(), "a\nB\nb\nc\nd\n");
+    assert_eq!(h.git(&["show", ":lines.txt"]), "alpha\nBETA one\nbeta\ngamma");
+    assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+
+    // Part of "delta two" stages that whole line, not "epsilon" beside it in the same block.
+    h.click("Unstaged · Modified · lines.txt");
+    h.lines_diff("delta two");
+    h.pick("Line 5 added: delta two", 2, 5);
+    h.press(&text("LineStage"));
+    // The diff updates as soon as Git finishes: "delta two" is no longer an unstaged change.
+    h.until(|e| {
+        !e.busy
+            && e.diff_current
+            && e.diff.as_ref().is_some_and(|diff| {
+                !diff.lines.iter().any(|line| line.kind == shovel_core::diff::LineKind::Added && line.text == "delta two")
+            })
+    });
+    assert_eq!(h.git(&["show", ":lines.txt"]), "alpha\nBETA one\nbeta\ngamma\ndelta two");
+    assert_eq!(fs::read_to_string(&file).unwrap(), changed);
 
     // Discard asks once with the file and line count and starts on Discard.
     h.click("Unstaged · Modified · lines.txt");
-    h.lines_diff("d");
-    h.press("Line 5 added: d");
+    h.lines_diff("epsilon");
+    h.pick("Line 6 added: epsilon", 1, 3);
     h.press(&text("LineDiscard"));
     assert!(h.editor.line_discard.is_some());
     let out = h.render(vec![]);
@@ -70,7 +111,7 @@ fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_discard()
     tap(&mut render, egui::Key::Escape, egui::Modifiers::NONE);
     drop(render);
     assert!(h.editor.line_discard.is_none() && !h.editor.busy);
-    assert_eq!(fs::read_to_string(&file).unwrap(), "a\nB\nb\nc\nd\n", "Escape keeps the file");
+    assert_eq!(fs::read_to_string(&file).unwrap(), changed, "Escape keeps the file");
 
     // The selection survives the review; Enter on its Discard removes only that line.
     h.press(&text("LineDiscard"));
@@ -85,8 +126,8 @@ fn selected_diff_lines_stage_and_discard_after_a_review_that_starts_on_discard()
     assert_eq!(buttons(&mut h), 1, "only the review's button is live behind the modal");
     tap(&mut |events| h.render(events), egui::Key::Enter, egui::Modifiers::NONE);
     h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Unstaged, "lines.txt").is_none()));
-    assert_eq!(fs::read_to_string(&file).unwrap(), "a\nB\nb\nc\n");
-    assert_eq!(h.git(&["show", ":lines.txt"]), "a\nB\nb\nc");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "alpha\nBETA one\nbeta\ngamma\ndelta two\n");
+    assert_eq!(h.git(&["show", ":lines.txt"]), "alpha\nBETA one\nbeta\ngamma\ndelta two");
     // lines.txt left Unstaged: the next file there takes the focus, with its own diff.
     h.until(|e| e.diff_current);
     assert_eq!(h.editor.displayed_file, Some((Group::Unstaged, "one.txt".into())));
