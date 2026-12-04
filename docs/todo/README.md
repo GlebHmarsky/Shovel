@@ -21,6 +21,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [testing.md](testing.md) | Test speed and suite size | — |
 | [performance.md](performance.md) | Startup and history speed, Continuous History, tab memory | P2: opening speed |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
+| [batch-2026-12/](batch-2026-12/README.md) | The owner's 24 requests of 2026-12-04, one file per task | Waiting for the owner's go-ahead |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |
 
 The full list from before 2026-11-29 (the R01–R74 rows) is in Git history; see [../archive.md](../archive.md). Do not copy it back. If an old row turns out to matter, add one fresh row here.
