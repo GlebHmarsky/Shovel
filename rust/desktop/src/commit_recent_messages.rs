@@ -34,6 +34,10 @@ impl Editor {
         ctx.data_mut(|data| data.get_temp_mut_or_default::<Recent>(id).clone())
     }
 
+    pub(super) fn recent_open(&self, ctx: &egui::Context) -> bool {
+        self.recent(ctx).0.lock().unwrap().open
+    }
+
     /// Opens the list and reads it again on a worker: `git log` for the user's commits,
     /// and the kept uncommitted messages.
     fn open_recent(&mut self, ctx: &egui::Context) {

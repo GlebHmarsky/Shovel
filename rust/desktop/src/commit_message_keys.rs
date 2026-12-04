@@ -11,6 +11,8 @@ use std::collections::HashMap;
 pub(super) enum Popup {
     /// The recent-messages list: Up, Down, Enter and Escape.
     Recent,
+    /// The suggestions: also Tab.
+    Suggestions,
 }
 
 #[derive(Default)]
@@ -55,7 +57,7 @@ impl egui::Plugin for Claims {
 }
 
 /// Whether an open `popup` takes `event`: presses and releases of its keys.
-fn claims(_popup: Popup, event: &egui::Event) -> bool {
+fn claims(popup: Popup, event: &egui::Event) -> bool {
     let egui::Event::Key { key, modifiers, .. } = event else {
         return false;
     };
@@ -63,6 +65,7 @@ fn claims(_popup: Popup, event: &egui::Event) -> bool {
         egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Escape => modifiers.is_none(),
         // Plain Enter chooses; Ctrl+Enter closes the popup instead of committing.
         egui::Key::Enter => !modifiers.alt,
+        egui::Key::Tab => popup == Popup::Suggestions && modifiers.is_none(),
         _ => false,
     }
 }

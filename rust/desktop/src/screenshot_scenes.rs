@@ -58,6 +58,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
     Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
+    Scene { name: "local-changes-suggestions", size: WINDOW, build: local_changes_suggestions },
     Scene { name: "local-changes-minimum", size: MINIMUM, build: local_changes_minimum },
     Scene { name: "commit-window-minimum", size: MINIMUM, build: commit_window_minimum },
     Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
@@ -836,6 +837,16 @@ fn local_changes_recent_messages(shot: &mut Shot) {
     shot.key(egui::Key::Delete, egui::Modifiers::NONE);
     shot.settle();
     shot.click(&crate::strings::text("CommitRecentMessages"));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// Suggestions under the caret while typing part of a changed file's name in the subject.
+fn local_changes_suggestions(shot: &mut Shot) {
+    let repo = changes(shot);
+    click_subject(shot);
+    shot.type_text("Retry the pulse in beac");
     shot.settle();
     shot.pointer_away();
     shot.keep(repo);

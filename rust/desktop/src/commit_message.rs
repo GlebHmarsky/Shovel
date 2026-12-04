@@ -4,6 +4,8 @@ use super::*;
 mod keys;
 #[path = "commit_recent_messages.rs"]
 mod recent;
+#[path = "commit_message_suggestions.rs"]
+mod suggest;
 pub(super) struct CommitReview {
     context: Arc<Context>,
     draft: drafts::Text,
@@ -212,6 +214,8 @@ impl Editor {
             {
                 self.choose_recent(&ctx, chosen, ids.0, ids.1);
             }
+            let caret = fields.caret.filter(|_| !self.recent_open(&ctx));
+            self.suggest(ui, owner, caret, pick(keys::Popup::Suggestions), ids);
             if let Some(push) = commit_shortcut {
                 self.request_primary_action(push, &ctx);
             }
@@ -380,6 +384,8 @@ struct Fields {
     recent: egui::Response,
     /// The subject's row: its field and the button.
     subject: egui::Rect,
+    /// The focused field's caret, when nothing is selected.
+    caret: Option<suggest::Caret>,
 }
 
 /// A field one row of `row` high: the subject, and the empty description.
@@ -435,7 +441,7 @@ fn message_box(
     let palette = crate::workspace_style::Palette::current(ui);
     let background = ui.painter().add(egui::Shape::Noop);
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let (subject, recent, measured, rect) = ui
+    let (subject, recent, measured, rect, caret) = ui
         .scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             let top = ui.cursor().min.y;
@@ -452,7 +458,15 @@ fn message_box(
             measured.line = subject.response.response.rect.height();
             let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.min_rect().bottom());
             changed |= output.response.response.changed();
-            (subject, recent, measured, rect)
+            let caret = [(suggest::Field::Subject, &subject), (suggest::Field::Description, &output)]
+                .into_iter()
+                .find(|(_, field)| field.response.response.has_focus())
+                .and_then(|(field, output)| {
+                    let range = output.cursor_range.filter(|range| range.primary == range.secondary)?;
+                    let rect = output.galley.pos_from_cursor(range.primary).translate(output.galley_pos.to_vec2());
+                    Some(suggest::Caret { field, index: range.primary.index.0, at: rect.left_bottom(), top: rect.top() })
+                });
+            (subject, recent, measured, rect, caret)
         })
         .inner;
     changed |= subject.response.response.changed();
@@ -496,7 +510,7 @@ fn message_box(
     );
     // The whole row, button included: the recent-messages list is as wide as the box.
     let subject = subject.response.response.rect.union(recent.rect);
-    Fields { changed, measured, recent, subject }
+    Fields { changed, measured, recent, subject, caret }
 }
 
 /// A paste of several lines into the subject: the event keeps the first line, and the

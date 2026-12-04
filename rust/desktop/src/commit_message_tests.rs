@@ -262,6 +262,16 @@ fn tap(h: &mut Harness, key: egui::Key, modifiers: egui::Modifiers) {
     }
 }
 
+fn focus_subject(h: &mut Harness) {
+    let out = released(h.render(vec![]));
+    let subject = node(&out, egui::Role::TextInput, None);
+    let point = subject.left_center() + egui::vec2(20., 0.);
+    h.render(vec![egui::Event::PointerMoved(point)]).drop_without_applying_deltas();
+    for pressed in [true, false] {
+        h.render(vec![button(point, pressed)]).drop_without_applying_deltas();
+    }
+}
+
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn recent_messages_list_own_commits_and_a_failed_message_and_one_undo_restores_the_fields() {
@@ -298,4 +308,26 @@ fn recent_messages_list_own_commits_and_a_failed_message_and_one_undo_restores_t
     // One Ctrl+Z puts back both fields.
     tap(&mut h, egui::Key::Z, egui::Modifiers { ctrl: true, command: true, ..Default::default() });
     assert_eq!(h.editor.draft, drafts::Text { subject: "Work in progress".into(), description: "Half done".into() });
+}
+
+#[test]
+fn typing_part_of_a_changed_file_suggests_it_tab_inserts_and_escape_closes() {
+    let mut h = Harness::new();
+    focus_subject(&mut h);
+    h.render(vec![egui::Event::Text("Fix tw".into())]).drop_without_applying_deltas();
+    assert!(buttons(&released(h.render(vec![]))).contains(&"two.txt".to_owned()));
+    tap(&mut h, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(h.editor.draft.subject, "Fix two.txt");
+    h.render(vec![egui::Event::Text(" and ne".into())]).drop_without_applying_deltas();
+    // "ne" is inside "one.txt": a word containing the typed text is suggested too.
+    assert!(buttons(&released(h.render(vec![]))).contains(&"one.txt".to_owned()));
+    // Escape closes the suggestions, not the Commit window.
+    tap(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(h.editor.open);
+    assert!(!buttons(&released(h.render(vec![]))).contains(&"one.txt".to_owned()));
+    // With the popup closed, Enter moves to the description as before.
+    tap(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    h.render(vec![egui::Event::Text("Body".into())]).drop_without_applying_deltas();
+    assert_eq!(h.editor.draft.subject, "Fix two.txt and ne");
+    assert_eq!(h.editor.draft.description, "Body");
 }
