@@ -633,17 +633,24 @@ impl Workspace {
                 .and_then(|v| v.as_u64())
                 .unwrap_or(shovel_core::settings::AUTO_FETCH_DEFAULT_SECONDS)
                 .clamp(10, 3600),
+            &self.settings,
             self.tabs.iter().filter_map(Tab::observed_snapshot),
             self.git.clone(),
             &self.scheduler,
         ) {
             if result.succeeded {
                 changed.push(result.path.clone());
+                // Inactive tabs show these until their own comparison runs again.
+                for tab in self.tabs.iter().filter(|tab| Self::same_path(&tab.path, &result.path)) {
+                    self.tab_markers.record_fetch(tab.id, result.counts.clone(), result.fetched_at);
+                }
             }
             self.operations.record_background(result);
         }
         for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
-            tab.divergence.poll(ctx);
+            if tab.divergence.poll(ctx) {
+                self.tab_markers.compared(tab.id);
+            }
             if Some(tab.id) == protected_owner {
                 continue;
             }

@@ -796,16 +796,18 @@ impl Git {
             Lifetime::AcceptedCommand,
         )
     }
+    /// A cancellable fetch of `remote`, or of the default remote when `None`.
     pub fn automatic_fetch(
         &self,
         context: &Context,
+        remote: Option<String>,
         cancel: &Cancellation,
         output: Option<process::OutputCallback>,
     ) -> Result<Completed, Error> {
         self.execute_network_inner(
             context,
             &Action::Fetch {
-                remote: None,
+                remote,
                 all: false,
             },
             None,

@@ -1,16 +1,38 @@
 //! Background fetch owns cancellable work; accepted user commands preempt it.
+//!
+//! A tab is first fetched soon after it has been read (startup, or a newly opened tab),
+//! staggered, then every interval. After the PC sleeps every tab is fetched soon again.
 use eframe::egui;
 use shovel_core::{
+    divergence::State,
     git::{Git, Snapshot},
     process::Cancellation,
     scheduler::{Lane, Outcome, Scheduler},
+    settings::Settings,
 };
 use std::{
-    collections::HashMap,
-    path::PathBuf,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, mpsc},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
+
+/// The first fetch of a newly read tab, and the first after a wake, waits this long so
+/// startup reads and the network come first.
+const FIRST_DELAY: Duration = Duration::from_secs(5);
+/// Later first fetches are this far apart; at most two run at once either way.
+const STAGGER: Duration = Duration::from_secs(3);
+/// The wall clock moving this much further than the monotonic clock between two frames,
+/// or a frame arriving this late, means the PC slept.
+const RESUME_JUMP: Duration = Duration::from_secs(60);
+
+/// The checked-out branch's comparison right after an automatic fetch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Counts {
+    pub branch: Option<String>,
+    pub state: State,
+}
+
 #[derive(Default)]
 pub struct Finished {
     pub path: PathBuf,
@@ -21,10 +43,46 @@ pub struct Finished {
     pub remote: Option<String>,
     /// Its one-line result ("Already up to date", "3 new commits", "Failed: …").
     pub result: Option<String>,
+    /// Ahead and behind after a successful fetch, for the tab strip.
+    pub counts: Option<Counts>,
+    /// When Git last wrote `FETCH_HEAD`, after this fetch.
+    pub fetched_at: Option<SystemTime>,
+}
+
+/// When Git last fetched in this worktree, by anyone: `FETCH_HEAD`'s modification time.
+pub fn last_fetch(git_directory: &Path) -> Option<SystemTime> {
+    std::fs::metadata(git_directory.join("FETCH_HEAD"))
+        .and_then(|metadata| metadata.modified())
+        .ok()
+}
+
+/// The remote saved in the repository's Fetch options, when it still exists.
+fn saved_remote(settings: &Settings, snapshot: &Snapshot) -> Option<String> {
+    const FETCH: u64 = 2;
+    settings
+        .get("NetworkActions")?
+        .as_array()?
+        .iter()
+        .find(|entry| {
+            entry["Action"].as_u64() == Some(FETCH)
+                && entry["Path"]
+                    .as_str()
+                    .is_some_and(|p| crate::Workspace::same_path(Path::new(p), &snapshot.worktree))
+        })
+        .filter(|entry| entry["ExplicitTarget"].as_bool() == Some(true))
+        .and_then(|entry| entry["Remote"].as_str())
+        .filter(|remote| snapshot.remotes.iter().any(|r| r == remote))
+        .map(str::to_owned)
 }
 
 pub struct Controller {
     due: HashMap<PathBuf, Instant>,
+    /// Worktrees given their first fetch this session; later ones wait an interval.
+    seen: HashSet<PathBuf>,
+    /// The next free slot for a first fetch.
+    next_first: Option<Instant>,
+    /// The last frame's clocks and the wake it asked for, to notice a sleep.
+    clock: Option<(Instant, SystemTime, Option<Instant>)>,
     interval: Option<Duration>,
     active: HashMap<u64, (PathBuf, Cancellation)>,
     tx: mpsc::Sender<(u64, Finished)>,
@@ -39,6 +97,9 @@ impl Default for Controller {
         let (tx, rx) = mpsc::channel();
         Self {
             due: Default::default(),
+            seen: Default::default(),
+            next_first: None,
+            clock: None,
             interval: None,
             active: Default::default(),
             tx,
@@ -51,6 +112,7 @@ impl Default for Controller {
 impl Controller {
     #[cfg(test)]
     pub(crate) fn due_now(&mut self, path: PathBuf) {
+        self.seen.insert(path.clone());
         self.due
             .insert(path, Instant::now() - Duration::from_secs(1));
     }
@@ -60,17 +122,49 @@ impl Controller {
     pub fn forget(&mut self, path: &std::path::Path) {
         self.due
             .retain(|p, _| !crate::Workspace::same_path(p, path));
+        self.seen
+            .retain(|p| !crate::Workspace::same_path(p, path));
     }
     pub fn cancel(&self) {
         for (_, cancel) in self.active.values() {
             cancel.cancel();
         }
     }
+    /// The next staggered slot for a first fetch.
+    fn first_slot(&mut self, now: Instant) -> Instant {
+        let slot = self
+            .next_first
+            .filter(|slot| *slot > now + FIRST_DELAY)
+            .unwrap_or(now + FIRST_DELAY);
+        self.next_first = Some(slot + STAGGER);
+        slot
+    }
+    /// After a sleep every tab fetches soon, staggered, instead of at its old time.
+    fn notice_sleep(&mut self, now: Instant) {
+        let wall = SystemTime::now();
+        if let Some((last, last_wall, wake)) = self.clock {
+            let monotonic = now.saturating_duration_since(last);
+            let elapsed = wall.duration_since(last_wall).unwrap_or_default();
+            let overslept = wake.is_some_and(|wake| now > wake + RESUME_JUMP);
+            if elapsed > monotonic + RESUME_JUMP || overslept {
+                self.next_first = None;
+                let mut paths: Vec<_> = self.due.iter().map(|(p, d)| (*d, p.clone())).collect();
+                paths.sort();
+                for (_, path) in paths {
+                    let slot = self.first_slot(now);
+                    self.due.insert(path, slot);
+                }
+            }
+        }
+        self.clock = Some((now, wall, None));
+    }
+    #[allow(clippy::too_many_arguments)]
     pub fn tick<'a>(
         &mut self,
         ctx: &egui::Context,
         enabled: bool,
         seconds: u64,
+        settings: &Settings,
         snapshots: impl Iterator<Item = &'a Snapshot>,
         git: Option<Arc<Git>>,
         scheduler: &Scheduler,
@@ -87,10 +181,12 @@ impl Controller {
         }
         if !enabled {
             self.interval = None;
+            self.clock = None;
             self.due.clear();
             self.cancel();
             return completed;
         }
+        self.notice_sleep(now);
         if self
             .interval
             .replace(interval)
@@ -109,15 +205,18 @@ impl Controller {
             if snapshot.remotes.is_empty() || !snapshot.operations.is_empty() {
                 continue;
             }
-            let due = self
-                .due
-                .get(&snapshot.worktree)
-                .copied()
-                .unwrap_or_else(|| {
-                    let initial = now + interval;
+            let due = match self.due.get(&snapshot.worktree) {
+                Some(due) => *due,
+                None => {
+                    let initial = if self.seen.insert(snapshot.worktree.clone()) {
+                        self.first_slot(now)
+                    } else {
+                        now + interval
+                    };
                     self.due.insert(snapshot.worktree.clone(), initial);
                     initial
-                });
+                }
+            };
             if due > now {
                 wake = Some(wake.map_or(due, |old: Instant| old.min(due)));
             } else if !self
@@ -130,6 +229,9 @@ impl Controller {
         }
         if let Some(next) = wake {
             ctx.request_repaint_after(next - now);
+        }
+        if let Some(clock) = &mut self.clock {
+            clock.2 = wake;
         }
         candidates.sort_by_key(|(due, _)| *due);
         for (_, snapshot) in candidates
@@ -150,6 +252,7 @@ impl Controller {
             let dp = path.clone();
             let expected = snapshot.identity.clone();
             let board = self.progress.clone();
+            let saved = saved_remote(settings, snapshot);
             let (_, accepted) = scheduler.submit(
                 snapshot.identity.fingerprint.clone(),
                 shovel_core::case::path_key(&snapshot.common_directory),
@@ -159,6 +262,7 @@ impl Controller {
                     let key = crate::header_status::Key::Automatic(path.clone());
                     let mut remote = None;
                     let mut before = None;
+                    let mut chosen = None;
                     let result = (|| {
                         if shovel_core::identity::read(&path)? != expected {
                             return Err(shovel_core::network::Error::Code("ActionIdentityChanged"));
@@ -167,23 +271,35 @@ impl Controller {
                         if context.repository.identity != expected {
                             return Err(shovel_core::network::Error::Code("ActionIdentityChanged"));
                         }
+                        // The saved Fetch options' remote while it exists, else Git's default.
+                        chosen = saved.filter(|saved| context.remotes.iter().any(|r| &r.name == saved));
                         // The header names the remote; the fetch itself resolves it again.
-                        if let Ok(fetched) = g.default_fetch(&context, &token) {
+                        if let Ok(fetched) = chosen.clone().map(Ok).unwrap_or_else(|| g.default_fetch(&context, &token)) {
                             board.set_remote(&key, fetched.clone());
                             remote = Some(fetched);
                         }
-                        let fetched = g.automatic_fetch(&context, &token, Some(board.observe(key.clone(), &ctx, None)));
+                        let fetched = g.automatic_fetch(&context, chosen.clone(), &token, Some(board.observe(key.clone(), &ctx, None)));
                         before = Some(context.repository);
                         fetched
                     })();
                     board.forget(&key);
                     let mut line;
+                    let mut counts = None;
+                    let mut fetched_at = None;
                     let (succeeded, mut status, output) = match result {
                         Ok(mut result) => {
-                            let fetch = shovel_core::network::Action::Fetch { remote: None, all: false };
+                            let fetch = shovel_core::network::Action::Fetch { remote: chosen, all: false };
                             let news = before.as_ref().and_then(|before| crate::activity_record::news(&g, before, &fetch, &result));
                             line = Some(crate::activity_record::prepare_git(&mut result, news));
                             let ok = result.succeeded() && !result.has_conflicts;
+                            if ok && let Ok(updated) = &result.updated {
+                                // Every open tab's counts come from here, not only the selected one's.
+                                counts = g.divergence(updated, &token).ok().map(|state| Counts {
+                                    branch: updated.branch.clone(),
+                                    state,
+                                });
+                                fetched_at = last_fetch(&updated.git_directory);
+                            }
                             let status = match (ok, result.warning.is_some()) {
                                 (true, true) => "RustActionWarning",
                                 (true, false) => "RustAutoFetchDone",
@@ -210,6 +326,8 @@ impl Controller {
                             output,
                             remote,
                             result: line,
+                            counts,
+                            fetched_at,
                         },
                     ));
                     ctx.request_repaint();
@@ -286,6 +404,7 @@ mod tests {
                     &ctx,
                     true,
                     60,
+                    &Settings::default(),
                     std::iter::once(snapshot),
                     Some(git.clone()),
                     &scheduler,
@@ -354,6 +473,8 @@ mod tests {
                 now - Duration::from_secs(index as u64 + 1),
             );
         }
+        // The base was fetched before; it waits a whole interval.
+        controller.seen.insert(base.worktree.clone());
         let scheduler = Scheduler::default();
         let ctx = egui::Context::default();
         let tick = |c: &mut Controller| {
@@ -361,6 +482,7 @@ mod tests {
                 &ctx,
                 true,
                 60,
+                &Settings::default(),
                 snapshots.iter().chain(std::iter::once(&base)),
                 Some(git.clone()),
                 &scheduler,
@@ -419,6 +541,7 @@ mod tests {
                 &ctx,
                 true,
                 seconds,
+                &Settings::default(),
                 std::iter::once(&snapshot),
                 Some(git.clone()),
                 &scheduler,
@@ -437,6 +560,7 @@ mod tests {
             &ctx,
             false,
             10,
+            &Settings::default(),
             std::iter::from_fn(|| panic!("disabled fetch visited a tab")),
             Some(git.clone()),
             &scheduler,
@@ -463,6 +587,7 @@ mod tests {
             &ctx,
             true,
             10,
+            &Settings::default(),
             std::iter::empty(),
             Some(git.clone()),
             &scheduler,
@@ -471,5 +596,89 @@ mod tests {
         assert_eq!(&completed[0].path, path);
         assert!(completed[0].succeeded);
         assert!(controller.due.is_empty());
+    }
+
+    #[test]
+    fn first_fetches_come_soon_and_staggered_and_again_after_a_sleep() {
+        let fixture = crate::history_view::tests::Fixture::new();
+        fixture.command(&["remote", "add", "origin", "unused-local-remote"], &[]);
+        let snapshot = fixture
+            .git
+            .inspect(&fixture.root, &Cancellation::default())
+            .unwrap();
+        let mut other = snapshot.clone();
+        other.worktree = other.worktree.join("other");
+        let git = Arc::new(fixture.git.clone());
+        let ctx = egui::Context::default();
+        let scheduler = Scheduler::default();
+        let mut controller = Controller::default();
+        let tick = |controller: &mut Controller, seconds| {
+            controller.tick(
+                &ctx,
+                true,
+                seconds,
+                &Settings::default(),
+                [&snapshot, &other].into_iter(),
+                Some(git.clone()),
+                &scheduler,
+            );
+        };
+        let before = Instant::now();
+        tick(&mut controller, 600);
+        let first = controller.due[&snapshot.worktree];
+        assert!(first >= before + FIRST_DELAY && first <= Instant::now() + FIRST_DELAY);
+        assert_eq!(controller.due[&other.worktree], first + STAGGER);
+        // Later timers, an interval change included, wait a whole interval.
+        let before = Instant::now();
+        tick(&mut controller, 300);
+        assert!(controller.due.values().all(|due| *due >= before + Duration::from_secs(300)));
+        // The wall clock jumped an hour past the monotonic one: the PC slept.
+        controller.clock = Some((Instant::now(), SystemTime::now() - Duration::from_secs(3600), None));
+        tick(&mut controller, 300);
+        let latest = Instant::now() + FIRST_DELAY + STAGGER;
+        assert!(controller.due.values().all(|due| *due <= latest), "fetch soon after waking");
+        assert!(scheduler.records().is_empty(), "nothing was due yet");
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn fetches_the_saved_fetch_remote_and_reports_counts_and_fetch_time() {
+        use crate::history_view::tests::Fixture;
+        let fixture = Fixture::with_origin();
+        let remote = fixture._temp.path().join("remote.git");
+        fixture.command(&["remote", "add", "mirror", remote.to_str().unwrap()], &[]);
+        let git = Arc::new(fixture.git.clone());
+        let snapshot = git.inspect(&fixture.root, &Cancellation::default()).unwrap();
+        let mut settings = Settings::default();
+        settings.set(
+            "NetworkActions",
+            serde_json::json!([{
+                "Path": snapshot.worktree.to_string_lossy(), "Action": 2, "Branch": "main",
+                "SourceBranch": "main", "Remote": "mirror", "RemoteBranch": "main",
+                "ExplicitTarget": true,
+            }]),
+        );
+        let mut controller = Controller::default();
+        let scheduler = Scheduler::default();
+        let ctx = egui::Context::default();
+        controller.due_now(snapshot.worktree.clone());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let result = loop {
+            let mut results = controller.tick(&ctx, true, 60, &settings, std::iter::once(&snapshot), Some(git.clone()), &scheduler);
+            if let Some(result) = results.pop() {
+                break result;
+            }
+            assert!(Instant::now() < deadline, "automatic fetch did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(result.succeeded, "{}", result.output);
+        assert_eq!(result.remote.as_deref(), Some("mirror"));
+        assert_eq!(
+            fixture.command(&["for-each-ref", "--format=%(refname)", "refs/remotes"], &[]),
+            "refs/remotes/mirror/main",
+            "Git's default remote, origin, was not fetched"
+        );
+        assert_eq!(result.counts, Some(Counts { branch: Some("main".into()), state: State::NoUpstream }));
+        assert!(result.fetched_at.is_some_and(|time| time == last_fetch(&snapshot.git_directory).unwrap()));
     }
 }

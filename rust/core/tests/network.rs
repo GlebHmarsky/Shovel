@@ -547,7 +547,7 @@ fn fetch_honors_configured_ssh_and_keeps_local_transport_usable() {
         command(&f.git, &f.root, &["update-ref", "-d", "refs/remotes/origin/main"]);
         let review = f.git.prepare_network(&f.root, &cancel).unwrap();
         let fetched = if automatic {
-            f.git.automatic_fetch(&review, &cancel, None)
+            f.git.automatic_fetch(&review, None, &cancel, None)
         } else {
             f.git.execute_network(&review, &fetch(), None, None)
         }
@@ -608,11 +608,11 @@ fn automatic_fetch_updates_refs_without_touching_worktree_and_honors_cancellatio
         });
     let token = Cancellation::default();
     token.cancel();
-    assert!(git.automatic_fetch(&review, &token, None).is_err());
+    assert!(git.automatic_fetch(&review, None, &token, None).is_err());
     let tracking = || command(&git, &root, &["rev-parse", "refs/remotes/origin/main"]);
     assert_eq!(tracking(), head);
     let result = git
-        .automatic_fetch(&review, &Cancellation::default(), None)
+        .automatic_fetch(&review, None, &Cancellation::default(), None)
         .unwrap();
     assert!(result.succeeded(), "{}", result.output);
     assert_eq!(tracking(), incoming);

@@ -138,7 +138,13 @@ impl Counter {
             ctx.request_repaint();
         });
     }
-    pub fn poll(&mut self, ctx: &egui::Context) {
+    /// The last comparison, kept while a new one runs.
+    pub fn state(&self) -> State {
+        self.state
+    }
+    /// Applies finished reads; true when one produced a fresh comparison.
+    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        let mut fresh = false;
         while let Ok(Event(generation, result)) = self.receiver.try_recv() {
             if generation != self.generation {
                 continue;
@@ -146,6 +152,7 @@ impl Counter {
             self.busy = false;
             match result {
                 Ok((state, incoming)) => {
+                    fresh = true;
                     self.state = state;
                     self.incoming_commits = incoming;
                     self.observed = crate::dates::local(ctx, &chrono::Utc::now());
@@ -164,6 +171,7 @@ impl Counter {
         if self.busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
+        fresh
     }
     pub fn is_incoming(&self, hash: &str) -> bool {
         self.incoming_commits.contains(hash)

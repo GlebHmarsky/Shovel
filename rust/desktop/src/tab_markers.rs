@@ -1,14 +1,19 @@
-//! Opt-in worktree markers. The tab strip only consumes published status.
+//! Opt-in worktree markers, and every tab's local-change, ahead/behind and last-fetch
+//! status. The tab strip only consumes published status.
 use super::*;
 use egui::Color32;
+use shovel_core::divergence::State;
 use std::{
     collections::HashMap,
     path::Path,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const KEY: &str = "RepositoryTabMarkers";
+/// How often a tab with a chosen marker color is checked for local changes.
 const INTERVAL: Duration = Duration::from_secs(15);
+/// The same for every other tab, for its neutral dot; scans still run one at a time.
+const UNMARKED_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Color {
@@ -130,6 +135,8 @@ struct Scan {
 struct ScanResult {
     read: Read,
     rows: Option<Arc<[shovel_core::working::Change]>>,
+    /// `FETCH_HEAD`'s time when the worktree's Git folder was known; `Some(None)`: never fetched.
+    fetched: Option<Option<SystemTime>>,
 }
 
 #[derive(Default)]
@@ -138,9 +145,60 @@ pub(super) struct Controller {
     scan: Option<Scan>,
     preview: Option<(u64, Arc<[shovel_core::working::Change]>)>,
     preview_verified: bool,
+    /// Counts from the last automatic fetch, until the tab's own comparison runs again.
+    fetch_counts: HashMap<u64, crate::auto_fetch::Counts>,
+    /// When Git last fetched in each tab's worktree, by Shovel or any other tool.
+    fetched: HashMap<u64, Option<SystemTime>>,
+}
+
+/// What a tab shows beside its name and in its tooltip.
+pub(super) struct Summary {
+    pub branch: Option<String>,
+    pub state: State,
+    /// `None` until read; `Some(None)` when Git has never fetched there.
+    pub fetched: Option<Option<SystemTime>>,
+}
+
+impl Summary {
+    /// `(behind, ahead)`: both zero unless the comparison is exact.
+    pub fn counts(&self) -> (u64, u64) {
+        match self.state {
+            State::Available { ahead, behind } => (behind, ahead),
+            _ => (0, 0),
+        }
+    }
 }
 
 impl Controller {
+    pub fn record_fetch(&mut self, id: u64, counts: Option<crate::auto_fetch::Counts>, fetched: Option<SystemTime>) {
+        if let Some(counts) = counts {
+            self.fetch_counts.insert(id, counts);
+        }
+        if fetched.is_some() {
+            self.fetched.insert(id, fetched);
+        }
+    }
+    /// Publishes `status` for tab `id` without a scan for an hour.
+    #[cfg(test)]
+    pub(crate) fn observe(&mut self, id: u64, status: Status) {
+        let due = Some(Instant::now() + Duration::from_secs(3600));
+        self.observations.insert(id, Observation { read: Read::Marker(status), due });
+    }
+    /// The tab's own comparison is newer than the automatic fetch's.
+    pub fn compared(&mut self, id: u64) {
+        self.fetch_counts.remove(&id);
+    }
+    pub fn summary(&self, tab: &Tab) -> Summary {
+        let fetched = self.fetched.get(&tab.id).copied();
+        match self.fetch_counts.get(&tab.id) {
+            Some(counts) => Summary { branch: counts.branch.clone(), state: counts.state, fetched },
+            None => Summary {
+                branch: tab.observed_snapshot().and_then(|s| s.branch.clone()),
+                state: tab.divergence.state(),
+                fetched,
+            },
+        }
+    }
     pub fn preview_rows(&self, tab: &Tab) -> Option<Arc<[shovel_core::working::Change]>> {
         self.preview
             .as_ref()
@@ -245,8 +303,8 @@ impl Workspace {
         let active = self.tabs.get(self.selected).and_then(|tab| {
             (!tab.view.identity_blocked && tab.history.is_some()).then_some(tab.id)
         });
-        let marked =
-            |tab: &Tab| !tab.view.identity_blocked && color(&self.settings, &tab.path).is_some();
+        let marked = |tab: &Tab| color(&self.settings, &tab.path).is_some();
+        let watched = |tab: &Tab| !tab.view.identity_blocked;
         let markers = &mut self.tab_markers;
         if let Some(scan) = &markers.scan {
             match scan.result.try_recv() {
@@ -255,8 +313,7 @@ impl Workspace {
                     if !scan.cancel.is_cancelled()
                         && let Some(tab) = self.tabs.iter().find(|tab| {
                             tab.id == scan.id
-                                && !tab.view.identity_blocked
-                                && (Some(tab.id) == active || marked(tab))
+                                && watched(tab)
                         })
                     {
                         let result = result.unwrap_or(ScanResult {
@@ -266,7 +323,11 @@ impl Workspace {
                                 Read::Marker(Status::Unavailable)
                             },
                             rows: None,
+                            fetched: None,
                         });
+                        if let Some(fetched) = result.fetched {
+                            markers.fetched.insert(tab.id, fetched);
+                        }
                         if let Some(rows) = result.rows
                             && Some(tab.id) == active
                         {
@@ -295,7 +356,7 @@ impl Workspace {
                             scan.id,
                             Observation {
                                 read,
-                                due: (marked(tab) || retry).then_some(now + INTERVAL),
+                                due: Some(now + if marked(tab) { INTERVAL } else { UNMARKED_INTERVAL }),
                             },
                         );
                     }
@@ -327,7 +388,7 @@ impl Workspace {
         let next = self
             .tabs
             .iter()
-            .filter(|tab| marked(tab))
+            .filter(|tab| watched(tab))
             .map(|tab| {
                 (
                     tab,
@@ -369,12 +430,14 @@ impl Workspace {
             .map(|snapshot| snapshot.identity.fingerprint.clone())
             .or_else(|| self.known_identity(&tab.path));
         let path = tab.path.clone();
+        let git_directory = tab.observed_snapshot().map(|snapshot| snapshot.git_directory.clone());
         let git = git.clone();
         let ctx = ctx.clone();
         let lease = self.read_workers.start(cancel.clone());
         thread::spawn(move || {
             let _lease = lease;
-            let result = match expected.as_deref().filter(|_| count) {
+            let fetched = git_directory.map(|directory| crate::auto_fetch::last_fetch(&directory));
+            let mut result = match expected.as_deref().filter(|_| count) {
                 Some(expected) => {
                     let rows = git.local_change_rows(&path, expected, &cancel).ok();
                     let count = rows.as_ref().map(|rows| {
@@ -386,6 +449,7 @@ impl Workspace {
                     ScanResult {
                         read: Read::Count(count),
                         rows: rows.map(Arc::from),
+                        fetched: None,
                     }
                 }
                 None => ScanResult {
@@ -397,8 +461,10 @@ impl Workspace {
                         },
                     ),
                     rows: None,
+                    fetched: None,
                 },
             };
+            result.fetched = fetched;
             let _ = tx.send(result);
             ctx.request_repaint();
         });
@@ -528,7 +594,8 @@ mod tests {
                 );
                 thread::sleep(Duration::from_millis(5));
             }
-            assert_eq!(app.tab_markers.observations.len(), 1);
+            // Every tab is watched; this one is the marked one.
+            assert!(app.tab_markers.observations.contains_key(&id));
         };
         let poll_due = |app: &mut Workspace| {
             app.tab_markers.observations.get_mut(&id).unwrap().due = Some(Instant::now());
@@ -567,6 +634,5 @@ mod tests {
         assert!(painted(&mut app).is_empty());
         assert!(color(&app.settings, &fixture.root).is_none());
         wait_count(&mut app, 0);
-        assert_eq!(app.tab_markers.observations.len(), 1);
     }
 }
