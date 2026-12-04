@@ -30,7 +30,7 @@ pub const FETCH_BAR_DELAY: f64 = 1.0;
 /// Housekeeping shorter than this shows no spinner, so quick reads do not flicker.
 pub const HOUSEKEEPING_DELAY: f64 = 0.25;
 /// Quick index edits from Local Changes are housekeeping; they would roll the header on every click.
-pub const QUIET_LABELS: [&str; 2] = ["CommitPhaseStage", "CommitPhaseUnstage"];
+pub const QUIET_LABELS: [&str; 3] = ["CommitPhaseStage", "CommitPhaseUnstage", "CommitPhaseDiscard"];
 /// Gap between the name row and the branch row, as in the idle layout before the roll existed.
 const ROW_GAP: f32 = 1.;
 const DETAIL_HEIGHT: f32 = 17.;
