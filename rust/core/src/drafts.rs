@@ -14,6 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod recent;
+pub use recent::{KEEP as RECENT_KEEP, Message, own_commits};
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Text {
@@ -228,8 +231,19 @@ impl Store {
         if bytes.len() > 512 * 1024 {
             return Err(Error::TooLarge);
         }
+        self.replace(identity, destination, &bytes, cancel)
+    }
+    /// Writes `bytes` to `destination` in one step: a synced temporary file next to it
+    /// replaces it, so a reader sees the old or the new file, never part of one.
+    fn replace(
+        &self,
+        identity: &Identity,
+        destination: &Path,
+        bytes: &[u8],
+        cancel: &Cancellation,
+    ) -> Result<(), Error> {
         let mut temporary = tempfile::NamedTempFile::new_in(&self.directory)?;
-        temporary.write_all(&bytes)?;
+        temporary.write_all(bytes)?;
         temporary.as_file().sync_all()?;
         validate(identity, cancel)?;
         if destination.exists() {

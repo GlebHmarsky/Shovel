@@ -1462,6 +1462,9 @@ pub enum Icon {
     Submarine,
     /// A twig: a trunk rising from the bottom that forks to three commit rings.
     Worktree,
+    /// The commit subject's recent-messages button (owner's drawing): three full-width lines
+    /// and a fourth, half as wide, under them, as if more items could follow.
+    RecentMessages,
 }
 
 impl Icon {
@@ -1566,6 +1569,11 @@ fn outline_distance(shape: Icon, p: egui::Pos2, snap: &dyn Fn(f32) -> f32) -> f3
             // Three units apart, so a pixel of hull color stays between them at 14 points.
             let ports = [3.75, 6.75, 9.75].map(|x| (p - pos((snap(x), y))).length() - 0.7).into_iter().fold(f32::MAX, f32::min);
             hull.min(tower).min(tail).min(ports)
+        }
+        Icon::RecentMessages => {
+            let (left, right) = (2.5, 13.5);
+            let full = [3.5, 6.5, 9.5].map(|y| lines(&[(left, snap(y)), (right, snap(y))])).into_iter().fold(f32::MAX, f32::min);
+            full.min(lines(&[(left, snap(12.5)), (8., snap(12.5))]))
         }
         Icon::Glyph(_) => f32::MAX,
     }
