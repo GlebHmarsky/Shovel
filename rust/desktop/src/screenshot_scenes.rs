@@ -60,6 +60,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "header-pull-progress", size: WINDOW, build: header_pull_progress },
     Scene { name: "header-sync-pushing", size: WINDOW, build: header_sync_pushing },
     Scene { name: "header-housekeeping", size: WINDOW, build: header_housekeeping },
+    Scene { name: "sync-running-busy", size: WINDOW, build: sync_running_busy },
 ];
 
 /// Authors, so the names and generated avatars in the pictures stay the same.
@@ -878,6 +879,15 @@ fn header_pull_progress(shot: &mut Shot) {
 
 fn header_sync_pushing(shot: &mut Shot) {
     header_operation(shot, "Sync", Some(shovel_core::sync::Step::Push), "Writing objects:  60% (3/5)");
+}
+
+/// A Sync running: its toolbar button greyed with a spinner and its menu disabled, the header
+/// rolled to the Sync with its gray bar at Git's percentage.
+fn sync_running_busy(shot: &mut Shot) {
+    header_sync_pushing(shot);
+    let root = shot.app.tabs[shot.app.selected].path.clone();
+    shot.app.operations.screenshot_running(root, "Sync", "origin/main");
+    shot.settle();
 }
 
 /// A history or status read: only the small spinner beside the project name.

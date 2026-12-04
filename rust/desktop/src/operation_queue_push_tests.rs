@@ -77,7 +77,7 @@ fn lost_worker_result_finishes_its_activity_and_requests_a_fresh_read() {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn explicit_push_targets_keep_distinct_requests_and_coalesce_the_matching_initialization() {
+fn a_waiting_push_refuses_another_push_from_any_path_until_it_ends() {
     let (_temp, git, snapshot) = fixture();
     let ctx = egui::Context::default();
     let scheduler = Scheduler::default();
@@ -98,32 +98,26 @@ fn explicit_push_targets_keep_distinct_requests_and_coalesce_the_matching_initia
     );
     ops.defer_network(Kind::Push, &snapshot.worktree, &settings, &scheduler, &ctx);
     let pending = ops.pending[0].request;
-    let duplicate = ops
-        .submit(first.clone(), &snapshot, git.clone(), &scheduler, &ctx)
-        .unwrap();
-    let distinct = ops
-        .submit(second, &snapshot, git.clone(), &scheduler, &ctx)
-        .expect("another target must get its own request");
+    // The same Push, or one with another target, is refused while the first waits.
+    assert!(ops.submit(first.clone(), &snapshot, git.clone(), &scheduler, &ctx).is_none());
+    assert!(ops.submit(second.clone(), &snapshot, git.clone(), &scheduler, &ctx).is_none());
     ops.resolve_initialization(&snapshot.worktree, Ok(&snapshot), &git, &scheduler, &ctx);
-    assert!(
-        ops.submit(first, &snapshot, git.clone(), &scheduler, &ctx)
-            .is_none()
-    );
+    assert!(ops.submit(first, &snapshot, git.clone(), &scheduler, &ctx).is_none());
+    assert_eq!(ops.runs.len(), 1);
     assert!(scheduler.remove_waiting(hold));
-    wait(|| {
-        ops.poll(&ctx);
-        ops.runs.iter().all(|r| r.done) && !scheduler.has_accepted_work()
-    });
-    let records = scheduler.records();
-    let outcome = |id| records.iter().find(|r| r.id == id).unwrap().outcome;
+    let done = |ops: &mut Controller| {
+        wait(|| {
+            ops.poll(&ctx);
+            ops.runs.iter().all(|r| r.done) && !scheduler.has_accepted_work()
+        });
+    };
+    done(&mut ops);
+    let outcome = |id| scheduler.records().iter().find(|r| r.id == id).unwrap().outcome;
     assert_eq!(outcome(pending), Some(Outcome::Succeeded));
-    assert_eq!(outcome(duplicate), Some(Outcome::Coalesced));
+    // Once it ended, the other target runs.
+    let distinct = ops.submit(second, &snapshot, git.clone(), &scheduler, &ctx).expect("Push is idle again");
+    done(&mut ops);
     assert_eq!(outcome(distinct), Some(Outcome::Succeeded));
-    assert!(
-        ops.runs
-            .iter()
-            .any(|r| r.status == text("RustRequestCoalesced"))
-    );
     for branch in ["review/alpha", "review/beta"] {
         assert_eq!(
             command(

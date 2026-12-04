@@ -56,6 +56,8 @@ impl Editor {
         };
         if !self.working_ready() {
             Some("CommitWaitForRead")
+        } else if self.committing() {
+            Some("CommitRunning")
         } else if push && self.push_target().is_none() {
             Some("CommitNoUpstream")
         } else if self.draft.subject.trim().is_empty() {

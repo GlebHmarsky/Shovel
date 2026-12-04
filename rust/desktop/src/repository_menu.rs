@@ -138,6 +138,13 @@ impl Workspace {
         if self.git.is_none() {
             return Some("GitErrorMissingGit");
         }
+        // The menu row and its shortcut wait while the same action waits or runs.
+        if let Item::Network(kind) = item {
+            let action = operations::NetworkAction::from(kind);
+            if self.operations.busy(action, &tab.path) {
+                return Some(action.running_key());
+            }
+        }
         let Some(snapshot) = tab.history.as_ref().map(|history| &history.snapshot) else {
             return if matches!(item, Item::Network(_) | Item::Branch) {
                 None

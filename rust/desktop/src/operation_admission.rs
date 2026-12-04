@@ -34,6 +34,15 @@ impl RequestKind {
             Self::ForcePush => "ForcePushRun",
         }
     }
+    /// The toolbar action this request is: one that waits or runs refuses another.
+    fn network(self) -> Option<NetworkAction> {
+        match self {
+            Self::Network(kind) => Some(kind.into()),
+            Self::FetchAll => Some(NetworkAction::Fetch),
+            Self::Sync => Some(NetworkAction::Sync),
+            _ => None,
+        }
+    }
     fn lane(self) -> Lane {
         match self {
             Self::Network(Kind::Fetch) | Self::FetchAll | Self::Options(Kind::Fetch) => Lane::Fetch,
@@ -65,10 +74,15 @@ impl Controller {
         scheduler: &Scheduler,
         ctx: &egui::Context,
     ) -> Option<(u64, u64)> {
+        // A busy Fetch, Pull, Push or Sync ignores a second request from any path (the
+        // greyed button, a menu, a shortcut, the sidebar or a dialog opened before it began).
+        if action.network().is_some_and(|network| self.busy(network, path)) {
+            return None;
+        }
         let sequence = self.next;
         self.next += 1;
         let sender = self.sender.clone();
-        let ctx = ctx.clone();
+        let repaint = ctx.clone();
         let (request, accepted) = scheduler.reserve(
             owner.0.into(),
             owner.1.into(),
@@ -76,7 +90,7 @@ impl Controller {
             action.lane(),
             move |outcome| {
                 let _ = sender.send(Event::Removed(sequence, outcome, None));
-                ctx.request_repaint();
+                repaint.request_repaint();
             },
         );
         if !accepted {
@@ -87,6 +101,7 @@ impl Controller {
             ..Run::new(sequence, request, path.to_path_buf(), action.label(), false)
         });
         self.trim_finished();
+        self.publish_busy(ctx);
         Some((request, sequence))
     }
 

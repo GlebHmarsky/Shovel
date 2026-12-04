@@ -152,6 +152,42 @@ fn spinner(ui: &egui::Ui, center: egui::Pos2, radius: f32, color: Color32) {
     }
 }
 
+/// A Fetch, Pull or Push button while its action waits or runs: greyed, a spinner in place of
+/// its icon, ignoring clicks. It keeps the resting button's size and count, so nothing moves.
+pub(super) fn busy_action(ui: &mut egui::Ui, key: &str, count: Option<(&str, &str)>) -> egui::Response {
+    let label = text(key);
+    ui.add_enabled(false, |ui: &mut egui::Ui| {
+        let p = Palette::current(ui);
+        let font = egui::FontId::proportional(crate::workspace_style::type_scale::SMALL);
+        let galley = ui.painter().layout_no_wrap(label.clone(), font.clone(), p.disabled);
+        let badge = count.map(|(value, _)| ui.painter().layout_no_wrap(value.to_owned(), font.clone(), p.disabled));
+        let count_width = badge.as_ref().map_or(0., |g| g.size().x + 16.);
+        let width = (galley.size().x + 2. * crate::workspace_style::spacing::BUTTON_PADDING.x)
+            .max(43.)
+            .max(count_width);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, workspace_style::TOOLBAR_HEIGHT), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, &label));
+        spinner(ui, egui::pos2(rect.center().x, rect.top() + 11.), 7., p.disabled);
+        if let (Some((value, name)), Some(badge)) = (count, badge) {
+            let size = egui::vec2((badge.size().x + 8.).max(15.), 15.);
+            let badge_rect = egui::Rect::from_min_size(egui::pos2(rect.right() - size.x - 1., rect.top() + 1.), size);
+            ui.painter().rect_filled(badge_rect, 7., p.raised);
+            ui.painter().rect_stroke(badge_rect, 7., Stroke::new(1., p.border), egui::StrokeKind::Inside);
+            ui.painter().galley_with_override_text_color(badge_rect.center() - badge.size() / 2., badge, p.disabled);
+            let spoken = strings::format("LabelWithValue", &[&text(name), value]);
+            ui.interact(badge_rect, response.id.with("count"), egui::Sense::hover())
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, false, &spoken));
+        }
+        ui.painter().galley_with_override_text_color(
+            egui::pos2(rect.center().x - galley.size().x / 2., rect.bottom() - galley.size().y - 1.),
+            galley,
+            p.disabled,
+        );
+        response
+    })
+}
+
 /// The Sync (or Publish) button: a state-colored icon, the caption and the counter box.
 pub fn sync_button(
     ui: &mut egui::Ui,
@@ -307,16 +343,6 @@ enum MenuChoice {
 }
 
 impl Controller {
-    /// A user Sync, Pull or Push for this repository is waiting or running.
-    fn sync_running(&self, path: &Path) -> bool {
-        self.runs.iter().any(|run| {
-            !run.done
-                && !run.background
-                && matches!(run.label, "Sync" | "Pull" | "Push" | "ForcePushRun")
-                && crate::Workspace::same_path(&run.path, path)
-        })
-    }
-
     pub(super) fn push_rejected(&self, path: &Path) -> bool {
         self.push_rejected
             .iter()
@@ -338,7 +364,7 @@ impl Controller {
         SyncState::derive(
             &self.divergence,
             snapshot,
-            path.is_some_and(|p| self.sync_running(p)),
+            path.is_some_and(|p| self.busy(NetworkAction::Sync, p)),
             path.is_some_and(|p| self.push_rejected(p)),
         )
     }
@@ -374,7 +400,10 @@ impl Controller {
                 // What the button does; its color and spoken state say where things stand.
                 None => text("SyncTip"),
             };
-            let enabled = available && publish.is_none_or(|s| !s.remotes.is_empty());
+            // Running (Sync, or a Pull or Push it stands for): greyed with its spinner, and
+            // its menu too, until the run ends, fails or stops for the user.
+            let running = state == SyncState::Running;
+            let enabled = available && !running && publish.is_none_or(|s| !s.remotes.is_empty());
             let button = sync_button(
                 ui,
                 if publish.is_some() { "Publish" } else { "Sync" },
@@ -389,13 +418,15 @@ impl Controller {
             }
             let button = if path.is_none() || git.is_none() {
                 button.on_disabled_hover_text(text("ActionInspectionNeeded"))
+            } else if running {
+                button.on_disabled_hover_text(NetworkAction::Sync.running_tip())
             } else {
                 button.on_disabled_hover_text(&tooltip)
             };
             let mut choice = None;
             // Cached: only a branch whose upstream has diverged from it can be forced.
             let force = super::force_push::diverged_target(snapshot, &self.divergence.state);
-            ui.add_enabled_ui(available, |ui| {
+            ui.add_enabled_ui(available && !running, |ui| {
                 workspace_style::options_menu(ui, text("SyncMenu"), |ui| {
                     use crate::context_menu::{danger_item, item, separator, submenu};
                     for (key, entry) in [
@@ -430,7 +461,7 @@ impl Controller {
                 return;
             };
             let ctx = ui.ctx().clone();
-            if button.clicked() {
+            if button.clicked() && !running {
                 match publish {
                     Some(snapshot) => self.publish(settings, snapshot, git, scheduler, &ctx),
                     None => self.sync_clicked(path, snapshot, settings, git, scheduler, &ctx),
@@ -560,6 +591,9 @@ impl Controller {
         let before = forms.clone();
         let mut submitted = false;
         let mut close = false;
+        // A Sync, Pull or Push already waiting or running here would refuse this one.
+        let busy = self.busy(NetworkAction::Sync, &snapshot.worktree);
+        let ready = git.is_some() && !busy;
         let (_, dismissed) = workspace_style::show_dialog(
             ctx,
             egui::Id::unique("sync-options"),
@@ -584,13 +618,18 @@ impl Controller {
                 let (primary, cancel) = workspace_style::dialog_footer(ui, |ui| {
                     let size = egui::vec2(85., 29.);
                     let label = RichText::new(text("Sync")).strong();
-                    let primary = if git.is_some() {
+                    let primary = if ready {
                         let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
                         egui::Button::new(label.color(foreground)).fill(fill)
                     } else {
                         egui::Button::new(label)
                     };
-                    let primary = ui.add_enabled(git.is_some(), primary.min_size(size));
+                    let primary = ui.add_enabled(ready, primary.min_size(size));
+                    let primary = if busy {
+                        primary.on_disabled_hover_text(NetworkAction::Sync.running_tip())
+                    } else {
+                        primary
+                    };
                     let cancel = ui.add(egui::Button::new(text("CancelOperation")).min_size(size));
                     (primary, cancel)
                 });

@@ -150,7 +150,9 @@ fn activity_removes_only_waiting_commit_and_preserves_accepted_stage_and_draft()
     let release = hold_index(&h);
     h.stage("one.txt");
     h.until(|e| e.path.join(".git/queue-entered").exists());
+    // Commit stays available while files stage, then greys out while its commit waits.
     h.submit_commit("preserve waiting draft");
+    assert_eq!(h.editor.commit_reason(false), Some("CommitRunning"));
     h.show_activity = true;
     h.click(&text("CancelWaitingRequest"));
     h.until(|e| {
@@ -160,6 +162,8 @@ fn activity_removes_only_waiting_commit_and_preserves_accepted_stage_and_draft()
             .any(|r| r.outcome == Some(Outcome::Removed))
     });
     assert!(h.editor.busy);
+    // A removed commit gives Commit back.
+    h.until(|e| !e.committing());
     assert!(h.editor.scheduler.has_accepted_work());
     drop(release);
     h.until(|e| !e.busy && !e.draft_dirty && !e.draft_saving);

@@ -136,6 +136,12 @@ impl Queue {
     pub(super) fn has_stage(&self) -> bool {
         self.entries.values().any(|e| !e.activity.done && e.stage)
     }
+    /// A Commit (or Commit and Push) waits or runs; staging does not count.
+    fn has_commit(&self) -> bool {
+        self.entries
+            .values()
+            .any(|e| !e.activity.done && matches!(e.activity.label, "Commit" | "CommitAndPush"))
+    }
 }
 
 /// The context a request runs against: the newer result of this editor's previous request
@@ -240,6 +246,11 @@ fn action_key(action: &Action, id: u64) -> String {
 impl Editor {
     pub fn has_working_queue(&self) -> bool {
         self.queue.pending()
+    }
+    /// Commit greys out while a commit it started waits or runs, so it cannot run twice; it
+    /// stays available while files stage, so Commit can follow Stage at once.
+    pub(super) fn committing(&self) -> bool {
+        self.queue.has_commit()
     }
     pub(super) fn working_blocked(&self) -> bool {
         (self.busy && !self.has_working_queue())

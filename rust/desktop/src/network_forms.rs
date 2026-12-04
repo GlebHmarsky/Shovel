@@ -385,8 +385,14 @@ impl Controller {
                     Kind::Push => self.divergence.ahead.as_deref().map(|n| (n, "AheadCount")),
                     Kind::Fetch => None,
                 };
-                let button =
-                    crate::workspace_style::action_with_count(ui, kind.key(), available, count);
+                // While its action waits or runs the button is greyed with a spinner, and
+                // ignores clicks; automatic fetch is not the user's and leaves Fetch alone.
+                let busy = path.is_some_and(|path| self.busy(kind.into(), path));
+                let button = if busy {
+                    super::sync_button::busy_action(ui, kind.key(), count)
+                } else {
+                    crate::workspace_style::action_with_count(ui, kind.key(), available, count)
+                };
                 if let Some(path) = path {
                     buttons = buttons.or(super::sync_button::buttons_context_menu(&button, settings, path));
                 }
@@ -405,12 +411,14 @@ impl Controller {
                     button
                         .clone()
                         .on_disabled_hover_text(text("ActionInspectionNeeded"));
+                } else if busy {
+                    button.clone().on_disabled_hover_text(NetworkAction::from(kind).running_tip());
                 }
-                let main_clicked = button.clicked();
+                let main_clicked = button.clicked() && !busy;
                 // The chevron's dropdown: Fetch all open repositories (Fetch only), then the
                 // options dialog. The main button runs at once with the saved options.
                 let (mut fetch_all, mut options) = (false, false);
-                ui.add_enabled_ui(available, |ui| {
+                ui.add_enabled_ui(available && !busy, |ui| {
                     let label = strings::format("NetworkMenu", &[&text(kind.key())]);
                     crate::workspace_style::options_menu(ui, label, |ui| {
                         use crate::context_menu::item;
@@ -569,6 +577,7 @@ impl Controller {
         let mut close = false;
         let primary_key = if options.publish { "Publish" } else { kind.key() };
         let title = strings::format("RustNetworkOptions", &[&text(primary_key)]);
+        let busy = self.busy(kind.into(), &snapshot.worktree);
         let (_, dismissed) = crate::workspace_style::show_dialog(
             ctx, egui::Id::unique("network-options"), &title, 442., true, true, |ui| {
             use crate::workspace_style::Palette;
@@ -620,7 +629,9 @@ impl Controller {
                 );
                 let mut primary = egui::Button::new(RichText::new(text(primary_key)).strong())
                     .min_size(button_size);
-                if git.is_some() {
+                // The same action already waiting or running: this one would be refused.
+                let ready = git.is_some() && !busy;
+                if ready {
                     let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
                     primary = egui::Button::new(
                         RichText::new(text(primary_key)).strong().color(foreground),
@@ -628,7 +639,12 @@ impl Controller {
                     .min_size(button_size)
                     .fill(fill);
                 }
-                let primary = ui.add_enabled(git.is_some(), primary);
+                let primary = ui.add_enabled(ready, primary);
+                let primary = if busy {
+                    primary.on_disabled_hover_text(NetworkAction::from(kind).running_tip())
+                } else {
+                    primary
+                };
                 let cancel =
                     ui.add(egui::Button::new(text("CancelOperation")).min_size(button_size));
                 if !self.options_opened && !ui.is_sizing_pass() {
