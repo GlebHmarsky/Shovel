@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.83.0 - 2026-12-04
+
+- Stage, unstage and discard move or hide their files the moment you click, while Git works in the background. A failed action puts the files back and shows the error. Changes from other tools and Shovel's own writes refresh only the files involved, and Git LFS files that did not change are no longer hashed again on every refresh. Discard starts about half as many Git processes and no longer rolls the header.
+- History: right-clicking a commit shows a submenu for every branch on it, local and remote, so `main` and `origin/main` appear side by side. A local branch offers Switch, Pull, Push, Sync, Merge into current, Rebase current onto it, Check out as worktree, Rename, Copy name and Delete. A remote branch offers Checkout, which switches to its local branch or creates one that tracks it, Check out as worktree and Copy name.
+- Repository tabs show ↓behind ↑ahead for each repository's checked-out branch, updated after every automatic fetch, and a grey dot when it has uncommitted changes. The tab tooltip shows the branch, the counts and the last fetch time, including fetches by other tools.
+- Automatic fetch runs a few seconds after a repository opens and again soon after the PC wakes from sleep, instead of waiting a full interval. It fetches the remote saved in the repository's Fetch options.
+
 ## Rust 0.82.0 - 2026-12-04
 
 - Every toolbar arrow (Fetch, Pull, Push, Sync, Branch) opens a small menu instead of a window. Each has "<Action> options…", which opens the saved options. The menus close with Escape, a click outside or a choice, and work with the arrow keys and Enter.
