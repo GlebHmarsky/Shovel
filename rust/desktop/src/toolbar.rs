@@ -1,5 +1,6 @@
 //! Toolbar with network, branch and stash actions, plus the Activity popup anchored to it.
 use super::*;
+use crate::workspace_style::{MenuIcon, icon};
 
 /// Horizontal padding of the header block: its text clears the corner menu on either side.
 const CONTEXT_MARGIN: f32 = 6. + workspace_style::CORNER_MENU_SIZE;
@@ -34,6 +35,116 @@ impl Workspace {
         self.operations.fetch_all(open, &self.settings, &git, &self.scheduler, ctx);
     }
 
+    /// The menu bar's File menu. Every top menu has the icon column (`context_menu::with_icons`).
+    fn file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let creatable = self.git.is_some() && self.tabs.len() < 20 && !self.initialization.busy;
+        let refusal = if self.git.is_none() {
+            Some("GitErrorMissingGit")
+        } else if self.tabs.len() >= 20 {
+            Some("TooManyRepositories")
+        } else if self.initialization.busy {
+            Some("RustRepositoryCreationBusy")
+        } else {
+            None
+        };
+        let new = MenuIcon::glyph(icon::FOLDER_PLUS);
+        if context_menu::icon_item(ui, Some(new), strings::text("NewRepository"), None, creatable)
+            .on_hover_text(strings::text(refusal.unwrap_or("NewRepositoryTip")))
+            .clicked()
+        {
+            self.initialization.open();
+        }
+        let clone = MenuIcon::glyph(icon::CLOUD_ARROW_DOWN);
+        if context_menu::icon_item(ui, Some(clone), strings::text("ActionTitleClone"), None, creatable)
+            .on_hover_text(strings::text(refusal.unwrap_or("CloneTip")))
+            .clicked()
+        {
+            self.initialization.open_clone();
+        }
+        let settings = MenuIcon::glyph(icon::GEAR);
+        if context_menu::icon_item(ui, Some(settings), strings::text("SettingsMenu"), None, true).clicked() {
+            self.settings_dialog = Some(settings_ui::Dialog::new(&self.settings));
+        }
+        let open = MenuIcon::action("OpenRepository");
+        if context_menu::icon_item(ui, open, strings::text("OpenRepository"), None, true).clicked() {
+            self.pick_repository(ctx);
+        }
+        let recent = self.recent_repositories();
+        let history = MenuIcon::glyph(icon::CLOCK_COUNTER_CLOCKWISE);
+        context_menu::icon_submenu(ui, Some(history), strings::text("RecentRepositories"), !recent.is_empty(), |ui| {
+            for path in recent {
+                let allowed = self.tabs.len() < 20 || self.tabs.iter().any(|tab| tab.matches_path(&path));
+                let folder = MenuIcon::glyph(icon::FOLDER);
+                if context_menu::truncated_item(ui, Some(folder), path.to_string_lossy(), allowed)
+                    .on_disabled_hover_text(strings::text("TooManyRepositories"))
+                    .clicked()
+                {
+                    self.open(path, ctx);
+                }
+            }
+        });
+        let close = MenuIcon::glyph(icon::X);
+        if context_menu::icon_item(ui, Some(close), strings::text("CloseTab"), None, !self.tabs.is_empty()).clicked() {
+            self.close_tab(self.tabs[self.selected].id, ctx);
+        }
+    }
+
+    fn view_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let activity = MenuIcon::glyph(icon::PULSE);
+        if context_menu::icon_item(ui, Some(activity), strings::text("ActivityTitle"), None, true).clicked() {
+            self.activity_open = true;
+        }
+        let appearance = MenuIcon::glyph(icon::CIRCLE_HALF);
+        context_menu::icon_submenu(ui, Some(appearance), strings::text("WorkspaceAppearance"), true, |ui| {
+            let current = self.settings.get("Appearance").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            for (value, key, glyph) in [(0, "WorkspaceDark", icon::MOON), (1, "WorkspaceLight", icon::SUN)] {
+                if context_menu::icon_choice(ui, Some(MenuIcon::glyph(glyph)), strings::text(key), current == value).clicked() {
+                    self.settings.set("Appearance", serde_json::json!(value));
+                    theme(ctx, &self.settings);
+                    self.preferences_dirty = true;
+                }
+            }
+        });
+        context_menu::separator(ui);
+        let refresh = MenuIcon::glyph(icon::ARROW_CLOCKWISE);
+        if context_menu::icon_item(ui, Some(refresh), strings::text("RefreshRepository"), None, true).clicked() {
+            self.refresh(ctx);
+        }
+        if let Some(tab) = self.tabs.get(self.selected) {
+            context_menu::separator(ui);
+            context_menu::note(ui, tab.history_notice(ctx));
+        }
+    }
+
+    fn window_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // The caption buttons' own glyphs.
+        let minimize = MenuIcon::glyph(icon::MINUS);
+        if context_menu::icon_item(ui, Some(minimize), strings::text("WindowMinimize"), None, true).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+        let (key, glyph) = if maximized { ("WindowRestore", icon::COPY) } else { ("WindowMaximize", icon::SQUARE) };
+        if context_menu::icon_item(ui, Some(MenuIcon::glyph(glyph)), strings::text(key), None, true).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+        let close = MenuIcon::glyph(icon::X);
+        if context_menu::icon_item(ui, Some(close), strings::text("WindowClose"), None, true).clicked() {
+            self.close(ctx);
+        }
+    }
+
+    fn help_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        for (key, glyph) in [("HelpReleaseNotes", icon::FILE_TEXT), ("HelpShortcuts", icon::KEYBOARD)] {
+            if context_menu::icon_item(ui, Some(MenuIcon::glyph(glyph)), strings::text(key), None, true).clicked() {
+                repository_menu::open_help(ctx, key);
+            }
+        }
+        let updates = MenuIcon::glyph(icon::ARROW_CIRCLE_UP);
+        if context_menu::icon_item(ui, Some(updates), strings::text("RustUpdatesTitle"), None, true).clicked() {
+            self.updater.open_window(ctx);
+        }
+    }
+
     pub(super) fn show_toolbar(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
         let FrameFlags { activity_was_open, sidebar_commit, modal_open, palette, .. } = flags;
         let mut activity_anchor = None;
@@ -52,145 +163,19 @@ impl Workspace {
                 }
                 egui::MenuBar::new().ui(ui, |ui| {
                     let file = ui.menu_button(strings::text("FileMenu"), |ui| {
-                        if ui
-                            .add_enabled(
-                                self.git.is_some()
-                                    && self.tabs.len() < 20
-                                    && !self.initialization.busy,
-                                egui::Button::new(strings::text("NewRepository")),
-                            )
-                            .on_hover_text(strings::text(if self.git.is_none() {
-                                "GitErrorMissingGit"
-                            } else if self.tabs.len() >= 20 {
-                                "TooManyRepositories"
-                            } else if self.initialization.busy {
-                                "RustRepositoryCreationBusy"
-                            } else {
-                                "NewRepositoryTip"
-                            }))
-                            .clicked()
-                        {
-                            self.initialization.open();
-                            ui.close();
-                        }
-
-                        if ui
-                            .add_enabled(
-                                self.git.is_some()
-                                    && self.tabs.len() < 20
-                                    && !self.initialization.busy,
-                                egui::Button::new(strings::text("ActionTitleClone")),
-                            )
-                            .on_hover_text(strings::text(if self.git.is_none() {
-                                "GitErrorMissingGit"
-                            } else if self.tabs.len() >= 20 {
-                                "TooManyRepositories"
-                            } else if self.initialization.busy {
-                                "RustRepositoryCreationBusy"
-                            } else {
-                                "CloneTip"
-                            }))
-                            .clicked()
-                        {
-                            self.initialization.open_clone();
-                            ui.close();
-                        }
-
-                        if ui.button(strings::text("SettingsMenu")).clicked() {
-                            self.settings_dialog = Some(settings_ui::Dialog::new(&self.settings));
-                            ui.close();
-                        }
-                        if ui.button(strings::text("OpenRepository")).clicked() {
-                            self.pick_repository(&ctx);
-                            ui.close();
-                        }
-                        let recent = self.recent_repositories();
-                        ui.add_enabled_ui(!recent.is_empty(), |ui| {
-                            crate::workspace_style::submenu(ui, strings::text("RecentRepositories"), |ui| {
-                                for path in recent {
-                                    let allowed = self.tabs.len() < 20 || self.tabs.iter().any(|tab| tab.matches_path(&path));
-                                    if ui.add_enabled(allowed, egui::Button::new(path.to_string_lossy()).truncate())
-                                        .on_disabled_hover_text(strings::text("TooManyRepositories")).clicked()
-                                    {
-                                        self.open(path, &ctx);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        });
-                        if ui
-                            .add_enabled(
-                                !self.tabs.is_empty(),
-                                egui::Button::new(strings::text("CloseTab")),
-                            )
-                            .clicked()
-                        {
-                            self.close_tab(self.tabs[self.selected].id, &ctx);
-                            ui.close();
-                        }
+                        context_menu::with_icons(ui, |ui| self.file_menu(ui, &ctx))
                     }).response;
                     let view = ui.menu_button(strings::text("ViewMenu"), |ui| {
-                        if ui.button(strings::text("ActivityTitle")).clicked() {
-                            self.activity_open = true;
-                            ui.close();
-                        }
-
-                        crate::workspace_style::submenu(ui, strings::text("WorkspaceAppearance"), |ui| {
-                            for (value, key) in [(0, "WorkspaceDark"), (1, "WorkspaceLight")] {
-                                let current = self
-                                    .settings
-                                    .get("Appearance")
-                                    .and_then(serde_json::Value::as_u64)
-                                    .unwrap_or(0);
-                                if ui
-                                    .selectable_label(current == value, strings::text(key))
-                                    .clicked()
-                                {
-                                    self.settings.set("Appearance", serde_json::json!(value));
-                                    theme(&ctx, &self.settings);
-                                    self.preferences_dirty = true;
-                                    ui.close();
-                                }
-                            }
-                        });
-                        ui.separator();
-                        if ui.button(strings::text("RefreshRepository")).clicked() {
-                            self.refresh(&ctx);
-                            ui.close();
-                        }
-                        if let Some(tab) = self.tabs.get(self.selected) {
-                            ui.separator();
-                            ui.label(tab.history_notice(&ctx));
-                        }
+                        context_menu::with_icons(ui, |ui| self.view_menu(ui, &ctx))
                     }).response;
-                    let repository =
-                        ui.menu_button(strings::text("RepositoryMenu"), |ui| self.repository_menu(ui)).response;
+                    let repository = ui.menu_button(strings::text("RepositoryMenu"), |ui| {
+                        context_menu::with_icons(ui, |ui| self.repository_menu(ui))
+                    }).response;
                     let window = ui.menu_button(strings::text("WindowMenu"), |ui| {
-                        if ui.button(strings::text("WindowMinimize")).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                            ui.close();
-                        }
-                        let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-                        if ui.button(strings::text(if maximized { "WindowRestore" } else { "WindowMaximize" })).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                            ui.close();
-                        }
-                        if ui.button(strings::text("WindowClose")).clicked() {
-                            self.close(&ctx);
-                            ui.close();
-                        }
+                        context_menu::with_icons(ui, |ui| self.window_menu(ui, &ctx))
                     }).response;
                     let help = ui.menu_button(strings::text("HelpMenu"), |ui| {
-                        for key in ["HelpReleaseNotes", "HelpShortcuts"] {
-                            if ui.button(strings::text(key)).clicked() {
-                                repository_menu::open_help(&ctx, key);
-                                ui.close();
-                            }
-                        }
-                        if ui.button(strings::text("RustUpdatesTitle")).clicked() {
-                            self.updater.open_window(&ctx);
-                            ui.close();
-                        }
+                        context_menu::with_icons(ui, |ui| self.help_menu(ui, &ctx))
                     }).response;
                     // Like a Windows menu, an open menu closes when a click elsewhere takes focus from Shovel.
                     // Before the caption controls, so the drag strip comes back in the same frame.
@@ -453,5 +438,97 @@ impl Workspace {
                 self.reopen_failed_commit(path, owner, &ctx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::operations::Kind;
+    use crate::repository_menu::Item;
+    use crate::workspace_interaction_tests::{button, frame, sidebar_point, workspace};
+    use crate::workspace_style::{MENU_ICON, MenuIcon};
+    use crate::{Workspace, egui, strings::text};
+
+    /// Each top menu, open: its labels start at one x, after the icon column, whether the
+    /// item has an icon (New repository), none (Git executable, Reflog, Add remote, which
+    /// other modules draw) or is a submenu (Recent repositories, Git Flow).
+    #[test]
+    fn top_menus_line_up_their_labels_after_one_icon_column_and_reuse_the_toolbar_icons() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = workspace();
+        let run = |app: &mut Workspace, events| frame(&ctx, app, events).drop_without_applying_deltas();
+        run(&mut app, vec![]);
+        let menus: [(&str, &[&str]); 5] = [
+            ("FileMenu", &["NewRepository", "ActionTitleClone", "SettingsMenu", "OpenRepository", "RecentRepositories", "CloseTab"]),
+            ("ViewMenu", &["ActivityTitle", "WorkspaceAppearance", "RefreshRepository"]),
+            (
+                "RepositoryMenu",
+                &["RepositoryFilter", "RepositoryFetch", "Stashes", "RepositoryReflog", "RepositoryGitFlow",
+                  "RepositoryOpenConsole", "RemoteAddTitle", "ChooseGit", "HistoryUndoLastCommit"],
+            ),
+            ("WindowMenu", &["WindowMinimize", "WindowMaximize", "WindowClose"]),
+            ("HelpMenu", &["HelpReleaseNotes", "HelpShortcuts", "RustUpdatesTitle"]),
+        ];
+        for (menu, items) in menus {
+            let (title, _) = sidebar_point(&ctx, &mut app, &text(menu)).unwrap();
+            for event in [egui::Event::PointerMoved(title), button(title, true), button(title, false)] {
+                run(&mut app, vec![event]);
+            }
+            let mut out = frame(&ctx, &mut app, vec![]);
+            let nodes = out.platform_output.accesskit_update.take().unwrap().nodes;
+            let texts: Vec<(String, egui::Rect)> = std::mem::take(&mut out.shapes)
+                .into_iter()
+                .filter_map(|clipped| match clipped.shape {
+                    egui::Shape::Text(shape) => {
+                        // The layout box, not the ink: glyphs differ in side bearing.
+                        let rect = shape.galley.rect.translate(shape.pos.to_vec2());
+                        Some((shape.galley.text().to_owned(), rect))
+                    }
+                    _ => None,
+                })
+                .collect();
+            out.drop_without_applying_deltas();
+            let starts: Vec<(&str, f32)> = items
+                .iter()
+                .map(|&key| {
+                    let label = text(key);
+                    // The menu row, not a toolbar button of the same name: rows span the menu.
+                    let row = nodes
+                        .iter()
+                        .filter_map(|(_, node)| (node.label() == Some(label.as_str())).then(|| node.bounds()).flatten())
+                        .max_by(|a, b| a.width().total_cmp(&b.width()))
+                        .unwrap_or_else(|| panic!("{menu}: no {key}"));
+                    let (_, rect) = texts
+                        .iter()
+                        .find(|(text, rect)| *text == label && rect.center().y > row.y0 as f32 && rect.center().y < row.y1 as f32)
+                        .unwrap_or_else(|| panic!("{menu}: {key} painted no label"));
+                    assert!(rect.left() - row.x0 as f32 >= MENU_ICON, "{menu}: {key} has no icon column");
+                    (key, rect.left())
+                })
+                .collect();
+            for (key, start) in &starts {
+                assert!((start - starts[0].1).abs() <= 0.5, "{menu}: {key} starts at {start}, {} at {}", starts[0].0, starts[0].1);
+            }
+            let escape = egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            run(&mut app, vec![escape]);
+            assert!(!egui::Popup::is_any_open(&ctx), "{menu} stayed open");
+        }
+        // A menu row for a toolbar action paints the toolbar's own icon.
+        for (item, action) in [
+            (Item::Network(Kind::Fetch), "Fetch"),
+            (Item::Network(Kind::Pull), "Pull"),
+            (Item::Network(Kind::Push), "Push"),
+            (Item::Branch, "BranchToolbar"),
+        ] {
+            assert!(item.icon().is_some() && item.icon() == MenuIcon::action(action), "{action}");
+        }
+        assert_eq!(MenuIcon::action("Fetch"), Some(MenuIcon::Fetch));
     }
 }
