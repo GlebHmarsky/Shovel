@@ -872,6 +872,7 @@ impl Editor {
             outcome
         });
         self.busy = true;
+        self.scanned_during_work = false;
         self.status = Some(text("OperationWaiting"));
         self.output.clear();
         self.operation_output.clear();
@@ -947,7 +948,7 @@ impl Editor {
                 match result.updated {
                     Ok(context) => {
                         self.apply(context, ctx);
-                        self.refresh_pending |= result.needs_full_scan;
+                        self.refresh_pending |= self.needs_full_read(result.needs_full_scan);
                     }
                     Err(error) => self.failed_reinspection(error_text(error)),
                 }

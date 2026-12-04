@@ -156,7 +156,8 @@ fn inline_changes_keep_rows_diff_and_draft_until_their_worktree_changes() {
 
     app.select_tab(1, &ctx);
     std::fs::write(first.root.join("external.txt"), "added while inactive\n").unwrap();
-    until(&mut app, &|editor| editor.refresh_pending);
+    // The watch named the new file: Local Changes reads that path again on return.
+    until(&mut app, &|editor| editor.refresh_paths.is_some());
     assert!(!app.editors[0].loading);
     let started = Instant::now();
     app.select_tab(0, &ctx);

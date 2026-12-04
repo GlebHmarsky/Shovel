@@ -24,7 +24,9 @@ use std::{
 };
 
 enum Event {
-    Loaded(u64, Box<Result<Context, working::Error>>, Option<String>),
+    /// A scan's result, the displayed file it found removed, and for a read of named paths
+    /// alone (see [`Editor::refresh_touched`]) those paths.
+    Loaded(u64, Box<Result<Context, working::Error>>, Option<String>, Option<BTreeSet<String>>),
     Diff(u64, Result<shovel_core::diff::FileDiff, working::Error>),
     DraftLoaded {
         retry: bool,
@@ -90,7 +92,16 @@ pub struct Editor {
     /// through it (a clean Sync rebase), as History does.
     pause_gate: crate::recovery_ui::PauseGate,
     snapshot_error: Option<String>,
+    /// A full read is due.
     refresh_pending: bool,
+    /// Worktree notifications named only these paths (or the index) since the last read.
+    refresh_paths: Option<crate::repository_watch::Touched>,
+    /// A repository watch covers this worktree, so notifications report every change.
+    watched: bool,
+    /// A scan was applied while a request was pending: its result may predate that scan.
+    scanned_during_work: bool,
+    /// The paths a targeted read covered, while its result is applied.
+    targeted_scope: Option<BTreeSet<String>>,
     generation: u64,
     diff_generation: u64,
     diff_cancel: Cancellation,
@@ -201,6 +212,10 @@ impl Editor {
             pause_gate: Default::default(),
             snapshot_error: None,
             refresh_pending: false,
+            refresh_paths: None,
+            watched: false,
+            scanned_during_work: false,
+            targeted_scope: None,
             generation: 0,
             diff_generation: 0,
             diff_cancel: Cancellation::default(),
@@ -362,6 +377,31 @@ impl Editor {
         self.refresh_pending = true;
         self.pause_gate.run_ended(Instant::now());
     }
+    /// Worktree notifications named `touched`: only those paths are read again when that
+    /// provably equals a full read (`Git::refresh_paths`); otherwise this is a full read.
+    pub fn external_paths(&mut self, touched: crate::repository_watch::Touched) {
+        if touched.unknown {
+            self.external_changed();
+            return;
+        }
+        if !touched.index && touched.paths.is_empty() {
+            return;
+        }
+        self.refresh_paths.get_or_insert_default().merge(touched);
+        if self.refresh_paths.as_ref().is_some_and(|t| t.unknown) {
+            self.refresh_paths = None;
+            self.refresh_pending = true;
+        }
+        self.pause_gate.run_ended(Instant::now());
+    }
+    pub fn set_watched(&mut self, watched: bool) {
+        self.watched = watched;
+    }
+    /// Whether a request's result that re-read only its own paths still needs a full read
+    /// for the other rows: without a watch, or when a scan landed while it was pending.
+    pub(super) fn needs_full_read(&self, partial: bool) -> bool {
+        partial && (!self.watched || self.scanned_during_work)
+    }
     pub fn blocks_exit(&self) -> bool {
         (self.initialized && !self.draft_loaded)
             || self.draft_dirty
@@ -437,6 +477,7 @@ impl Editor {
             return;
         }
         self.refresh_pending = false;
+        self.refresh_paths = None;
         self.loading = true;
         self.scan_cancel.cancel();
         self.scan_cancel = Cancellation::default();
@@ -459,16 +500,44 @@ impl Editor {
             let git = git.as_ref().clone().with_foreground_reads(true);
             let result =
                 git.working_copy_verified(&path, verified.as_ref(), previous.as_deref(), &cancel);
-            let removed = result.as_ref().ok().and_then(|context| {
-                displayed.filter(|relative| {
-                    !context.entries.iter().any(|entry| entry.path == *relative)
-                        && working::path(&context.repository.worktree, relative).is_ok_and(|file| {
-                            std::fs::symlink_metadata(file)
-                                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-                        })
-                })
-            });
-            let _ = tx.send(Event::Loaded(generation, Box::new(result), removed));
+            let removed = removed_file(&result, displayed);
+            let _ = tx.send(Event::Loaded(generation, Box::new(result), removed, None));
+            ctx.request_repaint();
+        });
+    }
+    /// Reads the rows of the paths notifications named, falling back to a full read.
+    fn refresh_touched(&mut self, touched: crate::repository_watch::Touched, ctx: &egui::Context) {
+        let Some(previous) = self.real_context().cloned() else {
+            self.refresh(ctx);
+            return;
+        };
+        if self.read_workers.stopping() {
+            return;
+        }
+        self.loading = true;
+        self.scan_cancel.cancel();
+        self.scan_cancel = Cancellation::default();
+        self.generation += 1;
+        self.scan_started = Instant::now();
+        let generation = self.generation;
+        let git = self.git.clone();
+        let path = self.path.clone();
+        let displayed = self.displayed_file.as_ref().map(|(_, path)| path.clone());
+        let tx = self.sender.clone();
+        let ctx = ctx.clone();
+        let cancel = self.scan_cancel.clone();
+        let lease = self.read_workers.start(cancel.clone());
+        thread::spawn(move || {
+            let _lease = lease;
+            #[cfg(test)]
+            crate::history_cache::tests::wait_for_read(&path);
+            let git = git.as_ref().clone().with_foreground_reads(true);
+            let (result, scope) = match git.refresh_paths(&previous, &touched.paths, &cancel) {
+                Ok(Some(context)) => (Ok(context), Some(touched.paths)),
+                _ => (git.working_copy_after(&path, Some(&previous), &cancel), None),
+            };
+            let removed = removed_file(&result, displayed);
+            let _ = tx.send(Event::Loaded(generation, Box::new(result), removed, scope));
             ctx.request_repaint();
         });
     }
@@ -492,9 +561,12 @@ impl Editor {
                 self.pause_gate.run_ended(Instant::now());
             }
             match event {
-                Event::Loaded(generation, result, removed) if generation == self.generation => {
+                Event::Loaded(generation, result, removed, scope) if generation == self.generation => {
                     self.loading = false;
-                    if self.refresh_pending {
+                    // A full read that changes arrived during is read again in full, as before;
+                    // paths named during a targeted read are read on top of its result.
+                    if self.refresh_pending || scope.is_none() && self.refresh_paths.is_some() {
+                        self.refresh_pending = true;
                         continue;
                     }
                     match *result {
@@ -503,7 +575,10 @@ impl Editor {
                                 // Kept as if interrupted; repeated below once it can be believed.
                                 continue;
                             }
+                            self.scanned_during_work |= self.busy || self.has_working_queue();
+                            self.targeted_scope = scope;
                             self.apply(context, ctx);
+                            self.targeted_scope = None;
                             if self.displayed_file.as_ref().is_some_and(|(_, path)| {
                                 removed.as_ref() == Some(path)
                             })
@@ -596,13 +671,16 @@ impl Editor {
             Some(due) => ctx.request_repaint_after(due),
             None => {}
         }
-        if self.refresh_pending
+        if (self.refresh_pending || self.refresh_paths.is_some())
             && self.open
             && self.initialized
             && !self.loading
             && !self.action_busy()
         {
-            self.refresh(ctx);
+            match self.refresh_paths.take() {
+                Some(touched) if !self.refresh_pending => self.refresh_touched(touched, ctx),
+                _ => self.refresh(ctx),
+            }
         }
         if self.diff_deferred
             && self.open
@@ -758,6 +836,22 @@ impl Editor {
             if resolved_path.as_ref() == Some(&focus.path) {
                 self.selection.insert((focus.group, focus.path.clone()));
             }
+            // A read of other paths with the index unchanged cannot change this file's diff.
+            let unchanged = !moved_focus
+                && self.diff_current
+                && self.focused.as_ref() == Some(&focus)
+                && self.displayed_file.as_ref().is_some_and(|(group, path)| *group == focus.group && *path == focus.path)
+                && self.targeted_scope.as_ref().is_some_and(|paths| {
+                    let path = focus.path.to_lowercase();
+                    focus.original.is_none()
+                        && !paths.iter().any(|p| {
+                            let p = p.to_lowercase();
+                            path == p || path.starts_with(&format!("{p}/"))
+                        })
+                });
+            if unchanged {
+                return;
+            }
             if moved_focus {
                 let key = (focus.group, focus.path.clone());
                 self.selection = BTreeSet::from([key.clone()]);
@@ -896,6 +990,18 @@ fn list_of(mode: file_tree::ViewMode, group: Group) -> file_tree::Pane {
         (_, Group::Staged) => file_tree::Pane::Staged,
         _ => file_tree::Pane::Unstaged,
     }
+}
+/// `displayed` when a scan no longer lists it and its file is gone.
+fn removed_file(result: &Result<Context, working::Error>, displayed: Option<String>) -> Option<String> {
+    result.as_ref().ok().and_then(|context| {
+        displayed.filter(|relative| {
+            !context.entries.iter().any(|entry| entry.path == *relative)
+                && working::path(&context.repository.worktree, relative).is_ok_and(|file| {
+                    std::fs::symlink_metadata(file)
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                })
+        })
+    })
 }
 fn error_text(error: working::Error) -> String {
     crate::operations::error_log(&error.into())

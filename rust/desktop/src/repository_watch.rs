@@ -4,6 +4,7 @@ use eframe::egui;
 use shovel_core::{case::path_key, identity};
 use std::{
     cell::UnsafeCell,
+    collections::BTreeSet,
     ffi::OsString,
     io,
     os::windows::{
@@ -13,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     ptr,
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc,
     },
@@ -53,9 +54,44 @@ impl Changes {
     }
 }
 
+/// What the worktree notifications since the last poll named, so Local Changes can read
+/// those paths again instead of the whole worktree (see `Git::refresh_paths`).
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Touched {
+    /// The Git directory's `index` file changed.
+    pub index: bool,
+    /// Worktree-relative paths with `/` separators, as the file system spells them.
+    pub paths: BTreeSet<String>,
+    /// Something only a full read can account for: Git metadata other than the index, an
+    /// overflowed notification buffer, an unreadable name, or too many paths.
+    pub unknown: bool,
+}
+impl Touched {
+    /// More paths than this are read in full.
+    const LIMIT: usize = 256;
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.index |= other.index;
+        self.unknown |= other.unknown;
+        self.paths.extend(other.paths);
+        if self.paths.len() > Self::LIMIT {
+            self.unknown = true;
+        }
+        if self.unknown {
+            self.paths.clear();
+        }
+    }
+}
+enum Detail {
+    None,
+    Index,
+    Path(String),
+    Unknown,
+}
+
 pub(super) struct Watch {
     stop: Arc<OwnedHandle>,
     pending: Arc<AtomicU8>,
+    touched: Arc<Mutex<Touched>>,
     available: Arc<AtomicBool>,
     identity: Arc<OnceLock<String>>,
     due: Option<Instant>,
@@ -65,6 +101,8 @@ impl Watch {
     pub(super) fn start(path: PathBuf, ctx: &egui::Context) -> Option<(Self, mpsc::Receiver<()>)> {
         let stop = Arc::new(event().ok()?);
         let pending = Arc::new(AtomicU8::new(0));
+        let touched = Arc::new(Mutex::new(Touched::default()));
+        let worker_touched = touched.clone();
         let available = Arc::new(AtomicBool::new(false));
         let identity = Arc::new(OnceLock::new());
         let (started, ready) = mpsc::channel();
@@ -76,7 +114,11 @@ impl Watch {
         thread::Builder::new()
             .name("repository notifications".into())
             .spawn(move || {
-                let publish = |changes: Changes| {
+                let publish = |changes: Changes, detail: Touched| {
+                    // Details first: a poll that sees the flag finds them.
+                    let mut held = worker_touched.lock().unwrap_or_else(|e| e.into_inner());
+                    held.merge(detail);
+                    drop(held);
                     if changes.0 != 0 && worker_pending.fetch_or(changes.0, Ordering::AcqRel) == 0 {
                         ctx.request_repaint();
                     }
@@ -93,9 +135,9 @@ impl Watch {
                 let _ = worker_identity.set(fingerprint);
                 worker_available.store(true, Ordering::Release);
                 let _ = started.send(());
-                if observe(&roots, directories, &worker_stop, publish).is_err() {
+                if observe(&roots, directories, &worker_stop, &publish).is_err() {
                     worker_available.store(false, Ordering::Release);
-                    publish(Changes::BOTH);
+                    publish(Changes::BOTH, Touched { unknown: true, ..Default::default() });
                 }
             })
             .ok()?;
@@ -103,6 +145,7 @@ impl Watch {
             Self {
                 stop,
                 pending,
+                touched,
                 available,
                 identity,
                 due: None,
@@ -133,6 +176,12 @@ impl Watch {
         }
         self.due = None;
         Changes(self.pending.swap(0, Ordering::AcqRel))
+    }
+
+    /// What the worktree changes [`Self::poll`] reported named; call it after a poll that
+    /// reported some. Later notifications stay for the next poll.
+    pub(super) fn take_touched(&self) -> Touched {
+        std::mem::take(&mut *self.touched.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -199,11 +248,23 @@ impl super::Workspace {
                     }
                 }
             }
+            // Watched Local Changes may rely on notifications for rows its own requests did
+            // not read again; without a watch it reads in full after them.
+            let watched = tab.view.watch.as_ref().is_some_and(Watch::available);
+            for editor in &mut self.editors {
+                if tab.owns_editor(editor) {
+                    editor.set_watched(watched);
+                }
+            }
             if changes.worktree() || fallback {
                 self.tab_markers.invalidate(tab.id);
+                let touched = match &tab.view.watch {
+                    Some(watch) if changes.worktree() && !fallback => watch.take_touched(),
+                    _ => Touched { unknown: true, ..Default::default() },
+                };
                 for editor in &mut self.editors {
                     if tab.owns_editor(editor) {
-                        editor.external_changed();
+                        editor.external_paths(touched.clone());
                     }
                 }
             }
@@ -212,6 +273,7 @@ impl super::Workspace {
 }
 
 struct Roots {
+    root: PathBuf,
     worktree: String,
     git: String,
     common: String,
@@ -221,6 +283,7 @@ struct Roots {
 impl Roots {
     fn new(identity: &identity::Identity) -> Self {
         Self {
+            root: identity.root.clone(),
             worktree: path_key(&identity.root),
             git: path_key(&identity.git),
             common: path_key(&identity.common),
@@ -248,23 +311,37 @@ impl Roots {
         Ok(watches)
     }
 
-    fn classify(&self, absolute: &Path, action: u32) -> Changes {
+    fn classify(&self, absolute: &Path, action: u32) -> (Changes, Detail) {
         let path = path_key(absolute);
         if action == FILE_ACTION_MODIFIED
             && (path == self.worktree || path == self.git || path == self.common)
         {
-            return Changes::default();
+            return (Changes::default(), Detail::None);
         }
         if path == self.worktree || path == self.marker || path == self.git || path == self.common {
-            return Changes::BOTH;
+            return (Changes::BOTH, Detail::Unknown);
         }
         if let Some(name) = relative(&path, &self.git).or_else(|| relative(&path, &self.common)) {
-            return metadata_change(name);
+            let changes = metadata_change(name);
+            let detail = match name {
+                _ if !changes.worktree() => Detail::None,
+                "INDEX" => Detail::Index,
+                _ => Detail::Unknown,
+            };
+            return (changes, detail);
         }
         match relative(&path, &self.worktree) {
-            Some(".GITMODULES") => Changes::BOTH,
-            Some(_) => Changes::WORKTREE,
-            None => Changes::default(),
+            Some(".GITMODULES") => (Changes::BOTH, Detail::Unknown),
+            Some(_) => {
+                let spelled = absolute
+                    .strip_prefix(&self.root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .filter(|name| !name.is_empty())
+                    .map(|name| name.replace('\\', "/"));
+                (Changes::WORKTREE, spelled.map_or(Detail::Unknown, Detail::Path))
+            }
+            None => (Changes::default(), Detail::None),
         }
     }
 }
@@ -395,7 +472,7 @@ impl DirectoryWatch {
         Ok(())
     }
 
-    fn receive(&mut self, roots: &Roots) -> io::Result<Changes> {
+    fn receive(&mut self, roots: &Roots) -> io::Result<(Changes, Touched)> {
         let mut written = 0;
         let result = unsafe {
             GetOverlappedResult(
@@ -409,7 +486,7 @@ impl DirectoryWatch {
             let error = io::Error::last_os_error();
             self.pending = error.raw_os_error() == Some(ERROR_IO_INCOMPLETE as i32);
             return if error.raw_os_error() == Some(ERROR_NOTIFY_ENUM_DIR as i32) {
-                Ok(Changes::BOTH)
+                Ok((Changes::BOTH, Touched { unknown: true, ..Default::default() }))
             } else {
                 Err(error)
             };
@@ -417,14 +494,27 @@ impl DirectoryWatch {
         self.pending = false;
         let bytes = written as usize;
         if bytes == 0 || bytes > size_of::<[u32; 8192]>() {
-            return Ok(Changes::BOTH);
+            return Ok((Changes::BOTH, Touched { unknown: true, ..Default::default() }));
         }
         // The request has completed. Only the reported extent is initialized by Windows.
         let buffer =
             unsafe { std::slice::from_raw_parts(self.request.buffer.get().cast::<u8>(), bytes) };
-        Ok(classify_buffer(buffer, |name, action| {
-            roots.classify(&self.path.join(name), action)
-        }))
+        let mut touched = Touched::default();
+        let changes = classify_buffer(buffer, |name, action| {
+            let (changes, detail) = roots.classify(&self.path.join(name), action);
+            match detail {
+                Detail::None => {}
+                Detail::Index => touched.index = true,
+                Detail::Path(path) => {
+                    touched.merge(Touched { paths: BTreeSet::from([path]), ..Default::default() });
+                }
+                Detail::Unknown => touched.unknown = true,
+            }
+            changes
+        });
+        // A malformed buffer names nothing reliable.
+        touched.unknown |= changes.is_none();
+        Ok((changes.unwrap_or(Changes::BOTH), touched))
     }
 }
 
@@ -443,29 +533,25 @@ impl Drop for DirectoryWatch {
     }
 }
 
-fn classify_buffer(mut bytes: &[u8], classify: impl Fn(&Path, u32) -> Changes) -> Changes {
+/// The changes of each record, or `None` when the buffer is malformed.
+fn classify_buffer(mut bytes: &[u8], mut classify: impl FnMut(&Path, u32) -> Changes) -> Option<Changes> {
     let mut changes = Changes::default();
     loop {
-        let Some(header) = bytes.get(..12) else {
-            return Changes::BOTH;
-        };
+        let header = bytes.get(..12)?;
         let next = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
         let action = u32::from_le_bytes(header[4..8].try_into().unwrap());
         let length = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
-        let Some(name) = bytes[12..]
+        let name = bytes[12..]
             .get(..length)
-            .filter(|_| length != 0 && length.is_multiple_of(2))
-        else {
-            return Changes::BOTH;
-        };
+            .filter(|_| length != 0 && length.is_multiple_of(2))?;
         let (units, _) = name.as_chunks::<2>();
         let units: Vec<u16> = units.iter().copied().map(u16::from_le_bytes).collect();
         changes.0 |= classify(Path::new(&OsString::from_wide(&units)), action).0;
         if next == 0 {
-            return changes;
+            return Some(changes);
         }
         if next < 12 + length || next >= bytes.len() {
-            return Changes::BOTH;
+            return None;
         }
         bytes = &bytes[next..];
     }
@@ -475,7 +561,7 @@ fn observe(
     roots: &Roots,
     mut watches: Vec<DirectoryWatch>,
     stop: &OwnedHandle,
-    publish: impl Fn(Changes),
+    publish: &impl Fn(Changes, Touched),
 ) -> io::Result<()> {
     let handles: Vec<_> = std::iter::once(stop.as_raw_handle())
         .chain(watches.iter().map(|watch| watch.ready.as_raw_handle()))
@@ -490,9 +576,9 @@ fn observe(
         let watch = watches
             .get_mut(index as usize)
             .ok_or_else(io::Error::last_os_error)?;
-        let changes = watch.receive(roots)?;
+        let (changes, touched) = watch.receive(roots)?;
         watch.arm()?;
-        publish(changes);
+        publish(changes, touched);
     }
 }
 

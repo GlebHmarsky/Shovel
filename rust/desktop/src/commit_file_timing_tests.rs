@@ -134,9 +134,11 @@ impl Timing {
     /// One frame as the workspace runs it: debounced watcher changes mark Local Changes stale.
     /// Returns the accessible labels painted.
     fn frame(&mut self, events: Vec<egui::Event>) -> Vec<String> {
-        if self.watch.poll(&self.h.ctx).worktree() {
+        let changes = self.watch.poll(&self.h.ctx);
+        self.h.editor.set_watched(self.watch.available());
+        if changes.worktree() {
             self.notifications += 1;
-            self.h.editor.external_changed();
+            self.h.editor.external_paths(self.watch.take_touched());
         }
         let loading = self.h.editor.loading;
         let out = released(self.h.render(events));
@@ -146,7 +148,7 @@ impl Timing {
     }
     fn idle(&self) -> bool {
         let e = &self.h.editor;
-        !e.busy && !e.loading && !e.refresh_pending && !e.has_working_queue()
+        !e.busy && !e.loading && !e.refresh_pending && e.refresh_paths.is_none() && !e.has_working_queue()
     }
     /// Frames until Local Changes has been idle for 400 ms (past the 80 ms watcher debounce);
     /// returns when that idle stretch began.

@@ -314,6 +314,7 @@ impl Editor {
             // A completed batch no longer owns the current review. In particular,
             // never replace a fresh scan of external staging with an older result.
             self.queue.owned.lock().unwrap().take();
+            self.scanned_during_work = false;
         }
         let id = self.queue.next;
         self.queue.next += 1;
@@ -560,7 +561,7 @@ impl Editor {
                 match result.updated {
                     Ok(context) => {
                         self.apply(context, ctx);
-                        self.refresh_pending |= result.needs_full_scan;
+                        self.refresh_pending |= self.needs_full_read(result.needs_full_scan);
                     }
                     Err(error) => self.failed_reinspection(error_text(error)),
                 }

@@ -1390,6 +1390,102 @@ impl Git {
         }
         Ok((rows, outside.ok_or(Error::Invalid)?))
     }
+    /// `context` with the worktree rows of `paths` read again, for worktree notifications that
+    /// named them. It equals a full read when the index file is byte-identical to the one
+    /// `context` was read from and HEAD, its branch, operations and recovery state are
+    /// unchanged: staged and conflicted rows then cannot change, and an unstaged or untracked
+    /// row can only change at a path whose file changed. `None` when that cannot be shown and
+    /// a full read is needed: a changed index, an ignore or attribute file, renamed rows, a
+    /// path whose case differs from a row's, or too many paths. Empty `paths` (only the index
+    /// file was written) confirms the index is the one `context` has.
+    pub fn refresh_paths(
+        &self,
+        context: &Context,
+        paths: &BTreeSet<String>,
+        cancel: &Cancellation,
+    ) -> Result<Option<Context>, Error> {
+        let reviewed = &context.repository;
+        let root = &reviewed.worktree;
+        let special = |path: &str| {
+            path.split('/').any(|part| {
+                [".git", ".gitignore", ".gitattributes", ".gitmodules"]
+                    .iter()
+                    .any(|name| part.eq_ignore_ascii_case(name))
+            })
+        };
+        if paths.len() > 256
+            || paths.iter().map(|p| p.len() + 3).sum::<usize>() > 12000
+            || paths.iter().any(|p| path(root, p).is_err() || special(p))
+        {
+            return Ok(None);
+        }
+        let current = || -> Result<bool, Error> {
+            Ok(identity::read(root)? == reviewed.identity
+                && git::operation_markers(&reviewed.git_directory) == reviewed.operations
+                && crate::recovery::read(&reviewed.git_directory, &reviewed.operations)? == reviewed.recovery
+                && context.index_copy.listing(self.regular_index_image(reviewed)).is_some())
+        };
+        if !current()? {
+            return Ok(None);
+        }
+        let lowered = paths.iter().map(|p| p.to_lowercase()).collect::<Vec<_>>();
+        let under = |row: &str, p: &str| row == p || row.strip_prefix(p).is_some_and(|rest| rest.starts_with('/'));
+        let within = |row: &str, case: bool| {
+            if case {
+                paths.iter().any(|p| under(row, p))
+            } else {
+                let row = row.to_lowercase();
+                lowered.iter().any(|p| under(&row, p))
+            }
+        };
+        if context.entries.iter().any(|e| {
+            within(&e.path, false) && (!within(&e.path, true) || e.original.is_some())
+                || e.original.as_deref().is_some_and(|old| within(old, false))
+        }) {
+            return Ok(None);
+        }
+        if paths.is_empty() {
+            return Ok(Some(context.clone()));
+        }
+        let targets = paths.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        let status = self.read_status_bytes(root, &context.filters, true, &targets, true, cancel)?;
+        let status = status_branch(&status)?;
+        if !status_matches(status.head, status.branch, reviewed) {
+            return Ok(None);
+        }
+        let mut rows = parse_status(status.rows)?;
+        if rows.iter().any(|e| e.original.is_some() || !within(&e.path, true)) {
+            return Ok(None);
+        }
+        // The index is unchanged, so its rows must be too; anything else needs a full read.
+        let (index_rows, worktree_rows): (Vec<_>, Vec<_>) = rows
+            .drain(..)
+            .partition(|e| matches!(e.group, Group::Staged | Group::Conflicted));
+        let before = context
+            .entries
+            .iter()
+            .filter(|e| matches!(e.group, Group::Staged | Group::Conflicted) && within(&e.path, true))
+            .collect::<Vec<_>>();
+        if index_rows.iter().collect::<Vec<_>>() != before {
+            return Ok(None);
+        }
+        let mut rows = worktree_rows;
+        if context.standard_lfs {
+            crate::lfs::normalize(self, root, &mut rows, cancel)?;
+        }
+        if !current()? {
+            return Ok(None);
+        }
+        let mut updated = context.clone();
+        updated
+            .entries
+            .retain(|e| matches!(e.group, Group::Staged | Group::Conflicted) || !within(&e.path, true));
+        updated.entries.extend(rows);
+        updated
+            .entries
+            .sort_by(|a, b| a.group.cmp(&b.group).then(a.path.cmp(&b.path)));
+        Ok(Some(updated))
+    }
     pub(crate) fn reconcile_index_paths(
         &self,
         context: &Context,
