@@ -119,7 +119,7 @@ fn counter_hides_zero_counts_and_states_have_fixed_readable_colors_and_tooltips(
 }
 
 #[test]
-fn sync_replaces_pull_and_push_and_first_use_opens_the_split_options_dialog() {
+fn every_chevron_opens_a_dropdown_and_sync_options_open_from_it_while_sync_runs_at_once() {
     let (_temp, git, snapshot) = tracked();
     let path = snapshot.worktree.clone();
     let mut controller = Controller::default();
@@ -144,34 +144,61 @@ fn sync_replaces_pull_and_push_and_first_use_opens_the_split_options_dialog() {
     let has = |found: &[(String, egui::Rect, Option<String>, bool)], label: &str| {
         found.iter().find(|(l, ..)| l == label).map(|(_, rect, ..)| *rect)
     };
-    let key = |key| {
-        [true, false].map(|pressed| {
-            vec![egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE }]
-        })
+    let press = |controller: &mut Controller, settings: &mut Settings, key| {
+        for pressed in [true, false] {
+            let event = egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+            frame(controller, settings, vec![event]);
+        }
+        frame(controller, settings, vec![])
     };
+    let click = |controller: &mut Controller, settings: &mut Settings, label: &str| {
+        let found = frame(controller, settings, vec![]);
+        let point = has(&found, label).unwrap_or_else(|| panic!("missing {label}")).center();
+        frame(controller, settings, vec![egui::Event::PointerMoved(point)]);
+        for pressed in [true, false] {
+            frame(controller, settings, vec![egui::Event::PointerButton {
+                pos: point, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        frame(controller, settings, vec![]);
+        frame(controller, settings, vec![])
+    };
+    // A chevron opens its dropdown and never a form; Escape closes it again.
+    let dropdown = |controller: &mut Controller, settings: &mut Settings, menu: &str, items: &[String]| {
+        let found = click(controller, settings, menu);
+        assert!(!controller.modal_open(), "{menu} opened a form");
+        let tops: Vec<f32> = items
+            .iter()
+            .map(|item| has(&found, item).unwrap_or_else(|| panic!("{menu} lacks {item}")).top())
+            .collect();
+        assert!(tops.is_sorted(), "{menu}: {items:?} at {tops:?}");
+    };
+    let close = |controller: &mut Controller, settings: &mut Settings| {
+        press(controller, settings, egui::Key::Escape);
+        assert!(!egui::Popup::is_any_open(&ctx) && !controller.modal_open());
+    };
+    let network_menu = |kind: Kind| strings::format("NetworkMenu", &[&text(kind.key())]);
 
     // Default: Fetch and Sync with its menu; no Pull or Push buttons.
     let found = frame(&mut controller, &mut settings, vec![]);
-    let sync = has(&found, "Sync").expect("Sync button");
     let toolbar = ["Fetch", "Pull", "Push"].map(|label| has(&found, label).is_some());
-    let menu = has(&found, &text("SyncMenu")).is_some();
     assert_eq!(toolbar, [true, false, false]);
-    assert!(menu);
     // Spoken: the state, then the one-line tooltip on what Sync does, with no counts or refs.
     let spoken = found.iter().find(|(label, ..)| label == "Sync").and_then(|(_, _, d, _)| d.clone());
     let state = controller.sync_state(Some(path.as_path()), Some(&snapshot));
     assert_eq!(spoken, Some(format!("{}. {}", text(state.name()), text("SyncTip"))));
+    dropdown(&mut controller, &mut settings, &network_menu(Kind::Fetch), &[text("FetchAllOpen"), text("FetchOptions")]);
+    close(&mut controller, &mut settings);
+    let sync_items = ["SyncPullOnly", "SyncPushOnly", "SyncOptions", "NetworkButtonsRepository", "ForcePushOffer"].map(text);
+    dropdown(&mut controller, &mut settings, &text("SyncMenu"), &sync_items);
+    close(&mut controller, &mut settings);
 
-    // First use per repository opens Sync options; nothing runs.
-    let point = sync.center();
-    frame(&mut controller, &mut settings, vec![egui::Event::PointerMoved(point)]);
-    for pressed in [true, false] {
-        frame(&mut controller, &mut settings, vec![egui::Event::PointerButton {
-            pos: point, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-        }]);
+    // From the keyboard: Down enters the list, Enter chooses Sync options…; nothing runs.
+    dropdown(&mut controller, &mut settings, &text("SyncMenu"), &sync_items);
+    for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter] {
+        press(&mut controller, &mut settings, key);
     }
     assert!(controller.sync_options.is_some() && controller.runs.is_empty());
-    frame(&mut controller, &mut settings, vec![]);
     let found = frame(&mut controller, &mut settings, vec![]);
     let rect = |label: &str| has(&found, &text(label)).unwrap_or_else(|| panic!("missing {label}"));
     let (rebase, stash, tags, upstream, cancel) =
@@ -186,19 +213,34 @@ fn sync_replaces_pull_and_push_and_first_use_opens_the_split_options_dialog() {
     assert!(rebase.right() < tags.left() && stash.right() < upstream.left());
     assert!(primary.1.right() <= cancel.left() && primary.1.top() > stash.bottom());
     assert!(primary.3, "Sync starts focused");
-    // Escape cancels: no run, not confirmed; the saved Pull preference is the one shown.
-    for events in key(egui::Key::Escape) {
-        frame(&mut controller, &mut settings, events);
-    }
+    // Escape cancels: no run.
+    press(&mut controller, &mut settings, egui::Key::Escape);
     assert!(controller.sync_options.is_none() && controller.runs.is_empty());
-    assert!(!SyncForms::confirmed(&settings, &snapshot.worktree));
     assert!(!scheduler.has_accepted_work());
 
-    // Separate Pull and Push: the toolbar is exactly as before.
+    // The main button runs at once with the defaults, though nothing was ever confirmed.
+    // A held queue keeps Git from starting.
+    let common = shovel_core::case::path_key(&snapshot.common_directory);
+    let (hold, _) = scheduler.reserve("hold".into(), common, "hold".into(), Lane::Exclusive, |_| {});
+    click(&mut controller, &mut settings, "Sync");
+    assert!(!controller.modal_open());
+    assert_eq!(controller.runs.iter().map(|run| (run.label, run.done)).collect::<Vec<_>>(), [("Sync", false)]);
+    assert!(scheduler.remove_waiting(controller.runs[0].request) && scheduler.remove_waiting(hold));
+
+    // Separate Pull and Push: the toolbar is exactly as before, each chevron a dropdown.
     settings.set(NETWORK_BUTTONS, serde_json::json!(SEPARATE_BUTTONS));
     let found = frame(&mut controller, &mut settings, vec![]);
     let toolbar = ["Fetch", "Pull", "Push", "Sync"].map(|label| has(&found, label).is_some());
     assert_eq!(toolbar, [true, true, true, false]);
+    for kind in [Kind::Pull, Kind::Push] {
+        dropdown(&mut controller, &mut settings, &network_menu(kind), &[text(kind.options_key())]);
+        close(&mut controller, &mut settings);
+    }
+    // Choosing Push options… opens the Push form.
+    dropdown(&mut controller, &mut settings, &network_menu(Kind::Push), &[text("PushOptions")]);
+    click(&mut controller, &mut settings, &text("PushOptions"));
+    assert_eq!(controller.options.as_ref().map(|(options, _)| options.kind), Some(Kind::Push));
+    assert!(!egui::Popup::is_any_open(&ctx));
 }
 
 #[test]
@@ -469,7 +511,7 @@ fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
     assert_eq!(command(&git, &remote, &["rev-parse", "main"]), published);
     fs::remove_file(&hook).unwrap();
 
-    // Publish: a branch without upstream. The first click opens Push options preset to set it.
+    // Publish: a branch without upstream. One click pushes it and sets the upstream.
     command(&git, &work, &["switch", "--create", "feature"]);
     commit(&git, &work, "feature.txt", "feature\n");
     let snapshot = git.inspect(&work, &Cancellation::default()).unwrap();
@@ -497,23 +539,14 @@ fn rejected_sync_push_opens_the_failure_and_publish_sets_the_upstream_once() {
             pos: point, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
         }]);
     }
-    let (options, _) = controller.options.as_ref().expect("first-use Push dialog");
-    assert!(options.publish && options.set_upstream && options.explicit);
-    assert_eq!((&*options.remote, &*options.branch), ("origin", "feature"));
-    frame(&mut controller, &mut settings, vec![]);
-    for pressed in [true, false] {
-        frame(&mut controller, &mut settings, vec![egui::Event::Key {
-            key: egui::Key::Enter, physical_key: Some(egui::Key::Enter), pressed, repeat: false, modifiers: egui::Modifiers::NONE,
-        }]);
-    }
     assert!(controller.options.is_none());
+    assert_eq!(controller.runs.last().unwrap().title(), strings::format("ActivityLabelTarget", &[&text("Push"), "origin/feature"]));
     finish(&mut controller);
     let run = controller.runs.last().unwrap();
     assert_eq!(run.status, text("ActionCompletedShort"), "{}", run.output);
     assert_eq!(run.result.as_deref(), Some("1 new branch"), "{}", run.output);
     let published = git.inspect(&work, &Cancellation::default()).unwrap();
     assert_eq!(published.upstream.as_deref(), Some("refs/remotes/origin/feature"));
-    // Publishing confirmed Push without turning on Set upstream for later pushes.
-    assert!(Options::confirmed(&settings, &work, Kind::Push));
+    // Publishing does not turn on Set upstream for later pushes.
     assert!(!Options::load(&settings, &published, Kind::Push).set_upstream);
 }

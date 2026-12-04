@@ -60,6 +60,12 @@ fn click_label(ctx: &egui::Context, app: &mut crate::Workspace, label: &str) {
     }
 }
 
+/// Opens the toolbar dropdown labelled `menu` and chooses `item` in it.
+fn choose(ctx: &egui::Context, app: &mut crate::Workspace, menu: &str, item: &str) {
+    click_label(ctx, app, menu);
+    click_label(ctx, app, item);
+}
+
 fn enter_branch_name(ctx: &egui::Context, app: &mut crate::Workspace, value: &str) {
     let mut point = None;
     for _ in 0..4 {

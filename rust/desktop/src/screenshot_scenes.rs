@@ -24,6 +24,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "sync-buttons-override", size: WINDOW, build: sync_buttons_override },
     Scene { name: "sync-buttons-context-menu", size: WINDOW, build: sync_buttons_context_menu },
     Scene { name: "rebase-editor", size: WINDOW, build: rebase_editor },
+    Scene { name: "fetch-menu", size: WINDOW, build: fetch_menu },
+    Scene { name: "branch-menu", size: WINDOW, build: branch_menu },
     Scene { name: "fetch-dialog", size: WINDOW, build: fetch_dialog },
     Scene { name: "pull-dialog", size: WINDOW, build: pull_dialog },
     Scene { name: "force-push-review", size: WINDOW, build: force_push_review },
@@ -401,10 +403,25 @@ pub(crate) fn rebase_editor(shot: &mut Shot) {
     shot.app.open_rebase_editor(snapshot, commits);
 }
 
-/// The toolbar's Fetch on first use in a repository: the Fetch form.
+/// The Fetch chevron's dropdown: Fetch all open repositories and Fetch options….
+fn fetch_menu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    shot.click(&strings::format("NetworkMenu", &[&strings::text("Fetch")]));
+    shot.pointer_away();
+}
+
+/// The Branch chevron's dropdown: New branch…, the branches, the upstream and Delete.
+fn branch_menu(shot: &mut Shot) {
+    open(shot, Repo::project());
+    shot.click(&strings::text("BranchMenu"));
+    shot.pointer_away();
+}
+
+/// Fetch dropdown → Fetch options…: the Fetch form.
 pub(crate) fn fetch_dialog(shot: &mut Shot) {
     open(shot, Repo::tracked());
-    shot.click(&strings::text("Fetch"));
+    shot.click(&strings::format("NetworkMenu", &[&strings::text("Fetch")]));
+    shot.click(&strings::text("FetchOptions"));
     shot.until("the Fetch form", |app| app.operations.modal_open());
     shot.pointer_away();
 }

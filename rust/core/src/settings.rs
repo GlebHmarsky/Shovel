@@ -15,7 +15,10 @@ use std::{
 };
 use thiserror::Error;
 
-const MAX_BYTES: u64 = 64 * 1024;
+/// Room for [`NETWORK_ACTIONS_LIMIT`] saved network forms with long paths and the rest.
+const MAX_BYTES: u64 = 512 * 1024;
+/// Saved Fetch, Pull and Push options kept, newest first: four actions for 100 repositories.
+pub const NETWORK_ACTIONS_LIMIT: usize = 400;
 pub const NETWORK_BUTTONS: &str = "NetworkButtons";
 pub const SYNC_BUTTON: &str = "Sync";
 pub const SEPARATE_BUTTONS: &str = "Separate";
@@ -198,7 +201,7 @@ impl Settings {
             self.set("SelectedRepositoryPath", json!(path));
         }
         for (name, max) in [
-            ("NetworkActions", 60),
+            ("NetworkActions", NETWORK_ACTIONS_LIMIT),
             ("WindowLayouts", 32),
             ("RepositoryIdentities", 20),
             ("RepositoryPreferences", 20),
@@ -539,6 +542,28 @@ mod tests {
         assert_eq!(reloaded.repository_sync_button(one), None);
         assert_eq!(reloaded.repository_sync_button(Path::new(r"C:\r28")), Some(true));
         assert_eq!(reloaded.repository_sync_button(Path::new(r"C:\bad")), None);
+    }
+    #[test]
+    fn saved_network_options_for_many_repositories_survive_a_reload() {
+        // Long paths and every field, newest first, one more than the limit.
+        let entry = |n: usize| {
+            json!({
+                "Path": format!(r"C:\Users\someone\Documents\Source\Clients\Projects\{n:04}\repository-with-a-long-name"),
+                "Action": 2 + n % 3, "Branch": "feature/long-branch-name", "SourceBranch": "feature/long-branch-name",
+                "Remote": "origin", "RemoteBranch": "feature/long-branch-name", "Strategy": 0, "AutoStash": true,
+                "AllRemotes": false, "AllTags": false, "SetUpstream": false, "ExplicitTarget": true,
+            })
+        };
+        let mut settings = Settings::default();
+        settings.set("NetworkActions", json!((0..=NETWORK_ACTIONS_LIMIT).map(entry).collect::<Vec<_>>()));
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::new(temp.path().into());
+        store.load().unwrap();
+        store.save(&settings).unwrap();
+        let reloaded = SettingsStore::new(temp.path().into()).load().unwrap();
+        let entries = reloaded.get("NetworkActions").and_then(Value::as_array).unwrap();
+        assert_eq!(entries.len(), NETWORK_ACTIONS_LIMIT);
+        assert_eq!((&entries[0], entries.last().unwrap()), (&entry(0), &entry(NETWORK_ACTIONS_LIMIT - 1)));
     }
     #[test]
     fn commit_file_view_defaults_to_the_list_and_survives_a_reload() {
