@@ -9,16 +9,16 @@ fn stage_and_unstage_keep_the_focused_file_while_an_older_full_read_is_held() {
     h.stage("one.txt");
     h.until(|e| !e.busy && e.loading);
     started.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(h.editor.focused.as_ref().unwrap().group, Group::Staged);
-    assert!(
-        h.editor
-            .selection
-            .contains(&(Group::Staged, "one.txt".into()))
+    // Staging moves focus to the next Unstaged file, not into Staged.
+    assert_eq!(
+        h.editor.focused.as_ref().map(|e| (e.group, e.path.as_str())),
+        Some((Group::Unstaged, "two.txt"))
     );
     let context = h.editor.current_context().unwrap();
     assert!(context.change(Group::Unstaged, "two.txt").is_some());
     let stale_generation = h.editor.generation;
     let stale = context.clone();
+    h.click("Staged · Modified · one.txt");
     h.click(&text("CommitUnstage"));
     h.until(|e| {
         !e.busy
@@ -26,12 +26,8 @@ fn stage_and_unstage_keep_the_focused_file_while_an_older_full_read_is_held() {
                 .is_some_and(|c| c.change(Group::Unstaged, "one.txt").is_some())
     });
     assert_eq!(h.git(&["show", ":one.txt"]), "base");
-    assert!(
-        h.editor
-            .selection
-            .contains(&(Group::Unstaged, "one.txt".into()))
-    );
-    assert_eq!(h.editor.focused.as_ref().unwrap().path, "one.txt");
+    // Staged is empty after the unstage, so nothing there stays focused.
+    assert!(h.editor.focused.is_none());
     assert!(h.editor.generation > stale_generation);
     // Both a successful stale event and the cancelled native read must be ignored.
     h.editor

@@ -580,10 +580,10 @@ fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation()
     // Refreshing after an external resolution removes the retained conflict diff.
     ok(&h.editor.git, &h.editor.path, &["merge", "--abort"]);
     h.editor.refresh(&h.ctx);
-    h.until(|e| !e.loading && e.focused.is_none());
+    // The resolved file leaves its list, so focus moves to the next file and its diff.
+    h.until(|e| !e.loading && e.focused.as_ref().is_some_and(|f| f.path == "other.txt"));
     assert!(h.editor.conflict.is_none());
-    assert!(h.editor.diff.is_none());
-    assert!(h.editor.displayed_file.is_none());
+    assert!(h.editor.displayed_file.as_ref().is_none_or(|(_, p)| p == "other.txt"));
     assert!(h.editor.path.join("conflict.txt").is_file());
 }
 
