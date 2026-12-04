@@ -208,6 +208,24 @@ fn create_switch_and_detach_run_native_hooks_without_inheriting_upstream() {
             .count(),
         2
     );
+    // A tracked checkout of a remote-tracking branch makes it the new branch's upstream.
+    command(&f.git, &f.root, &["remote", "add", "origin", "https://example.invalid/origin.git"]);
+    command(&f.git, &f.root, &["update-ref", "refs/remotes/origin/topic", &start.hash]);
+    let tracked = f.checkout(
+        |snapshot| Checkout::New {
+            name: "topic".into(),
+            start: find(snapshot, "refs/remotes/origin/topic"),
+            track: true,
+        },
+        Changes::Keep,
+    );
+    assert!(tracked.succeeded(), "{} {:?}", tracked.output, tracked.message);
+    let after = f.snapshot();
+    assert_eq!(after.branch.as_deref(), Some("topic"));
+    assert_eq!(
+        find(&after, "refs/heads/topic").upstream.as_deref(),
+        Some("refs/remotes/origin/topic")
+    );
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]

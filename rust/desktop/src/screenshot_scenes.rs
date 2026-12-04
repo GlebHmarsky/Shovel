@@ -15,6 +15,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "menu-submenu", size: WINDOW, build: menu_submenu },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
     Scene { name: "history-row-menu", size: WINDOW, build: history_row_menu },
+    Scene { name: "history-branch-submenus", size: WINDOW, build: history_branch_submenus },
     Scene { name: "local-changes-file-menu", size: WINDOW, build: local_changes_file_menu },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
@@ -283,6 +284,13 @@ pub(crate) fn history_row_menu(shot: &mut Shot) {
         .unwrap_or_else(|| panic!("no History row for {subject:?}"));
     shot.click_at(row.center(), egui::PointerButton::Secondary);
     shot.pointer_away();
+}
+
+/// The History row menu on the commit carrying `main` and `origin/main`, with the
+/// `origin/main` submenu open beside the `main (current)` one.
+fn history_branch_submenus(shot: &mut Shot) {
+    history_row_menu(shot);
+    shot.click("origin/main");
 }
 
 /// The Local Changes file menu on an unstaged file, with its shortcut hints.

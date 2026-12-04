@@ -25,7 +25,9 @@ pub enum Changes {
 #[derive(Clone, Debug)]
 pub enum Checkout {
     Branch(Reference),
-    New { name: String, start: Reference },
+    /// A new branch at `start`. With `track`, `start` is a remote-tracking branch and
+    /// becomes its upstream; without, the branch has none, whatever `branch.autoSetupMerge` says.
+    New { name: String, start: Reference, track: bool },
     Detached(String),
 }
 #[derive(Clone, Debug)]
@@ -335,15 +337,24 @@ impl Git {
                 checkout_target(fresh, target)?;
                 args.extend(["--".into(), branch.into()]);
             }
-            Checkout::New { name, start } => {
+            Checkout::New { name, start, track } => {
                 self.branch_name(root, name, cancel)?;
                 checkout_target(fresh, target)?;
-                args.extend([
-                    "--no-track".into(),
-                    "--create".into(),
-                    name.clone(),
-                    start.hash.clone(),
-                ]);
+                if *track {
+                    // The reviewed ref by name, so Git records it as the upstream; the check
+                    // above confirmed it still points at the reviewed commit.
+                    if !start.name.starts_with("refs/remotes/") {
+                        return Err(Error::Code("BranchManageNoRemoteRef"));
+                    }
+                    args.extend(["--track".into(), "--create".into(), name.clone(), start.name.clone()]);
+                } else {
+                    args.extend([
+                        "--no-track".into(),
+                        "--create".into(),
+                        name.clone(),
+                        start.hash.clone(),
+                    ]);
+                }
             }
             Checkout::Detached(commit) => {
                 if !oid(commit) {

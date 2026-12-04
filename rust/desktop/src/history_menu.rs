@@ -1,9 +1,97 @@
 use super::*;
 use crate::strings::{format, text};
 use shovel_core::{
+    branches::Checkout,
     git::{Commit, Reference, Snapshot},
     history_actions::Action,
 };
+
+/// More branch labels than this on one commit put the remote branches that are not
+/// beside their local branch under one "Remote branches" submenu.
+const BRANCH_SUBMENUS: usize = 6;
+
+/// One branch submenu: a local branch on the commit, the current branch whose upstream
+/// is on the commit (`here` false), or a remote branch.
+struct Label<'a> {
+    reference: &'a Reference,
+    /// The name without `refs/heads/` or `refs/remotes/`.
+    name: &'a str,
+    local: bool,
+    here: bool,
+    /// A remote branch shown right after its local branch.
+    paired: bool,
+}
+
+/// The branch labels of `target` in menu order: the current branch first, then the other
+/// local branches, each followed by its upstream when that is on the same commit, then
+/// the remaining remote branches.
+fn labels<'a>(snapshot: &'a Snapshot, target: &str) -> Vec<Label<'a>> {
+    let current = snapshot.branch.as_deref();
+    let here = |r: &&Reference| r.hash == target;
+    let mut locals: Vec<Label> = snapshot
+        .references
+        .iter()
+        .filter(here)
+        .filter_map(|reference| {
+            let name = reference.name.strip_prefix("refs/heads/")?;
+            Some(Label { reference, name, local: true, here: true, paired: false })
+        })
+        .collect();
+    // The current branch elsewhere still offers Pull, Push and Sync beside its upstream here.
+    if let Some(reference) = current
+        .filter(|branch| !locals.iter().any(|label| label.name == *branch))
+        .and_then(|branch| {
+            snapshot
+                .references
+                .iter()
+                .find(|r| r.name.strip_prefix("refs/heads/") == Some(branch))
+        })
+        .filter(|reference| {
+            reference.upstream.as_ref().is_some_and(|upstream| {
+                snapshot.references.iter().any(|r| &r.name == upstream && r.hash == target)
+            })
+        })
+    {
+        locals.push(Label { reference, name: current.unwrap_or_default(), local: true, here: false, paired: false });
+    }
+    locals.sort_by_key(|label| Some(label.name) != current);
+    let mut remotes: Vec<Label> = snapshot
+        .references
+        .iter()
+        .filter(here)
+        .filter(|r| history_row::visible_ref(&r.name))
+        .filter_map(|reference| {
+            let name = reference.name.strip_prefix("refs/remotes/")?;
+            Some(Label { reference, name, local: false, here: true, paired: false })
+        })
+        .collect();
+    let mut ordered = Vec::with_capacity(locals.len() + remotes.len());
+    for local in locals {
+        let upstream = local.reference.upstream.as_ref().and_then(|upstream| {
+            remotes.iter().position(|r| &r.reference.name == upstream)
+        });
+        ordered.push(local);
+        if let Some(index) = upstream {
+            let mut remote = remotes.remove(index);
+            remote.paired = true;
+            ordered.push(remote);
+        }
+    }
+    ordered.extend(remotes);
+    ordered
+}
+
+/// The local branch a remote branch's Checkout switches to, as `git switch <name>` does:
+/// one tracking it (the one with its name first), else the local branch with its name.
+/// `None` creates that branch.
+fn tracking_branch<'a>(snapshot: &'a Snapshot, remote: &Reference, short: &str) -> Option<&'a Reference> {
+    let locals = || snapshot.references.iter().filter(|r| r.name.starts_with("refs/heads/"));
+    let named = |r: &&Reference| r.name.strip_prefix("refs/heads/") == Some(short);
+    locals()
+        .filter(|r| r.upstream.as_ref() == Some(&remote.name))
+        .min_by_key(|r| !named(r))
+        .or_else(|| locals().find(named))
+}
 
 #[derive(Clone)]
 pub(super) struct HistoryMenu {
@@ -27,12 +115,21 @@ pub(super) enum Command {
     Rename(Reference),
     Pull,
     Push(Reference),
+    Sync,
+    Switch(Checkout),
+    /// The New worktree form for a branch name and its start ref.
+    Worktree(String, String),
+    Delete(Reference),
     ExportPatch(Option<String>),
     Compare,
 }
 
 fn button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
     context_menu::item(ui, text(label), None, enabled).clicked()
+}
+
+fn button_text(ui: &mut egui::Ui, label: String, enabled: bool) -> bool {
+    context_menu::item(ui, label, None, enabled).clicked()
 }
 
 /// An item that, on a merge commit, becomes a submenu choosing the parent to apply against.
@@ -58,7 +155,173 @@ fn relative_to_parent(
 }
 
 impl HistoryMenu {
-    /// Order: checkout and create, the branches at this commit, integrate, compare and
+    /// A local branch's submenu: switch, then the network actions of the current branch,
+    /// integrate, rename, copy, and Delete last in red.
+    fn local_branch(&self, ui: &mut egui::Ui, label: &Label, writable: bool, choice: &mut Option<Command>) {
+        let snapshot = &self.snapshot;
+        let reference = label.reference;
+        let branch = label.name;
+        let active = snapshot.branch.as_deref() == Some(branch);
+        let attached = snapshot.head.is_some() && snapshot.branch.is_some();
+        let other = snapshot.head.as_ref() != Some(&reference.hash);
+        let remotes = writable && !snapshot.remotes.is_empty();
+        context_menu::header(ui, branch);
+        context_menu::separator(ui);
+        if !active && button_text(ui, format("HistoryBranchSwitch", &[branch]), writable) {
+            *choice = Some(Command::Switch(Checkout::Branch(reference.clone())));
+        }
+        if !active && button(ui, "HistoryBranchWorktree", writable) {
+            *choice = Some(Command::Worktree(branch.to_owned(), reference.name.clone()));
+        }
+        if active {
+            if let Some(upstream) = reference.upstream.as_ref().and_then(|name| {
+                snapshot
+                    .references
+                    .iter()
+                    .find(|r| &r.name == name && r.hash != reference.hash)
+            }) {
+                let name = upstream
+                    .name
+                    .strip_prefix("refs/remotes/")
+                    .unwrap_or(&upstream.name);
+                if context_menu::item(ui, format("HistoryFastForwardTo", &[name]), None, writable).clicked() {
+                    *choice = Some(Command::Integrate(
+                        Action::Merge {
+                            target: upstream.hash.clone(),
+                            fast_forward: true,
+                        },
+                        "HistoryFastForward",
+                    ));
+                }
+            }
+            if button(ui, "RepositoryPull", remotes) {
+                *choice = Some(Command::Pull);
+            }
+        }
+        if button(ui, "RepositoryPush", remotes) {
+            *choice = Some(Command::Push(reference.clone()));
+        }
+        if active && button(ui, if snapshot.upstream.is_some() { "Sync" } else { "Publish" }, remotes) {
+            *choice = Some(Command::Sync);
+        }
+        if !active && let Some(current) = snapshot.branch.as_deref() {
+            context_menu::separator(ui);
+            let integrate = writable && attached && other;
+            if button_text(ui, format("HistoryBranchMerge", &[branch, current]), integrate) {
+                *choice = Some(Command::Integrate(
+                    Action::Merge {
+                        target: reference.hash.clone(),
+                        fast_forward: false,
+                    },
+                    "HistoryMerge",
+                ));
+            }
+            if button_text(ui, format("HistoryBranchRebase", &[current, branch]), integrate) {
+                *choice = Some(Command::Integrate(
+                    Action::Rebase {
+                        target: reference.hash.clone(),
+                    },
+                    "HistoryRebase",
+                ));
+            }
+        }
+        context_menu::separator(ui);
+        if button(ui, "HistoryRenameBranch", writable) {
+            *choice = Some(Command::Rename(reference.clone()));
+        }
+        if button(ui, "HistoryCopyBranchName", true) {
+            ui.ctx().copy_text(branch.to_owned());
+        }
+        context_menu::separator(ui);
+        let delete = context_menu::danger_item(ui, text("BranchManageTitleDeleteBranch"), None, writable && !active);
+        if active {
+            delete.on_disabled_hover_text(text("BranchManageCurrent"));
+        } else if delete.clicked() {
+            *choice = Some(Command::Delete(reference.clone()));
+        }
+    }
+
+    /// A remote branch's submenu: check it out as its local branch, then copy its name.
+    fn remote_branch(&self, ui: &mut egui::Ui, label: &Label, writable: bool, choice: &mut Option<Command>) {
+        let snapshot = &self.snapshot;
+        let remote = label.reference;
+        context_menu::header(ui, label.name);
+        context_menu::separator(ui);
+        let short = label.name.split_once('/').map_or(label.name, |(_, branch)| branch);
+        match tracking_branch(snapshot, remote, short) {
+            Some(local) => {
+                let name = local.name.strip_prefix("refs/heads/").unwrap_or(&local.name);
+                let current = snapshot.branch.as_deref() == Some(name);
+                let switch = context_menu::item(ui, format("HistoryBranchSwitch", &[name]), None, writable && !current);
+                if current {
+                    switch.on_disabled_hover_text(format("HistoryRemoteCheckedOut", &[name]));
+                } else if switch.clicked() {
+                    *choice = Some(Command::Switch(Checkout::Branch(local.clone())));
+                }
+                if !current && button(ui, "HistoryBranchWorktree", writable) {
+                    *choice = Some(Command::Worktree(name.to_owned(), local.name.clone()));
+                }
+            }
+            None => {
+                if button_text(ui, format("HistoryRemoteCheckout", &[short]), writable) {
+                    *choice = Some(Command::Switch(Checkout::New {
+                        name: short.to_owned(),
+                        start: remote.clone(),
+                        track: true,
+                    }));
+                }
+                if button(ui, "HistoryBranchWorktree", writable) {
+                    *choice = Some(Command::Worktree(short.to_owned(), remote.name.clone()));
+                }
+            }
+        }
+        context_menu::separator(ui);
+        if button(ui, "HistoryCopyBranchName", true) {
+            ui.ctx().copy_text(label.name.to_owned());
+        }
+    }
+
+    /// One submenu per branch label on this commit (see [`labels`]).
+    fn branches(&self, ui: &mut egui::Ui, writable: bool, choice: &mut Option<Command>) -> bool {
+        let labels = labels(&self.snapshot, &self.commit.hash);
+        let group = labels.len() > BRANCH_SUBMENUS;
+        let mut grouped = Vec::new();
+        for label in &labels {
+            if group && !label.local && !label.paired {
+                grouped.push(label);
+                continue;
+            }
+            self.branch_submenu(ui, label, writable, choice);
+        }
+        if !grouped.is_empty() {
+            context_menu::submenu(ui, text("HistoryRemoteBranches"), true, |ui| {
+                for label in grouped {
+                    self.branch_submenu(ui, label, writable, choice);
+                }
+            });
+        }
+        !labels.is_empty()
+    }
+
+    fn branch_submenu(&self, ui: &mut egui::Ui, label: &Label, writable: bool, choice: &mut Option<Command>) {
+        let title = if label.local && self.snapshot.branch.as_deref() == Some(label.name) {
+            format("HistoryBranchCurrentLabel", &[label.name])
+        } else {
+            label.name.to_owned()
+        };
+        // Branch names are unique per kind; the salt keeps a local and a remote of the same text apart.
+        ui.push_id((label.local, label.here, label.name), |ui| {
+            context_menu::submenu(ui, title, true, |ui| {
+                if label.local {
+                    self.local_branch(ui, label, writable, choice);
+                } else {
+                    self.remote_branch(ui, label, writable, choice);
+                }
+            });
+        });
+    }
+
+    /// Order: the branches at this commit, checkout and create, integrate, compare and
     /// export, copy, then Reset last as the destructive action.
     pub(super) fn show(&self, ui: &mut egui::Ui, ready: bool) -> Option<Command> {
         let snapshot = &self.snapshot;
@@ -75,6 +338,9 @@ impl HistoryMenu {
         let attached = snapshot.head.is_some() && snapshot.branch.is_some();
         let other = snapshot.head.as_ref() != Some(target);
         let mut choice = None;
+        if self.branches(ui, writable, &mut choice) {
+            context_menu::separator(ui);
+        }
         if blocked(context_menu::item(ui, text("HistoryMenuCheckoutCommit"), None, writable)).clicked() {
             choice = Some(Command::Checkout);
         }
@@ -83,63 +349,6 @@ impl HistoryMenu {
         }
         if blocked(context_menu::item(ui, text("RepositoryNewTag"), None, writable)).clicked() {
             choice = Some(Command::Create(false));
-        }
-        let mut branches = snapshot
-            .references
-            .iter()
-            .filter(|r| &r.hash == target)
-            .filter_map(|r| Some((r, r.name.strip_prefix("refs/heads/")?)))
-            .peekable();
-        if branches.peek().is_some() {
-            context_menu::separator(ui);
-        }
-        for (reference, branch) in branches {
-            let active = snapshot.branch.as_deref() == Some(branch);
-            context_menu::submenu(ui, branch, true, |ui| {
-                if active {
-                    if let Some(upstream) = reference.upstream.as_ref().and_then(|name| {
-                        snapshot
-                            .references
-                            .iter()
-                            .find(|r| &r.name == name && r.hash != *target)
-                    }) {
-                        let name = upstream
-                            .name
-                            .strip_prefix("refs/remotes/")
-                            .unwrap_or(&upstream.name);
-                        if context_menu::item(ui, format("HistoryFastForwardTo", &[name]), None, writable).clicked() {
-                            choice = Some(Command::Integrate(
-                                Action::Merge {
-                                    target: upstream.hash.clone(),
-                                    fast_forward: true,
-                                },
-                                "HistoryFastForward",
-                            ));
-                        }
-                    }
-                    if button(
-                        ui,
-                        "RepositoryPull",
-                        writable && !snapshot.remotes.is_empty(),
-                    ) {
-                        choice = Some(Command::Pull);
-                    }
-                }
-                if button(
-                    ui,
-                    "RepositoryPush",
-                    writable && !snapshot.remotes.is_empty(),
-                ) {
-                    choice = Some(Command::Push(reference.clone()));
-                }
-                if button(ui, "HistoryRenameBranch", writable) {
-                    choice = Some(Command::Rename(reference.clone()));
-                }
-                context_menu::separator(ui);
-                if button(ui, "HistoryCopyBranchName", true) {
-                    ui.ctx().copy_text(branch.to_owned());
-                }
-            });
         }
         context_menu::separator(ui);
         if blocked(context_menu::item(ui, text("HistoryMergeIntoCurrent"), None, writable && attached && other)).clicked() {
@@ -279,6 +488,12 @@ impl Workspace {
                 ctx,
             ),
             Command::Push(reference) => self.operations.open_branch_push(&snapshot, &reference),
+            Command::Sync => self.operations.sync_or_publish(&self.settings, &snapshot, &git, &self.scheduler, ctx),
+            Command::Worktree(branch, target) => {
+                self.repository_dialog = Some(repository_menu::Dialog::worktree_for(snapshot, &branch, &target));
+            }
+            Command::Switch(target) => self.branches.checkout(&snapshot, target),
+            Command::Delete(reference) => self.branches.confirm_delete(&snapshot, &reference),
             Command::ExportPatch(parent) => {
                 self.repository_dialog = Some(repository_menu::Dialog::export_patch(
                     snapshot,

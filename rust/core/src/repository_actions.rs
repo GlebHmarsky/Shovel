@@ -197,11 +197,26 @@ impl Git {
                 if !path.is_absolute() {
                     return Err(Error::Code("RepositoryAbsolutePath"));
                 }
-                let mut args = ["worktree", "add", "-b", branch, "--"]
-                    .map(OsString::from)
-                    .to_vec();
-                args.extend([path.as_os_str().to_owned(), revision(target)?.into()]);
-                args
+                let commit = revision(target)?;
+                // `refs/heads/<branch>` checks that existing branch out; a remote-tracking
+                // branch by name becomes the new branch's upstream; anything else is a commit.
+                if target.strip_prefix("refs/heads/") == Some(branch.as_str()) {
+                    let mut args = ["worktree", "add", "--"].map(OsString::from).to_vec();
+                    args.extend([path.as_os_str().to_owned(), branch.into()]);
+                    args
+                } else if target.starts_with("refs/remotes/") {
+                    let mut args = ["worktree", "add", "--track", "-b", branch, "--"]
+                        .map(OsString::from)
+                        .to_vec();
+                    args.extend([path.as_os_str().to_owned(), target.into()]);
+                    args
+                } else {
+                    let mut args = ["worktree", "add", "-b", branch, "--"]
+                        .map(OsString::from)
+                        .to_vec();
+                    args.extend([path.as_os_str().to_owned(), commit.into()]);
+                    args
+                }
             }
             Action::DeleteTag { name: tag, target } => {
                 name(tag, "tags")?;

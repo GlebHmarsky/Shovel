@@ -457,6 +457,23 @@ impl Controller {
         buttons
     }
 
+    /// What a click on the toolbar button does, for other places that offer Sync (the
+    /// History branch menu): Publish a branch without upstream, else Sync at once.
+    pub(crate) fn sync_or_publish(
+        &mut self,
+        settings: &Settings,
+        snapshot: &Snapshot,
+        git: &Arc<Git>,
+        scheduler: &Scheduler,
+        ctx: &egui::Context,
+    ) {
+        if snapshot.branch.is_some() && snapshot.head.is_some() && snapshot.upstream.is_none() {
+            self.publish(settings, snapshot, git, scheduler, ctx);
+        } else {
+            self.sync_clicked(&snapshot.worktree, Some(snapshot), settings, git, scheduler, ctx);
+        }
+    }
+
     /// Sync runs at once with the saved Pull and Push options, or the defaults.
     fn sync_clicked(
         &mut self,
