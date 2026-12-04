@@ -6,9 +6,6 @@ use crate::workspace_style::{self, Palette};
 use eframe::egui::{Color32, Stroke};
 use shovel_core::divergence::State;
 
-/// The NetworkActions entry that records a confirmed Sync dialog for a repository.
-const SYNC_ACTION: u64 = 5;
-
 /// The Pull and Push forms that Sync uses, read from and saved to the same preferences.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SyncForms {
@@ -46,43 +43,6 @@ impl SyncForms {
         ))
         .expect("saved network preferences are JSON");
         format!("{:x}", Sha256::digest(saved))
-    }
-    pub(super) fn confirmed(settings: &Settings, path: &Path) -> bool {
-        settings
-            .get("NetworkActions")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|entries| {
-                entries.iter().any(|entry| {
-                    entry["Action"].as_u64() == Some(SYNC_ACTION)
-                        && entry["Confirmed"].as_bool() == Some(true)
-                        && entry["Path"]
-                            .as_str()
-                            .is_some_and(|p| crate::Workspace::same_path(Path::new(p), path))
-                })
-            })
-    }
-    pub(super) fn confirm(settings: &mut Settings, snapshot: &Snapshot) {
-        let mut entries = settings
-            .get("NetworkActions")
-            .and_then(serde_json::Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        entries.retain(|v| {
-            !(v["Action"].as_u64() == Some(SYNC_ACTION)
-                && v["Path"]
-                    .as_str()
-                    .is_some_and(|p| crate::Workspace::same_path(Path::new(p), &snapshot.worktree)))
-        });
-        entries.insert(
-            0,
-            serde_json::json!({
-                "Path": snapshot.worktree.to_string_lossy(),
-                "Action": SYNC_ACTION,
-                "Confirmed": true,
-            }),
-        );
-        entries.truncate(60);
-        settings.set("NetworkActions", serde_json::Value::Array(entries));
     }
 }
 
@@ -437,33 +397,32 @@ impl Controller {
             let force = super::force_push::diverged_target(snapshot, &self.divergence.state);
             ui.add_enabled_ui(available, |ui| {
                 workspace_style::options_menu(ui, text("SyncMenu"), |ui| {
-                    for (key, item) in [
+                    use crate::context_menu::{danger_item, item, separator, submenu};
+                    for (key, entry) in [
                         ("SyncPullOnly", MenuChoice::Pull),
                         ("SyncPushOnly", MenuChoice::Push),
                         ("SyncOptions", MenuChoice::Options),
                     ] {
-                        if ui.button(text(key)).clicked() {
-                            choice = Some(item);
-                            ui.close();
+                        if item(ui, text(key), None, true).clicked() {
+                            choice = Some(entry);
                         }
                     }
-                    ui.separator();
-                    let forced = ui
-                        .add_enabled(force.is_some(), egui::Button::new(text("ForcePushOffer")))
+                    if let Some(path) = path {
+                        separator(ui);
+                        submenu(ui, text("NetworkButtonsRepository"), true, |ui| {
+                            if let Some(chosen) = repository_buttons(ui, settings, path) {
+                                buttons = Some(chosen);
+                            }
+                        });
+                    }
+                    // Replacing remote commits is the destructive choice: last, in red.
+                    separator(ui);
+                    let forced = danger_item(ui, text("ForcePushOffer"), None, force.is_some())
                         .on_disabled_hover_text(text("ForcePushMenuDisabled"));
                     if forced.clicked()
                         && let Some(target) = force.clone()
                     {
                         choice = Some(MenuChoice::ForcePush(target));
-                        ui.close();
-                    }
-                    if let Some(path) = path {
-                        ui.separator();
-                        crate::context_menu::submenu(ui, text("NetworkButtonsRepository"), true, |ui| {
-                            if let Some(chosen) = repository_buttons(ui, settings, path) {
-                                buttons = Some(chosen);
-                            }
-                        });
                     }
                 });
             });
@@ -479,10 +438,10 @@ impl Controller {
             }
             match choice {
                 Some(MenuChoice::Pull) => {
-                    self.network_clicked(Kind::Pull, false, path, snapshot, settings, git, scheduler, &ctx);
+                    self.network_clicked(Kind::Pull, path, snapshot, settings, git, scheduler, &ctx);
                 }
                 Some(MenuChoice::Push) => {
-                    self.network_clicked(Kind::Push, false, path, snapshot, settings, git, scheduler, &ctx);
+                    self.network_clicked(Kind::Push, path, snapshot, settings, git, scheduler, &ctx);
                 }
                 Some(MenuChoice::Options) => {
                     self.open_sync_options(path, snapshot, settings, scheduler, &ctx);
@@ -498,6 +457,7 @@ impl Controller {
         buttons
     }
 
+    /// Sync runs at once with the saved Pull and Push options, or the defaults.
     fn sync_clicked(
         &mut self,
         path: &Path,
@@ -508,13 +468,10 @@ impl Controller {
         ctx: &egui::Context,
     ) {
         match snapshot {
-            Some(snapshot) if SyncForms::confirmed(settings, &snapshot.worktree) => {
+            Some(snapshot) => {
                 self.submit_sync(SyncForms::load(settings, snapshot), snapshot, git.clone(), scheduler, ctx);
             }
-            Some(snapshot) => {
-                self.sync_options = Some((SyncForms::load(settings, snapshot), snapshot.clone()));
-            }
-            None => self.defer(RequestKind::SyncToolbar, path, settings, scheduler, ctx),
+            None => self.defer(RequestKind::Sync, path, settings, scheduler, ctx),
         }
     }
 
@@ -551,7 +508,7 @@ impl Controller {
         options
     }
 
-    /// Publish runs the first-use Push dialog once per repository, then pushes directly.
+    /// Publish pushes the current branch to its remote at once and sets the upstream.
     fn publish(
         &mut self,
         settings: &Settings,
@@ -561,11 +518,7 @@ impl Controller {
         ctx: &egui::Context,
     ) {
         let options = Self::publish_options(settings, snapshot);
-        if Options::confirmed(settings, &snapshot.worktree, Kind::Push) {
-            self.submit(options, snapshot, git.clone(), scheduler, ctx);
-        } else {
-            self.options = Some((options, snapshot.clone()));
-        }
+        self.submit(options, snapshot, git.clone(), scheduler, ctx);
     }
 
     /// The Sync options dialog: Pull options left, Push options right, one Sync button.
@@ -588,7 +541,6 @@ impl Controller {
             return false;
         };
         let before = forms.clone();
-        let already_confirmed = SyncForms::confirmed(settings, &snapshot.worktree);
         let mut submitted = false;
         let mut close = false;
         let (_, dismissed) = workspace_style::show_dialog(
@@ -605,9 +557,6 @@ impl Controller {
                     let repository = PathText::new(ctx, &path);
                     ui.add(egui::Label::new(RichText::new(repository.visual()).strong()).truncate())
                         .on_hover_text(repository.spoken());
-                    if !already_confirmed {
-                        ui.label(RichText::new(text("SyncConfirmOptions")).color(palette.muted));
-                    }
                     ui.separator();
                     ui.columns(2, |columns| {
                         let (left, right) = columns.split_at_mut(1);
@@ -651,17 +600,14 @@ impl Controller {
                 }
             },
         );
+        // Saved on every change, run or not, and with the run, for later one-click Syncs.
         let mut changed = false;
-        if forms.pull != before.pull {
-            forms.pull.save(settings, &snapshot, false);
+        if forms.pull != before.pull || submitted {
+            forms.pull.save(settings, &snapshot);
             changed = true;
         }
-        if forms.push != before.push {
-            forms.push.save(settings, &snapshot, false);
-            changed = true;
-        }
-        if submitted && !already_confirmed {
-            SyncForms::confirm(settings, &snapshot);
+        if forms.push != before.push || submitted {
+            forms.push.save(settings, &snapshot);
             changed = true;
         }
         if !dismissed && !close {

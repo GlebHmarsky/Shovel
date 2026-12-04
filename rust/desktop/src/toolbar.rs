@@ -7,6 +7,24 @@ const CONTEXT_MARGIN: f32 = 6. + workspace_style::CORNER_MENU_SIZE;
 const CONTEXT_STROKE: f32 = 1.;
 
 impl Workspace {
+    /// Fetch all open repositories: every tab, loaded or not, each with its saved Fetch
+    /// options. A tab whose repository was replaced waits for the user, so it is left out.
+    pub(super) fn fetch_all_open(&mut self, ctx: &egui::Context) {
+        let Some(git) = self.git.clone() else {
+            return;
+        };
+        let open = self
+            .tabs
+            .iter()
+            .filter(|tab| !tab.view.identity_blocked)
+            .map(|tab| operations::OpenRepository {
+                path: tab.path.clone(),
+                snapshot: tab.history.as_ref().map(|history| history.snapshot.clone()),
+            })
+            .collect();
+        self.operations.fetch_all(open, &self.settings, &git, &self.scheduler, ctx);
+    }
+
     pub(super) fn show_toolbar(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
         let FrameFlags { activity_was_open, sidebar_commit, modal_open, palette, .. } = flags;
         let mut activity_anchor = None;
@@ -201,6 +219,9 @@ impl Workspace {
                             self.git.as_ref(),
                             &self.scheduler,
                         );
+                        if self.operations.take_fetch_all_request() {
+                            self.fetch_all_open(&ctx);
+                        }
                         if !sidebar_commit {
                             let count = self
                                 .tabs

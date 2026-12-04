@@ -86,7 +86,7 @@ fn explicit_push_targets_keep_distinct_requests_and_coalesce_the_matching_initia
     let mut first = Options::load(&settings, &snapshot, Kind::Push);
     first.explicit = true;
     first.branch = "review/alpha".into();
-    first.save(&mut settings, &snapshot, false);
+    first.save(&mut settings, &snapshot);
     let mut second = first.clone();
     second.branch = "review/beta".into();
     let (hold, _) = scheduler.reserve(
@@ -187,7 +187,7 @@ fn initializing_toolbar_push_coalesces_and_finishes_after_all_tabs_close() {
         .set("AutoFetchEnabled", serde_json::json!(false));
     let mut saved = Options::load(&app.settings, &snapshot, Kind::Push);
     saved.all_tags = true;
-    saved.save(&mut app.settings, &snapshot, true);
+    saved.save(&mut app.settings, &snapshot);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     app.open(snapshot.worktree.clone(), &ctx);
