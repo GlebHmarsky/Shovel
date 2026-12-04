@@ -165,6 +165,10 @@ impl HistoryMenu {
         let attached = snapshot.head.is_some() && snapshot.branch.is_some();
         let other = snapshot.head.as_ref() != Some(&reference.hash);
         let remotes = writable && !snapshot.remotes.is_empty();
+        // Pull, Push and Sync wait while the same action (or a Sync) waits or runs here.
+        let network = crate::operations::NetworkBusy::read(ui.ctx());
+        let idle = |action| !network.busy(action, &snapshot.worktree);
+        use crate::operations::NetworkAction;
         context_menu::header(ui, branch);
         context_menu::separator(ui);
         if !active && button_text(ui, format("HistoryBranchSwitch", &[branch]), writable) {
@@ -194,14 +198,14 @@ impl HistoryMenu {
                     ));
                 }
             }
-            if button(ui, "RepositoryPull", remotes) {
+            if button(ui, "RepositoryPull", remotes && idle(NetworkAction::Pull)) {
                 *choice = Some(Command::Pull);
             }
         }
-        if button(ui, "RepositoryPush", remotes) {
+        if button(ui, "RepositoryPush", remotes && idle(NetworkAction::Push)) {
             *choice = Some(Command::Push(reference.clone()));
         }
-        if active && button(ui, if snapshot.upstream.is_some() { "Sync" } else { "Publish" }, remotes) {
+        if active && button(ui, if snapshot.upstream.is_some() { "Sync" } else { "Publish" }, remotes && idle(NetworkAction::Sync)) {
             *choice = Some(Command::Sync);
         }
         if !active && let Some(current) = snapshot.branch.as_deref() {
@@ -457,6 +461,15 @@ impl Workspace {
         };
         let snapshot = menu.snapshot;
         let commit = menu.commit;
+        let busy = match &command {
+            Command::Pull => Some(operations::NetworkAction::Pull),
+            Command::Push(_) => Some(operations::NetworkAction::Push),
+            Command::Sync => Some(operations::NetworkAction::Sync),
+            _ => None,
+        };
+        if busy.is_some_and(|action| self.operations.busy(action, &snapshot.worktree)) {
+            return;
+        }
         match command {
             Command::Create(branch) => {
                 self.repository_dialog = Some(repository_menu::Dialog::at_commit(

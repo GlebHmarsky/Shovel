@@ -724,8 +724,9 @@ fn show_busy(ui: &mut egui::Ui, busy: &Busy, hover: Option<String>, palette: &Pa
 
 fn paint_bar(ui: &egui::Ui, rect: egui::Rect, fill: Fill, palette: &Palette) {
     // High contrast: the system highlight on the window color, as Windows draws progress; the
-    // border would match the window text there, hiding the part done.
-    let (color, track) = if palette.high_contrast { (palette.active_selection, palette.canvas) } else { (palette.accent, palette.border) };
+    // border would match the window text there, hiding the part done. Otherwise a subtle
+    // gray on the border's track: the busy toolbar button already says what runs.
+    let (color, track) = if palette.high_contrast { (palette.active_selection, palette.canvas) } else { (palette.muted, palette.border) };
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     match fill {
         Fill::Fraction(fraction) => {

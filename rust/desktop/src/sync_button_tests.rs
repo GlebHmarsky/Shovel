@@ -224,11 +224,40 @@ fn every_chevron_opens_a_dropdown_and_sync_options_open_from_it_while_sync_runs_
     let (hold, _) = scheduler.reserve("hold".into(), common, "hold".into(), Lane::Exclusive, |_| {});
     click(&mut controller, &mut settings, "Sync");
     assert!(!controller.modal_open());
-    assert_eq!(controller.runs.iter().map(|run| (run.label, run.done)).collect::<Vec<_>>(), [("Sync", false)]);
+    let runs = |controller: &Controller| controller.runs.iter().map(|run| (run.label, run.done)).collect::<Vec<_>>();
+    assert_eq!(runs(&controller), [("Sync", false)]);
+
+    // While it waits, Sync and its menu are greyed and ignore clicks; Pull and Push wait too,
+    // Fetch does not. A failure brings them all back.
+    let enabled = |controller: &mut Controller, settings: &mut Settings| {
+        let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen()), ..Default::default() }, |ui| {
+            ui.horizontal(|ui| {
+                controller.toolbar(ui, settings, Some(&path), Some(&snapshot), Some(&git), &scheduler);
+            });
+        });
+        let update = output.platform_output.accesskit_update.as_ref().unwrap();
+        let labels = ["Fetch", "Pull", "Push", "Sync"].map(String::from).into_iter().chain([text("SyncMenu")]);
+        let found: Vec<_> = labels
+            .map(|label| update.nodes.iter().find(|(_, n)| n.label() == Some(label.as_str())).map(|(_, n)| !n.is_disabled()))
+            .collect();
+        output.drop_without_applying_deltas();
+        found
+    };
+    assert_eq!(enabled(&mut controller, &mut settings), [Some(true), None, None, Some(false), Some(false)]);
+    assert_eq!(controller.sync_state(Some(path.as_path()), Some(&snapshot)), SyncState::Running);
+    click(&mut controller, &mut settings, "Sync");
+    assert_eq!(runs(&controller), [("Sync", false)], "a busy Sync ignores the click");
+    settings.set(NETWORK_BUTTONS, serde_json::json!(SEPARATE_BUTTONS));
+    assert_eq!(enabled(&mut controller, &mut settings), [Some(true), Some(false), Some(false), None, None]);
+    controller.network_clicked(Kind::Pull, &path, Some(&snapshot), &settings, &git, &scheduler, &ctx);
+    assert_eq!(runs(&controller), [("Sync", false)], "Pull from any other path is refused too");
+    let sequence = controller.runs[0].sequence;
+    controller.sender.send(Event::completed(sequence, Err("fixture failure".into()), None)).unwrap();
+    controller.poll(&ctx);
+    assert_eq!(enabled(&mut controller, &mut settings), [Some(true), Some(true), Some(true), None, None]);
     assert!(scheduler.remove_waiting(controller.runs[0].request) && scheduler.remove_waiting(hold));
 
     // Separate Pull and Push: the toolbar is exactly as before, each chevron a dropdown.
-    settings.set(NETWORK_BUTTONS, serde_json::json!(SEPARATE_BUTTONS));
     let found = frame(&mut controller, &mut settings, vec![]);
     let toolbar = ["Fetch", "Pull", "Push", "Sync"].map(|label| has(&found, label).is_some());
     assert_eq!(toolbar, [true, true, true, false]);

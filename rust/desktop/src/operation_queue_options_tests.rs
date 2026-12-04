@@ -176,9 +176,11 @@ fn initializing_main_fetch_runs_once_for_the_original_worktree_after_its_tab_clo
     ctx.enable_accesskit();
     app.open(snapshot.worktree.clone(), &ctx);
     let owner = app.tabs[0].id;
-    for _ in 0..2 {
-        click_label(&ctx, &mut app, &text("Fetch"));
-    }
+    click_label(&ctx, &mut app, &text("Fetch"));
+    // A second Fetch is refused while the first waits for the repository to load.
+    assert!(app.operations.busy(crate::operations::NetworkAction::Fetch, &snapshot.worktree));
+    let settings = app.settings.clone();
+    app.operations.defer_network(Kind::Fetch, &snapshot.worktree, &settings, &app.scheduler, &ctx);
     assert_eq!(app.operations.pending.len(), 1);
     app.close_tab(owner, &ctx);
     wait(|| {

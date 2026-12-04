@@ -373,3 +373,46 @@ fn failed_commit_rolls_the_fixed_header_back_and_opens_the_failure_window() {
     let settled = paint(&ctx, &mut app, leaving + ROLL_SECONDS + 5.);
     assert!(settled.repaint >= Duration::from_secs(1), "settled header repaints after {:?}", settled.repaint);
 }
+
+#[test]
+fn header_block_is_wider_centered_and_clear_of_the_toolbar_at_every_width() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    let title = text("ActivityTitle");
+    // The header block and every other toolbar control on its row, after a frame that measured them.
+    let row = |app: &mut crate::Workspace, width: f32| {
+        let mut found = vec![];
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 620.))), ..Default::default() },
+                |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()),
+            );
+            let update = out.platform_output.accesskit_update.take().unwrap();
+            out.drop_without_applying_deltas();
+            found = update
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == egui::Role::Button)
+                .filter_map(|(_, node)| {
+                    let b = node.bounds()?;
+                    Some((node.label()?.to_owned(), egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+                })
+                .collect();
+        }
+        let header = found.iter().find(|(label, _)| *label == title).map(|(_, rect)| *rect).expect("header block");
+        let menu = text("ActivityMenu");
+        for (label, rect) in &found {
+            let beside = rect.y_range().intersects(header.y_range()) && *label != title && *label != menu;
+            assert!(!beside || !rect.intersects(header.shrink(0.5)), "{label} at {rect:?} overlaps the header at {header:?} ({width} px)");
+        }
+        header
+    };
+    let wide = row(&mut app, 1400.);
+    assert!((wide.width() - crate::toolbar::CONTEXT_MAX_WIDTH).abs() < 1., "{wide:?}");
+    assert!((wide.center().x - 700.).abs() < 1., "centered: {wide:?}");
+    let narrow = row(&mut app, 900.);
+    // The update card's slot stays reserved, so an offer never moves the block
+    // (updater_tests::update_offer_keeps_the_repository_header_in_place).
+    assert!(narrow.width() >= 245., "the minimum window keeps at least the old width: {narrow:?}");
+}

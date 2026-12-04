@@ -5,6 +5,15 @@ use super::*;
 const CONTEXT_MARGIN: f32 = 6. + workspace_style::CORNER_MENU_SIZE;
 /// Width of the header block's outline.
 const CONTEXT_STROKE: f32 = 1.;
+/// The header block's width where the toolbar has room for it centered.
+pub(super) const CONTEXT_MAX_WIDTH: f32 = 320.;
+/// Narrower windows shrink the block, centered, down to this; below it the block moves
+/// right of center instead, and only a window without room for this shrinks it further.
+const CONTEXT_CENTERED_WIDTH: f32 = 246.;
+const CONTEXT_MIN_WIDTH: f32 = 105.;
+/// Room kept for the actions after the header block (Branch, Open In, Console) until a frame
+/// has measured them.
+const TRAILING_GUESS: f32 = 215.;
 
 impl Workspace {
     /// Fetch all open repositories: every tab, loaded or not, each with its saved Fetch
@@ -240,13 +249,23 @@ impl Workspace {
                                 self.open_commit();
                             }
                         }
+                        // The header block: centered in the window and CONTEXT_MAX_WIDTH wide
+                        // where that fits between the actions on either side. The update card's
+                        // slot is kept even without an update, so an offer never moves the block.
                         let left = ui.next_widget_position().x;
-                        let right = ui.max_rect().right() - 215.;
+                        let trailing_id = ui.scope_id().with("toolbar-trailing");
+                        let trailing = ui.ctx().data(|d| d.get_temp::<f32>(trailing_id)).unwrap_or(TRAILING_GUESS);
+                        let right = ui.max_rect().right() - trailing;
                         let update_slot = updater::UPDATE_CARD_WIDTH + 6.;
-                        let context_width = (right - left - update_slot).clamp(105., 246.);
-                        let centered = ui.max_rect().center().x - context_width / 2.;
-                        let context_left =
-                            centered.min(right - context_width).max(left + update_slot);
+                        let center = ui.max_rect().center().x;
+                        let centered_room = 2. * (center - left - update_slot).min(right - center);
+                        let context_width = centered_room
+                            .clamp(CONTEXT_CENTERED_WIDTH, CONTEXT_MAX_WIDTH)
+                            .min(right - left - update_slot)
+                            .max(CONTEXT_MIN_WIDTH);
+                        let context_left = (center - context_width / 2.)
+                            .min(right - context_width)
+                            .max(left + update_slot);
                         ui.add_space((context_left - update_slot - left).max(0.));
                         let offer = self.updater.available_version(self.settings.channel());
                         let (update_rect, _) = ui.allocate_exact_size(
@@ -350,8 +369,20 @@ impl Workspace {
                                 &ctx,
                             );
                         }
+                        // Measure what follows the block, for the next frame's room.
+                        let branch_end = ui.next_widget_position().x;
                         let tab = self.tabs.get(self.selected);
-                        if let Some(kind) = repository_tools::toolbar(ui, tab.is_some())
+                        let tools = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            repository_tools::toolbar(ui, tab.is_some())
+                        });
+                        let measured = (branch_end - rect.right())
+                            + (ui.max_rect().right() - tools.response.rect.left())
+                            + workspace_style::CONTROL_GAP;
+                        if (measured - trailing).abs() > 0.5 {
+                            ui.ctx().data_mut(|d| d.insert_temp(trailing_id, measured));
+                            ui.ctx().request_repaint();
+                        }
+                        if let Some(kind) = tools.inner
                             && let Some(tab) = tab
                         {
                             let path = tab.path.clone();

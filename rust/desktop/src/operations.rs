@@ -74,6 +74,74 @@ impl Kind {
         }
     }
 }
+/// A toolbar network action that cannot start again while it waits or runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkAction {
+    Fetch,
+    Pull,
+    Push,
+    Sync,
+}
+impl NetworkAction {
+    /// Activity labels whose waiting or running entry makes this action busy. Sync
+    /// pulls and pushes, so a Sync makes Pull and Push busy; the Sync button stands
+    /// for all three, so any of them makes it busy.
+    fn blocking(self) -> &'static [&'static str] {
+        match self {
+            Self::Fetch => &["Fetch"],
+            Self::Pull => &["Pull", "Sync"],
+            Self::Push => &["Push", "ForcePushRun", "Sync"],
+            Self::Sync => &["Sync", "Pull", "Push", "ForcePushRun"],
+        }
+    }
+    /// Why a busy button, menu item or dialog button does nothing: a text key.
+    pub fn running_key(self) -> &'static str {
+        match self {
+            Self::Fetch => "NetworkFetchRunning",
+            Self::Pull => "NetworkPullRunning",
+            Self::Push => "NetworkPushRunning",
+            Self::Sync => "NetworkSyncRunning",
+        }
+    }
+    pub fn running_tip(self) -> String {
+        text(self.running_key())
+    }
+}
+impl From<Kind> for NetworkAction {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Fetch => Self::Fetch,
+            Kind::Pull => Self::Pull,
+            Kind::Push => Self::Push,
+        }
+    }
+}
+
+/// The user's waiting and running network actions, from cached Activity entries. The
+/// toolbar, menus and dialogs grey an action that is busy; [`Controller::reserve_run`]
+/// refuses it from any other path. Automatic fetch is not a user action and never counts.
+#[derive(Clone, Debug, Default)]
+pub struct NetworkBusy {
+    runs: Vec<(PathBuf, &'static str)>,
+    /// Fetch all open repositories keeps Fetch busy everywhere until every repository is done.
+    fetch_all: bool,
+}
+impl NetworkBusy {
+    fn id() -> egui::Id {
+        egui::Id::unique("shovel-network-busy")
+    }
+    pub fn busy(&self, action: NetworkAction, path: &Path) -> bool {
+        (action == NetworkAction::Fetch && self.fetch_all)
+            || self.runs.iter().any(|(run, label)| {
+                action.blocking().contains(label) && crate::Workspace::same_path(run, path)
+            })
+    }
+    /// What the controller last published, for views that do not hold it (History menus).
+    pub fn read(ctx: &egui::Context) -> Self {
+        ctx.data(|data| data.get_temp(Self::id())).unwrap_or_default()
+    }
+}
+
 enum Event {
     Stage(u64, network::Stage),
     BranchStage(u64, shovel_core::branches::Stage),
@@ -333,6 +401,26 @@ impl Controller {
             || self.sync_options.is_some()
             || self.force_review.is_some()
     }
+    /// The user's network actions that wait or run now.
+    pub fn network_busy(&self) -> NetworkBusy {
+        NetworkBusy {
+            runs: self
+                .runs
+                .iter()
+                .filter(|run| !run.done && !run.background)
+                .map(|run| (run.path.clone(), run.label))
+                .collect(),
+            fetch_all: self.fetch_all.is_some(),
+        }
+    }
+    pub fn busy(&self, action: NetworkAction, path: &Path) -> bool {
+        self.network_busy().busy(action, path)
+    }
+    /// Publishes [`Self::network_busy`] for views drawn later in the frame.
+    fn publish_busy(&self, ctx: &egui::Context) {
+        let busy = self.network_busy();
+        ctx.data_mut(|data| data.insert_temp(NetworkBusy::id(), busy));
+    }
     pub fn authentication_open(&self) -> bool {
         !self.prompts.is_empty()
     }
@@ -559,6 +647,7 @@ impl Controller {
         self.prompts.retain(|q| !q.prompt.closed.is_cancelled());
         self.advance_fetch_all(ctx);
         self.trim_finished();
+        self.publish_busy(ctx);
         if !self.prompts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
