@@ -15,7 +15,7 @@ const IDENTIFIERS: usize = 4000;
 const MAX_WIDTH: f32 = 420.;
 
 /// Which field a caret is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Field {
     Subject,
     Description,
@@ -47,6 +47,9 @@ struct Inner {
     /// What the words were built from: the snapshot and the diff.
     source: Option<Source>,
     words: Vec<Word>,
+    /// The words in lowercase, with each path's folder names and each file name's stem:
+    /// spell check never flags them.
+    known: Arc<std::collections::HashSet<String>>,
     selected: usize,
     /// The word whose suggestions Escape closed: (field, start, typed).
     dismissed: Option<(Field, usize, String)>,
@@ -113,6 +116,20 @@ fn collect(context: Option<&Context>, diff: Option<&shovel_core::diff::FileDiff>
     words.into_iter().map(|text| Word { lower: text.to_lowercase(), text }).collect()
 }
 
+/// `words` in lowercase, with every path segment and file name stem (`beacon` of
+/// `src/beacon.rs`).
+fn known(words: &[Word]) -> std::collections::HashSet<String> {
+    let mut known = std::collections::HashSet::new();
+    for word in words {
+        for segment in word.lower.split(['/', '\\']) {
+            known.insert(segment.split('.').next().unwrap_or(segment).to_owned());
+            known.insert(segment.to_owned());
+        }
+        known.insert(word.lower.clone());
+    }
+    known
+}
+
 /// The words matching `typed`: those starting with it first, then those containing it,
 /// shorter ones first. A word equal to what is typed is left out.
 fn matching(words: &[Word], typed: &str) -> Vec<String> {
@@ -138,6 +155,31 @@ impl Editor {
     fn suggestions(&self, ctx: &egui::Context) -> Suggestions {
         let id = egui::Id::unique(("commit_message_suggestions", &self.path));
         ctx.data_mut(|data| data.get_temp_mut_or_default::<Suggestions>(id).clone())
+    }
+
+    /// Builds the words again when the snapshot or the diff on screen changed.
+    fn refresh_words(&self, inner: &mut Inner) {
+        let source = (
+            self.context.as_ref().map_or(0, |c| Arc::as_ptr(c) as usize),
+            self.displayed_file.clone(),
+            self.diff.as_ref().map_or(0, |d| d.lines.len()),
+            self.diff.as_ref().map_or(0, |d| d.added),
+            self.diff.as_ref().map_or(0, |d| d.removed),
+        );
+        if inner.source.as_ref() != Some(&source) {
+            inner.words = collect(self.context.as_deref(), self.diff.as_ref());
+            inner.known = Arc::new(known(&inner.words));
+            inner.source = Some(source);
+        }
+    }
+
+    /// The changed files' paths, names and folders and the diff's identifiers, in
+    /// lowercase: the words spell check never flags.
+    pub(super) fn known_words(&self, ctx: &egui::Context) -> Arc<std::collections::HashSet<String>> {
+        let state = self.suggestions(ctx);
+        let mut inner = state.0.lock().unwrap();
+        self.refresh_words(&mut inner);
+        inner.known.clone()
     }
 
     /// Shows the suggestions for the word before `caret`, takes `keys` (Up, Down, Tab or
@@ -175,17 +217,7 @@ impl Editor {
             return;
         }
         inner.dismissed = None;
-        let source = (
-            self.context.as_ref().map_or(0, |c| Arc::as_ptr(c) as usize),
-            self.displayed_file.clone(),
-            self.diff.as_ref().map_or(0, |d| d.lines.len()),
-            self.diff.as_ref().map_or(0, |d| d.added),
-            self.diff.as_ref().map_or(0, |d| d.removed),
-        );
-        if inner.source.as_ref() != Some(&source) {
-            inner.words = collect(self.context.as_deref(), self.diff.as_ref());
-            inner.source = Some(source);
-        }
+        self.refresh_words(&mut inner);
         let shown = matching(&inner.words, &typed);
         if shown.is_empty() {
             inner.shown.clear();

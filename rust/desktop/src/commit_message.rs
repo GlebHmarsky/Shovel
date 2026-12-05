@@ -6,6 +6,8 @@ mod keys;
 mod recent;
 #[path = "commit_message_suggestions.rs"]
 mod suggest;
+#[path = "commit_spelling.rs"]
+mod spelling;
 pub(super) struct CommitReview {
     context: Arc<Context>,
     draft: drafts::Text,
@@ -216,6 +218,7 @@ impl Editor {
             }
             let caret = fields.caret.filter(|_| !self.recent_open(&ctx));
             self.suggest(ui, owner, caret, pick(keys::Popup::Suggestions), ids);
+            self.spell(ui, owner, &fields.shown, pick(keys::Popup::Spelling));
             if let Some(push) = commit_shortcut {
                 self.request_primary_action(push, &ctx);
             }
@@ -386,6 +389,8 @@ struct Fields {
     subject: egui::Rect,
     /// The focused field's caret, when nothing is selected.
     caret: Option<suggest::Caret>,
+    /// The subject and the description as drawn, for spell check.
+    shown: [spelling::Shown; 2],
 }
 
 /// A field one row of `row` high: the subject, and the empty description.
@@ -441,7 +446,7 @@ fn message_box(
     let palette = crate::workspace_style::Palette::current(ui);
     let background = ui.painter().add(egui::Shape::Noop);
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let (subject, recent, measured, rect, caret) = ui
+    let (subject, recent, measured, rect, caret, shown) = ui
         .scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             let top = ui.cursor().min.y;
@@ -453,7 +458,7 @@ fn message_box(
                 egui::Stroke::new(1., palette.border),
             );
             ui.add_space(1.);
-            let (output, mut measured) =
+            let (output, mut measured, clip) =
                 description_field(ui, description_id, &mut draft.description, font, description);
             measured.line = subject.response.response.rect.height();
             let rect = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.min_rect().bottom());
@@ -466,7 +471,19 @@ fn message_box(
                     let rect = output.galley.pos_from_cursor(range.primary).translate(output.galley_pos.to_vec2());
                     Some(suggest::Caret { field, index: range.primary.index.0, at: rect.left_bottom(), top: rect.top() })
                 });
-            (subject, recent, measured, rect, caret)
+            let shown = |field, id, output: &egui::text_edit::TextEditOutput, clip: egui::Rect| spelling::Shown {
+                field,
+                id,
+                galley: output.galley.clone(),
+                pos: output.galley_pos,
+                clip: output.text_clip_rect.intersect(clip),
+                response: output.response.response.clone(),
+            };
+            let shown = [
+                shown(suggest::Field::Subject, subject_id, &subject, subject.text_clip_rect),
+                shown(suggest::Field::Description, description_id, &output, clip),
+            ];
+            (subject, recent, measured, rect, caret, shown)
         })
         .inner;
     changed |= subject.response.response.changed();
@@ -510,7 +527,7 @@ fn message_box(
     );
     // The whole row, button included: the recent-messages list is as wide as the box.
     let subject = subject.response.response.rect.union(recent.rect);
-    Fields { changed, measured, recent, subject, caret }
+    Fields { changed, measured, recent, subject, caret, shown }
 }
 
 /// A paste of several lines into the subject: the event keeps the first line, and the
@@ -539,7 +556,7 @@ fn description_field(
     value: &mut String,
     font: egui::FontId,
     description: Description,
-) -> (egui::text_edit::TextEditOutput, Measured) {
+) -> (egui::text_edit::TextEditOutput, Measured, egui::Rect) {
     let label = spoken_label(ui, &text("CommitDescription"));
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("commit_description")
@@ -588,7 +605,7 @@ fn description_field(
             .vline(guide, clip.y_range(), egui::Stroke::new(1., border));
     }
     output.response.response.clone().labelled_by(label);
-    (output, measured)
+    (output, measured, scroll.inner_rect)
 }
 
 /// The recent-messages button's side, and its distance from the box's right edge.
