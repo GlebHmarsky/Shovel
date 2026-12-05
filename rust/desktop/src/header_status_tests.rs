@@ -150,6 +150,21 @@ fn pull_shows_its_bar_at_once_fetch_after_a_second_and_housekeeping_only_spins()
 }
 
 #[test]
+fn a_quick_fetch_that_ended_never_starts_its_delayed_bar_while_the_header_holds_it() {
+    let mut roll = Roll::default();
+    let owner = Some(Path::new("Bravo"));
+    roll.update(0., owner, None, false, &mut animated());
+    let fetch = Busy { id: 1, title: "Fetch".into(), bar: Bar::Delayed, ..Default::default() };
+    roll.update(1., owner, Some(fetch), false, &mut animated());
+    // The fetch ended after 0.3 s; the header still holds it past the bar's delay.
+    for now in [1.3, 1. + FETCH_BAR_DELAY, 1. + FETCH_BAR_DELAY + 0.5] {
+        let held = roll.update(now, owner, None, false, &mut animated());
+        assert!(held.busy.is_some(), "held at {now}");
+        assert_eq!(held.bar, None, "no bar at {now}");
+    }
+}
+
+#[test]
 fn reduced_animations_switch_instantly_hold_the_bar_still_and_keep_the_minimum_busy_time() {
     let mut roll = Roll::default();
     let owner = Some(Path::new("Bravo"));

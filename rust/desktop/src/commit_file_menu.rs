@@ -545,11 +545,18 @@ impl Editor {
             return;
         };
         form.poll();
+        // The review opens once its rule files are found, or after a short wait.
+        let dialog = egui::Id::unique("ignore-files");
+        let ready = form.loading.is_none();
+        if !crate::workspace_style::review_dialog_ready(ctx, dialog, ready) {
+            self.file_confirmation = Some(confirmation);
+            return;
+        }
         let mut accept = false;
         let mut cancel = false;
         let (_, dismissed) = crate::workspace_style::show_dialog(
             ctx,
-            egui::Id::unique("ignore-files"),
+            dialog,
             &text("FileIgnoreTitle"),
             480.,
             true,
@@ -563,7 +570,7 @@ impl Editor {
                     if let Some(error) = &form.error {
                         wrap(ui, error.clone());
                     } else if form.loading.is_some() {
-                        ui.label(text("FileIgnoreTargetsLoading"));
+                        crate::workspace_style::dialog_pending_line(ui, text("FileIgnoreTargetsLoading"));
                     }
                     let mut first = None;
                     for (index, target) in form.targets.iter().enumerate() {
@@ -604,10 +611,11 @@ impl Editor {
                 crate::workspace_style::dialog_footer(ui, |ui| {
                     let primary = ui.add_enabled(enabled, egui::Button::new(text("FileIgnoreButton")));
                     let dismiss = ui.button(text("ActionCancel"));
-                    // The first rule file takes focus once the choices are read.
+                    // The first rule file takes focus when the choices are read as the review
+                    // opens; choices that arrive later leave focus on Cancel.
                     match &first {
                         Some(radio) => crate::workspace_style::dialog_initial_focus(ui, "ignore", &[radio]),
-                        None => crate::workspace_style::dialog_initial_focus(ui, "ignore-loading", &[&dismiss]),
+                        None => crate::workspace_style::dialog_initial_focus(ui, "ignore", &[&dismiss]),
                     }
                     accept = primary.clicked();
                     cancel = dismiss.clicked();

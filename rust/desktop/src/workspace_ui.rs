@@ -22,6 +22,15 @@ impl eframe::App for Workspace {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let activity_was_open = self.activity_open;
         let ctx = ui.ctx().clone();
+        if !self.initialized && self.tabs.is_empty() {
+            // Startup outlasted its bounded read: only the themed background until the
+            // settings and tabs arrive, never the welcome screen of an empty workspace.
+            ui.painter().rect_filled(ctx.content_rect(), 0., ui.visuals().panel_fill);
+            if ctx.input(|i| i.viewport().close_requested()) {
+                self.close(&ctx);
+            }
+            return;
+        }
         let popup_was_open = egui::Popup::is_any_open(&ctx);
         self.branches.read_workers = self.read_workers.clone();
         self.sync_ui_scale(&ctx);
@@ -33,10 +42,12 @@ impl eframe::App for Workspace {
             || self.reflog_views.iter().any(reflog::View::confirming);
         let inline_prompt = self.inline_editor().is_some_and(|i| self.editors[i].has_prompt());
         let authenticating = self.operations.authentication_open();
+        // A close waiting on background work stays silent for its first moments.
+        let exit_waiting = self.exit_wait_visible(&ctx);
         let choosing = self.git_selection.busy() || self.repository_picker.is_some()
             || self.editors.iter().any(commit::Editor::native_picker_open);
         let workspace_modal = self.closing
-            || self.pending_exit
+            || exit_waiting
             || self.confirm_exit_without_save
             || choosing
             || self.settings_dialog.is_some()
@@ -62,7 +73,7 @@ impl eframe::App for Workspace {
         if authenticating || shutdown_prompt || !native_editor && !stash_confirmation {
             native_windows::block_root(false);
         }
-        let workspace_protected = native_editor || stash_confirmation || choosing || self.pending_exit;
+        let workspace_protected = native_editor || stash_confirmation || choosing || exit_waiting;
         if workspace_protected && !authenticating && !shutdown_prompt && !inline_prompt {
             workspace_style::dim_owner(&ctx);
         }
@@ -134,7 +145,12 @@ impl eframe::App for Workspace {
         }
         let palette = workspace_style::Palette::current(ui);
         let flags = FrameFlags { popup_was_open, activity_was_open, sidebar_commit, inline_prompt, authenticating, modal_open, shortcuts_blocked, shutdown_prompt, palette };
+        // The quiet start of a close: its waiting notice is kept but not shown yet.
+        let quiet_notice = (self.pending_exit && !exit_waiting).then(|| self.notice.take()).flatten();
         self.show_toolbar(ui, ctx.clone(), flags);
+        if self.notice.is_none() {
+            self.notice = quiet_notice;
+        }
         self.show_repository_tabs(ui, ctx.clone(), flags);
         let width = ui.available_width();
         self.show_sidebar(ui, ctx.clone(), flags, width);
@@ -143,7 +159,7 @@ impl eframe::App for Workspace {
         let inline_editor = self.inline_editor();
         self.show_details(ui, ctx.clone(), flags, height, inline_editor);
         self.show_history_panel(ui, ctx.clone(), flags, inline_editor);
-        let forms_open = self.closing || self.pending_exit || shutdown_prompt || choosing
+        let forms_open = self.closing || exit_waiting || shutdown_prompt || choosing
             || self.settings_dialog.is_some() || self.initialization.is_open()
             || self.operations.active_modal_open() || self.branches.is_open() || self.remotes.is_open()
             || self.repository_dialog.is_some() || self.rebase_editor.is_some() || self.updater.open;

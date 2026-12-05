@@ -61,10 +61,15 @@ fn centered_review(
     id: &'static str,
     title: &str,
     enabled: bool,
+    ready: bool,
     body: impl FnOnce(&mut egui::Ui) -> Decision,
 ) -> Decision {
-    let (decision, close) =
-        workspace_style::show_dialog(ctx, egui::Id::unique(id), title, 442., enabled, true, body);
+    // A review with a read opens once it is `ready`, or after a short wait.
+    let id = egui::Id::unique(id);
+    if !workspace_style::review_dialog_ready(ctx, id, ready) {
+        return Decision::Visible;
+    }
+    let (decision, close) = workspace_style::show_dialog(ctx, id, title, 442., enabled, true, body);
     if close { Decision::Close } else { decision }
 }
 
@@ -85,12 +90,11 @@ fn footer(ui: &mut egui::Ui, title: &str, prepared: Option<Action>, initial: Ini
         );
         let cancel = ui.add(egui::Button::new(text("CancelOperation")).min_size(size));
         match initial {
-            // Focus moves to the action once its review data is ready.
-            Initial::Primary => workspace_style::dialog_initial_focus(
-                ui,
-                submit.enabled(),
-                &[&submit, &cancel],
-            ),
+            // The action when its review data is ready as the dialog opens; a read that
+            // ends later leaves focus on Cancel instead of moving it.
+            Initial::Primary => {
+                workspace_style::dialog_initial_focus(ui, "primary", &[&submit, &cancel]);
+            }
             Initial::Cancel => workspace_style::dialog_initial_focus(ui, "cancel", &[&cancel]),
             Initial::Body => {}
         }
@@ -164,6 +168,7 @@ impl ResetReview {
             "history-reset-review",
             &text("HistoryResetTitle"),
             enabled,
+            true,
             |ui| {
                 workspace_style::dialog_body(ui, |ui| {
                     repository_target(ui, snapshot);
@@ -324,7 +329,8 @@ impl CherryPick {
     ) -> Decision {
         self.poll(ctx, git, snapshot, workers);
         let title = text("HistoryCherryPick");
-        centered_review(ctx, "cherry-pick-review", &title, enabled, |ui| {
+        let ready = self.preview.is_some();
+        centered_review(ctx, "cherry-pick-review", &title, enabled, ready, |ui| {
             workspace_style::dialog_body(ui, |ui| {
                 let palette = Palette::current(ui);
                 commit_card(ui, &self.source, snapshot);
@@ -364,7 +370,13 @@ impl CherryPick {
                     );
                 });
                 let (message, color) = match self.preview {
-                    None => ("CherryPickChecking", palette.muted),
+                    None => {
+                        workspace_style::dialog_pending_line(
+                            ui,
+                            RichText::new(text("CherryPickChecking")).color(palette.muted),
+                        );
+                        return;
+                    }
                     Some(CherryPickPreview::Clean) => ("CherryPickPreviewClean", palette.muted),
                     Some(CherryPickPreview::NoChanges) => {
                         ("CherryPickPreviewNoChanges", palette.accent)
@@ -467,6 +479,7 @@ impl UndoLast {
             "undo-last-commit",
             &text("HistoryUndoLastCommit"),
             enabled,
+            self.target.is_some(),
             |ui| {
                 let target = workspace_style::dialog_body(ui, |ui| {
                     repository_target(ui, snapshot);
@@ -485,7 +498,10 @@ impl UndoLast {
                             })
                         }
                         None => {
-                            ui.weak(text("HistoryUndoChecking"));
+                            workspace_style::dialog_pending_line(
+                                ui,
+                                RichText::new(text("HistoryUndoChecking")).weak(),
+                            );
                             None
                         }
                         Some(Err(error)) => {

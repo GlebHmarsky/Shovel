@@ -13,6 +13,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
+    time::{Duration, Instant},
 };
 #[derive(Clone)]
 pub struct Display {
@@ -21,6 +22,8 @@ pub struct Display {
     pub help: String,
     /// The cached comparison the Sync button colors itself from.
     pub state: State,
+    /// A Pull, Push or Sync ended and the comparison after it has not arrived yet.
+    pub settling: bool,
 }
 impl Default for Display {
     fn default() -> Self {
@@ -29,6 +32,7 @@ impl Default for Display {
             behind: None,
             help: text("DivergencePending"),
             state: State::Pending,
+            settling: false,
         }
     }
 }
@@ -47,10 +51,14 @@ pub struct Counter {
     fingerprint: String,
     observed: String,
     error: Option<String>,
+    /// When a Pull, Push or Sync here ended, until the next comparison (at most `SETTLE_LIMIT`).
+    settling: Option<Instant>,
     cancel: Cancellation,
     sender: Sender<Event>,
     receiver: Receiver<Event>,
 }
+/// The longest a finished run keeps the Sync button running while it waits for new counts.
+const SETTLE_LIMIT: Duration = Duration::from_secs(3);
 impl Default for Counter {
     fn default() -> Self {
         let (sender, receiver) = mpsc::channel();
@@ -67,6 +75,7 @@ impl Default for Counter {
             fingerprint: String::new(),
             observed: String::new(),
             error: None,
+            settling: None,
             cancel: Default::default(),
             sender,
             receiver,
@@ -81,6 +90,16 @@ impl Drop for Counter {
 impl Counter {
     pub fn mark_stale(&mut self) {
         self.stale = true;
+    }
+    /// A Pull, Push or Sync here ended: its counts are out of date until a comparison
+    /// started after it, so the Sync button keeps its running look instead of showing them
+    /// again. A comparison still running from before the run is dropped.
+    pub fn settle(&mut self) {
+        self.invalidate();
+        self.settling = Some(Instant::now());
+    }
+    fn settling(&self) -> bool {
+        self.settling.is_some_and(|since| since.elapsed() < SETTLE_LIMIT)
     }
     pub fn invalidate(&mut self) {
         self.cancel.cancel();
@@ -150,6 +169,7 @@ impl Counter {
                 continue;
             }
             self.busy = false;
+            self.settling = None;
             match result {
                 Ok((state, incoming)) => {
                     fresh = true;
@@ -170,6 +190,9 @@ impl Counter {
         }
         if self.busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        if let Some(since) = self.settling {
+            ctx.request_repaint_after(SETTLE_LIMIT.saturating_sub(since.elapsed()));
         }
         fresh
     }
@@ -200,6 +223,7 @@ impl Counter {
                 ahead: (ahead > 0).then(|| ahead.to_string()),
                 behind: (behind > 0).then(|| behind.to_string()),
                 state: self.state,
+                settling: self.settling(),
             };
         }
         let key = match self.state {
@@ -219,6 +243,7 @@ impl Counter {
         Display {
             help,
             state: self.state,
+            settling: self.settling(),
             ..Default::default()
         }
     }

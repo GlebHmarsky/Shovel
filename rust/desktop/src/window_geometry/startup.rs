@@ -1,22 +1,17 @@
 //! The main window's saved size, position and maximized state, read before the window exists.
 //!
-//! eframe creates the root window hidden and shows it after the first painted frame, while
-//! the full settings load on a worker much later. `main` reads just this layout from
-//! settings.json before the event loop starts (bounded in size by the settings store and in
-//! time by a deadline), and the app creator moves the still-hidden window there. The worker
-//! load then finds the window already in place and leaves it alone.
+//! eframe creates the root window hidden and shows it after the first painted frame. `main`
+//! derives this layout from the settings of the bounded startup read (`workspace_startup`)
+//! before the event loop starts, and the app creator moves the still-hidden window there.
+//! The settings load then finds the window already in place and leaves it alone.
 use super::placement::{self, Bounds, Monitor, Placement};
 use eframe::egui;
-use shovel_core::settings::{Settings, SettingsStore};
-use std::{path::PathBuf, sync::mpsc, time::Duration};
+use shovel_core::settings::Settings;
 use windows_sys::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute},
     UI::WindowsAndMessaging::{IsWindowVisible, SW_HIDE, SW_MAXIMIZE, ShowWindow},
 };
-
-/// How long startup waits for settings.json before it opens at the default placement.
-pub const READ_DEADLINE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MainLayout {
@@ -56,22 +51,6 @@ impl MainLayout {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
         }
-    }
-
-    /// The layout saved in `directory`, or the default one when settings.json is missing,
-    /// unreadable, invalid or slower than `deadline`. Never writes anything.
-    pub fn read(directory: PathBuf, deadline: Duration) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        let reader = std::thread::Builder::new()
-            .name("Shovel startup layout".into())
-            .spawn(move || {
-                let settings = SettingsStore::new(directory).load().unwrap_or_default();
-                let _ = sender.send(Self::from_settings(&settings));
-            });
-        reader
-            .ok()
-            .and_then(|_| receiver.recv_timeout(deadline).ok())
-            .unwrap_or_default()
     }
 
     /// Where the window goes. Without a saved position it is centered on the primary
@@ -135,6 +114,7 @@ fn maximize_hidden(window: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shovel_core::settings::SettingsStore;
 
     #[test]
     fn native_window_startup_layout_reads_placement_before_the_window_exists() {
@@ -160,7 +140,9 @@ mod tests {
         };
         let centered = Some(Bounds::new(352, 112, 1216, 808));
         let temp = tempfile::tempdir().unwrap();
-        let read = || MainLayout::read(temp.path().into(), Duration::from_secs(20));
+        let read = || {
+            MainLayout::from_settings(&SettingsStore::new(temp.path().into()).load().unwrap_or_default())
+        };
 
         // Missing, corrupt and oversized settings: default size, centered on the primary.
         assert_eq!(read(), MainLayout::default());

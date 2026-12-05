@@ -302,6 +302,8 @@ pub struct Controller {
     push_rejected: Vec<PathBuf>,
     /// Worktrees removed since the workspace last asked.
     removed_worktrees: Vec<PathBuf>,
+    /// Where a Pull, Push or Sync ended since the workspace last asked.
+    network_ended: Vec<PathBuf>,
     /// Refused pushes whose failure window offers Force push (with lease)….
     force_offers: Vec<force_push::Offer>,
     /// The offer chosen in a failure window; the workspace starts its review.
@@ -344,6 +346,7 @@ impl Default for Controller {
             sync_options: None,
             push_rejected: vec![],
             removed_worktrees: vec![],
+            network_ended: vec![],
             force_offers: vec![],
             force_request: None,
             force_ready: None,
@@ -680,10 +683,19 @@ impl Controller {
         std::mem::take(&mut self.removed_worktrees)
     }
 
+    /// Repositories where a Pull, Push or Sync ended since the last call: their counts
+    /// are out of date until the next comparison.
+    pub fn take_network_ended(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.network_ended)
+    }
+
     /// Stamps entries that just ended with their time and ending, then keeps the newest 128.
     fn trim_finished(&mut self) {
         let now = Utc::now();
         for run in self.runs.iter_mut().filter(|run| run.done && run.ended.is_none()) {
+            if !run.background && matches!(run.label, "Pull" | "Push" | "Sync" | "ForcePushRun") {
+                self.network_ended.push(run.path.clone());
+            }
             run.ended = Some(now);
             run.ending.get_or_insert(if run.show_failure { Ending::Failed } else { Ending::Succeeded });
         }

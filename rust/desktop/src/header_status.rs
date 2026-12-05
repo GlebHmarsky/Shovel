@@ -408,6 +408,7 @@ impl Roll {
             self.visible_since = Some(reached.min(now));
         }
         let mut repaint = None;
+        let running = current.is_some();
         match current {
             Some(busy) => {
                 if !self.busy {
@@ -436,7 +437,7 @@ impl Roll {
         if rolling {
             repaint = Some(0.);
         }
-        let bar = self.bar(now, &mut repaint);
+        let bar = self.bar(now, running, &mut repaint);
         let housekeeping = match (housekeeping, self.housekeeping_since) {
             (false, _) => {
                 self.housekeeping_since = None;
@@ -456,12 +457,15 @@ impl Roll {
         View { position: ease_in_out(raw) as f32, busy: self.shown.clone(), bar, housekeeping, repaint }
     }
 
-    fn bar(&self, now: f64, repaint: &mut Option<f64>) -> Option<Fill> {
+    /// `running`: the shown operation has not ended. A delayed bar never starts, or slides
+    /// on, for an operation that already ended while the header holds it.
+    fn bar(&self, now: f64, running: bool, repaint: &mut Option<f64>) -> Option<Fill> {
         let busy = self.shown.as_ref()?;
         let (_, since) = self.operation?;
         let delay = match busy.bar {
             Bar::Hidden => return None,
             Bar::Shown => 0.,
+            Bar::Delayed if !running => return None,
             Bar::Delayed => FETCH_BAR_DELAY,
         };
         let elapsed = now - since - delay;

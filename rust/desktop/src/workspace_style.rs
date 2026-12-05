@@ -672,12 +672,36 @@ pub fn show_dialog<T>(
     if focus.pass + 1 != pass {
         focus.given = None;
     }
+    let reopened = focus.pass + 1 != pass;
     focus.pass = pass;
+    // Once shown, the dialog keeps its top edge: content that arrives later grows it
+    // downward instead of re-centering (and jumping) the whole dialog.
+    let place_id = id.with("dialog-placement");
+    let screen = ctx.content_rect();
+    let placed = ctx
+        .data(|data| data.get_temp::<DialogPlacement>(place_id))
+        .filter(|placed| !reopened && placed.screen == screen);
+    // Since when it waits: from its review's request, else from when it opened.
+    let opened_id = id.with("dialog-opened");
+    let now = ctx.input(|input| input.time);
+    let opened = ctx
+        .data(|data| data.get_temp::<ReviewRequest>(id.with("review-requested")))
+        .filter(|request| request.pass + 1 >= pass)
+        .map(|request| request.since)
+        .or_else(|| ctx.data(|data| data.get_temp::<f64>(opened_id)).filter(|_| !reopened))
+        .unwrap_or(now);
     ctx.data_mut(|data| {
         data.insert_temp(focus_id, focus);
         data.insert_temp(current_dialog_key(), focus_id);
+        data.insert_temp(opened_id, opened);
+        data.insert_temp(current_review_key(), opened);
     });
+    let mut area = egui::Modal::default_area(id);
+    if let Some(placed) = placed {
+        area = area.anchor(egui::Align2::CENTER_TOP, egui::vec2(0., placed.top - screen.top()));
+    }
     let response = egui::Modal::new(id)
+        .area(area)
         .frame(egui::Frame::window(&ctx.style_of(ctx.theme())).inner_margin(12))
         .show(ctx, |ui| {
             ui.set_width(width);
@@ -687,15 +711,81 @@ pub fn show_dialog<T>(
                 ui.disable();
             }
             let close = dialog_heading(ui, title, dismissible);
-            (contents(ui), close)
+            (contents(ui), close, ui.is_sizing_pass() || !ui.is_visible())
         });
-    ctx.data_mut(|data| data.remove::<egui::Id>(current_dialog_key()));
+    ctx.data_mut(|data| {
+        data.remove::<egui::Id>(current_dialog_key());
+        data.remove::<f64>(current_review_key());
+    });
+    let rect = response.response.rect;
+    if !response.inner.2 {
+        // A dialog grown past the bottom moves up just enough to fit again.
+        let top = placed.map_or(rect.top(), |placed| {
+            placed.top.min(screen.bottom() - rect.height()).max(screen.top())
+        });
+        ctx.data_mut(|data| data.insert_temp(place_id, DialogPlacement { top, screen }));
+    }
     let escape = enabled
         && dismissible
         && response.is_top_modal
         && !response.any_popup_open
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     (response.inner.0, response.inner.1 || escape)
+}
+
+#[derive(Clone, Copy)]
+struct DialogPlacement {
+    top: f32,
+    screen: egui::Rect,
+}
+
+#[derive(Clone, Copy)]
+struct ReviewRequest {
+    pass: u64,
+    since: f64,
+}
+
+fn current_review_key() -> egui::Id {
+    egui::Id::unique("current-dialog-review-requested")
+}
+
+/// How long a review waits for its read before its dialog opens anyway.
+pub const REVIEW_OPEN_DELAY: f64 = 0.2;
+/// How long a review's read runs before its "Checking…" line appears.
+pub const REVIEW_PENDING_DELAY: f64 = 0.3;
+
+/// A review dialog `id` is requested this pass: whether to show it yet. It opens once its
+/// read is `ready`, or after [`REVIEW_OPEN_DELAY`], so a quick read never shows a
+/// "Checking…" line that is replaced at once. Call every pass while the review is open.
+pub fn review_dialog_ready(ctx: &egui::Context, id: egui::Id, ready: bool) -> bool {
+    let key = id.with("review-requested");
+    let pass = ctx.cumulative_pass_nr();
+    let now = ctx.input(|input| input.time);
+    let mut request = ctx
+        .data(|data| data.get_temp::<ReviewRequest>(key))
+        .filter(|request| request.pass + 1 >= pass)
+        .unwrap_or(ReviewRequest { pass, since: now });
+    request.pass = pass;
+    ctx.data_mut(|data| data.insert_temp(key, request));
+    let waited = now - request.since;
+    if ready || waited >= REVIEW_OPEN_DELAY {
+        return true;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(REVIEW_OPEN_DELAY - waited));
+    false
+}
+
+/// A dialog's waiting line ("Checking…") in a slot that is always reserved: the text
+/// appears only once the dialog (or its review's read) has waited [`REVIEW_PENDING_DELAY`],
+/// and nothing moves when it does. Outside a dialog it shows at once.
+pub fn dialog_pending_line(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let now = ui.input(|input| input.time);
+    let since = ui.ctx().data(|data| data.get_temp::<f64>(current_review_key()));
+    let waited = since.map_or(f64::INFINITY, |since| now - since);
+    if waited < REVIEW_PENDING_DELAY {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(REVIEW_PENDING_DELAY - waited));
+    }
+    ui.add_visible(waited >= REVIEW_PENDING_DELAY, egui::Label::new(text))
 }
 
 #[derive(Clone, Copy, Default)]
