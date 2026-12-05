@@ -5,6 +5,9 @@ impl Editor {
     pub(super) fn set_diff_target(&mut self, entry: Change) {
         self.diff_cancel.cancel();
         self.diff_generation += 1;
+        if self.focused.as_ref().is_none_or(|old| old.group != entry.group || old.path != entry.path) {
+            self.held_line = None;
+        }
         self.focused = Some(entry);
         self.diff_current = false;
         self.diff_error = None;
@@ -66,8 +69,24 @@ impl Editor {
                 }
                 return;
             }
+            // A re-read that lands within `CHECKING_DELAY` (a stage, a file switch, a
+            // refresh) keeps the shown diff and its actions as they are: no status flashes.
+            let waited = crate::recovery_ui::checking_waited(
+                &mut self.diff_stale_since,
+                !self.diff_current && self.diff_error.is_none(),
+                ui.ctx(),
+            );
+            if self.held_line.is_some() && self.line_allowed() {
+                if let Some(command) = self.held_line.take() {
+                    self.line_command(command, ui.ctx());
+                }
+            } else if self.diff_error.is_some() || self.diff_view.selection.lines().is_empty() {
+                self.held_line = None;
+            }
             let status: Option<egui::WidgetText> = if self.diff_error.is_some() {
                 Some(egui::RichText::new(text("CommitDiffUnavailable")).color(ui.visuals().error_fg_color).into())
+            } else if !waited {
+                None
             } else if self.diff.is_some() && !self.diff_current {
                 Some(egui::RichText::new(text(if self.focused.is_none() {
                     "DiffNoLongerChanged"
@@ -101,17 +120,35 @@ impl Editor {
             }
         });
     }
-    /// Line staging for the displayed diff: offered for a line-capable row, enabled
-    /// only while the diff is fresh for that row and no other change is queued.
-    fn line_actions(&self) -> Option<crate::diff_view::LineActions> {
+    /// Whether the displayed diff is the focused line-capable row's.
+    fn diff_shows_focus(&self) -> bool {
+        self.focused.as_ref().is_some_and(|entry| {
+            working::line_candidate(entry)
+                && self.displayed_file.as_ref().is_some_and(|(group, path)| *group == entry.group && *path == entry.path)
+        })
+    }
+    /// Line actions may run: the diff is fresh for the focused row and no other change is queued.
+    fn line_allowed(&self) -> bool {
+        self.diff_current && self.diff_shows_focus() && self.working_ready() && !self.has_working_queue()
+    }
+    /// The same row's diff is being read again for less than `CHECKING_DELAY`: its actions
+    /// stay drawn enabled, and a click is held until the re-read matches (`held_line`).
+    fn line_rechecking(&self) -> bool {
+        !self.diff_current
+            && self.diff_error.is_none()
+            && self.diff_shows_focus()
+            && self.working_ready()
+            && self.diff_stale_since.is_none_or(|since| since.elapsed() < crate::recovery_ui::CHECKING_DELAY)
+    }
+    /// Line staging for the displayed diff: offered for a line-capable row, enabled while
+    /// the diff is fresh for that row and no other change is queued, or briefly rechecked.
+    pub(super) fn line_actions(&self) -> Option<crate::diff_view::LineActions> {
         let entry = self.focused.as_ref().filter(|entry| working::line_candidate(entry))?;
         let staged = entry.group == Group::Staged;
-        let current = self.diff_current
-            && self.displayed_file.as_ref().is_some_and(|(group, path)| *group == entry.group && *path == entry.path);
         Some(crate::diff_view::LineActions {
             staged,
             discard: !staged,
-            enabled: current && self.working_ready() && !self.has_working_queue(),
+            enabled: self.line_allowed() || self.line_rechecking(),
         })
     }
     fn line_command(&mut self, command: crate::diff_view::LineCommand, ctx: &egui::Context) {
@@ -125,7 +162,14 @@ impl Editor {
         let (Some(context), Some(entry), Some(diff)) = (self.context.clone(), self.focused.clone(), self.diff.clone()) else {
             return;
         };
-        if lines.is_empty() || !target.accepts(&entry) || !self.line_actions().is_some_and(|actions| actions.enabled) {
+        if lines.is_empty() || !target.accepts(&entry) {
+            return;
+        }
+        if !self.line_allowed() {
+            // The re-read decides: the click runs only if the diff it lands is the same.
+            if self.line_rechecking() {
+                self.held_line = Some(command);
+            }
             return;
         }
         let action = Action::Lines { change: Box::new(entry), diff: Arc::new(diff), lines, target };

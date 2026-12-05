@@ -11,6 +11,36 @@ use std::time::{Duration, Instant};
 /// running in a terminal looks paused between its steps.
 pub(super) const EXTERNAL_PAUSE: Duration = Duration::from_secs(2);
 
+/// How long a recheck may run before its "checking" text shows. Shorter rechecks keep
+/// the last answer drawn (disabled if it may be out of date) and show nothing else.
+pub(super) const CHECKING_DELAY: Duration = Duration::from_millis(300);
+
+/// Tracks in `since` how long something shown has been rechecked: true once that has
+/// lasted [`CHECKING_DELAY`]; until then it asks for a repaint at that moment.
+pub(super) fn checking_waited(since: &mut Option<Instant>, rechecking: bool, ctx: &egui::Context) -> bool {
+    if !rechecking {
+        *since = None;
+        return false;
+    }
+    let elapsed = since.get_or_insert_with(Instant::now).elapsed();
+    if elapsed >= CHECKING_DELAY {
+        true
+    } else {
+        ctx.request_repaint_after(CHECKING_DELAY - elapsed);
+        false
+    }
+}
+
+/// The banner's last verified answer for a tab's paused sequence, kept while a focus
+/// change, F5, a scan or a history read rechecks it, so its button stays in place.
+#[derive(Clone, Copy, Debug, Default)]
+struct BannerMemory {
+    /// The sequence the answer was for and whether it had unresolved files.
+    verified: Option<(recovery::Kind, bool)>,
+    /// Since when the shown answer has been rechecked.
+    checking: Option<Instant>,
+}
+
 /// Whether Shovel's own accepted write for this worktree (identity `fingerprint`) is
 /// running now. Waiting work and other worktrees of the repository do not count.
 pub(super) fn own_run(records: &[Record], fingerprint: &str) -> bool {
@@ -214,16 +244,32 @@ impl Workspace {
         };
         let Some(history) = &tab.history else { return };
         let snapshot = &history.snapshot;
+        let memory_id = egui::Id::unique(("recovery-banner", tab.id));
         if snapshot.operations.is_empty() || tab.view.identity_blocked {
+            ui.data_mut(|data| data.remove::<BannerMemory>(memory_id));
             return;
         }
         let palette = workspace_style::Palette::current(ui);
         let busy = sequence_busy(snapshot, &self.scheduler);
-        let conflicts = if tab.loading || tab.view.stale || busy {
+        let fresh = if tab.loading || tab.view.stale || busy {
             None
         } else {
             self.tab_markers.verified_conflicts(tab)
         };
+        // Keep the last verified button drawn, disabled, while it is rechecked; the
+        // checking text shows only after [`CHECKING_DELAY`], after Abort so nothing moves.
+        let kind = snapshot.recovery.as_ref().map(|state| state.kind);
+        let mut memory = ui.data(|data| data.get_temp::<BannerMemory>(memory_id)).unwrap_or_default();
+        if let (Some(kind), Some(conflicted)) = (kind, fresh) {
+            memory.verified = Some((kind, conflicted));
+        }
+        let conflicts = memory
+            .verified
+            .filter(|(verified, _)| Some(*verified) == kind)
+            .map(|(_, conflicted)| conflicted);
+        let checking = checking_waited(&mut memory.checking, fresh.is_none(), ui.ctx());
+        ui.data_mut(|data| data.insert_temp(memory_id, memory));
+        let current = fresh.is_some();
         let mut resolve = false;
         egui::Panel::top("repository-recovery")
             .frame(workspace_style::pane(palette.chrome, 6, 3))
@@ -251,7 +297,7 @@ impl Workspace {
                                 let (fill, text) = palette.accent_control(ui.visuals().dark_mode);
                                 resolve = ui
                                     .add_enabled(
-                                        self.git.is_some() && self.draft_store.is_some(),
+                                        current && self.git.is_some() && self.draft_store.is_some(),
                                         egui::Button::new(
                                             RichText::new(strings::text("ConflictResolve"))
                                                 .strong()
@@ -264,11 +310,12 @@ impl Workspace {
                             Some(false) => {
                                 if ui
                                     .add_enabled(
-                                        self.git.is_some(),
+                                        current && self.git.is_some(),
                                         egui::Button::new(continue_label(state.kind)),
                                     )
                                     .on_hover_text(strings::text("RecoveryContinueHelp"))
                                     .clicked()
+                                    && current
                                     && let Some(git) = &self.git
                                 {
                                     submit_continue(
@@ -280,9 +327,8 @@ impl Workspace {
                                     );
                                 }
                             }
-                            None => {
-                                ui.weak(strings::text("RecoveryStatusChecking"));
-                            }
+                            // Nothing verified yet: the checking text follows Abort below.
+                            None => {}
                         }
                         // A paused rebase can also move past its current commit.
                         if state.kind == recovery::Kind::Rebase
@@ -308,6 +354,9 @@ impl Workspace {
                         {
                             self.branches
                                 .confirm_recovery(snapshot, recovery::Action::Abort);
+                        }
+                        if checking {
+                            ui.weak(strings::text("RecoveryStatusChecking"));
                         }
                     });
                 });

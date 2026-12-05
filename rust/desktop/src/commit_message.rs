@@ -256,35 +256,44 @@ impl Editor {
     /// sequence is paused.
     fn message_footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if let Some(kind) = self.recovery_kind() {
-            if self.can_continue() {
+            let ready = self.can_continue();
+            let unresolved = !self.loading
+                && !self.refresh_pending
+                && self
+                    .current_context()
+                    .is_some_and(|c| !c.group(Group::Conflicted).is_empty());
+            let rechecking = self.loading || self.refresh_pending || self.has_working_queue();
+            // A stage or refresh keeps Continue drawn, disabled, while Local Changes is read
+            // again; the checking text shows beside it only after a longer wait.
+            self.continue_shown = ready || (self.continue_shown && !unresolved);
+            let waiting = !ready && !unresolved && (rechecking || !self.continue_shown);
+            let checking = crate::recovery_ui::checking_waited(&mut self.continue_checking, waiting, ctx);
+            if self.continue_shown {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .button(crate::recovery_ui::continue_label(kind))
+                        .add_enabled(ready, egui::Button::new(crate::recovery_ui::continue_label(kind)))
                         .on_hover_text(text("RecoveryContinueHelp"))
                         .clicked()
                     {
                         self.request_primary_action(false, ctx);
                     }
+                    if checking {
+                        ui.add(egui::Label::new(egui::RichText::new(text("RecoveryStatusChecking")).weak()).truncate());
+                    }
                 });
-            } else {
+            } else if unresolved || checking {
                 ui.add(
-                    egui::Label::new(egui::RichText::new(text(
-                        if !self.loading
-                            && !self.refresh_pending
-                            && self
-                                .current_context()
-                                .is_some_and(|c| !c.group(Group::Conflicted).is_empty())
-                        {
-                            "CommitUnresolved"
-                        } else {
-                            "RecoveryStatusChecking"
-                        },
-                    )).weak())
+                    egui::Label::new(egui::RichText::new(text(if unresolved {
+                        "CommitUnresolved"
+                    } else {
+                        "RecoveryStatusChecking"
+                    })).weak())
                     .truncate(),
                 );
             }
             return;
         }
+        self.continue_shown = false;
         let allow_amend = self.context.as_ref().is_some_and(|c| {
             c.repository.head.is_some() && c.repository.operations.is_empty()
         });
