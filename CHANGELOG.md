@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.91.0 - 2026-12-05
+
+- Commit shows at once: the staged files and message leave, and History shows the new commit on top with "Committing…" and a hollow dot until Git finishes. A refused commit gives back its files and message with the error under the diff; if you already typed a new message, the failed one goes to Recent messages instead.
+- Creating, renaming or deleting a branch or tag, stashing and dropping a stash show at once in the sidebar and on History's labels while Git works. Ones still being created are muted, with no menu until Git has made them. If Git fails, the change goes away and the error shows.
+- While a stash runs, the files it takes stay in Local Changes, dimmed and marked "Being stashed". A failed stash gives them back; one that saved the stash but left files behind says so.
+- Actions you queue behind Shovel's own work now run on its result: click Stash and then Create branch, Pull, Drop stash or Commit, and the second one no longer stops as "changed". Changes made by other programs in between are still refused, and a queued stash drop finds the right stash even after the numbers shift.
+- A waiting request says what it waits for: "Pull: waiting for Create stash" in the header's second line after 0.3 s, "Waiting for: Create stash" in its button's tooltip, and in Activity.
+
 ## Rust 0.90.0 - 2026-12-05
 
 - A long stash, for example of many Git LFS files, now shows what it is doing: the header and Activity say "Saving local changes", then "Updating files: N", and a sliding bar appears after a second. Stage, Unstage and Discard clicks waiting behind it show as queued. Shovel no longer re-reads the repository while the stash runs, so it starts about 40% fewer Git processes.

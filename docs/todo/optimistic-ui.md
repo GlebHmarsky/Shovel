@@ -74,6 +74,7 @@ Stash apply and pop, pull, sync, merge, rebase, cherry-pick, revert, checkout.
 
 ## Follow-ups (shipped in 0.91.0)
 
+- [ ] P1 (owner): Try the header's "Pull: waiting for Create stash" line in 0.91.0 and decide whether it stays; the first answer was "no need", then "let's test it once". To remove it: drop `Busy::waiting`/`waiting_in`, `header_waiting`, `show_waiting`, `HeaderWaitingFor` and the `header-waiting` scene; the tooltip and Activity text stay.
 - [ ] P2: While the temporary "Committing…" row is drawn, keyboard scroll targets below HEAD are one row off.
 - [ ] P2: A branch-only History filter can still show the temporary commit row; pass the real filter state to `history_rows`.
 - [ ] P2: A failed stash shows a generic line in Local Changes; carry Git's error text from the scheduler record.
