@@ -537,8 +537,18 @@ impl Dialogs {
             }
             return;
         }
+        // A checkout review reads first and opens once it knows the local changes (or
+        // after a short wait), so its checking line is not replaced at once.
+        let mut ready = true;
         if let Form::Checkout(review) = &mut dialog.form {
+            if !review.started {
+                review.start(git.clone(), &dialog.snapshot, ctx, &self.read_workers);
+            }
             review.poll();
+            ready = review.started && review.receiver.is_none();
+        }
+        if !crate::workspace_style::review_dialog_ready(ctx, dialog.id, ready) {
+            return;
         }
         let title = match &dialog.form {
             Form::HistoryReview(_) => unreachable!(),
@@ -551,7 +561,6 @@ impl Dialogs {
             Form::ConfirmDelete { .. } => "BranchManageTitleDeleteBranch",
             Form::Checkout(review) => review.title(),
         };
-        let mut visible = false;
         let snapshot = &dialog.snapshot;
         let form_kind = std::mem::discriminant(&dialog.form);
         let ((request, canceled), dismissed) = crate::workspace_style::show_dialog(
@@ -562,7 +571,6 @@ impl Dialogs {
             enabled,
             true,
             |ui| {
-                visible = ui.is_visible() && !ui.is_sizing_pass();
                 let (label, request, initial) = crate::workspace_style::dialog_body(ui, |ui| {
                     ui.add(egui::Label::new(snapshot.worktree.to_string_lossy()).truncate());
                     match &mut dialog.form {
@@ -925,17 +933,18 @@ impl Dialogs {
                                     });
                             }
                             ui.add_space(12.);
-                            ui.colored_label(
-                                if review.started
-                                    && review.receiver.is_none()
-                                    && review.context.is_none()
-                                {
-                                    ui.visuals().error_fg_color
-                                } else {
-                                    ui.visuals().text_color()
-                                },
-                                &review.status,
-                            );
+                            if review.receiver.is_some() || !review.started {
+                                crate::workspace_style::dialog_pending_line(ui, &review.status);
+                            } else {
+                                ui.colored_label(
+                                    if review.context.is_none() {
+                                        ui.visuals().error_fg_color
+                                    } else {
+                                        ui.visuals().text_color()
+                                    },
+                                    &review.status,
+                                );
+                            }
                             if review.can_retry && ui.button(text("CheckoutRetry")).clicked() {
                                 review.can_retry = false;
                                 review.started = false;
@@ -965,18 +974,15 @@ impl Dialogs {
                 crate::workspace_style::dialog_footer(ui, |ui| {
                     let confirm = ui.add_enabled(request.is_some(), egui::Button::new(label));
                     let cancel = ui.button(text("ActionCancel"));
+                    // Focus is given once per form: a scan that ends after the review
+                    // opened on Cancel leaves it there instead of moving it.
                     let focus = crate::workspace_style::dialog_initial_focus;
                     match initial {
                         InitialFocus::Control(control) => {
-                            focus(ui, (form_kind, 0), &[&control, &cancel]);
+                            focus(ui, form_kind, &[&control, &cancel]);
                         }
-                        // A checkout review focuses its action once the scan allows it.
-                        InitialFocus::Primary => focus(
-                            ui,
-                            (form_kind, 1 + usize::from(confirm.enabled())),
-                            &[&confirm, &cancel],
-                        ),
-                        InitialFocus::Cancel => focus(ui, (form_kind, 0), &[&cancel]),
+                        InitialFocus::Primary => focus(ui, form_kind, &[&confirm, &cancel]),
+                        InitialFocus::Cancel => focus(ui, form_kind, &[&cancel]),
                     }
                     (request.filter(|_| confirm.clicked()), cancel.clicked())
                 })
@@ -1009,15 +1015,7 @@ impl Dialogs {
                 ctx.request_repaint();
                 return;
             }
-            None => {
-                if visible
-                    && let Form::Checkout(review) = &mut dialog.form
-                    && !review.started
-                {
-                    review.start(git.clone(), snapshot, ctx, &self.read_workers);
-                }
-                return;
-            }
+            None => return,
         }
         self.active = None;
     }
@@ -1182,7 +1180,8 @@ mod tests {
         /// The first accessibility tree with labelled controls, taken out and the frame
         /// released before the caller reads nodes or asserts on them.
         fn visible(&mut self) -> egui::accesskit::TreeUpdate {
-            for _ in 0..4 {
+            // A review opens once its scan ends, or after a few frames.
+            for _ in 0..30 {
                 let mut output = self.render(vec![]);
                 let update = output.platform_output.accesskit_update.take();
                 output.drop_without_applying_deltas();
@@ -1360,12 +1359,14 @@ mod tests {
     }
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-    fn checkout_displays_before_scanning_and_submitted_stash_work_outlives_its_view() {
+    fn checkout_reads_before_it_opens_and_submitted_stash_work_outlives_its_view() {
         let (temp, git, snapshot) = fixture();
         let root = temp.path();
-        fs::write(root.join("tracked.txt"), "staged\n").unwrap();
+        fs::write(root.join("tracked.txt"), "staged
+").unwrap();
         command(&git, root, &["add", "tracked.txt"]);
-        fs::write(root.join("tracked.txt"), "unstaged\n").unwrap();
+        fs::write(root.join("tracked.txt"), "unstaged
+").unwrap();
         let target = snapshot
             .references
             .iter()
@@ -1373,19 +1374,51 @@ mod tests {
             .unwrap()
             .clone();
         let mut h = Harness::new(git.clone());
+        let (started, release) = crate::history_cache::tests::hold_read(snapshot.worktree.clone());
         h.dialogs.checkout(&snapshot, Checkout::Branch(target));
         assert!(
             matches!(&h.dialogs.active.as_ref().unwrap().form, Form::Checkout(review) if !review.started && review.receiver.is_none())
         );
-        let nodes = h.visible().nodes;
-        let reading = nodes
-            .iter()
-            .any(|(_, n)| n.value() == Some(text("CheckoutReading").as_str()));
-        let labels = nodes
-            .iter()
-            .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
-            .collect::<Vec<_>>();
-        assert!(reading, "first frame labels: {labels:?}");
+        // Labels, the focused label and the title's top edge of one frame (60 frames a second).
+        let title = text("ActionTitleSwitchBranch");
+        let frame = |h: &mut Harness| {
+            let mut output = h.render(vec![]);
+            let update = output.platform_output.accesskit_update.take().unwrap();
+            output.drop_without_applying_deltas();
+            let label = |id| update.nodes.iter().find(|(node, _)| *node == id).and_then(|(_, n)| n.label().map(str::to_owned));
+            let labels = update.nodes.iter().filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned)).collect::<Vec<_>>();
+            let top = update
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() != egui::Role::Button && n.value().or(n.label()) == Some(title.as_str()))
+                .and_then(|(_, n)| n.bounds())
+                .map(|b| b.y0);
+            (labels, label(update.focus), top)
+        };
+        // The scan starts at once; the dialog waits for it, then opens without its checking
+        // line, which appears later in a slot already reserved.
+        let mut hidden = 0;
+        while frame(&mut h).0.is_empty() {
+            hidden += 1;
+            assert!(hidden < 60, "the review never opened");
+        }
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!((10..=15).contains(&hidden), "opened after {hidden} frames");
+        let (labels, focus, opened) = frame(&mut h);
+        assert!(!labels.contains(&text("CheckoutReading")), "{labels:?}");
+        assert_eq!(focus, Some(text("ActionCancel")));
+        let opened = opened.expect("dialog title");
+        assert!(opened > 100., "the dialog opens centered, not at the top: {opened}");
+        let reading = (0..10).any(|_| frame(&mut h).0.contains(&text("CheckoutReading")));
+        assert!(reading, "the checking line never appeared");
+        // The scan ends: its choices appear below, the dialog keeps its top edge and focus
+        // stays on Cancel.
+        drop(release);
+        h.ready();
+        let (labels, focus, top) = frame(&mut h);
+        assert!(labels.contains(&text("CheckoutStash")), "{labels:?}");
+        assert_eq!(focus, Some(text("ActionCancel")));
+        assert_eq!(top, Some(opened));
         h.ready();
         h.click(&text("CheckoutStash"));
         assert!(matches!(&h.dialogs.active.as_ref().unwrap().form,
@@ -1546,6 +1579,8 @@ mod tests {
             Form::HistoryReview(crate::history_review::Review::UndoLast(Default::default())),
         );
         let cancel_operation = text("CancelOperation");
+        // The review opens once its read ends or after a few frames.
+        h.visible();
         assert_keyboard_path(&mut |e| h.render(e), &cancel_operation, &[&close, &cancel_operation]);
         tap(&mut |e| h.render(e), Key::Enter, Modifiers::NONE);
         assert!(!h.dialogs.is_open());

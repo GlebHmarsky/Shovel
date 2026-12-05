@@ -2,6 +2,70 @@
 use super::*;
 
 impl Workspace {
+    /// Applies the startup read: settings, look, Git and the saved tabs.
+    pub(super) fn initialize(
+        &mut self,
+        settings: Settings,
+        store: SettingsStore,
+        git: Result<Git, String>,
+        notice: Option<String>,
+        ctx: &egui::Context,
+    ) {
+        self.settings = settings;
+        self.refresh_avatar_sources(ctx);
+        self.draft_store = Some(shovel_core::drafts::Store {
+            directory: store.path().parent().unwrap().join("CommitDrafts"),
+        });
+        self.store = Some(store);
+        self.initialized = true;
+        self.notice = notice;
+        ui_scale::set(ctx, self.settings.ui_scale() as f32);
+        self.restore_window_layout = true;
+        theme(ctx, &self.settings);
+        match git {
+            Ok(git) => self.git = Some(Arc::new(git)),
+            Err(error) => self.notice = Some(error),
+        }
+        let paths = self.settings.repositories();
+        for path in paths {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.tabs.push(Tab {
+                qualified_name: None,
+                id,
+                path,
+                local_changes: false,
+                history: None,
+                owner_snapshot: None,
+                divergence: Default::default(),
+                remotes: Default::default(),
+                sidebar: Default::default(),
+                rows: None,
+                selected: None,
+                view: history_view::State::restored(),
+                loading: false,
+                refresh_again: false,
+                locating: None,
+                scroll_selected: false,
+                error: None,
+                comparison: None,
+            });
+        }
+        self.update_tab_names();
+        self.selected = self
+            .settings
+            .get("SelectedRepositoryPath")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|p| {
+                self.tabs
+                    .iter()
+                    .position(|t| Self::same_path(&t.path, std::path::Path::new(p)))
+            })
+            .unwrap_or(0);
+        self.refresh(ctx);
+        self.restore_startup_preview(ctx);
+    }
+
     pub(super) fn receive(&mut self, ctx: &egui::Context) {
         self.sync_inspector_layouts(false);
         if !self.closing
@@ -107,59 +171,7 @@ impl Workspace {
                     }
                 }
                 Event::Initialized(settings, store, git, notice) => {
-                    self.settings = *settings;
-                    self.refresh_avatar_sources(ctx);
-                    self.draft_store = Some(shovel_core::drafts::Store {
-                        directory: store.path().parent().unwrap().join("CommitDrafts"),
-                    });
-                    self.store = Some(*store);
-                    self.initialized = true;
-                    self.notice = notice;
-                    ui_scale::set(ctx, self.settings.ui_scale() as f32);
-                    self.restore_window_layout = true;
-                    theme(ctx, &self.settings);
-                    match git {
-                        Ok(git) => self.git = Some(Arc::new(git)),
-                        Err(error) => self.notice = Some(error),
-                    }
-                    let paths = self.settings.repositories();
-                    for path in paths {
-                        let id = self.next_id;
-                        self.next_id += 1;
-                        self.tabs.push(Tab {
-                            qualified_name: None,
-                            id,
-                            path,
-                            local_changes: false,
-                            history: None,
-                            owner_snapshot: None,
-                            divergence: Default::default(),
-                            remotes: Default::default(),
-                            sidebar: Default::default(),
-                            rows: None,
-                            selected: None,
-                            view: history_view::State::restored(),
-                            loading: false,
-                            refresh_again: false,
-                            locating: None,
-                            scroll_selected: false,
-                            error: None,
-                            comparison: None,
-                        });
-                    }
-                    self.update_tab_names();
-                    self.selected = self
-                        .settings
-                        .get("SelectedRepositoryPath")
-                        .and_then(serde_json::Value::as_str)
-                        .and_then(|p| {
-                            self.tabs
-                                .iter()
-                                .position(|t| Self::same_path(&t.path, std::path::Path::new(p)))
-                        })
-                        .unwrap_or(0);
-                    self.refresh(ctx);
-                    self.restore_startup_preview(ctx);
+                    self.initialize(*settings, *store, git, notice, ctx);
                 }
                 Event::Preview(id, generation, preview) => {
                     if !self.closing
@@ -612,6 +624,13 @@ impl Workspace {
             self.operations.record_owned(path, activity);
         }
         let mut changed = self.operations.poll(ctx);
+        for path in self.operations.take_network_ended() {
+            for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
+                if tab.matches_path(&path) {
+                    tab.divergence.settle();
+                }
+            }
+        }
         // Before the refreshes below, which would reread a removed worktree's folder.
         for path in self.operations.take_removed_worktrees() {
             self.forget_worktree(&path, ctx);

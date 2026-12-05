@@ -1,10 +1,46 @@
 //! Exit, close and preference saving for the workspace.
 use super::*;
+use std::time::{Duration, Instant};
+
+/// How long a close waits for background work before it says so and dims the window.
+/// Most waits (marker scans, avatar reads, a draft save) end well within it.
+pub(super) const QUIET_EXIT_WAIT: Duration = Duration::from_millis(300);
+
+fn exit_wait_id() -> egui::Id {
+    egui::Id::unique("shovel-exit-wait-since")
+}
 
 impl Workspace {
+    /// A close waits for background work and checks again shortly. `notice` (a string key)
+    /// says why; `exit_wait_visible` keeps it and the dimming hidden for `QUIET_EXIT_WAIT`.
+    fn wait_before_exit(&mut self, since: Option<Instant>, notice: &str, ctx: &egui::Context) {
+        self.pending_exit = true;
+        self.notice = Some(strings::text(notice));
+        let since = since.unwrap_or_else(Instant::now);
+        ctx.data_mut(|data| data.insert_temp(exit_wait_id(), since));
+        ctx.request_repaint_after(Duration::from_millis(25));
+    }
+
+    /// Whether a pending exit shows: its notice, a dimmed and disabled window. False during
+    /// the quiet start of a wait for background work.
+    pub(super) fn exit_wait_visible(&self, ctx: &egui::Context) -> bool {
+        if !self.pending_exit {
+            ctx.data_mut(|data| data.remove::<Instant>(exit_wait_id()));
+            return false;
+        }
+        ctx.data(|data| data.get_temp::<Instant>(exit_wait_id()))
+            .is_none_or(|since| since.elapsed() >= QUIET_EXIT_WAIT)
+    }
+
     // Recheck immediately before every final close: saving settings yields to
     // other views and must never turn a previously safe exit into a command kill.
     pub(super) fn prepare_exit(&mut self, ctx: &egui::Context) -> bool {
+        // Only a wait for background work keeps its start; every other outcome ends it.
+        let waiting_since = ctx.data_mut(|data| {
+            let since = data.get_temp::<Instant>(exit_wait_id());
+            data.remove::<Instant>(exit_wait_id());
+            since
+        });
         self.sync_inspector_layouts(true);
         if self.updater.restart_requested
             && self.updater.needs_tool_confirmation(self.tools_opened())
@@ -50,21 +86,15 @@ impl Workspace {
             return false;
         }
         if !self.auto_fetch.drained() || !work.is_empty() {
-            self.pending_exit = true;
-            self.notice = Some(strings::text("RustShutdownBackground"));
-            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            self.wait_before_exit(waiting_since, "RustShutdownBackground", ctx);
             return false;
         }
         if !self.updater.stop_and_drained() {
-            self.pending_exit = true;
-            self.notice = Some(strings::text("RustShutdownUpdates"));
-            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            self.wait_before_exit(waiting_since, "RustShutdownUpdates", ctx);
             return false;
         }
         if !self.read_workers.cancel_and_drained() {
-            self.pending_exit = true;
-            self.notice = Some(strings::text("RustShutdownReads"));
-            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            self.wait_before_exit(waiting_since, "RustShutdownReads", ctx);
             return false;
         }
         // The background wait is over. A later draft failure must leave
@@ -94,9 +124,7 @@ impl Workspace {
                 editor.inline = false;
                 editor.activate();
             } else {
-                self.pending_exit = true;
-                self.notice = Some(strings::text("CommitDraftSaving"));
-                ctx.request_repaint_after(std::time::Duration::from_millis(25));
+                self.wait_before_exit(waiting_since, "CommitDraftSaving", ctx);
             }
             return false;
         }

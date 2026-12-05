@@ -63,7 +63,9 @@ impl SyncState {
         running: bool,
         rejected: bool,
     ) -> Self {
-        if running {
+        // After a run, until the comparison after it arrives: the old counts would come back
+        // for a moment before the new ones.
+        if running || divergence.settling {
             Self::Running
         } else if snapshot.is_some_and(|s| !s.operations.is_empty()) {
             Self::Conflict

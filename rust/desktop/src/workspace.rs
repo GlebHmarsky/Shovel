@@ -128,37 +128,67 @@ pub(crate) fn profile_directory(profile: Option<PathBuf>) -> PathBuf {
     })
 }
 impl Workspace {
+    #[cfg(test)]
     pub(crate) fn new(context: &eframe::CreationContext<'_>, profile: Option<PathBuf>) -> Self {
+        Self::starting(context, workspace_startup::Startup::begin(profile))
+    }
+
+    /// The workspace with the saved settings, tabs and fonts applied before its first
+    /// frame when `startup` delivers them within its bounded wait (see `workspace_startup`).
+    pub(crate) fn starting(
+        context: &eframe::CreationContext<'_>,
+        mut startup: workspace_startup::Startup,
+    ) -> Self {
         caption::install(context);
         let (sender, receiver) = mpsc::channel();
-        let output = sender.clone();
         let ctx = context.egui_ctx.clone();
-        theme(&ctx, &Settings::default());
+        // The saved look even for frames before Git is known; never the default theme.
+        match startup.settings() {
+            Some(settings) => {
+                ui_scale::set(&ctx, settings.ui_scale() as f32);
+                theme(&ctx, settings);
+            }
+            None => theme(&ctx, &Settings::default()),
+        }
         let font_ctx = ctx.clone();
         let read_workers = read_workers::Workers::default();
         avatars::install(&ctx, read_workers.clone());
         let font_lease = read_workers.start_required();
+        let (fonts_done, fonts) = mpsc::channel();
         thread::spawn(move || {
             let _lease = font_lease;
             workspace_style::install_windows_font(&font_ctx);
+            let _ = fonts_done.send(());
         });
-        let startup_lease = read_workers.start_required();
-        thread::spawn(move || {
-            let _lease = startup_lease;
-            let mut store = SettingsStore::new(profile_directory(profile));
-            let (settings, notice) = match store.load() {
-                Ok(settings) => (settings, None),
-                Err(_) => (Settings::default(), Some(strings::text("SettingsInvalid"))),
-            };
-            let git = Git::discover(None, &Cancellation::default()).map_err(error_text);
-            let _ = output.send(Event::Initialized(
-                Box::new(settings),
-                Box::new(store),
-                git,
-                notice,
-            ));
-            ctx.request_repaint();
-        });
+        startup.wait_for(&fonts);
+        let ready = match startup.finish() {
+            Ok(ready) => Some(ready),
+            Err(startup) => {
+                let output = sender.clone();
+                let ctx = ctx.clone();
+                let startup_lease = read_workers.start_required();
+                thread::spawn(move || {
+                    let _lease = startup_lease;
+                    let (loaded, git) = startup.complete();
+                    let _ = output.send(Event::Initialized(
+                        Box::new(loaded.settings),
+                        Box::new(loaded.store),
+                        git,
+                        loaded.notice,
+                    ));
+                    ctx.request_repaint();
+                });
+                None
+            }
+        };
+        let mut workspace = Self::empty(sender, receiver, read_workers);
+        if let Some((loaded, git)) = ready {
+            workspace.initialize(loaded.settings, loaded.store, git, loaded.notice, &ctx);
+        }
+        workspace
+    }
+
+    fn empty(sender: Sender<Event>, receiver: Receiver<Event>, read_workers: read_workers::Workers) -> Self {
         Self {
             settings: Settings::default(),
             store: None,

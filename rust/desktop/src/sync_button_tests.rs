@@ -102,6 +102,11 @@ fn counter_hides_zero_counts_and_states_have_fixed_readable_colors_and_tooltips(
     };
     let even = display(State::Available { ahead: 0, behind: 0 });
     let changes = display(State::Available { ahead: 1, behind: 2 });
+    let mut counter = crate::divergence::Counter::default();
+    assert!(!counter.display().settling);
+    counter.settle();
+    let settling = crate::divergence::Display { settling: counter.display().settling, ..changes.clone() };
+    assert!(settling.settling);
     let mut paused = snapshot.clone();
     paused.operations.push("rebase".into());
     let cases = [
@@ -112,6 +117,8 @@ fn counter_hides_zero_counts_and_states_have_fixed_readable_colors_and_tooltips(
         (SyncState::derive(&changes, Some(&snapshot), false, false), SyncState::Changes),
         (SyncState::derive(&display(State::NoUpstream), Some(&snapshot), false, false), SyncState::Unknown),
         (SyncState::derive(&changes, None, false, false), SyncState::Unknown),
+        // A finished Pull, Push or Sync keeps the running look until its new counts arrive.
+        (SyncState::derive(&settling, Some(&snapshot), false, false), SyncState::Running),
     ];
     for (actual, expected) in cases {
         assert_eq!(actual, expected);

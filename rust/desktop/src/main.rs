@@ -69,6 +69,7 @@ mod native_navigation_tests;
 mod workspace_events;
 mod workspace_history;
 mod workspace_lifecycle;
+mod workspace_startup;
 mod workspace_open;
 mod toolbar;
 mod tab_strip;
@@ -91,14 +92,18 @@ fn main() -> eframe::Result {
         .find(|a| a[0] == "--data-directory")
         .map(|a| PathBuf::from(&a[1]))
         .filter(|p| p.is_absolute());
-    // Before the event loop exists: a size- and time-bounded read of just the main
-    // window's layout, so the window is placed while hidden instead of jumping later.
-    let layout = window_geometry::startup::MainLayout::read(
-        workspace::profile_directory(profile.clone()),
-        window_geometry::startup::READ_DEADLINE,
-    );
+    // Before the event loop exists: start the settings and Git reads and wait (bounded,
+    // see `workspace_startup`) for the settings, so the hidden window gets its saved layout
+    // and the first frame already has the saved look and tabs.
+    let mut startup = workspace_startup::Startup::begin(profile.clone());
+    let layout = startup
+        .settings()
+        .map(window_geometry::startup::MainLayout::from_settings)
+        .unwrap_or_default();
+    let startup = std::rc::Rc::new(std::cell::RefCell::new(Some(startup)));
     renderer::run(|attempt| {
         let (profile, attempt) = (profile.clone(), attempt.clone());
+        let startup = startup.clone();
         let mut options = native_options(&attempt);
         options.viewport = options.viewport.with_inner_size(layout.size);
         let surface = options.wgpu_options.surface;
@@ -107,7 +112,10 @@ fn main() -> eframe::Result {
             options,
             Box::new(move |context| {
                 renderer::created();
-                let mut app = Workspace::new(context, profile);
+                // A renderer fallback after a failed first attempt starts the reads again.
+                let startup = startup.borrow_mut().take();
+                let startup = startup.unwrap_or_else(|| workspace_startup::Startup::begin(profile));
+                let mut app = Workspace::starting(context, startup);
                 app.place_main_window_before_show(layout);
                 let (status, output) = renderer::describe(context.wgpu_render_state.as_ref(), &attempt);
                 app.operations.record_graphics(status, output);

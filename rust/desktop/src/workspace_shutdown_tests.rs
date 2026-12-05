@@ -312,6 +312,22 @@ fn shutdown_waits_for_tool_handoff_completion() {
     app.close(&ctx);
     assert!(app.pending_exit && !app.exit_ready);
     assert!(!app.external_tools_opened);
+    // The wait starts silently: no notice and no dimmed, disabled window at first...
+    let notice = strings::text("RustShutdownReads");
+    let shown = |app: &mut Workspace| {
+        let output = frame(&ctx, app, vec![]);
+        let painted = output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == notice)
+        });
+        output.drop_without_applying_deltas();
+        (painted, app.exit_wait_visible(&ctx))
+    };
+    assert_eq!(shown(&mut app), (false, false));
+    assert_eq!(app.notice.as_deref(), Some(notice.as_str()));
+    // ...and says so once it outlasts the quiet wait.
+    thread::sleep(crate::workspace_lifecycle::QUIET_EXIT_WAIT);
+    app.receive(&ctx);
+    assert_eq!(shown(&mut app), (true, true));
     release_tx.send(()).unwrap();
     until(&mut app, &ctx, |app| app.exit_ready);
     assert!(app.external_tools_opened);

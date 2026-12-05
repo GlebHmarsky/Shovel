@@ -320,7 +320,9 @@ impl Review {
                     ));
                     let ready = match details {
                         Loaded::Waiting(_) => {
-                            ui.label(text("SubmoduleReviewLoading"));
+                            // Shown only if the read takes a while; the dialog keeps its top
+                            // edge and grows downward when the details arrive.
+                            workspace_style::dialog_pending_line(ui, text("SubmoduleReviewLoading"));
                             false
                         }
                         Loaded::Failed(error) => {
