@@ -248,7 +248,8 @@ impl Editor {
         crate::settings_ui::note(ui, "SettingsIdentityHelp");
         ui.add_enabled_ui(!self.busy, |ui| {
             crate::settings_ui::form_row(ui, "SettingsIdentityName", |ui, label| {
-                ui.add(
+                crate::workspace_style::text_field(
+                    ui,
                     egui::TextEdit::singleline(&mut self.name)
                         .desired_width(f32::INFINITY)
                         .char_limit(512),
@@ -256,7 +257,8 @@ impl Editor {
                 .labelled_by(label);
             });
             crate::settings_ui::form_row(ui, "SettingsIdentityEmail", |ui, label| {
-                ui.add(
+                crate::workspace_style::text_field(
+                    ui,
                     egui::TextEdit::singleline(&mut self.email)
                         .desired_width(f32::INFINITY)
                         .char_limit(512),

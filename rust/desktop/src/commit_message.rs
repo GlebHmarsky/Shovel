@@ -492,7 +492,7 @@ fn message_box(
     let visuals = ui.visuals();
     let focused = ui.memory(|memory| memory.has_focus(subject_id) || memory.has_focus(description_id));
     let stroke = if focused {
-        visuals.selection.stroke
+        crate::workspace_style::text_field_focus_stroke(ui)
     } else if ui.rect_contains_pointer(rect) && ui.is_enabled() {
         visuals.widgets.hovered.bg_stroke
     } else {

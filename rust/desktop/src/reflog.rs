@@ -620,9 +620,9 @@ fn create_form(ui: &mut egui::Ui, form: &mut CreateBranch, snapshot: &Snapshot) 
         ui.label(text("ReflogCreateBranchHelp"));
         crate::history_review::commit_card(ui, &form.commit, snapshot);
         let label = ui.label(text("RepositoryBranchName"));
-        let field = ui
-            .add(
-                egui::TextEdit::singleline(&mut form.name)
+        let field = crate::workspace_style::text_field(
+            ui,
+            egui::TextEdit::singleline(&mut form.name)
                     .char_limit(1024)
                     .desired_width(f32::INFINITY),
             )

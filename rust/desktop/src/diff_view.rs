@@ -597,14 +597,15 @@ impl View {
                 }
             }
             if !self.selection.lines.is_empty() {
-                crate::context_menu::show(&surface, |ui| {
+                crate::context_menu::show_icons(&surface, |ui| {
+                    use crate::workspace_style::MenuIcon;
                     for (choice, key) in actions.commands(false) {
                         // Discard is the destructive one and always comes last.
                         let item = if matches!(choice, LineCommand::Discard) {
                             crate::context_menu::separator(ui);
-                            crate::context_menu::danger_item(ui, text(key), None, actions.enabled)
+                            crate::context_menu::icon_danger_item(ui, MenuIcon::item(key), text(key), None, actions.enabled)
                         } else {
-                            crate::context_menu::item(ui, text(key), None, actions.enabled)
+                            crate::context_menu::icon_item(ui, MenuIcon::item(key), text(key), None, actions.enabled)
                         };
                         if item.clicked() {
                             command = Some(choice);

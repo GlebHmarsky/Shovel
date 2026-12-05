@@ -232,6 +232,7 @@ impl Options {
                             .char_limit(1024)
                             .hint_text(&name),
                     );
+                    crate::workspace_style::text_field_focus(ui, &entry);
                     self.explicit |= entry.changed();
                     if entry.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                         ui.close();

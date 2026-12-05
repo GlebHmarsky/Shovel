@@ -708,6 +708,29 @@ fn current_dialog_key() -> egui::Id {
     egui::Id::unique("current-dialog-initial-focus")
 }
 
+/// The outline of a focused text field: the theme's focus color, as on focused buttons.
+/// egui outlines a focused field in `selection.stroke`, which is also the selected-text
+/// color (white in every theme), so Light's white field showed no outline at all.
+pub fn text_field_focus_stroke(ui: &egui::Ui) -> Stroke {
+    Stroke::new(1., Palette::current(ui).focus)
+}
+
+/// Over a framed text field `response` that has focus, paints [`text_field_focus_stroke`]
+/// on its border. Every framed `TextEdit` goes through this or [`text_field`].
+pub fn text_field_focus(ui: &egui::Ui, response: &egui::Response) {
+    if response.has_focus() {
+        let radius = ui.visuals().widgets.active.corner_radius;
+        ui.painter().rect_stroke(response.rect, radius, text_field_focus_stroke(ui), egui::StrokeKind::Inside);
+    }
+}
+
+/// `ui.add(edit)` for a framed text field, with its focus outline ([`text_field_focus`]).
+pub fn text_field(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
+    let response = ui.add(edit);
+    text_field_focus(ui, &response);
+    response
+}
+
 /// Inside `show_dialog`: focuses the first enabled candidate once when the
 /// dialog opens, and again whenever `key` changes (a dialog that swaps forms).
 /// List the safe default first; never a destructive action.
@@ -1338,8 +1361,8 @@ impl MenuIcon {
             "BranchManageTitleSetUpstream" => Self::glyph(icon::LINK),
             "BranchManageTitleUnsetUpstream" => Self::glyph(icon::LINK_BREAK),
             "SidebarLocate" => Self::glyph(icon::CROSSHAIR),
-            "CommitStage" => Self::glyph(icon::PLUS),
-            "CommitUnstage" => Self::glyph(icon::MINUS),
+            "CommitStage" | "LineStage" => Self::glyph(icon::PLUS),
+            "CommitUnstage" | "LineUnstage" => Self::glyph(icon::MINUS),
             "FileMenuOpen" => Self::glyph(icon::ARROW_SQUARE_OUT),
             "FileHistoryMenu" => Self::glyph(icon::CLOCK_COUNTER_CLOCKWISE),
             "FileIgnoreMenu" => Self::glyph(icon::EYE_SLASH),
@@ -1360,7 +1383,8 @@ impl MenuIcon {
             | "SubmoduleRemoveMenu"
             | "ActionTitleStashDrop"
             | "StashDropManyMenu"
-            | "FileDiscardMenu" => Self::glyph(icon::TRASH),
+            | "FileDiscardMenu"
+            | "LineDiscard" => Self::glyph(icon::TRASH),
             _ => return None,
         })
     }
@@ -1994,6 +2018,54 @@ mod contrast_tests {
         };
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// A focused text field's last outline is the focus color, distinct from the field and the
+    /// panel around it, in Light, Dark and both high contrast schemes; selected text keeps its
+    /// own color.
+    #[test]
+    fn a_focused_text_field_shows_a_visible_outline_in_every_theme() {
+        let themes = [
+            ("Light", true, Palette::for_mode(false)),
+            ("Dark", false, Palette::for_mode(true)),
+            ("Aquatic", false, Palette::for_mode(true).with_contrast(ContrastColors::AQUATIC)),
+            ("Desert", true, Palette::for_mode(false).with_contrast(ContrastColors::DESERT)),
+        ];
+        for (name, light, p) in themes {
+            let ctx = egui::Context::default();
+            apply_palette(&ctx, light, p);
+            let id = egui::Id::unique("focused-text-field-test");
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            let mut text = "beacon".to_owned();
+            let mut rect = egui::Rect::NOTHING;
+            let mut fill = Color32::TRANSPARENT;
+            let mut output = None;
+            for _ in 0..2 {
+                let out = ctx.run_ui(Default::default(), |ui| {
+                    let response = text_field(ui, egui::TextEdit::singleline(&mut text).id(id));
+                    assert!(response.has_focus(), "{name}: the field has no focus");
+                    (rect, fill) = (response.rect, ui.visuals().text_edit_bg_color());
+                });
+                if let Some(previous) = output.replace(out) {
+                    egui::FullOutput::drop_without_applying_deltas(previous);
+                }
+            }
+            let mut out = output.unwrap();
+            let outline = std::mem::take(&mut out.shapes)
+                .into_iter()
+                .rev()
+                .find_map(|clipped| match clipped.shape {
+                    egui::Shape::Rect(shape) if shape.rect == rect && shape.stroke.width > 0. => Some(shape.stroke.color),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{name}: no outline"));
+            out.drop_without_applying_deltas();
+            assert_eq!(outline, p.focus, "{name}");
+            for under in [fill, p.panel, p.canvas] {
+                assert!(ratio(outline, under) >= 3., "{name}: outline {outline:?} on {under:?} has contrast {:.2}", ratio(outline, under));
+            }
+            assert_eq!(ctx.global_style().visuals.selection.stroke.color, p.selection_text, "{name}: selected text changed");
+        }
     }
 
     /// Each text, icon and flat shape `paint` draws with the pointer resting on it (or not),

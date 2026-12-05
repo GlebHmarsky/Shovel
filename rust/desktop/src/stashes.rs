@@ -366,7 +366,8 @@ impl View {
                     ui.label(self.path.to_string_lossy());
                     ui.horizontal(|ui| {
                         let label = ui.label(text("StashMessage"));
-                        ui.add(
+                        crate::workspace_style::text_field(
+                            ui,
                             egui::TextEdit::singleline(&mut self.message)
                                 .char_limit(4096)
                                 .desired_width(f32::INFINITY),

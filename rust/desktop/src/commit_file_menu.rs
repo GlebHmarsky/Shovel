@@ -729,9 +729,9 @@ impl Editor {
                     }
                     stash.then(|| {
                         let label = ui.label(text("StashMessage"));
-                        let field = ui
-                            .add(
-                                egui::TextEdit::singleline(&mut confirmation.message)
+                        let field = crate::workspace_style::text_field(
+                            ui,
+                            egui::TextEdit::singleline(&mut confirmation.message)
                                     .char_limit(4096)
                                     .hint_text(text("StashMessage")),
                             )

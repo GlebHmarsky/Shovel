@@ -403,6 +403,7 @@ impl Controller {
                 output.state.clear_undoer();
                 output.state.store(ctx, output.response.id);
                 let response = output.response.response.labelled_by(label.id);
+                crate::workspace_style::text_field_focus(ui, &response);
                 entered = response.lost_focus()
                     && ui.input(|input| input.key_pressed(egui::Key::Enter));
             }

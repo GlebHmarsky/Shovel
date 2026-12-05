@@ -407,7 +407,7 @@ impl Editor {
                 let field = egui::TextEdit::multiline(&mut self.rows[index].reword)
                     .desired_rows(3)
                     .desired_width(f32::INFINITY);
-                ui.add(field).widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &label));
+                crate::workspace_style::text_field(ui, field).widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &label));
             } else if let Some(chain) = combining.get(&index) {
                 let hashes: Vec<String> =
                     chain.members.iter().map(|&i| self.rows[i].commit.hash.clone()).collect();
@@ -417,7 +417,7 @@ impl Editor {
                     .desired_rows(4)
                     .desired_width(f32::INFINITY);
                 let label = format("RebaseEditorCombinedMessage", &[&sha]);
-                let response = ui.add(field);
+                let response = crate::workspace_style::text_field(ui, field);
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &label));
                 if response.changed() {
                     self.rows[index].combined = Some((hashes, message));

@@ -600,8 +600,7 @@ impl Dialogs {
                         Form::Rename { branch, name } => {
                             ui.label(branch.name.trim_start_matches("refs/heads/"));
                             let label = ui.label(text("RepositoryBranchName"));
-                            let field = ui
-                                .add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY))
+                            let field = crate::workspace_style::text_field(ui, egui::TextEdit::singleline(name).desired_width(f32::INFINITY))
                                 .labelled_by(label.id);
                             let valid = !name.trim().is_empty()
                                 && name.trim() != branch.name.trim_start_matches("refs/heads/");
@@ -698,9 +697,9 @@ impl Dialogs {
                         } => {
                             ui.label(text("RustNewBranchHelp"));
                             let name_label = ui.label(text("ActionBranchNameLabel"));
-                            let field = ui
-                                .add(
-                                    egui::TextEdit::singleline(name)
+                            let field = crate::workspace_style::text_field(
+                                ui,
+                                egui::TextEdit::singleline(name)
                                         .char_limit(1024)
                                         .desired_width(f32::INFINITY),
                                 )

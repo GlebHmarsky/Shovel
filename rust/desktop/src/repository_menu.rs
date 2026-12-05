@@ -849,9 +849,9 @@ impl Dialog {
 /// A labelled text field; the dialog's first field takes initial focus.
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
     let label = ui.label(strings::text(label));
-    let field = ui
-        .add(
-            egui::TextEdit::singleline(value)
+    let field = crate::workspace_style::text_field(
+        ui,
+        egui::TextEdit::singleline(value)
                 .desired_width(f32::INFINITY)
                 .char_limit(4096),
         )

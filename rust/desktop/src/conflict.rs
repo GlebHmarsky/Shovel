@@ -731,14 +731,17 @@ impl Pane {
                         )
                         .clicked();
                     if ui
-                        .add_enabled(
-                            !self.busy,
-                            egui::TextEdit::multiline(&mut self.value)
-                                .code_editor()
-                                .char_limit(524288)
-                                .desired_rows(8)
-                                .desired_width(f32::INFINITY),
-                        )
+                        .add_enabled_ui(!self.busy, |ui| {
+                            crate::workspace_style::text_field(
+                                ui,
+                                egui::TextEdit::multiline(&mut self.value)
+                                    .code_editor()
+                                    .char_limit(524288)
+                                    .desired_rows(8)
+                                    .desired_width(f32::INFINITY),
+                            )
+                        })
+                        .inner
                         .labelled_by(label)
                         .changed()
                     {

@@ -495,7 +495,7 @@ impl Dialogs {
 
 fn remote_field(ui: &mut egui::Ui, key: &str, value: &mut String) -> egui::Response {
     let label = ui.label(text(key));
-    ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY))
+    crate::workspace_style::text_field(ui, egui::TextEdit::singleline(value).desired_width(f32::INFINITY))
         .labelled_by(label.id)
 }
 
