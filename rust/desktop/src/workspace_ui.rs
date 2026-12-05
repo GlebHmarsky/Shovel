@@ -64,7 +64,11 @@ impl eframe::App for Workspace {
         }
         let modal_open = workspace_modal || self.repository_form_open();
         let shortcuts_blocked = modal_open;
-        if modal_open {
+        // A review still reading before it opens blocks input without greying the window.
+        let review_waiting = !workspace_modal && workspace_style::review_waiting_to_open(&ctx);
+        if modal_open && review_waiting {
+            workspace_style::block_input_invisibly(&ctx);
+        } else if modal_open {
             ui.disable();
         }
         workspace_style::modal_focus(&ctx, modal_open);

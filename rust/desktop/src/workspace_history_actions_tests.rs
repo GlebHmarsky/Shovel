@@ -157,6 +157,12 @@ fn undo_last_commit_requires_review_and_keeps_the_index_and_worktree() {
             egui::PointerButton::Primary,
         );
         assert!(app.branches.is_open());
+        // The review opens once its read ends, or after a short wait.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while sidebar_point(&ctx, app, &strings::text("CancelOperation")).is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     };
     open(&mut app);
     assert!(!app.scheduler.has_accepted_work());
@@ -215,6 +221,12 @@ fn history_cherry_pick_opens_review_and_can_apply_without_committing() {
     assert!(app.branches.is_open());
     assert!(!app.scheduler.has_accepted_work());
     assert!(!fixture.root.join("picked").exists());
+    // The review opens once its preview is read, or after a short wait.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while sidebar_point(&ctx, &mut app, &strings::text("CherryPickCommitChanges")).is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     sidebar_click(
         &ctx,
         &mut app,

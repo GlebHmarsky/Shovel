@@ -771,8 +771,32 @@ pub fn review_dialog_ready(ctx: &egui::Context, id: egui::Id, ready: bool) -> bo
     if ready || waited >= REVIEW_OPEN_DELAY {
         return true;
     }
+    ctx.data_mut(|data| data.insert_temp(hidden_review_key(), pass));
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(REVIEW_OPEN_DELAY - waited));
     false
+}
+
+fn hidden_review_key() -> egui::Id {
+    egui::Id::unique("review-waiting-to-open")
+}
+
+/// Whether a review dialog was held back last pass while its read runs: the workspace then
+/// takes no input but is not greyed, so nothing flashes before the dialog opens.
+pub fn review_waiting_to_open(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|data| data.get_temp::<u64>(hidden_review_key()))
+        .is_some_and(|held| held + 1 >= pass)
+}
+
+/// Swallows pointer input over the whole window without drawing anything.
+pub fn block_input_invisibly(ctx: &egui::Context) {
+    egui::Area::new(egui::Id::unique("review-input-block"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::Pos2::ZERO)
+        .show(ctx, |ui| {
+            let rect = ui.ctx().content_rect();
+            ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        });
 }
 
 /// A dialog's waiting line ("Checking…") in a slot that is always reserved: the text
