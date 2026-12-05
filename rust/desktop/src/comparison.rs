@@ -22,7 +22,26 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread,
+    time::{Duration, Instant},
 };
+
+/// Loading text waits this long, so a quick read never shows it.
+pub(crate) const LOADING_DELAY: Duration = Duration::from_millis(300);
+/// Opacity of content kept on screen while what replaces it is read.
+pub(crate) const STALE_OPACITY: f32 = 0.55;
+
+/// Whether a wait that began at `since` has lasted [`LOADING_DELAY`]; until then
+/// it asks for a repaint at the moment it will have.
+pub(crate) fn waited(ctx: &egui::Context, since: Option<Instant>) -> bool {
+    let Some(since) = since else { return false };
+    match LOADING_DELAY.checked_sub(since.elapsed()) {
+        Some(left) if !left.is_zero() => {
+            ctx.request_repaint_after(left);
+            false
+        }
+        _ => true,
+    }
+}
 enum Event {
     Files(u64, Result<CommitFiles, working::Error>),
     Diff(u64, String, String, Result<FileDiff, working::Error>),
@@ -59,6 +78,12 @@ pub struct Pane {
     sender: Sender<Event>,
     receiver: Receiver<Event>,
     loading: bool,
+    /// When the current wait began; loading text shows only after [`LOADING_DELAY`].
+    loading_since: Option<Instant>,
+    /// When the owner began reading what this pane shows next (a stash's parts).
+    waiting_since: Option<Instant>,
+    /// [`Self::release`] gave back diffs while the tab was Idle; [`Self::reload`] reads them.
+    released: bool,
     error: Option<String>,
     pub details_index: usize,
     pub view: diff_view::View,
@@ -95,6 +120,9 @@ impl Pane {
             sender,
             receiver,
             loading: false,
+            loading_since: None,
+            waiting_since: None,
+            released: false,
             error: None,
             details_index: 0,
             view: Default::default(),
@@ -159,31 +187,93 @@ impl Pane {
     pub fn is_loading(&self) -> bool {
         self.loading
     }
-    /// Gives back the file list, diffs and image previews of a tab left in the
-    /// background; the commit, parent and file stay chosen for [`Self::reload`].
-    /// A pane whose file actions are running or under review keeps everything.
+    /// The owner is reading what this pane shows next; the pane keeps its
+    /// content and names the wait in its tab row once it lasts.
+    pub(super) fn wait_for_owner(&mut self, waiting: bool) {
+        if !waiting {
+            self.waiting_since = None;
+        } else if self.waiting_since.is_none() {
+            self.waiting_since = Some(Instant::now());
+        }
+    }
+    /// A read has lasted long enough to name in the tab row.
+    fn waiting(&self, ctx: &egui::Context) -> bool {
+        self.loading && waited(ctx, self.loading_since) || waited(ctx, self.waiting_since)
+    }
+    #[cfg(test)]
+    pub(super) fn age_wait(&mut self, by: Duration) {
+        for since in [&mut self.loading_since, &mut self.waiting_since].into_iter().flatten() {
+            *since -= by;
+        }
+    }
+    /// Gives back the cached and prefetched diffs, image previews and a shown
+    /// diff larger than the cache keeps, of a tab gone Idle. The file list and a
+    /// smaller shown diff stay drawable, so showing the tab again repaints them
+    /// at once while [`Self::reload`] reads what was dropped or interrupted. A
+    /// pane whose file actions are running or under review keeps everything.
     pub(super) fn release(&mut self) -> bool {
-        if self.actions.busy > 0 || self.actions.modal() || self.released() {
+        if self.actions.busy > 0 || self.actions.modal() || self.released {
             return false;
         }
         self.cancel();
         self.error = None;
-        self.comparison = None;
-        self.diff = None;
-        self.displayed_commit.clear();
-        self.displayed_file.clear();
+        if self.diff.as_ref().is_some_and(|diff| diff.lines.len() > CACHE_LINES) {
+            self.diff = None;
+            self.displayed_commit.clear();
+            self.displayed_file.clear();
+        }
         self.cache = Default::default();
         self.view.images.clear();
+        self.released = self.selected.is_some();
         true
     }
+    #[cfg(test)]
     pub(super) fn released(&self) -> bool {
-        self.selected.is_some() && self.comparison.is_none() && !self.loading && self.error.is_none()
+        self.released
     }
-    /// Reads the released comparison again when its tab is shown.
+    /// Reads again what [`Self::release`] gave back when its tab is shown; the
+    /// kept list and diff stay drawn until the answers arrive.
     pub(super) fn reload(&mut self, ctx: &egui::Context) {
-        if self.released() {
-            self.load_files(ctx);
+        if !std::mem::take(&mut self.released) {
+            return;
         }
+        let current = self.selected.clone().is_some_and(|commit| self.ready(&commit));
+        if !current || self.worktree.is_some() {
+            // An interrupted read, or a working tree that may have changed since.
+            self.load_files(ctx);
+            return;
+        }
+        self.prefetch_diffs(ctx);
+        if let Some(path) = self.selected_file.clone()
+            && self.displayed_file != path
+        {
+            self.load_diff(&path, ctx);
+        }
+    }
+    /// The file list shown belongs to `commit`, its chosen parent and the side compared.
+    fn ready(&self, commit: &Commit) -> bool {
+        self.comparison.as_ref().is_some_and(|comparison| {
+            comparison.commit == commit.hash
+                && self.comparison_is_worktree == self.worktree.is_some()
+                && (self.comparison_is_worktree || comparison.parent == commit.parents.get(self.parent).cloned())
+        })
+    }
+    /// Estimated bytes of file lists and diffs held, for the background tabs' budget.
+    pub(super) fn bytes(&self) -> usize {
+        let diff = |diff: &FileDiff| {
+            // Each line's text, and the patch that holds it once more.
+            diff.lines.iter().map(|line| 2 * line.text.len() + 48).sum::<usize>()
+        };
+        let files = self.comparison.as_ref().map_or(0, |comparison| {
+            comparison.entries.iter().map(|entry| 160 + 2 * entry.path.len()).sum::<usize>()
+        });
+        files + self.diff.as_ref().map_or(0, diff) + self.cache.values().map(diff).sum::<usize>()
+    }
+    /// The diff on screen and the files listed, for tests.
+    #[cfg(test)]
+    pub(super) fn shown(&self) -> (Option<&str>, Vec<&str>) {
+        let files = self.comparison.as_ref().map_or(vec![], |c| c.entries.iter().map(|e| e.path.as_str()).collect());
+        (self.diff.as_ref().map(|_| self.displayed_file.as_str()), files)
     }
     #[cfg(test)]
     pub(super) fn selected_hash(&self) -> Option<&str> {
@@ -193,6 +283,11 @@ impl Pane {
         self.cancel.cancel();
         self.cancel = Cancellation::default();
         self.generation += 1;
+        self.released = false;
+        if !self.loading {
+            // A read replacing one still running continues the same wait.
+            self.loading_since = Some(Instant::now());
+        }
         self.loading = true;
         self.error = None;
         (self.generation, self.cancel.clone())
@@ -370,12 +465,17 @@ impl Pane {
         self.poll(ui.ctx());
         self.view.images.bind(&self.git, &self.read_workers);
         if let Some(error) = &self.error { ui.colored_label(ui.visuals().error_fg_color, error); }
-        if self.loading { ui.label(text("CommitFilesLoading")); }
         if let Some(diff) = &self.diff {
-            ui.label(RichText::new(&self.displayed_file).strong());
+            // The file's name line names a lasting read, so nothing is inserted above the diff.
+            let waiting = self.waiting(ui.ctx());
+            ui.label(RichText::new(if waiting { text("DiffRetainedLoading") } else { self.displayed_file.clone() }).strong());
+            if self.loading {
+                ui.multiply_opacity(STALE_OPACITY);
+            }
             self.view.show(ui, diff);
         } else {
-            crate::workspace_style::empty_state(ui, &text("DiffChooseFile"));
+            let waiting = self.waiting(ui.ctx());
+            crate::workspace_style::empty_state(ui, &text(if waiting { "CommitFilesLoading" } else { "DiffChooseFile" }));
         }
     }
 
@@ -387,7 +487,6 @@ impl Pane {
         let ctx = ui.ctx().clone();
         self.actions.show(&ctx, ui.is_enabled() || self.actions.modal(), &self.read_workers);
         if self.actions.modal() { ui.disable(); }
-        if let Some(status) = &self.actions.status { ui.label(status); }
         self.poll(&ctx);
         self.view.images.bind(&self.git, &self.read_workers);
         ui.horizontal(|ui| {
@@ -405,14 +504,18 @@ impl Pane {
             {
                 self.load_files(&ctx);
             }
-            if let Some(error) = &self.error {
+            // One fixed slot beside the tabs: file action results, then read errors, then a
+            // read that lasted past LOADING_DELAY. Nothing here moves the content below.
+            if let Some(status) = &self.actions.status {
+                ui.add(egui::Label::new(status).truncate());
+            } else if let Some(error) = &self.error {
                 ui.add(
                     egui::Label::new(RichText::new(error).color(ui.visuals().error_fg_color))
                         .truncate(),
                 );
-            } else if self.loading {
+            } else if self.waiting(&ctx) {
                 ui.add(
-                    egui::Label::new(text(if self.diff.is_some() {
+                    egui::Label::new(text(if self.diff.is_some() || self.comparison.is_some() {
                         "DiffRetainedLoading"
                     } else {
                         "CommitFilesLoading"
@@ -497,15 +600,14 @@ impl Pane {
                     .min_size(160.)
                     .resizable(true)
             };
+            let ready = self.ready(&commit);
             let files = panel.show(ui, |ui| {
                 if let Some(comparison) = self.comparison.clone() {
-                    let ready = comparison.commit == commit.hash
-                        && self.comparison_is_worktree == self.worktree.is_some()
-                        && (self.comparison_is_worktree || comparison.parent == commit.parents.get(self.parent).cloned());
-                    if !ready {
-                        ui.label(text("DiffRetainedLoading"));
-                    }
                     ui.scope(|ui| {
+                        // The previous list stays in place, dimmed, until the new one arrives.
+                        if !ready {
+                            ui.multiply_opacity(STALE_OPACITY);
+                        }
                         ui.spacing_mut().item_spacing.y = 0.;
                         egui::ScrollArea::vertical()
                             .id_salt("comparison_files")
@@ -545,8 +647,12 @@ impl Pane {
             let resized = settings.is_some_and(|settings| {
                 Divider::HistoryFiles.handle(ui, files.response.rect, span, settings)
             });
+            let stale = !ready || self.loading && self.selected_file.as_deref() != Some(self.displayed_file.as_str());
             egui::CentralPanel::default().show(ui, |ui| {
                 if let Some(diff) = &self.diff {
+                    if stale {
+                        ui.multiply_opacity(STALE_OPACITY);
+                    }
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::Label::new(RichText::new(&self.displayed_file).strong())
@@ -578,19 +684,28 @@ impl Pane {
         scroll
             .show(ui, |ui| {
                 message(ui, commit);
-                let Some(comparison) = self.comparison.clone().filter(|c| c.commit == commit.hash)
-                else {
+                let Some(comparison) = self.comparison.clone() else {
                     return;
                 };
-                if comparison.entries.is_empty() {
+                // While the selected commit's files are read, the previous list stays,
+                // dimmed and inert, so the pane does not empty and refill.
+                let fresh = comparison.commit == commit.hash;
+                if !fresh && !self.loading || comparison.entries.is_empty() {
                     return;
                 }
                 ui.separator();
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.;
+                    if !fresh {
+                        ui.disable();
+                        ui.multiply_opacity(STALE_OPACITY);
+                    }
                     for entry in &comparison.entries {
-                        let expanded = self.selected_file.as_deref() == Some(&entry.path);
+                        let expanded = fresh && self.selected_file.as_deref() == Some(&entry.path);
                         let response = file_row(ui, entry, RowKind::Summary { expanded }, &self.path);
+                        if !fresh {
+                            continue;
+                        }
                         if response.clicked() {
                             if expanded {
                                 self.selected_file = None;
@@ -610,6 +725,63 @@ impl Pane {
             });
     }
 
+}
+
+/// The details pane while History shows rows not yet checked against the
+/// repository (the startup preview, the first rows of an opened repository):
+/// the same tabs and layout as [`Pane::show_history`], with the commit's
+/// message but no files, which are read only once the rows are checked. The
+/// pane then fills in place. Returns whether a divider was moved.
+pub(super) fn show_unverified(
+    ui: &mut egui::Ui,
+    commit: &Commit,
+    worktree: &std::path::Path,
+    details_index: &mut usize,
+    settings: &mut Settings,
+) -> bool {
+    ui.horizontal(|ui| {
+        for (index, key) in [(0, "Commit"), (1, "ChangedFiles")] {
+            if crate::workspace_style::accent_tab(ui, *details_index == index, &text(key)).clicked() {
+                *details_index = index;
+            }
+        }
+    });
+    if *details_index == 0 {
+        metadata_header(ui, commit, worktree);
+        egui::ScrollArea::vertical()
+            .id_salt("commit_summary")
+            .auto_shrink([false, false])
+            .show(ui, |ui| message(ui, commit));
+        return false;
+    }
+    ui.horizontal(|ui| {
+        let compare = ui.label(text("CommitFilesCompare"));
+        let parent = commit.parents.first().map_or_else(
+            || text("CommitFilesRoot"),
+            |parent| strings::format("CommitFilesParent", &["1", parent]),
+        );
+        ui.add_enabled_ui(false, |ui| {
+            egui::ComboBox::from_id_salt("parent")
+                .icon(crate::workspace_style::combo_caret)
+                .selected_text(parent)
+                .show_ui(ui, |_| {})
+                .response
+                .labelled_by(compare.id);
+        });
+    });
+    ui.push_id("history_comparison", |ui| {
+        let span = ui.available_width();
+        let files = egui::Panel::left("files")
+            .frame(crate::workspace_style::pane(Palette::current(ui).canvas, 6, 2))
+            .exact_size(Divider::HistoryFiles.size(ui, settings, span))
+            .resizable(false)
+            .show(ui, |ui| ui.allocate_space(ui.available_size()));
+        let resized = Divider::HistoryFiles.handle(ui, files.response.rect, span, settings);
+        egui::CentralPanel::default()
+            .show(ui, |ui| crate::workspace_style::empty_state(ui, &text("DiffChooseFile")));
+        resized
+    })
+    .inner
 }
 
 const FILE_ROW_HEIGHT: f32 = 22.;
@@ -705,6 +877,7 @@ const AVATAR_SIZE: f32 = 28.;
 /// The message's left inset: it lines up with the author name, clear of the avatar.
 const MESSAGE_INSET: f32 = AVATAR_SIZE + 10.;
 
+#[cfg(test)]
 pub(super) fn metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Path) {
     metadata_header(ui, commit, worktree);
     message(ui, commit);

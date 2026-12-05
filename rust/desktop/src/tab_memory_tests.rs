@@ -130,3 +130,41 @@ fn over_budget_the_least_recently_used_tab_goes_idle_unless_accepted_work_needs_
     app.update_tab_memory(now + RECENT_FOR, &ctx);
     assert_eq!((app.tabs[1].view.tier, rows(&app, 1)), (Tier::Idle, FIRST_ROWS));
 }
+
+/// A refresh whose refs changed lists its rows again from the top. Scrolled
+/// to row 300 with row 400 selected, the rows in view and the selected
+/// commit stay drawn from the old listing until the new stream reaches them.
+#[test]
+fn a_refresh_keeps_the_rows_in_view_and_the_selected_commit_until_the_stream_reaches_them() {
+    let ctx = egui::Context::default();
+    let mut app = workspace();
+    load(&mut app, 1, "01");
+    let full = app.tabs[1].rows.as_ref().unwrap().index.clone();
+    let shown = app.tabs[1].selected.clone();
+    let deep = 300. * crate::history_row::HEIGHT;
+    app.tabs[1].view.restore_offset = Some(egui::vec2(0., deep));
+    crate::history_view::tests::paint(&mut app, &ctx, vec![]);
+    let row = |n: usize| format!("Commit {n}");
+    let before = crate::history_view::tests::painted(&mut app, &ctx);
+    assert!(before.iter().any(|(text, _)| *text == row(305)));
+
+    let history = shovel_core::git::History { snapshot: app.tabs[1].owner_snapshot.clone().unwrap(), stashes: vec![] };
+    let read = crate::history_view::Read::Rows(Box::new(history), Box::new(full.first_screen(FIRST_ROWS)), None);
+    app.tabs[1].publish_history(read, false);
+    let tab = &app.tabs[1];
+    assert!(tab.rows.as_ref().unwrap().streaming && rows(&app, 1) == FIRST_ROWS);
+    assert_eq!(tab.selected_commit().map(|commit| commit.hash), shown, "the details pane keeps its commit");
+    let after = crate::history_view::tests::painted(&mut app, &ctx);
+    assert_eq!(app.tabs[1].view.offset.y, deep);
+    let place = |texts: &[(String, egui::Pos2)]| texts.iter().find(|(text, _)| *text == row(305)).map(|(_, pos)| *pos);
+    assert_eq!(place(&after), place(&before), "the rows in view are drawn, not placeholders");
+
+    // The stream passes the view and the selection: the old listing goes.
+    let tab = &mut app.tabs[1];
+    tab.rows.as_mut().unwrap().index = full.first_screen(450);
+    tab.rows_arrived();
+    let rows = tab.rows.as_ref().unwrap();
+    assert!(rows.streaming && rows.previous_entries(300..310).is_empty());
+    assert_eq!(tab.selected, shown);
+    assert_eq!(tab.selected_commit().map(|commit| commit.hash), shown);
+}

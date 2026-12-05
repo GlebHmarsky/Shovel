@@ -22,9 +22,24 @@ impl Workspace {
                     && let Some(commit) = tab.selected_commit()
                 {
                     if tab.view.preview.is_some() || tab.view.initial_history {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| comparison::metadata(ui, &commit, &tab.path));
+                        // Unchecked rows read no files yet, but the pane keeps the layout
+                        // it has once they are checked, so nothing jumps when they are.
+                        let saved = self.settings.get("RustDetailsTab").and_then(|value| value.as_u64());
+                        let mut index = tab.comparison.as_ref().map_or(saved.unwrap_or(0).min(1) as usize, |pane| pane.details_index);
+                        let before = index;
+                        let resized = ui
+                            .push_id(("details-viewport", tab.id), |ui| {
+                                comparison::show_unverified(ui, &commit, &tab.path, &mut index, &mut self.settings)
+                            })
+                            .inner;
+                        self.preferences_dirty |= resized;
+                        if before != index {
+                            if let Some(pane) = &mut tab.comparison {
+                                pane.details_index = index;
+                            }
+                            self.settings.set("RustDetailsTab", serde_json::json!(index));
+                            self.preferences_dirty = true;
+                        }
                         return;
                     }
                     if tab.comparison.is_none()

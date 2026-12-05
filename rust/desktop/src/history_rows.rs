@@ -46,6 +46,11 @@ pub(crate) struct Rows {
     reading: Option<Reading>,
     /// The first visible row past the stream, and since when the view rests there.
     settling: Option<(usize, Instant)>,
+    /// The listing these rows replaced, kept while the new stream has not
+    /// reached the view or the selection: rows past the stream draw from it
+    /// and the selected commit is found in it, so a refresh never turns the
+    /// rows in view into placeholders. See [`Rows::keep_previous`].
+    previous: Option<HistoryIndex>,
 }
 
 /// Rows read ahead of the stream: display rows `start..start + asked`, of
@@ -102,6 +107,7 @@ impl Rows {
             ahead: None,
             reading: None,
             settling: None,
+            previous: None,
         }
     }
     /// Rows with no stream behind them: a cached or unverified first screen.
@@ -143,7 +149,50 @@ impl Rows {
         self.hash(0)
     }
     pub fn commit(&self, hash: &str) -> Option<Commit> {
-        self.position(hash).map(|row| self.index.commit(row))
+        self.position(hash).map(|row| self.index.commit(row)).or_else(|| {
+            let previous = self.previous.as_ref()?;
+            previous.position(hash).map(|row| previous.commit(row))
+        })
+    }
+
+    /// Keeps `previous`, the listing a refresh replaces, until [`Self::drop_previous`].
+    pub fn keep_previous(&mut self, previous: HistoryIndex) {
+        if self.streaming {
+            self.previous = Some(previous);
+        }
+    }
+    pub fn drop_previous(&mut self) {
+        self.previous = None;
+    }
+    /// The display row of `hash`: listed, or else in the kept previous listing past the stream.
+    pub fn shown_position(&self, hash: &str) -> Option<usize> {
+        self.position(hash).or_else(|| {
+            self.previous.as_ref()?.position(hash).filter(|row| *row >= self.len())
+        })
+    }
+    /// Rows drawn: those listed and kept previous rows past them.
+    pub fn shown_len(&self) -> usize {
+        self.len().max(self.previous.as_ref().map_or(0, HistoryIndex::len)).min(self.total())
+    }
+    /// The commit drawn at display row `row`, listed or kept from the previous listing.
+    pub fn shown_hash(&self, row: usize) -> Option<String> {
+        self.hash(row).or_else(|| (row < self.shown_len()).then(|| self.previous.as_ref().unwrap().hash(row)))
+    }
+    /// Author name and email of display row `row`.
+    pub fn shown_author(&self, row: usize) -> Option<(String, String)> {
+        let index = if row < self.len() { &self.index } else { self.previous.as_ref().filter(|p| row < p.len())? };
+        let (name, email) = index.author(row);
+        Some((name.to_owned(), email.to_owned()))
+    }
+    /// Previous rows of `range` past the stream, as they were drawn before the refresh.
+    pub fn previous_entries(&self, range: Range<usize>) -> Vec<Entry> {
+        let Some(previous) = &self.previous else { return vec![] };
+        previous.entries(range.start.max(self.len())..range.end.min(self.shown_len()))
+    }
+    /// Graph lanes the drawn rows of `range` need.
+    pub fn shown_width(&self, range: Range<usize>) -> usize {
+        let previous = self.previous.as_ref().filter(|_| range.end > self.len()).map_or(0, |p| p.width(range.clone()));
+        self.index.width(range).max(previous)
     }
 
     /// The drawn rows of `range` (clamped to the rows read so far).
@@ -174,11 +223,13 @@ impl Rows {
         }
         if self.index.complete() {
             self.streaming = false;
+            self.previous = None;
             self.stop_ahead();
         }
     }
     pub fn finish(&mut self, result: Result<(), String>) {
         self.streaming = false;
+        self.previous = None;
         self.stop_ahead();
         match result {
             Ok(()) => self.index.set_complete(),

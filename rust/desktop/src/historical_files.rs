@@ -55,7 +55,12 @@ pub struct Actions {
     pub windows: Vec<Inspector>,
     review: Option<Restore>,
     pub busy: usize,
+    /// The last action's result or error. While an action is prepared this
+    /// stays empty for [`crate::comparison::LOADING_DELAY`], so actions that
+    /// open a window or a dialog at once never show a status.
     pub status: Option<String>,
+    /// When the oldest action still being prepared was submitted.
+    working_since: Option<std::time::Instant>,
     tree: Option<(Target, Vec<TreeEntry>, bool)>,
     workers: crate::read_workers::Workers,
 }
@@ -74,6 +79,7 @@ impl Actions {
             review: None,
             busy: 0,
             status: None,
+            working_since: None,
             tree: None,
             workers: Default::default(),
         }
@@ -103,7 +109,8 @@ impl Actions {
         let repaint = ctx.clone();
         let failed_ctx = ctx.clone();
         self.busy += 1;
-        self.status = Some(text("HistoricalWorking"));
+        self.status = None;
+        self.working_since.get_or_insert_with(std::time::Instant::now);
         self.scheduler.submit(
             target.repository.identity.fingerprint.clone(),
             shovel_core::case::path_key(&target.repository.common_directory),
@@ -467,6 +474,9 @@ impl Actions {
     pub fn poll(&mut self) {
         while let Ok(event) = self.receiver.try_recv() {
             self.busy = self.busy.saturating_sub(1);
+            if self.busy == 0 {
+                self.working_since = None;
+            }
             match event {
                 Event::Review(Ok(review)) => {
                     self.review = Some(review);
@@ -502,6 +512,9 @@ impl Actions {
     ) {
         self.workers = workers.clone();
         self.poll();
+        if self.status.is_none() && crate::comparison::waited(ctx, self.working_since) {
+            self.status = Some(text("HistoricalWorking"));
+        }
         let owner = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
         for inspector in &mut self.windows {
             inspector.read_workers = workers.clone();
@@ -605,8 +618,8 @@ impl Actions {
                 let git = self.git.clone();
                 self.review = None;
                 if let Some(tx) = &self.reveal_sender {
+                    // The workspace runs the restore and shows its progress and result.
                     let _ = tx.send(crate::Event::RestoreHistorical(Box::new(review)));
-                    self.status = Some(text("HistoricalWorking"));
                 } else {
                     self.submit(ctx, &captured, Lane::Exclusive, move || {
                         Event::Done(
@@ -657,5 +670,48 @@ fn tree_rows(
             .id_salt(&nested)
             .default_open(selected.starts_with(&nested))
             .show(ui, |ui| tree_rows(ui, &children, &nested, selected, next));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Actions that open a window or a dialog usually do so at once: no
+    /// "Preparing file action…" line comes and goes for them. One that lasts
+    /// is named after the loading delay, and its result replaces the name.
+    #[test]
+    fn a_file_action_names_its_preparation_only_once_it_lasts() {
+        let path = "C:/fixture";
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "identity": {"root": path, "git": path, "common": path, "fingerprint": "fixture"},
+            "worktree": path, "git_directory": path, "common_directory": path,
+            "branch": null, "head": null, "upstream": null, "remotes": [], "operations": [],
+            "shallow": false, "fingerprint": "fixture", "references": [],
+        }))
+        .unwrap();
+        let target = Target { repository: snapshot, commit: Some("a".repeat(40)), path: "a.txt".into() };
+        let mut actions = Actions::new(Arc::new(crate::history_view::tests::discovered_git()));
+        let ctx = egui::Context::default();
+        let workers = crate::read_workers::Workers::default();
+        let (finish, finished) = mpsc::channel::<()>();
+        actions.submit(&ctx, &target, Lane::Read, move || {
+            let _ = finished.recv_timeout(Duration::from_secs(20));
+            Event::Done(Ok("Saved".into()))
+        });
+        actions.show(&ctx, true, &workers);
+        assert_eq!(actions.status, None, "nothing before the delay");
+        actions.working_since = Some(Instant::now() - Duration::from_millis(400));
+        actions.show(&ctx, true, &workers);
+        assert_eq!(actions.status, Some(text("HistoricalWorking")));
+        finish.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while actions.busy > 0 {
+            actions.show(&ctx, true, &workers);
+            assert!(Instant::now() < deadline, "the action did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!((actions.status.as_deref(), actions.working_since), (Some("Saved"), None));
     }
 }

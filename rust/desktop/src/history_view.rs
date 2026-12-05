@@ -482,7 +482,16 @@ impl Tab {
             // Keep the list's size until Git counts the new listing.
             rows.expected = previous_total;
         }
-        self.rows = Some(rows);
+        let previous = self.rows.replace(rows);
+        if !first
+            && !cut
+            && let Some(mut previous) = previous
+            && let Some(rows) = &mut self.rows
+        {
+            // The old rows stay drawn past the new stream until it reaches the view
+            // and the selection (see `rows_arrived`); dropping their stream stops it.
+            rows.keep_previous(std::mem::take(&mut previous.index));
+        }
         self.history = Some(history);
         self.view.anchor = None;
         if first || self.selected.is_none() {
@@ -529,6 +538,13 @@ impl Tab {
         }
         if !rows.streaming && self.selected.as_ref().is_none_or(|hash| rows.position(hash).is_none()) {
             self.selected = rows.first_hash();
+        }
+        // The new stream has reached the view and the selection: the rows it
+        // replaced are no longer drawn.
+        if self.view.anchor.is_none() && self.selected.as_ref().is_none_or(|hash| rows.position(hash).is_some())
+            && let Some(rows) = &mut self.rows
+        {
+            rows.drop_previous();
         }
         if self.view.current_lane_color.is_none() {
             self.update_lane_color();
