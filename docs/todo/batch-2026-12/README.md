@@ -7,7 +7,6 @@ Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoK
 | [8 menu icons](08-menu-icons.md) | P2 | M | top menus shipped (0.86.0); context menus are the next phase |
 | [10 flash audit](10-flash-audit.md) | Report | L | best after 5, 6, 12, 13 and 17 |
 | [11 settings cleanup](11-settings-cleanup.md) | P2 | M | parked: the owner discusses it last |
-| [14 message assist](14-message-assist.md) | P2 | L | autocomplete shipped (0.86.0); spell check next, English only |
 | [17 fast file operations](17-fast-file-operations.md) | P1; steps 1 and 2 shipped (0.83.0) | L | follow-ups only |
 | [20 window drag stutter](20-window-drag-stutter.md) | P1 bug | M | the owner checks on their side first |
 

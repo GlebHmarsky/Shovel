@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.87.0 - 2026-12-05
+
+- Commit message spell check: misspelled words in the subject and description get a red wavy underline, using Windows' English spell checker. Right-click one for up to five suggestions or Add to dictionary, which keeps the word in Shovel's own list for every repository. Changed file names, code names, `backticked` text, links and paths are never flagged.
+
 ## Rust 0.86.0 - 2026-12-05
 
 - The commit subject has a Recent messages button: your own recent commits on any branch and messages you typed but did not commit (a failed commit, cleared or replaced text). Choosing one fills subject and description; Ctrl+Z puts back what was there.
