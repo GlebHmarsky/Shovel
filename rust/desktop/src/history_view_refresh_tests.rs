@@ -1,6 +1,6 @@
 //! History loading and refresh: prewarming, validation, identity changes, native rows and idle repaints.
 use super::*;
-use super::tests::{Fixture, paint, position, run_git, wait};
+use super::tests::{Fixture, paint, painted, position, run_git, wait};
 use crate::workspace_interaction_tests::{frame, workspace};
 use shovel_core::process::{self, Lifetime};
 use std::{
@@ -524,6 +524,15 @@ fn initial_history_preserves_selection_on_validation_and_clears_on_failure() {
     app.locate(selected.clone(), &ctx);
     let offset = egui::vec2(0., history_row::HEIGHT * 48.);
     app.tabs[0].view.offset = offset;
+    app.tabs[0].view.restore_offset = Some(offset);
+    app.settings.set("AutoFetchEnabled", serde_json::json!(false));
+    app.settings.set("CheckUpdatesPeriodically", serde_json::json!(false));
+    app.git = Some(std::sync::Arc::new(fixture.git.clone()));
+    // M7: the note over unchecked rows moves nothing, and the details pane has
+    // the layout it keeps once they are checked.
+    let unchecked = painted(&mut app, &ctx);
+    let notice = strings::text("HistoryCheckingRefs");
+    assert_eq!(unchecked.iter().filter(|(text, _)| *text == notice).count(), 1, "{unchecked:?}");
     app.sender
         .send(Event::Loaded(id, generation, Read::Rows(history, page, None), false))
         .unwrap();
@@ -533,6 +542,16 @@ fn initial_history_preserves_selection_on_validation_and_clears_on_failure() {
     assert_eq!(tab.view.offset, offset);
     assert!(!tab.loading && !tab.view.initial_history && !tab.view.stale);
     assert!(tab.observed_snapshot().is_some() && tab.rows.as_ref().unwrap().streaming);
+    let checked = painted(&mut app, &ctx);
+    let place = |texts: &[(String, egui::Pos2)], label: &str| {
+        texts.iter().filter(|(text, _)| text == label).map(|(_, pos)| *pos).collect::<Vec<_>>()
+    };
+    assert!(place(&checked, &notice).is_empty());
+    for label in ["Commit 560".to_owned(), "Commit 555".to_owned(), strings::text("Commit"), strings::text("ChangedFiles")] {
+        let at = place(&unchecked, &label);
+        assert!(!at.is_empty(), "{label} drawn");
+        assert_eq!(at, place(&checked, &label), "{label} stays in place");
+    }
 }
 
 #[test]
@@ -795,4 +814,101 @@ fn bare_repository_tab_explains_that_there_is_no_working_tree() {
     wait(&mut app, &ctx);
     assert!(app.tabs[0].view.identity_blocked);
     assert_eq!(app.tabs[0].error.as_deref(), Some(strings::text("IdentityBareRepository").as_str()));
+}
+
+fn at(texts: &[(String, egui::Pos2)], label: &str) -> Vec<egui::Pos2> {
+    texts.iter().filter(|(text, _)| text == label).map(|(_, pos)| *pos).collect()
+}
+
+/// Two commits on top of the 610: "Add a" adds a.txt, "Change a" changes it and adds b.txt.
+fn file_commits(git: &shovel_core::git::Git, root: &std::path::Path) {
+    let blob = |path: &str, text: &str| format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len());
+    let commit = |time: u32, message: &str, from: &str, files: String| {
+        format!("commit refs/heads/main\ncommitter Fixture <fixture@example.invalid> {time} +0000\ndata {}\n{message}\n{from}{files}\n", message.len())
+    };
+    let stream = commit(1600001000, "Add a", "from refs/heads/main^0\n", blob("a.txt", "one\n"))
+        + &commit(1600001001, "Change a", "", blob("a.txt", "two\n") + &blob("b.txt", "other\n"))
+        + "done\n";
+    run_git(git, root, &["fast-import", "--quiet", "--force"], stream.as_bytes());
+}
+
+fn settle_comparison(app: &mut Workspace, ctx: &egui::Context, index: usize) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        paint(app, ctx, vec![]);
+        if app.tabs[index].comparison.as_ref().is_some_and(|pane| !pane.is_loading() && !pane.shown().1.is_empty()) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the comparison did not load");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Going back to a tab left a moment ago repaints its Changed Files and diff
+/// at once, and choosing another commit keeps the previous list and diff in
+/// place (dimmed) with no inserted loading row; the label appears only after
+/// the read has lasted, in the tab row beside Commit and Changed Files.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn returning_to_a_tab_or_choosing_a_commit_keeps_the_files_and_diff_drawn() {
+    let fixture = Fixture::from("history-two-files", file_commits);
+    let other = Fixture::new();
+    let ctx = egui::Context::default();
+    let mut app = fixture.app(&ctx);
+    let shown = app.selected;
+    let left = app.ensure_tab(other.root.clone());
+    wait(&mut app, &ctx);
+    settle_comparison(&mut app, &ctx, shown);
+    let commit = app.tabs[shown].selected_commit().unwrap();
+    assert_eq!(commit.subject(), "Change a");
+    let pane = app.tabs[shown].comparison.as_mut().unwrap();
+    pane.details_index = 1;
+    pane.select_file(&commit, "a.txt", &ctx);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app.tabs[shown].comparison.as_ref().unwrap().shown().0 != Some("a.txt") {
+        paint(&mut app, &ctx, vec![]);
+        assert!(Instant::now() < deadline, "the diff did not load");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = painted(&mut app, &ctx);
+    let (list, diff) = (at(&before, "b.txt"), at(&before, "a.txt"));
+    assert!(!list.is_empty() && diff.len() >= 2, "{before:?}");
+
+    // H1: away and back; nothing is released or read again.
+    app.select_tab(left, &ctx);
+    paint(&mut app, &ctx, vec![]);
+    app.select_tab(shown, &ctx);
+    let pane = app.tabs[shown].comparison.as_ref().unwrap();
+    assert!(!pane.is_loading() && !pane.released());
+    assert_eq!(pane.shown(), (Some("a.txt"), vec!["a.txt", "b.txt"]));
+    let back = painted(&mut app, &ctx);
+    assert_eq!((at(&back, "b.txt"), at(&back, "a.txt")), (list.clone(), diff.clone()));
+
+    // H2: another commit, its read held. The old list and diff stay where they were.
+    let loading = [strings::text("DiffRetainedLoading"), strings::text("CommitFilesLoading")];
+    let (started, release) = crate::history_cache::tests::hold_read(fixture.root.clone());
+    let tab = &mut app.tabs[shown];
+    tab.selected = tab.rows.as_ref().unwrap().hash(1);
+    paint(&mut app, &ctx, vec![]);
+    started.recv_timeout(Duration::from_secs(20)).expect("the comparison read started");
+    let waiting = painted(&mut app, &ctx);
+    assert!(app.tabs[shown].comparison.as_ref().unwrap().is_loading());
+    assert_eq!((at(&waiting, "b.txt"), at(&waiting, "a.txt")), (list.clone(), diff.clone()));
+    assert!(loading.iter().all(|label| at(&waiting, label).is_empty()), "no loading text before 300 ms");
+    app.tabs[shown].comparison.as_mut().unwrap().age_wait(Duration::from_millis(400));
+    let lasting = painted(&mut app, &ctx);
+    assert_eq!(at(&lasting, "b.txt"), list, "the label never pushes the list");
+    let label = at(&lasting, &loading[0]);
+    let tab_label = at(&lasting, &strings::text("ChangedFiles"));
+    assert!(label.len() == 1 && tab_label.len() == 1, "{lasting:?}");
+    assert!((label[0].y - tab_label[0].y).abs() < 4., "the label sits in the tab row: {label:?} {tab_label:?}");
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app.tabs[shown].comparison.as_ref().unwrap().shown().1 != ["a.txt"] {
+        paint(&mut app, &ctx, vec![]);
+        assert!(Instant::now() < deadline, "the new list did not arrive");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let done = painted(&mut app, &ctx);
+    assert!(at(&done, "b.txt").is_empty() && loading.iter().all(|label| at(&done, label).is_empty()));
 }

@@ -61,7 +61,7 @@ impl Workspace {
                 );
                 let filtered = tab.view.filter.filtered();
                 if tab.view.preview.is_some() || tab.view.initial_history {
-                    ui.label(tab.history_notice(&ctx));
+                    paint_notice(ui, &tab.history_notice(&ctx), &palette);
                 }
                 if let Some(error) = &tab.error {
                     ui.colored_label(palette.diff_removed_text, error);
@@ -114,11 +114,8 @@ impl Workspace {
                     );
                 }
                 let mut row_focus = None;
-                let selected_row = tab.selected.as_deref().and_then(|hash| rows.position(hash));
-                let selected_author = selected_row.map(|row| {
-                    let (name, email) = rows.index.author(row);
-                    (name.to_owned(), email.to_owned())
-                });
+                let selected_row = tab.selected.as_deref().and_then(|hash| rows.shown_position(hash));
+                let selected_author = selected_row.and_then(|row| rows.shown_author(row));
                 let current_ref = tab
                     .history
                     .as_ref()
@@ -149,7 +146,7 @@ impl Workspace {
                 let total = rows.total();
                 let mut visible = 0..0;
                 let scroll_output = scroll.show_rows(ui, HEIGHT, total, |ui, range| {
-                    let lanes = rows.index.width(range.clone());
+                    let lanes = rows.shown_width(range.clone());
                     let first = range.start;
                     let read = range.start.min(rows.len())..range.end.min(rows.len());
                     // Rows the stream has not reached yet hold their place until they arrive.
@@ -248,7 +245,47 @@ impl Workspace {
                             }
                         });
                     }
-                    for index in read.end.max(range.start)..range.end {
+                    // After a refresh, rows the new stream has not reached yet keep
+                    // showing the listing they replace until it does.
+                    let past = read.end.max(range.start);
+                    let kept = rows.previous_entries(range.clone());
+                    for (offset, entry) in kept.iter().enumerate() {
+                        let index = past + offset;
+                        let peer = selected_author.as_ref().is_some_and(|(name, email)| {
+                            !email.trim().is_empty()
+                                && &entry.commit.author == name
+                                && &entry.commit.email == email
+                        });
+                        let response = ui
+                            .push_id(&entry.commit.hash, |ui| {
+                                history_row::show(
+                                    ui,
+                                    entry,
+                                    lanes,
+                                    history_row::Style {
+                                        list_focused: list_focus.has_focus(),
+                                        selected: selected_row == Some(index),
+                                        peer,
+                                        refs_right,
+                                        worktree: &tab.path,
+                                        incoming: tab.divergence.is_incoming(&entry.commit.hash),
+                                        current_ref: current_ref.as_deref(),
+                                        inline_description,
+                                        current_lane_color: tab.view.current_lane_color,
+                                    },
+                                    &palette,
+                                )
+                            })
+                            .inner;
+                        // Selecting one is kept until the stream lists it; menus wait for that.
+                        if response.clicked() {
+                            if response.clicked_by(egui::PointerButton::Primary) {
+                                list_focus.request_focus();
+                            }
+                            tab.selected = Some(entry.commit.hash.clone());
+                        }
+                    }
+                    for index in past + kept.len()..range.end {
                         let Some(entry) = rows.ahead_entry(index) else {
                             history_row::placeholder(ui, lanes, &palette);
                             continue;
@@ -311,9 +348,9 @@ impl Workspace {
                         }
                         Navigation::Commit(step) if !rows.is_empty() => {
                             let next = selected_row.map_or(0, |index| {
-                                index.saturating_add_signed(step).min(rows.len() - 1)
+                                index.saturating_add_signed(step).min(rows.shown_len() - 1)
                             });
-                            tab.selected = rows.hash(next);
+                            tab.selected = rows.shown_hash(next);
                             let top = next as f32 * HEIGHT;
                             let bottom = top + HEIGHT;
                             let visible_height = scroll_output.inner_rect.height();
@@ -351,4 +388,32 @@ impl Workspace {
             self.invoke_history_menu(menu, command, &ctx);
         }
     }
+}
+
+/// A note about the rows below, such as "Checking history against current
+/// refs…", drawn over the list's bottom right corner in a layer of its own, so
+/// the list never moves when the note comes or goes.
+fn paint_notice(ui: &egui::Ui, notice: &str, palette: &workspace_style::Palette) {
+    let area = ui.available_rect_before_wrap();
+    let font = egui::FontId::proportional(workspace_style::type_scale::SMALL);
+    let galley = ui.painter().layout(notice.to_owned(), font, palette.muted, (area.width() - 32.).max(40.));
+    let padding = egui::vec2(8., 4.);
+    let size = galley.size() + 2. * padding;
+    let corner = area.right_bottom() - egui::vec2(12., 12.);
+    let rect = egui::Rect::from_min_max(corner - size, corner).intersect(area);
+    let painter = ui
+        .ctx()
+        .layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("history_notice")))
+        .with_clip_rect(ui.clip_rect().intersect(area));
+    painter.rect(
+        rect,
+        f32::from(workspace_style::radius::MEDIUM),
+        palette.raised,
+        egui::Stroke::new(1., palette.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + padding, galley, palette.muted);
+    // Screen readers still hear the note.
+    let response = ui.interact(rect, ui.scope_id().with("history_notice"), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, notice));
 }

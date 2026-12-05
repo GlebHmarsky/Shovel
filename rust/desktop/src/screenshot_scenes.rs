@@ -19,6 +19,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "menu-window", size: WINDOW, build: menu_window },
     Scene { name: "menu-help", size: WINDOW, build: menu_help },
     Scene { name: "history-streaming", size: WINDOW, build: history_streaming },
+    Scene { name: "history-checking", size: WINDOW, build: history_checking },
     Scene { name: "history-row-menu", size: WINDOW, build: history_row_menu },
     Scene { name: "history-branch-submenus", size: WINDOW, build: history_branch_submenus },
     Scene { name: "remote-branch-delete", size: WINDOW, build: remote_branch_delete },
@@ -393,6 +394,14 @@ fn history_streaming(shot: &mut Shot) {
     streaming.expected = Some(24_000);
     tab.rows = Some(streaming);
     tab.view.restore_offset = Some(egui::vec2(0., (read as f32 - 4.) * crate::history_row::HEIGHT));
+    shot.settle();
+}
+
+/// The first rows of an opened repository, not yet checked against its refs:
+/// the note floats over the list's corner and the details pane has its usual tabs.
+fn history_checking(shot: &mut Shot) {
+    history(shot);
+    shot.app.tabs[shot.app.selected].view.initial_history = true;
     shot.settle();
 }
 

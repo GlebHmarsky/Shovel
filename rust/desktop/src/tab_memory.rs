@@ -1,9 +1,10 @@
 //! Tiered memory for repository tabs. The shown tab keeps everything. A tab
-//! left less than [`RECENT_FOR`] ago keeps its history index, graph, selection
-//! and scroll position, and gives back diffs, author pictures and drawn rows.
-//! An older one, or the least recently used one while background tabs hold
-//! more than [`BACKGROUND_BYTES`], keeps only its first screen of rows and reads
-//! the rest after it is shown again. Changing tier only drops data already in
+//! left less than [`RECENT_FOR`] ago keeps everything too, so going back to it
+//! repaints its rows, files and diffs at once. An older one, or the least
+//! recently used one while background tabs hold more than [`BACKGROUND_BYTES`],
+//! keeps only its first screen of rows and its comparison's file list and shown
+//! diff, gives back other diffs, author pictures and drawn rows, and reads the
+//! rest after it is shown again. Changing tier only drops data already in
 //! memory: no Git and no filesystem. Tabs with accepted work or an open review
 //! keep their rows until it ends.
 use super::*;
@@ -72,9 +73,9 @@ impl Tab {
     }
 }
 
-/// Gives back what a background tab can read again cheaply: the comparison's
-/// files and diffs, a hidden Local Changes diff, drawn rows and author pictures
-/// that no tab in `kept` shares.
+/// Gives back what an Idle tab can read again cheaply: the comparison's cached
+/// diffs, a hidden Local Changes diff, drawn rows and author pictures that no
+/// tab in `kept` shares.
 fn release_views(tab: &mut Tab, editors: &mut [commit::Editor], kept: &[&std::path::Path], ctx: &egui::Context) {
     if let Some(rows) = &mut tab.rows {
         rows.release_drawn();
@@ -88,6 +89,11 @@ fn release_views(tab: &mut Tab, editors: &mut [commit::Editor], kept: &[&std::pa
     let mut released = vec![tab.path.as_path()];
     released.extend(tab.observed_snapshot().map(|snapshot| snapshot.worktree.as_path()));
     avatars::release(ctx, &released, kept);
+}
+
+/// Estimated bytes a background tab holds: rows, refs and its comparison.
+fn held_bytes(tab: &Tab) -> usize {
+    tab.view.bytes + tab.comparison.as_ref().map_or(0, comparison::Pane::bytes)
 }
 
 impl Workspace {
@@ -138,19 +144,16 @@ impl Workspace {
         }
         let mut wake: Option<Duration> = None;
         let mut idle = Vec::new();
-        // Most frames change nothing; only a tab just left needs the shown paths.
-        let leaving = self.tabs.iter().enumerate().any(|(index, tab)| index != selected && tab.view.tier == Tier::Active);
-        let kept = if leaving { self.shown_paths() } else { vec![] };
-        let kept: Vec<_> = kept.iter().map(PathBuf::as_path).collect();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             if index == selected {
                 continue;
             }
             match tab.view.tier {
                 Tier::Active => {
+                    // Views stay until the tab goes Idle: going back to a tab just
+                    // left must not blank its files and diffs.
                     tab.view.last_use.get_or_insert(now);
                     tab.view.tier = Tier::Recent;
-                    release_views(tab, &mut self.editors, &kept, ctx);
                     changes.push((index, Tier::Active, Tier::Recent));
                 }
                 Tier::Recent => {
@@ -164,16 +167,20 @@ impl Workspace {
             }
         }
         let background = |tabs: &[Tab]| -> usize {
-            tabs.iter().enumerate().filter(|(index, _)| *index != selected).map(|(_, tab)| tab.view.bytes).sum()
+            tabs.iter().enumerate().filter(|(index, _)| *index != selected).map(|(_, tab)| held_bytes(tab)).sum()
         };
         if !idle.is_empty() || background(&self.tabs) > BACKGROUND_BYTES {
             let records = self.scheduler.active_records();
             let free: Vec<bool> =
                 self.tabs.iter().map(|tab| tab.settled() && !self.keeps_data(tab, &records)).collect();
+            let kept = self.shown_paths();
+            let kept: Vec<_> = kept.iter().map(PathBuf::as_path).collect();
             for index in idle {
                 if free[index] {
-                    self.tabs[index].view.tier = Tier::Idle;
-                    self.tabs[index].keep_first_screen();
+                    let tab = &mut self.tabs[index];
+                    tab.view.tier = Tier::Idle;
+                    tab.keep_first_screen();
+                    release_views(tab, &mut self.editors, &kept, ctx);
                     changes.push((index, Tier::Recent, Tier::Idle));
                 }
             }
@@ -187,6 +194,7 @@ impl Workspace {
                 let tab = &mut self.tabs[index];
                 tab.view.tier = Tier::Idle;
                 tab.keep_first_screen();
+                release_views(tab, &mut self.editors, &kept, ctx);
                 changes.push((index, Tier::Recent, Tier::Idle));
             }
         }
@@ -215,11 +223,11 @@ impl Workspace {
         let mut background = (0, 0usize);
         for (index, tab) in self.tabs.iter().enumerate() {
             if index != self.selected {
-                background = (background.0 + 1, background.1 + tab.view.bytes);
+                background = (background.0 + 1, background.1 + held_bytes(tab));
             }
             lines.push(strings::format(
                 "TabMemoryTab",
-                &[&tab.name(), &tab.view.tier.label(), &diff_view::binary_size(tab.view.bytes as u64)],
+                &[&tab.name(), &tab.view.tier.label(), &diff_view::binary_size(held_bytes(tab) as u64)],
             ));
         }
         let status = strings::plural(

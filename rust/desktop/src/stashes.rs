@@ -490,17 +490,21 @@ impl View {
                         }
                     });
                 egui::CentralPanel::default().show(ui, |ui| {
-                    if self.inspecting {
-                        ui.label(text("DiffRetainedLoading"));
-                    }
+                    // The previous stash stays in place, its message dimmed, while the
+                    // selected one is read; the pane names a lasting read in its tab row.
                     if let Some(data) = &self.inspection {
-                        egui::ScrollArea::vertical()
-                            .id_salt("stash-message")
-                            .max_height(75.)
-                            .show(ui, |ui| {
-                                ui.monospace(&data.worktree.hash);
-                                ui.label(&data.worktree.message);
-                            });
+                        ui.scope(|ui| {
+                            if self.inspecting {
+                                ui.multiply_opacity(comparison::STALE_OPACITY);
+                            }
+                            egui::ScrollArea::vertical()
+                                .id_salt("stash-message")
+                                .max_height(75.)
+                                .show(ui, |ui| {
+                                    ui.monospace(&data.worktree.hash);
+                                    ui.label(&data.worktree.message);
+                                });
+                        });
                         let old = self.comparison;
                         ui.horizontal_wrapped(|ui| {
                             ui.label(text("StashComparison"));
@@ -530,6 +534,7 @@ impl View {
                         compare = old != self.comparison;
                     }
                     if let Some(pane) = &mut self.pane {
+                        pane.wait_for_owner(self.inspecting);
                         pane.show(ui);
                     }
                 });

@@ -244,6 +244,20 @@ pub(crate) fn wait(app: &mut Workspace, ctx: &egui::Context) {
 pub(crate) fn paint(app: &mut Workspace, ctx: &egui::Context, events: Vec<egui::Event>) {
     frame(ctx, app, events).drop_without_applying_deltas();
 }
+/// Text painted in one frame and where, the frame released first.
+pub(crate) fn painted(app: &mut Workspace, ctx: &egui::Context) -> Vec<(String, egui::Pos2)> {
+    let output = frame(ctx, app, vec![]);
+    let texts = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos)),
+            _ => None,
+        })
+        .collect();
+    output.drop_without_applying_deltas();
+    texts
+}
 pub(crate) fn position(
     app: &mut Workspace,
     ctx: &egui::Context,
