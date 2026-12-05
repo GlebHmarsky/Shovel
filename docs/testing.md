@@ -37,7 +37,7 @@ While working, run a single test with `cargo test --locked -p <crate> <filter>`;
 
 ### Measurements
 
-`scripts/Measure-Performance.ps1` times History navigation; `scripts/Measure-FileOperations.ps1 [-Trace]` times stage, unstage and discard (click to row, Git starts) on generated normal and LFS fixtures. Both use isolated Git configuration and a release build; compare releases on one quiet machine.
+`scripts/Measure-Performance.ps1` times History navigation; `scripts/Measure-FileOperations.ps1 [-Trace]` times stage, unstage and discard (click to row, Git starts) on generated normal and LFS fixtures. `scripts/Measure-LfsStash.ps1 [-Samples n]` times stash push and apply of 160 small LFS files through the headless workspace. All use isolated Git configuration and a release build; compare releases on one quiet machine.
 
 ### Screenshots
 

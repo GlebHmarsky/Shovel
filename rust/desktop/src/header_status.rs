@@ -203,7 +203,10 @@ pub enum Bar {
 /// The bar for an Activity label: network transfers and Clone show it, local work does not.
 pub fn bar(label: &str) -> Bar {
     match label {
-        "Fetch" | "ForcePushReview" => Bar::Delayed,
+        // A stash reports no fraction; a long one (many Git LFS files) slides after a second.
+        "Fetch" | "ForcePushReview" | "ActionTitleStashCreate" | "ActionTitleStashApply" | "ActionTitleStashPop" => {
+            Bar::Delayed
+        }
         "Pull" | "Push" | "Sync" | "ForcePushRun" | "ActionTitleClone" | "RepositoryLfsFetch"
         | "RepositoryLfsPull" => Bar::Shown,
         _ => Bar::Hidden,
