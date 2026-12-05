@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.88.1 - 2026-12-05
+
+- Publishes the 0.88.0 changes below. 0.88.0 was never released because one of its tests did not wait long enough on the slower build server; Shovel itself is unchanged.
+
 ## Rust 0.88.0 - 2026-12-05
 
 - Fewer flashes. Old content now stays on screen, dimmed if it may be out of date, until the new content arrives, and "Loading…" text appears only after about 0.3 s, without moving anything:

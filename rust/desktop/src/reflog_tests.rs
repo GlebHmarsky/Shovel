@@ -219,6 +219,12 @@ fn menu_opens_the_window_whose_rows_are_named_and_whose_reviews_start_safely() {
     // Check out (detached) changes HEAD, so its review starts on Cancel and Enter cancels.
     h.click(&text("ReflogCheckout"));
     assert!(h.view.confirming());
+    // The review opens once its read is in or after `REVIEW_OPEN_DELAY`, so wait for it.
+    let until = Instant::now() + Duration::from_secs(60);
+    while !h.labels().contains(&text("ActionCancel")) {
+        assert!(Instant::now() < until, "the checkout review never opened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let mut render = |events| h.render(events);
     assert_eq!(focused(&mut render).unwrap().name, text("ActionCancel"));
     tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
