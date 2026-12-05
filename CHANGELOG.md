@@ -1,5 +1,21 @@
 # Changelog
 
+## Rust 0.88.0 - 2026-12-05
+
+- Fewer flashes. Old content now stays on screen, dimmed if it may be out of date, until the new content arrives, and "Loading…" text appears only after about 0.3 s, without moving anything:
+  - Returning to a tab keeps History's files and diff and the Local Changes diff.
+  - Choosing a commit, switching parent or pressing F5 keeps the old list dimmed instead of inserting a loading line.
+  - After a refresh, the rows you are scrolled to and the selected commit stay shown.
+  - The paused rebase, merge, cherry-pick or revert banner keeps its buttons in place, and Continue in Local Changes stays put while files stage.
+  - Local Changes no longer flashes "Showing previous diff" or a blank diff on every stage.
+  - Shovel opens with your saved theme, zoom and tabs on its first frame.
+  - A quick Fetch no longer shows a late progress bar, and the Sync button stays busy until the new counts arrive.
+  - Closing while background reads finish no longer flashes a notice.
+  - Checkout, cherry-pick, Undo Last Commit and Ignore reviews open with their content ready, without jumping, and keep focus on Cancel.
+- Every right-click menu and toolbar arrow menu has the icon column, with the toolbar's icons for the same actions and red icons on destructive items.
+- Focused text fields, including the commit message box, show a visible focus outline in the Light theme.
+- The commit subject counter shows the characters left of 50 again, going below zero past it (12, 0, -3).
+
 ## Rust 0.87.0 - 2026-12-05
 
 - Commit message spell check: misspelled words in the subject and description get a red wavy underline, using Windows' English spell checker. Right-click one for up to five suggestions or Add to dictionary, which keeps the word in Shovel's own list for every repository. Changed file names, code names, `backticked` text, links and paths are never flagged.
