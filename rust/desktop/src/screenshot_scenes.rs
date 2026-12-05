@@ -89,6 +89,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "header-housekeeping", size: WINDOW, build: header_housekeeping },
     Scene { name: "sync-running-busy", size: WINDOW, build: sync_running_busy },
     Scene { name: "header-narrow", size: egui::vec2(900., 620.), build: header_narrow },
+    Scene { name: "sidebar-branch-creating", size: WINDOW, build: sidebar_branch_creating },
+    Scene { name: "sidebar-stash-pushing", size: WINDOW, build: sidebar_stash_pushing },
 ];
 
 /// Authors, so the names and generated avatars in the pictures stay the same.
@@ -1281,4 +1283,34 @@ fn header_housekeeping(shot: &mut Shot) {
     for _ in 0..30 {
         shot.paint(vec![]);
     }
+}
+
+/// A branch being created: muted in Branches with "Creating…" on hover, and its label already
+/// on the start commit in History, while Git has not run yet.
+fn sidebar_branch_creating(shot: &mut Shot) {
+    open(shot, Repo::project());
+    let tab = &shot.app.tabs[shot.app.selected];
+    let snapshot = &tab.history.as_ref().unwrap().snapshot;
+    let (worktree, head) = (snapshot.worktree.clone(), snapshot.head.clone().unwrap());
+    let change = crate::operations::ref_optimistic::Change::Create { name: "refs/heads/feature/lantern".into(), hash: head };
+    shot.app.operations.refs.begin(900, &worktree, change);
+    shot.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    shot.hover = Some("feature/lantern".into());
+}
+
+/// A stash being pushed: a muted "Stashing…" entry at the top of the sidebar's Stashes.
+fn sidebar_stash_pushing(shot: &mut Shot) {
+    let repo = Repo::project();
+    repo.write("README.md", "# Lighthouse
+
+Draft
+");
+    repo.git(&["stash", "push", "--quiet", "-m", "Try a brighter beam"]);
+    open(shot, repo);
+    let worktree = shot.app.tabs[shot.app.selected].history.as_ref().unwrap().snapshot.worktree.clone();
+    shot.app.operations.refs.begin(901, &worktree, crate::operations::ref_optimistic::Change::StashPush);
+    shot.pointer_away();
 }

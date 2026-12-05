@@ -47,6 +47,10 @@ impl Workspace {
                 if let Some(tab) = self.tabs.get_mut(self.selected)
                     && let Some(history) = &tab.history
                 {
+                    // Branches, tags and stashes being created, renamed or removed show as they will be.
+                    let overlay = self.operations.refs.tab(tab);
+                    let drawn = overlay.references(&history.snapshot.references);
+                    let drawn_branch = overlay.branch(history.snapshot.branch.as_deref());
                     egui::ScrollArea::vertical().id_salt(("repository-sidebar", tab.id)).show(ui, |ui| {
                         for (key, prefix) in [
                             ("Branches", "refs/heads/"),
@@ -70,7 +74,7 @@ impl Workspace {
                             let open = self.settings.sidebar_section_open(&tab.path, key);
                             let count = if key == "Submodules" { tab.sidebar.value.as_ref().map_or(0,|v|v.submodules.len()) }
                                 else if key == "Worktrees" { tab.sidebar.value.as_ref().map_or(0,|v|v.worktrees.len()) }
-                                else { history.snapshot.references.iter().filter(|r|r.name.starts_with(prefix)).count() };
+                                else { drawn.references.iter().filter(|r|r.name.starts_with(prefix)).count() };
                             // The guide line beside an open section marks its rows; with none it
                             // would be a stray stub under the header.
                             ui.visuals_mut().indent_has_left_vline = count > 0;
@@ -334,7 +338,7 @@ impl Workspace {
                                                 ui.label(error);
                                             }
                                         }
-                                        let section = history.snapshot.references.iter().filter(|r| {
+                                        let section = drawn.references.iter().filter(|r| {
                                             !matches!(key, "Remotes" | "Submodules" | "Worktrees") && r.name.starts_with(prefix)
                                         });
                                         // Stashes already arrive newest first (stash@{0}); branches lead with the default one.
@@ -343,7 +347,7 @@ impl Workspace {
                                             "Tags" => recent_first(section, None),
                                             _ => section.collect(),
                                         };
-                                        let current = history.snapshot.branch.as_ref().map(|b| format!("refs/heads/{b}"));
+                                        let current = drawn_branch.as_ref().map(|b| format!("refs/heads/{b}"));
                                         let selected: Vec<bool> = section
                                             .iter()
                                             .map(|r| if key == "Stashes" {
@@ -354,6 +358,21 @@ impl Workspace {
                                             .collect();
                                         for (index, reference) in section.into_iter().enumerate()
                                         {
+                                            // Only drawn, not real yet: muted, with no menu and no click.
+                                            if let Some(note) = drawn.note(&reference.name) {
+                                                let stash = key == "Stashes";
+                                                let label = if stash {
+                                                    strings::text(note)
+                                                } else {
+                                                    reference.name.strip_prefix(prefix).unwrap_or(&reference.name).to_owned()
+                                                };
+                                                let state = RowState { current: current.as_ref() == Some(&reference.name), ..Default::default() };
+                                                let response = ui.add_enabled_ui(false, |ui| workspace_style::reference_row(ui, state, &label, key)).inner;
+                                                if !stash {
+                                                    response.on_disabled_hover_text(strings::text(note));
+                                                }
+                                                continue;
+                                            }
                                             let short = if key == "Stashes" {
                                                 history
                                                     .stashes

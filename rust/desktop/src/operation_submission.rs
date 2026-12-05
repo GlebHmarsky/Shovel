@@ -127,6 +127,7 @@ impl Controller {
     ) -> Option<u64> {
         let common = shovel_core::case::path_key(&snapshot.common_directory);
         let key = format!("tag:{:x}", Sha256::digest(format!("{action:?}")));
+        let drawn = super::ref_optimistic::Change::network(&action);
         let ticket = self.reserve_run(
             RequestKind::Tag(label),
             &snapshot.worktree,
@@ -135,6 +136,9 @@ impl Controller {
             scheduler,
             ctx,
         )?;
+        if let Some(change) = drawn {
+            self.refs.begin(ticket.1, &snapshot.worktree, change);
+        }
         let work = Work::Network { action, resolve_push: false };
         self.activate_work(ticket, Some(target), work, snapshot, git, scheduler, ctx);
         Some(ticket.0)
@@ -475,6 +479,13 @@ impl Controller {
         let sequence = self.next;
         self.next += 1;
         let target = action.target();
+        // Branches, tags and stashes this request adds or removes show at once.
+        let drawn = match &action {
+            LocalAction::Branch(action) => super::ref_optimistic::Change::branch(action),
+            LocalAction::Stash(action) => super::ref_optimistic::Change::stash(action),
+            LocalAction::Repository(action) => super::ref_optimistic::Change::repository(action, snapshot),
+            _ => None,
+        };
         let captured = snapshot.clone();
         let helper = self.helper.clone();
         let sender = self.sender.clone();
@@ -662,6 +673,9 @@ impl Controller {
             },
         );
         if accepted {
+            if let Some(change) = drawn {
+                self.refs.begin(sequence, &snapshot.worktree, change);
+            }
             self.runs.push(Run {
                 target,
                 status: text("OperationWaiting"),

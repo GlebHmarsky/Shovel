@@ -88,6 +88,8 @@ impl Workspace {
                 {
                     tab.view.filter.clear();
                 }
+                // Labels of branches, tags and stashes being created, renamed or removed as drawn.
+                let ref_overlay = self.operations.refs.tab(tab);
                 let Some(rows) = &mut tab.rows else {
                     if history_input
                         && list_focus.has_focus()
@@ -116,10 +118,8 @@ impl Workspace {
                 let mut row_focus = None;
                 let selected_row = tab.selected.as_deref().and_then(|hash| rows.shown_position(hash));
                 let selected_author = selected_row.and_then(|row| rows.shown_author(row));
-                let current_ref = tab
-                    .history
-                    .as_ref()
-                    .and_then(|history| history.snapshot.branch.as_deref())
+                let current_ref = ref_overlay
+                    .branch(tab.history.as_ref().and_then(|history| history.snapshot.branch.as_deref()))
                     .map(|branch| format!("refs/heads/{branch}"));
                 let inline_description = self
                     .settings
@@ -150,7 +150,7 @@ impl Workspace {
                     let first = range.start;
                     let read = range.start.min(rows.len())..range.end.min(rows.len());
                     // Rows the stream has not reached yet hold their place until they arrive.
-                    let entries = rows.entries(read.clone()).to_vec();
+                    let entries = ref_overlay.entries(rows.entries(read.clone()).to_vec());
                     for (offset, entry) in entries.iter().enumerate() {
                         let index = first + offset;
                         let selected = selected_row == Some(index);
