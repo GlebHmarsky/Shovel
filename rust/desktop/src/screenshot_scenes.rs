@@ -67,6 +67,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
     Scene { name: "local-changes-suggestions", size: WINDOW, build: local_changes_suggestions },
+    Scene { name: "local-changes-spelling", size: WINDOW, build: local_changes_spelling },
     Scene { name: "local-changes-minimum", size: MINIMUM, build: local_changes_minimum },
     Scene { name: "commit-window-minimum", size: MINIMUM, build: commit_window_minimum },
     Scene { name: "repository-tabs", size: WINDOW, build: repository_tabs },
@@ -912,6 +913,33 @@ fn local_changes_suggestions(shot: &mut Shot) {
     shot.type_text("Retry the pulse in beac");
     shot.settle();
     shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// Misspelled words underlined in the subject and description (not the changed file's
+/// name or the code in backticks), and a word's right-click menu: its suggestions, then
+/// Add to dictionary. A word list stands in for Windows' spell checker.
+fn local_changes_spelling(shot: &mut Shot) {
+    let repo = changes(shot);
+    let words = ["retry", "the", "pulse", "in", "a", "failed", "retries", "with", "backoff", "after", "waits", "twice", "then"];
+    commit::Editor::spell_with_list(&shot.ctx, &words, &[("puls", &["pulse", "puls", "plus", "pulls", "pules"]), ("bakoff", &["backoff"])]);
+    commit::screenshot_hooks::set_message(
+        &mut shot.app.editors[0],
+        "Retry the beacon puls in `pulse()`",
+        "A failed puls retries with bakoff.
+The beacon waits twice, then retries.",
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let found = loop {
+        shot.paint(vec![]);
+        if let Some(found) = commit::Editor::misspelled(&shot.ctx).filter(|found| !found.is_empty()) {
+            break found;
+        }
+        assert!(std::time::Instant::now() < deadline, "spell check did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    shot.click_at(found[0].1.center(), egui::PointerButton::Secondary);
+    shot.settle();
     shot.keep(repo);
 }
 

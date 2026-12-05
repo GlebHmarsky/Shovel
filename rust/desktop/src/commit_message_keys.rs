@@ -1,4 +1,5 @@
-//! Keys an open commit-message popup (the recent-messages list or the suggestions) takes
+//! Keys an open commit-message popup (the recent-messages list, the suggestions or a
+//! misspelled word's menu) takes
 //! before anything else sees them: the subject's Enter-to-description, the description's
 //! new line, Ctrl+Enter's Commit and the Commit window's Escape all run before the message
 //! box is drawn, so the popup removes its keys from the window's input as the pass begins.
@@ -13,6 +14,8 @@ pub(super) enum Popup {
     Recent,
     /// The suggestions: also Tab.
     Suggestions,
+    /// A misspelled word's right-click menu: Escape only.
+    Spelling,
 }
 
 #[derive(Default)]
@@ -62,7 +65,9 @@ fn claims(popup: Popup, event: &egui::Event) -> bool {
         return false;
     };
     match key {
-        egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Escape => modifiers.is_none(),
+        egui::Key::Escape => modifiers.is_none(),
+        _ if popup == Popup::Spelling => false,
+        egui::Key::ArrowUp | egui::Key::ArrowDown => modifiers.is_none(),
         // Plain Enter chooses; Ctrl+Enter closes the popup instead of committing.
         egui::Key::Enter => !modifiers.alt,
         egui::Key::Tab => popup == Popup::Suggestions && modifiers.is_none(),

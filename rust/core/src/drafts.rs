@@ -15,7 +15,9 @@ use std::{
 };
 
 mod recent;
+mod words;
 pub use recent::{KEEP as RECENT_KEEP, Message, own_commits};
+pub use words::{LIMIT as SPELLING_WORDS_LIMIT, spelling_word_valid};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -242,10 +244,19 @@ impl Store {
         bytes: &[u8],
         cancel: &Cancellation,
     ) -> Result<(), Error> {
+        self.replace_checked(destination, bytes, || validate(identity, cancel))
+    }
+    /// [`Self::replace`] with `check` run between writing the temporary file and the swap.
+    fn replace_checked(
+        &self,
+        destination: &Path,
+        bytes: &[u8],
+        check: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut temporary = tempfile::NamedTempFile::new_in(&self.directory)?;
         temporary.write_all(bytes)?;
         temporary.as_file().sync_all()?;
-        validate(identity, cancel)?;
+        check()?;
         if destination.exists() {
             let temporary = temporary.into_temp_path();
             let wide = |p: &Path| {

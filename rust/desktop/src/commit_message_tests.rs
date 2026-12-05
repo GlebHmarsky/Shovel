@@ -331,3 +331,56 @@ fn typing_part_of_a_changed_file_suggests_it_tab_inserts_and_escape_closes() {
     assert_eq!(h.editor.draft.subject, "Fix two.txt and ne");
     assert_eq!(h.editor.draft.description, "Body");
 }
+/// Draws until spell check has a result for both fields; the underlined words, in order.
+fn misspelled(h: &mut Harness) -> Vec<(String, egui::Rect)> {
+    let started = Instant::now();
+    loop {
+        h.render(vec![]).drop_without_applying_deltas();
+        if let Some(found) = Editor::misspelled(&h.ctx) {
+            return found;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "spell check did not finish");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn right_click(h: &mut Harness, at: egui::Pos2) {
+    h.render(vec![egui::Event::PointerMoved(at)]).drop_without_applying_deltas();
+    for pressed in [true, false] {
+        let button = egui::PointerButton::Secondary;
+        h.render(vec![egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::NONE }])
+            .drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn misspelled_words_are_underlined_and_a_suggestion_or_add_to_dictionary_clears_them() {
+    let mut h = Harness::new();
+    // A word list stands in for Windows' checker: anything not in it is misspelled.
+    Editor::spell_with_list(&h.ctx, &["fix", "the", "ten", "and", "body"], &[("teh", &["the", "ten"])]);
+    h.editor.draft = drafts::Text { subject: "Fix teh one.txt and two `wrold`".into(), description: "Mispeled body".into() };
+    h.editor.edited();
+    // The changed files' names ("one.txt", "two" of two.txt) and code in backticks are not flagged.
+    let found = misspelled(&mut h);
+    let words: Vec<_> = found.iter().map(|(word, _)| word.as_str()).collect();
+    assert_eq!(words, ["teh", "Mispeled"]);
+    // A right click on the word lists its suggestions; choosing one replaces it, and Ctrl+Z puts it back.
+    right_click(&mut h, found[0].1.center());
+    let listed = buttons(&released(h.render(vec![])));
+    assert!(["the", "ten"].iter().all(|s| listed.iter().any(|l| l == s)), "{listed:?}");
+    assert!(listed.contains(&text("CommitSpellingAdd")), "{listed:?}");
+    h.click("the");
+    assert_eq!(h.editor.draft.subject, "Fix the one.txt and two `wrold`");
+    let words: Vec<_> = misspelled(&mut h).into_iter().map(|(word, _)| word).collect();
+    assert_eq!(words, ["Mispeled"]);
+    tap(&mut h, egui::Key::Z, egui::Modifiers { ctrl: true, command: true, ..Default::default() });
+    assert_eq!(h.editor.draft.subject, "Fix teh one.txt and two `wrold`");
+    // Add to dictionary stops flagging the word at once and keeps it for every repository.
+    let found = misspelled(&mut h);
+    right_click(&mut h, found[1].1.center());
+    h.click(&text("CommitSpellingAdd"));
+    let words: Vec<_> = misspelled(&mut h).into_iter().map(|(word, _)| word).collect();
+    assert_eq!(words, ["teh"]);
+    h.until(|e| e.read_workers.idle());
+    assert_eq!(h.editor.store.spelling_words(&Cancellation::default()).unwrap(), ["Mispeled"]);
+}
