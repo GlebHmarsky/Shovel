@@ -8,8 +8,11 @@
 //! A view that rests far past the stream reads its rows ahead (see
 //! [`Rows::read_ahead`]): their text shows without a graph until the stream
 //! lists them.
+//!
+//! A commit Local Changes accepted and History does not list yet is drawn above the HEAD
+//! row (see [`Rows::entries`] and `commit::pending`).
 use super::*;
-use shovel_core::{git::Commit, history_index::HistoryIndex, history_stream::AHEAD_ROWS};
+use shovel_core::{git::Commit, history_index::{HistoryIndex, Layout}, history_stream::AHEAD_ROWS};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -17,6 +20,9 @@ use std::time::{Duration, Instant};
 const SETTLE: Duration = Duration::from_millis(150);
 /// Rows above the view that a read ahead also lists.
 const ABOVE: usize = 32;
+/// About one screen of rows: a pending commit's row is drawn only above a HEAD row this near
+/// the top, so it never shifts a list read far down.
+const PENDING_ROWS: usize = 50;
 
 pub(crate) struct Rows {
     pub index: HistoryIndex,
@@ -36,8 +42,9 @@ pub(crate) struct Rows {
     /// draws placeholders there until a read lists those rows again.
     held: bool,
     cancel: Cancellation,
-    /// The drawn rows of the last range and the row count they were drawn at.
-    drawn: Option<(Range<usize>, usize, Vec<Entry>)>,
+    /// The drawn rows of the last range, the row count and pending-commit generation
+    /// (`commit::pending`) they were drawn at.
+    drawn: Option<(Range<usize>, usize, u64, Vec<Entry>)>,
     /// Stash rows among the rows read so far.
     stashes: usize,
     /// When these rows started streaming and how many there were: the stream's speed.
@@ -195,18 +202,53 @@ impl Rows {
         self.index.width(range).max(previous)
     }
 
-    /// The drawn rows of `range` (clamped to the rows read so far).
+    /// The drawn rows of `range` (clamped to the rows read so far). A HEAD row a pending
+    /// commit is drawn above carries [`crate::commit::pending::MARKER`] among its refs.
     pub fn entries(&mut self, range: Range<usize>) -> &[Entry] {
         let range = range.start.min(self.len())..range.end.min(self.len());
+        let (generation, pending) = crate::commit::pending::current();
         let current = self
             .drawn
             .as_ref()
-            .is_some_and(|(drawn, len, _)| *drawn == range && *len == self.len());
+            .is_some_and(|(drawn, len, drawn_generation, _)| {
+                *drawn == range && *len == self.len() && *drawn_generation == generation
+            });
         if !current {
-            let entries = self.index.entries(range.clone());
-            self.drawn = Some((range, self.len(), entries));
+            let mut entries = self.index.entries(range.clone());
+            self.mark_pending(&range, &mut entries, &pending);
+            self.drawn = Some((range, self.len(), generation, entries));
         }
-        &self.drawn.as_ref().unwrap().2
+        &self.drawn.as_ref().unwrap().3
+    }
+
+    /// Marks the rows of `range` a pending commit is drawn above: its parent, when that is
+    /// within [`PENDING_ROWS`] of the top of an unfiltered listing (a lanes graph; a filter by
+    /// author, message or path draws another). A commit this listing already has is the real
+    /// row, so its pending one is no longer needed anywhere. The painter checks the worktree.
+    fn mark_pending(&self, range: &Range<usize>, entries: &mut [Entry], pending: &[crate::commit::pending::Pending]) {
+        if self.index.layout() != Layout::Lanes {
+            return;
+        }
+        for commit in pending {
+            if let Some(created) = &commit.created
+                && self.index.position(created).is_some()
+            {
+                crate::commit::pending::listed(created);
+                continue;
+            }
+            let Some(row) = self.index.position(&commit.parent).filter(|row| *row < PENDING_ROWS && range.contains(row)) else {
+                continue;
+            };
+            let references = &mut entries[row - range.start].references;
+            if !references.iter().any(|reference| reference.name == crate::commit::pending::MARKER) {
+                references.push(shovel_core::git::Reference {
+                    name: crate::commit::pending::MARKER.to_owned(),
+                    hash: commit.parent.clone(),
+                    upstream: None,
+                    date: 0,
+                });
+            }
+        }
     }
 
     /// Drops the drawn rows kept for repaints; the next draw builds them again.
@@ -352,6 +394,21 @@ mod tests {
             })
             .collect::<Vec<_>>();
         HistoryIndex::from_commits(&commits, &[]).unwrap()
+    }
+
+    #[test]
+    fn a_pending_commit_marks_its_head_row_until_a_listing_has_the_commit() {
+        use crate::commit::pending::{self, MARKER, Pending};
+        let mut rows = Rows::fixed(listing(5));
+        let worktree = std::path::PathBuf::from("rows-pending-fixture");
+        let head = rows.hash(0).unwrap();
+        pending::begin(Pending::new(worktree.clone(), 1, head.clone(), "Next".into(), Default::default()));
+        let marked = |rows: &mut Rows| rows.entries(0..5).iter().position(|e| e.references.iter().any(|r| r.name == MARKER));
+        assert_eq!(marked(&mut rows), Some(0));
+        // Git created it and this listing has it: the real row replaces the pending one.
+        pending::created(&worktree, 1, &rows.hash(3).unwrap());
+        assert_eq!(marked(&mut rows), None);
+        assert!(pending::find(&worktree, &head).is_none());
     }
 
     #[test]

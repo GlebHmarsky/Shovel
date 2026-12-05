@@ -324,7 +324,7 @@ impl Editor {
             joined_above: selected && neighbour(index.checked_sub(1)),
             joined_below: selected && neighbour(Some(index + 1)),
         };
-        let blocked = self.working_blocked();
+        let blocked = self.rows_blocked();
         let (response, look) = match row {
             Row::Heading(group, count) => {
                 file_rows::heading(ui, group, count);
@@ -338,11 +338,13 @@ impl Editor {
                     (ViewMode::Tree, _) => Look::Tree(depth),
                     _ => Look::List,
                 };
+                // A row a stash push takes stays, dimmed and marked, until the stash ends.
+                let stashed = self.being_stashed(&entries[entry]);
                 let response = ui.scope(|ui| {
-                    if blocked {
+                    if blocked || stashed {
                         ui.disable();
                     }
-                    file_rows::file_row(ui, id, &entries[entry], state, look)
+                    file_rows::file_row(ui, id, &entries[entry], state, look, stashed)
                 }).inner;
                 (response, Some(look))
             }
@@ -408,7 +410,7 @@ impl Editor {
                 stage: group == Group::Staged || group.can_stage(),
             });
         }
-        if response.secondary_clicked() && !self.action_busy() {
+        if response.secondary_clicked() && !self.action_busy() && !self.stash_holding() {
             response.request_focus();
             self.files_focus = Some(response.id);
             if let Some(context) = self.context.clone() {

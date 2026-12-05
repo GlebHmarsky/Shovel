@@ -203,8 +203,15 @@ impl Editor {
         // Left column: the file lists and the message block; the diff takes the rest at
         // full height, with Git's hook output under it.
         self.show_file_lists(ui, commit_shortcut);
-        if !self.operation_output.is_empty() {
+        if !self.operation_output.is_empty() || self.operation_error.is_some() {
             egui::Panel::bottom("commit-output").show(ui, |ui| {
+                // A failed commit or stash names its error here, with Git's output under it.
+                if let Some(error) = &self.operation_error {
+                    ui.add(egui::Label::new(egui::RichText::new(error).color(ui.visuals().error_fg_color)).wrap());
+                }
+                if self.operation_output.is_empty() {
+                    return;
+                }
                 crate::workspace_style::collapsing_header(text("ActionOutput")).show(ui, |ui| {
                     egui::ScrollArea::both().max_height(150.).show(ui, |ui| {
                         ui.add(

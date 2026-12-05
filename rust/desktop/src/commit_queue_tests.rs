@@ -324,3 +324,4 @@ mod line_staging_tests;
 #[path = "commit_file_view_tests.rs"]
 mod file_view_tests;
 #[path = "commit_file_timing_tests.rs"] mod file_timing_tests;
+#[path = "commit_instant_tests.rs"] mod instant_tests;

@@ -77,7 +77,9 @@ impl Editor {
         let Some(context) = &self.context else {
             return Some("CommitWaitForRead");
         };
-        if !self.working_ready() {
+        if self.stash_holding() {
+            Some("CommitStashRunning")
+        } else if !self.working_ready() {
             Some("CommitWaitForRead")
         } else if self.committing() {
             Some("CommitRunning")
@@ -324,7 +326,15 @@ impl Editor {
             let button = ui.add_enabled(reason.is_none(), egui::Button::new(text(label)));
             // With Shift held the push target is written beside the button.
             let button = if push { button } else { button.on_hover_text(text("CommitReady")) };
-            if button.on_disabled_hover_text(text(reason.unwrap_or(label))).clicked() {
+            // A pending Commit that waits behind another request names it, as Pull does.
+            let tip = match reason {
+                Some("CommitRunning") => self
+                    .commit_waiting_for()
+                    .map(|blocker| strings::format("WaitingForTip", &[&blocker])),
+                _ => None,
+            }
+            .unwrap_or_else(|| text(reason.unwrap_or(label)));
+            if button.on_disabled_hover_text(tip).clicked() {
                 self.request_commit(push, ctx);
             }
             if push {
