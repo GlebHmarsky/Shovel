@@ -155,11 +155,31 @@ impl Editor {
     }
     /// `owner` ended: its rows go back to the real state, which its own result then updates.
     pub(super) fn end_optimistic(&mut self, owner: Owner, ctx: &egui::Context) {
-        let before = self.optimistic.len();
-        self.optimistic.retain(|pending| pending.owner != owner);
-        if self.optimistic.len() != before {
+        if self.settle_optimistic(owner) {
             self.redisplay(ctx);
         }
+    }
+    /// Drops `owner`'s change without drawing: its result brings the newer real snapshot,
+    /// which `finish_optimistic` draws in one step. Drawing the older one in between would
+    /// put the moved rows back for a moment, and a focus that followed them would be lost.
+    pub(super) fn settle_optimistic(&mut self, owner: Owner) -> bool {
+        let before = self.optimistic.len();
+        self.optimistic.retain(|pending| pending.owner != owner);
+        self.optimistic.len() != before
+    }
+    /// Draws what is real after a settled change whose result had no snapshot to `apply`.
+    pub(super) fn finish_optimistic(&mut self, settled: bool, applied: bool, ctx: &egui::Context) {
+        if settled && !applied {
+            self.redisplay(ctx);
+        }
+    }
+    /// Whether a pending Discard hides rows of `path`.
+    pub(super) fn discarding(&self, path: &str) -> bool {
+        self.optimistic.iter().any(|pending| pending.kind == Kind::Discard && pending.touches(path))
+    }
+    /// Whether a pending Stage or Unstage moves rows of `path` to the other list.
+    pub(super) fn moving(&self, path: &str) -> bool {
+        self.optimistic.iter().any(|pending| pending.kind != Kind::Discard && pending.touches(path))
     }
     /// Draws the real snapshot with every pending change on top, or the real one alone.
     pub(super) fn redisplay(&mut self, ctx: &egui::Context) {

@@ -908,7 +908,9 @@ impl Editor {
     ) {
         self.busy = false;
         self.refresh_history = true;
-        self.end_optimistic(super::optimistic::Owner::File, ctx);
+        // The rows come back only if the discard brings no newer snapshot (see `settle_optimistic`).
+        let settled = self.settle_optimistic(super::optimistic::Owner::File);
+        let mut applied = false;
         self.failed_operation = (!result
             .as_ref()
             .is_ok_and(|r| r.succeeded() && r.updated.is_ok()))
@@ -955,7 +957,7 @@ impl Editor {
                 self.operation_output = self.output.clone();
                 match result.updated {
                     Ok(context) => {
-                        self.apply(context, ctx);
+                        applied = self.apply(context, ctx);
                         self.refresh_pending |= self.needs_full_read(result.needs_full_scan);
                     }
                     Err(error) => self.failed_reinspection(error_text(error)),
@@ -967,6 +969,7 @@ impl Editor {
                 self.refresh(ctx);
             }
         }
+        self.finish_optimistic(settled, applied, ctx);
         // A discard's own Activity entry records the outcome a local record would have.
         if self.owns_file_activity() {
             let failed = self.failed_operation.take().is_some();

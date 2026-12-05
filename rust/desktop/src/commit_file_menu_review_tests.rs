@@ -308,8 +308,8 @@ fn commit_window_reviews_start_on_their_answer_and_tab_in_footer_order() {
     assert!(h.editor.file_confirmation.is_none() && h.editor.busy);
     h.until(|editor| !editor.busy);
     assert_eq!(fs::read(h.editor.path.join("file.txt")).unwrap(), b"staged\n");
-    // The discarded row left Unstaged: its neighbour there takes the focus and the diff.
+    // The discarded row left Unstaged; its staged changes remain, so Staged shows that file.
     h.until(|editor| editor.diff_current);
-    assert_eq!(h.editor.focused.as_ref().map(|entry| (entry.group, entry.path.as_str())), Some((Group::Unstaged, "other.txt")));
-    assert_eq!(h.editor.displayed_file, Some((Group::Unstaged, "other.txt".into())));
+    assert_eq!(h.editor.focused.as_ref().map(|entry| (entry.group, entry.path.as_str())), Some((Group::Staged, "file.txt")));
+    assert_eq!(h.editor.displayed_file, Some((Group::Staged, "file.txt".into())));
 }

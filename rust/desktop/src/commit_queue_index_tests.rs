@@ -26,8 +26,11 @@ fn stage_and_unstage_keep_the_focused_file_while_an_older_full_read_is_held() {
                 .is_some_and(|c| c.change(Group::Unstaged, "one.txt").is_some())
     });
     assert_eq!(h.git(&["show", ":one.txt"]), "base");
-    // Staged is empty after the unstage, so nothing there stays focused.
-    assert!(h.editor.focused.is_none());
+    // Staged is empty after the unstage, so the same file is selected in Unstaged.
+    assert_eq!(
+        h.editor.focused.as_ref().map(|e| (e.group, e.path.as_str())),
+        Some((Group::Unstaged, "one.txt"))
+    );
     assert!(h.editor.generation > stale_generation);
     // Both a successful stale event and the cancelled native read must be ignored.
     h.editor
