@@ -90,6 +90,8 @@ struct RefLabel<'a> {
     name: &'a str,
     /// The remote branch merged into this local label (same commit), e.g. `origin/master`.
     remote: Option<&'a str>,
+    /// Only drawn while Git creates or renames it: muted, without its kind's fill.
+    drawn: bool,
 }
 impl RefLabel<'_> {
     fn spoken(&self) -> String {
@@ -128,7 +130,7 @@ fn ref_labels<'a>(refs: &'a [shovel_core::git::Reference], current: Option<&str>
                 .as_deref()
                 .filter(|upstream| merged.contains(upstream))
                 .and_then(|upstream| upstream.strip_prefix("refs/remotes/"));
-            RefLabel { kind, name, remote }
+            RefLabel { kind, name, remote, drawn: r.date == crate::operations::ref_optimistic::DRAWN }
         })
         .collect();
     labels.sort_by_key(|label| label.kind);
@@ -627,7 +629,9 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
     };
     for (label, width) in shown {
         // Incoming commits keep their label colors; only their text and graph are muted.
-        let (badge_fg, badge_bg) = if p.high_contrast || entry.graph.is_stash() {
+        let (badge_fg, badge_bg) = if label.drawn {
+            (secondary, None)
+        } else if p.high_contrast || entry.graph.is_stash() {
             (fg, None)
         } else {
             match label.kind {

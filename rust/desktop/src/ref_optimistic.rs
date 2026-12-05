@@ -236,7 +236,7 @@ impl Overlay {
                 match change {
                     Change::Create { name, hash } => {
                         if *hash == entry.commit.hash && !entry.graph.is_stash() && !refs.iter().any(|r| &r.name == name) {
-                            refs.push(Reference { name: name.clone(), hash: hash.clone(), upstream: None, date: 0 });
+                            refs.push(Reference { name: name.clone(), hash: hash.clone(), upstream: None, date: DRAWN });
                         }
                     }
                     Change::Rename { from, to } => {
@@ -244,6 +244,7 @@ impl Overlay {
                             && let Some(reference) = refs.iter_mut().find(|r| &r.name == from)
                         {
                             reference.name = to.clone();
+                            reference.date = DRAWN;
                         }
                     }
                     Change::Delete { name } => refs.retain(|r| &r.name != name),
@@ -257,6 +258,10 @@ impl Overlay {
         entries
     }
 }
+
+/// The `date` of a History label that is only drawn (being created or renamed), so the row
+/// draws it muted. Real refs carry a Unix time or 0.
+pub(crate) const DRAWN: i64 = i64::MIN;
 
 #[cfg(test)]
 #[path = "ref_optimistic_tests.rs"]
