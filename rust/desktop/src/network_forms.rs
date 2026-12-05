@@ -413,7 +413,7 @@ impl Controller {
                         .clone()
                         .on_disabled_hover_text(text("ActionInspectionNeeded"));
                 } else if busy {
-                    button.clone().on_disabled_hover_text(NetworkAction::from(kind).running_tip());
+                    button.clone().on_disabled_hover_text(path.map_or_else(|| NetworkAction::from(kind).running_tip(), |path| self.busy_tip(kind.into(), path, scheduler)));
                 }
                 let main_clicked = button.clicked() && !busy;
                 // The chevron's dropdown: Fetch all open repositories (Fetch only), then the

@@ -981,6 +981,119 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
     assert_eq!((fetch_run.ending, fetch_run.result.as_deref()), (Some(Ending::Cancelled), Some("Cancelled by you")));
     // Accepted, running work offers no removal.
     assert!(!scheduler.remove_waiting(hold));
+
+    // Waiting is visible once the held work is an Activity entry ("Create stash"): the
+    // header's second line, the busy button's tooltip and the waiting entry name it.
+    ops.record_owned(snapshot.worktree.clone(), crate::commit::OwnedActivity {
+        request: hold,
+        label: "ActionTitleStashCreate",
+        status: String::new(),
+        output: String::new(),
+        done: false,
+        failed: false,
+        reopen_commit: None,
+    });
+    let header = crate::header_status::current(&ops, &Default::default(), &scheduler, Some(&snapshot.worktree)).unwrap();
+    assert_eq!((header.title.as_str(), header.waiting.is_none(), header.waiting_in.is_some()), (text("ActionTitleStashCreate").as_str(), true, true));
+    // After the first moments of waiting, so a quick wait never flashes it.
+    ops.pin_times(Utc::now() - chrono::Duration::seconds(5), 0);
+    let header = crate::header_status::current(&ops, &Default::default(), &scheduler, Some(&snapshot.worktree)).unwrap();
+    let stash = text("ActionTitleStashCreate");
+    assert_eq!(header.waiting, Some(strings::format("HeaderWaitingFor", &["Pull", &stash])));
+    assert_eq!(ops.busy_tip(NetworkAction::Pull, &snapshot.worktree, &scheduler), strings::format("WaitingForTip", &[&stash]));
+    assert_eq!(ops.busy_tip(NetworkAction::Push, &snapshot.worktree, &scheduler), NetworkAction::Push.running_tip());
+    ops.filter = ActivityFilter::All;
+    let tree = render(&mut ops, vec![]);
+    let waiting = strings::format("ActivityWaitingFor", &[&stash]);
+    assert!(tree.nodes.iter().any(|(_, node)| node.value().is_some_and(|value| value.contains(&waiting))), "{waiting}");
     assert!(scheduler.remove_waiting(pull));
     drop(release);
+}
+
+/// A1: Stash, then a new branch, both clicked before the stash ran: the branch is created on
+/// the stash's result. A queued drop finds its stash by commit after another stash renumbered
+/// it. A change made outside Shovel between the click and the run is still refused.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn queued_requests_accept_shovels_own_earlier_jobs_but_not_outside_changes() {
+    use shovel_core::{branches, stashes};
+    let (temporary, git, _) = fixture_from("handoff", |git, path| {
+        fs::write(path.join("tracked.txt"), "base
+").unwrap();
+        command(git, path, &["add", "tracked.txt"]);
+        command(git, path, &["commit", "-m", "tracked"]);
+    });
+    let path = temporary.path().to_path_buf();
+    let scheduler = Scheduler::default();
+    let ctx = egui::Context::default();
+    let mut ops = Controller::default();
+    let inspect = || git.inspect(&path, &Cancellation::default()).unwrap();
+    let edit = |text: &str| fs::write(path.join("tracked.txt"), text).unwrap();
+    let stash = |message: &str| stashes::Action::Create { message: message.into(), include_untracked: false };
+    let branch = |name: &str, snapshot: &Snapshot| branches::Action::Create {
+        name: name.into(),
+        start: snapshot.references.iter().find(|r| r.name == "refs/heads/main").unwrap().clone(),
+    };
+    let settle = |ops: &mut Controller| {
+        wait(|| {
+            ops.poll(&ctx);
+            !scheduler.has_accepted_work()
+        });
+        ops.poll(&ctx);
+    };
+    let failed = |ops: &Controller| {
+        ops.runs.iter().filter(|run| run.show_failure).map(|run| (run.title(), run.output.clone())).collect::<Vec<_>>()
+    };
+    let stash_list = || command(&git, &path, &["stash", "list", "--format=%H"]);
+
+    edit("first
+");
+    let clicked = inspect();
+    ops.submit_stash("ActionTitleStashCreate", stash("first"), &clicked, git.clone(), &scheduler, &ctx).unwrap();
+    ops.submit_branch("ActionTitleNewBranch", branch("queued", &clicked), &clicked, git.clone(), &scheduler, &ctx).unwrap();
+    settle(&mut ops);
+    assert_eq!(failed(&ops), vec![]);
+    assert_eq!(command(&git, &path, &["branch", "--list", "queued", "--format=%(refname)"]), "refs/heads/queued");
+    let first = stash_list();
+
+    // The drop was reviewed as stash@{0}; the stash before it makes it stash@{1}.
+    edit("second
+");
+    let clicked = inspect();
+    let list = git.stashes(&clicked, &Cancellation::default()).unwrap();
+    let target = stashes::Target::reviewed(&list, &list.entries[0]);
+    assert_eq!(target.hash, first);
+    ops.submit_stash("ActionTitleStashCreate", stash("second"), &clicked, git.clone(), &scheduler, &ctx).unwrap();
+    ops.submit_stash("ActionTitleStashDrop", stashes::Action::Drop(target), &clicked, git.clone(), &scheduler, &ctx).unwrap();
+    settle(&mut ops);
+    assert_eq!(failed(&ops), vec![]);
+    let remaining = stash_list();
+    assert!(!remaining.is_empty() && !remaining.contains(&first), "{remaining}");
+
+    // Held while another program adds a tag: the stash still runs, the branch is refused.
+    edit("third
+");
+    let clicked = inspect();
+    let (release, held) = mpsc::channel::<()>();
+    scheduler.submit(
+        clicked.identity.fingerprint.clone(),
+        shovel_core::case::path_key(&clicked.common_directory),
+        "fixture hold".into(),
+        Lane::Exclusive,
+        move || {
+            let _ = held.recv();
+            Outcome::Succeeded
+        },
+        |_| {},
+    );
+    ops.submit_stash("ActionTitleStashCreate", stash("third"), &clicked, git.clone(), &scheduler, &ctx).unwrap();
+    ops.submit_branch("ActionTitleNewBranch", branch("refused", &clicked), &clicked, git.clone(), &scheduler, &ctx).unwrap();
+    command(&git, &path, &["tag", "outside"]);
+    drop(release);
+    settle(&mut ops);
+    let failures = failed(&ops);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].0.contains("refused") && failures[0].1.starts_with(&text("BranchManageChanged")), "{failures:?}");
+    assert_eq!(stash_list().lines().count(), 2);
+    assert_eq!(command(&git, &path, &["branch", "--list", "refused"]), "");
 }

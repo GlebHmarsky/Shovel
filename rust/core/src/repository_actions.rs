@@ -93,6 +93,35 @@ impl Git {
         progress: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
         output: Option<OutputCallback>,
     ) -> Result<Completed, Error> {
+        self.execute_repository_action_handed_off(reviewed, action, auth, progress, output)
+            .map(|(completed, _)| completed)
+    }
+
+    /// [`Self::execute_repository_action`], with the repository as the action read it under the
+    /// mutation gate before it ran (`None` for file actions that read none), for the scheduler's
+    /// hand-off to queued requests.
+    pub fn execute_repository_action_handed_off(
+        &self,
+        reviewed: &Snapshot,
+        action: &Action,
+        auth: Option<&authentication::Session>,
+        progress: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
+        output: Option<OutputCallback>,
+    ) -> Result<(Completed, Option<Snapshot>), Error> {
+        let mut before = None;
+        let completed = self.repository_action(reviewed, action, auth, progress, output, &mut before)?;
+        Ok((completed, before))
+    }
+
+    fn repository_action(
+        &self,
+        reviewed: &Snapshot,
+        action: &Action,
+        auth: Option<&authentication::Session>,
+        progress: Option<Arc<dyn Fn(Stage) + Send + Sync>>,
+        output: Option<OutputCallback>,
+        before: &mut Option<Snapshot>,
+    ) -> Result<Completed, Error> {
         if let Action::HistoricalRestore(review) = action {
             self.restore_historical(review)?;
             return Ok(Completed {
@@ -140,6 +169,7 @@ impl Git {
         } else {
             self.prepare_local(reviewed, false, &cancel)?.repository
         };
+        *before = Some(verified.clone());
         let revision = |value: &str| -> Result<String, Error> {
             let value = format!("{value}^{{commit}}");
             let hash = self

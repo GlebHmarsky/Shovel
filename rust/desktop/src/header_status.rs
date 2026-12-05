@@ -231,6 +231,11 @@ pub struct Busy {
     pub context: Vec<String>,
     pub bar: Bar,
     pub fraction: Option<f32>,
+    /// While a request here waits behind another, the second line in place of the branch:
+    /// "Pull: waiting for Create stash".
+    pub waiting: Option<String>,
+    /// How long until a request that just started waiting shows [`Self::waiting`], in seconds.
+    pub waiting_in: Option<f64>,
 }
 
 impl Busy {
@@ -264,6 +269,8 @@ impl Busy {
             context,
             bar: if activity.running { bar(activity.label) } else { Bar::Hidden },
             fraction: activity.reported.fraction,
+            waiting: None,
+            waiting_in: None,
         }
     }
 
@@ -272,7 +279,7 @@ impl Busy {
         let mut context = vec![text("HeaderBackground")];
         context.extend(reported.remote);
         context.extend(reported.line);
-        Self { id, title: text("Fetch"), context, bar: Bar::Delayed, fraction: reported.fraction }
+        Self { id, title: text("Fetch"), context, bar: Bar::Delayed, fraction: reported.fraction, ..Self::default() }
     }
 
     pub fn context_line(&self) -> String {
@@ -289,7 +296,13 @@ pub fn current(
     path: Option<&Path>,
 ) -> Option<Busy> {
     if let Some(activity) = operations.header_activity(path, scheduler) {
-        return Some(Busy::user(activity));
+        let mut busy = Busy::user(activity);
+        if let Some(path) = path {
+            let (waiting, waiting_in) = operations.header_waiting(path, scheduler);
+            busy.waiting = waiting;
+            busy.waiting_in = waiting_in.map(|after| after.as_secs_f64());
+        }
+        return Some(busy);
     }
     let path = path?;
     scheduler
@@ -563,6 +576,9 @@ pub fn show(ui: &mut egui::Ui, width: f32, reach: f32, header: Header<'_>, palet
     let (busy, housekeeping) = PINNED.with(|cell| cell.borrow().clone()).unwrap_or((busy, housekeeping));
     let id = egui::Id::unique("header-status-roll");
     let now = ui.input(|input| input.time);
+    if let Some(after) = busy.as_ref().and_then(|busy| busy.waiting_in).filter(|_| !still()) {
+        ui.ctx().request_repaint_after(Duration::from_secs_f64(after));
+    }
     let mut roll = ui.ctx().data(|data| data.get_temp::<Roll>(id)).unwrap_or_default();
     let view = roll.update(now, owner, busy, housekeeping, &mut || still() || reduced_motion());
     ui.ctx().data_mut(|data| data.insert_temp(id, roll));
@@ -593,8 +609,11 @@ pub fn show(ui: &mut egui::Ui, width: f32, reach: f32, header: Header<'_>, palet
         egui::pos2(rect.left(), name_rect.bottom() + ROW_GAP),
         egui::vec2(width, DETAIL_HEIGHT),
     );
-    if let Some(idle) = &idle {
-        show_branch(ui, branch_rect, idle.branch, palette);
+    // A waiting request takes the branch's place in its fixed slot; nothing else moves.
+    match (view.busy.as_ref().and_then(|busy| busy.waiting.as_deref()), &idle) {
+        (Some(waiting), _) => show_waiting(ui, branch_rect, waiting, palette),
+        (None, Some(idle)) => show_branch(ui, branch_rect, idle.branch, palette),
+        (None, None) => {}
     }
     if let Some(fill) = view.bar {
         // Over the frame's bottom border, so it keeps clear of the branch line's letters.
@@ -698,6 +717,16 @@ fn show_branch(ui: &mut egui::Ui, rect: egui::Rect, branch: &str, palette: &Pale
             .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
     )
     .add(egui::Label::new(RichText::new(branch).size(14.)).truncate());
+}
+
+/// The second line while a request waits: muted, centred, cut to the width, in the branch's slot.
+fn show_waiting(ui: &mut egui::Ui, rect: egui::Rect, waiting: &str, palette: &Palette) {
+    ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
+    )
+    .add(egui::Label::new(RichText::new(waiting).size(14.).color(palette.muted)).truncate());
 }
 
 /// Spinner, the operation's name, then its muted context. Centred while it all fits; otherwise

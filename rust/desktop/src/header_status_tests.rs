@@ -202,7 +202,7 @@ fn only_the_name_line_rolls_and_long_context_truncates_inside_the_frame() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let context = format!("origin/{}", "very-long-branch-name-".repeat(8));
-    let pull = Busy { id: 1, title: "Pull".into(), context: vec![context.clone()], bar: Bar::Shown, fraction: Some(0.5) };
+    let pull = Busy { id: 1, title: "Pull".into(), context: vec![context.clone()], bar: Bar::Shown, fraction: Some(0.5), ..Default::default() };
     let frame = |time: f64, busy: Option<Busy>| {
         ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
             let idle = Idle { name: "lighthouse", root: "C:/lighthouse", branch: "main", last: None };

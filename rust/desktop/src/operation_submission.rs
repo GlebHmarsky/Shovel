@@ -42,6 +42,18 @@ impl LocalAction {
             _ => None,
         }
     }
+    /// Whether the request depends on HEAD and the current branch as reviewed (a reset, a
+    /// checkout): it accepts refs Shovel's own earlier jobs moved only while those two stay.
+    /// Creating, renaming or deleting a branch or tag, and stashing, name their own targets.
+    fn keeps_head(&self) -> bool {
+        use shovel_core::{branches::Action as Branch, repository_actions::Action as Repository, stashes::Action as Stash};
+        !matches!(
+            self,
+            Self::Branch(Branch::Create { .. } | Branch::Manage { .. })
+                | Self::Stash(Stash::Create { .. } | Stash::Drop(_) | Stash::DropMany(_))
+                | Self::Repository(Repository::Tag { .. } | Repository::DeleteTag { .. } | Repository::BranchAt { .. })
+        )
+    }
     fn key(&self) -> String {
         use shovel_core::branches::Action;
         match self {
@@ -199,6 +211,7 @@ impl Controller {
         let sender = self.sender.clone();
         let ctx = ctx.clone();
         let board = self.progress.clone();
+        let handoffs = scheduler.handoffs();
         scheduler.activate(request, move || {
             let key = crate::header_status::Key::Run(sequence);
             let output = board.observe(key.clone(), &ctx, None);
@@ -217,6 +230,8 @@ impl Controller {
                 let _ = prompt_sender.send(Event::Prompt(sequence, prompt));
                 prompt_ctx.request_repaint();
             });
+            // The repository as this job read it before it ran, for the next queued request.
+            let mut before = None;
             let result = (|| {
                 progress(network::Stage::Validating);
                 let helper = match helper {
@@ -235,6 +250,7 @@ impl Controller {
                 {
                     return Err(text("ActionChanged"));
                 }
+                before = Some(review.repository.clone());
                 match &work {
                     Work::Network { action, resolve_push } => {
                         if *resolve_push
@@ -277,6 +293,7 @@ impl Controller {
                 }
             })();
             board.forget(&key);
+            hand_off(&handoffs, &captured, before.as_ref(), result.as_ref().map(|(completed, _)| completed));
             let (result, news) = match result {
                 Ok((completed, news)) => (Ok(completed), news),
                 Err(error) => (Err(error), None),
@@ -465,6 +482,7 @@ impl Controller {
         let ctx = ctx.clone();
         let discarded_ctx = ctx.clone();
         let board = self.progress.clone();
+        let handoffs = scheduler.handoffs();
         // Keys remain in memory and omit working-copy review content.
         let key = if matches!(action, LocalAction::Recovery(_)) {
             format!(
@@ -509,13 +527,24 @@ impl Controller {
                         }),
                     ).map_err(|_| text("ActionAskPassMissing"))
                 };
+                // What this request is checked against: the repository as the user saw it, or as
+                // Shovel's own earlier jobs left it when only they changed it since the click.
+                let handed = match &action {
+                    LocalAction::Recovery(_) | LocalAction::Remote(_) => None,
+                    _ => handoffs.reviewed(&captured.identity.fingerprint, &captured, action.keeps_head()),
+                };
+                let handed_off = handed.is_some();
+                let reviewed = handed.unwrap_or_else(|| captured.clone());
+                // The repository as this job read it before it ran, for the next queued request.
+                let mut before = None;
                 let result = (|| {
                     progress(shovel_core::branches::Stage::Validating);
                     let result = if let LocalAction::Recovery(action) = &action {
                         git.execute_recovery(&captured, *action, Some(progress))
                     } else if let LocalAction::Stash(action) = &action {
-                        git.execute_stash_with_conflict(&captured, action, Some(progress))
-                            .map(|(completed, origin)| {
+                        git.execute_stash_handed_off(&reviewed, handed_off, action, Some(progress))
+                            .map(|(completed, origin, read)| {
+                                before = Some(read);
                                 if matches!(action, shovel_core::stashes::Action::Apply { .. }) {
                                     let _ = sender.send(Event::StashConflict(
                                         captured.worktree.clone(),
@@ -528,31 +557,43 @@ impl Controller {
                         git.execute_remote(&captured, action, Some(progress))
                     } else if let LocalAction::Submodule(action) = &action {
                         let prepared = git
-                            .prepare_local(&captured, true, &Cancellation::default())
+                            .prepare_local(&reviewed, true, &Cancellation::default())
                             .map_err(|e| error_log(&e))?;
+                        before = Some(prepared.repository.clone());
                         let auth = action.operation.needs_authentication()
                             .then(start_authentication).transpose()?;
                         git.execute_submodule(&prepared, action, auth.as_ref(), Some(progress))
                     } else if let LocalAction::SubmoduleChange(change) = &action {
                         let prepared = git
-                            .prepare_local(&captured, true, &Cancellation::default())
+                            .prepare_local(&reviewed, true, &Cancellation::default())
                             .map_err(|e| error_log(&e))?;
+                        before = Some(prepared.repository.clone());
                         let auth = start_authentication()?;
                         git.execute_submodule_change(&prepared, change, Some(&auth), Some(progress))
                     } else if let LocalAction::Repository(action) = &action {
                         let auth = action.needs_authentication().then(start_authentication).transpose()?;
                         // LFS transfers report counts and bytes for the header's bar.
                         let output = action.needs_authentication().then(|| board.observe(key.clone(), &ctx, None));
-                        git.execute_repository_action(&captured, action, auth.as_ref(), Some(progress), output)
+                        git.execute_repository_action_handed_off(&reviewed, action, auth.as_ref(), Some(progress), output)
+                            .map(|(completed, read)| {
+                                before = read;
+                                completed
+                            })
                     } else {
                         // A checkout checks its review under the mutation gate; nothing to read first.
-                        let prepared = match &action {
-                            LocalAction::Branch(shovel_core::branches::Action::Checkout { review, .. }) => {
-                                git.prepare_checkout(&captured, review)
-                            }
-                            _ => git.prepare_local(&captured, true, &Cancellation::default()),
+                        let checkout = match &action {
+                            LocalAction::Branch(shovel_core::branches::Action::Checkout { review, .. }) => Some(review),
+                            _ => None,
+                        };
+                        let prepared = match checkout {
+                            Some(review) => git.prepare_checkout(&reviewed, review),
+                            None => git.prepare_local(&reviewed, true, &Cancellation::default()),
                         }
                         .map_err(|e| error_log(&e))?;
+                        // A checkout's context is its review, not a fresh read: no hand-off.
+                        if checkout.is_none() {
+                            before = Some(prepared.repository.clone());
+                        }
                         match &action {
                             LocalAction::Branch(action) => {
                                 // A checkout's Git LFS downloads report files and bytes for the header,
@@ -597,6 +638,7 @@ impl Controller {
                         .map_err(|e| error_log(&e))
                 })();
                 board.forget(&key);
+                hand_off(&handoffs, &captured, before.as_ref(), result.as_ref());
                 let outcome = match &result {
                     Ok(result) if result.succeeded() => Outcome::Succeeded,
                     Ok(result)
@@ -628,5 +670,25 @@ impl Controller {
         }
         self.trim_finished();
         accepted.then_some(request)
+    }
+}
+
+/// A job of Shovel's ended: when it succeeded from a state it read itself, the next queued
+/// request in its repository may be checked against the state it left
+/// ([`shovel_core::scheduler::Handoffs`]); otherwise that repository's hand-off ends. A failure
+/// also stops the requests queued behind it, so it hands nothing on.
+fn hand_off(
+    handoffs: &shovel_core::scheduler::Handoffs,
+    captured: &Snapshot,
+    before: Option<&Snapshot>,
+    result: Result<&network::Completed, &String>,
+) {
+    let repository = &captured.identity.fingerprint;
+    match (before, result) {
+        (Some(before), Ok(completed)) if completed.succeeded() => match &completed.updated {
+            Ok(after) => handoffs.record(repository, before, after),
+            Err(_) => handoffs.forget(repository),
+        },
+        _ => handoffs.forget(repository),
     }
 }
