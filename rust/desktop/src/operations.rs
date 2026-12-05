@@ -480,10 +480,12 @@ impl Controller {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
                         run.status = text(match stage {
                             Stage::Validating => "ActionStageValidating",
-                            Stage::Stashing => "ActionTitleStashCreate",
+                            // Named, not the action's title again: the header shows the stage
+                            // while a long stash hashes its files and reports nothing else.
+                            Stage::Stashing => "ActionStageStashing",
                             Stage::Discarding => "CheckoutDiscard",
                             Stage::Switching => "ActionTitleSwitchBranch",
-                            Stage::Reapplying => "ActionTitleStashApply",
+                            Stage::Reapplying => "ActionStageReapplying",
                             Stage::DroppingStash => "ActionTitleStashDrop",
                             Stage::UpdatingBranch => "ActionStageUpdatingBranch",
                             Stage::UpdatingRemote => "RemoteManageTitle",
