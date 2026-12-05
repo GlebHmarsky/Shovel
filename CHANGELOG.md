@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.90.0 - 2026-12-05
+
+- A long stash, for example of many Git LFS files, now shows what it is doing: the header and Activity say "Saving local changes", then "Updating files: N", and a sliding bar appears after a second. Stage, Unstage and Discard clicks waiting behind it show as queued. Shovel no longer re-reads the repository while the stash runs, so it starts about 40% fewer Git processes.
+
 ## Rust 0.89.0 - 2026-12-05
 
 - Staging, unstaging or discarding a file keeps a file selected: the next file in the list, or the same file in the other list when its list empties (for a discarded file, its staged changes when it has them). The diff no longer goes blank between the click and Git's result.
