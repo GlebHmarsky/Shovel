@@ -72,8 +72,10 @@ Stash apply and pop, pull, sync, merge, rebase, cherry-pick, revert, checkout.
 3. No tag rename.
 4. Commit stays greyed out while one is pending.
 
-## Work (batch 9)
+## Follow-ups (shipped in 0.91.0)
 
-- [ ] P1: A, queue hand-off: a queued action accepts the result of Shovel's own previous job; changes made outside Shovel are still refused. Plus "waiting for…" in the header's second line, button tooltips and Activity. First.
-- [ ] P1: B, branches, tags and stashes appear or disappear at once in the sidebar and History labels. After A.
-- [ ] P1: C, stash rows marked "being stashed", instant Commit and the temporary History row. After A.
+- [ ] P2: While the temporary "Committing…" row is drawn, keyboard scroll targets below HEAD are one row off.
+- [ ] P2: A branch-only History filter can still show the temporary commit row; pass the real filter state to `history_rows`.
+- [ ] P2: A failed stash shows a generic line in Local Changes; carry Git's error text from the scheduler record.
+- [ ] P2: Test a partial branch rename (renamed, upstream config not moved).
+- [ ] P2: Stage, Unstage and Discard record no hand-off, so a queued branch or network action after them is checked against the click-time state.
