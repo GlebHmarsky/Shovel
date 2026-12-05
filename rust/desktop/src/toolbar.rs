@@ -294,6 +294,11 @@ impl Workspace {
                                         || self.editors.iter().any(|e| tab.owns_editor(e) && e.reading())
                                 });
                                 let names = tab.map(|tab| (tab.name(), tab.path.to_string_lossy()));
+                                // A pending rename of the current branch shows its new name.
+                                let renamed = tab.and_then(|tab| {
+                                    let real = tab.history.as_ref()?.snapshot.branch.as_deref();
+                                    self.operations.refs.tab(tab).branch(real).filter(|drawn| Some(drawn.as_str()) != real)
+                                });
                                 let idle = tab.zip(names.as_ref()).map(|(tab, (name, root))| {
                                     let editor = self.editors.iter().find(|e| tab.owns_editor(e));
                                     let local = editor.and_then(|e| e.status.clone());
@@ -310,6 +315,7 @@ impl Workspace {
                                             .map(|h| &h.snapshot)
                                             .or_else(|| tab.view.preview.as_ref().map(|(s, _)| s))
                                             .and_then(|snapshot| snapshot.branch.as_deref())
+                                            .map(|real| renamed.as_deref().unwrap_or(real))
                                             .unwrap_or_default(),
                                         last,
                                     }

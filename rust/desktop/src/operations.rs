@@ -39,6 +39,8 @@ pub(crate) mod sync_button;
 mod force_push;
 #[path = "fetch_all.rs"]
 mod fetch_all;
+#[path = "ref_optimistic.rs"]
+pub(crate) mod ref_optimistic;
 pub use fetch_all::OpenRepository;
 use network_forms::Options;
 use sync_button::SyncForms;
@@ -332,6 +334,8 @@ pub struct Controller {
     pub tools: crate::repository_tools::Sessions,
     /// Git's progress for the header, written by the workers of running operations.
     pub progress: crate::header_status::Board,
+    /// Branch, tag and stash changes drawn while their requests wait or run.
+    pub refs: ref_optimistic::Store,
 }
 impl Default for Controller {
     fn default() -> Self {
@@ -366,6 +370,7 @@ impl Default for Controller {
             helper: None,
             tools: Default::default(),
             progress: Default::default(),
+            refs: Default::default(),
         }
     }
 }
@@ -576,6 +581,7 @@ impl Controller {
                                     && result.message.is_none()
                                     && commands_succeeded;
                                 let succeeded = result.succeeded();
+                                self.refs.finish(id, succeeded);
                                 run.show_failure = !succeeded && !awaiting_recovery;
                                 run.ending = Some(match (succeeded, awaiting_recovery) {
                                     (true, _) => Ending::Succeeded,
@@ -601,6 +607,7 @@ impl Controller {
                                 run.output = result.output;
                             }
                             Err(error) => {
+                                self.refs.finish(id, false);
                                 run.show_failure = true;
                                 run.ending = Some(Ending::Failed);
                                 run.status = text("ActionFailedShort");
@@ -642,6 +649,8 @@ impl Controller {
                 }
                 Event::Removed(id, outcome, reason) => {
                     self.pending.retain(|p| p.sequence != id);
+                    // Ended without running (or its worker failed): what it drew goes away.
+                    self.refs.finish(id, false);
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id && !r.done) {
                         run.done = true;
                         run.show_failure = matches!(outcome, Outcome::Failed | Outcome::WorkerFailed);

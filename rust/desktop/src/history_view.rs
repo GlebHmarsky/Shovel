@@ -80,6 +80,9 @@ pub(super) struct State {
     pub read_cancel: Cancellation,
     /// When the latest read started, to time its first rows.
     pub read_started: Option<Instant>,
+    /// When the read whose result is published now started: branch, tag and stash changes
+    /// that succeeded before it are shown by it (see `ref_optimistic`).
+    pub published_read: Option<Instant>,
     pub prewarm: bool,
     pub preview: Option<(shovel_core::git::Snapshot, chrono::DateTime<chrono::Utc>)>,
     pub initial_history: bool,
@@ -450,6 +453,7 @@ impl Tab {
     }
 
     pub(super) fn publish_history(&mut self, read: Read, first: bool) {
+        self.view.published_read = self.view.read_started.or_else(|| Some(Instant::now()));
         self.owner_snapshot = Some(history_cache::metadata(read.snapshot()));
         match read {
             Read::Unchanged(snapshot) => self.history.as_mut().unwrap().snapshot = *snapshot,

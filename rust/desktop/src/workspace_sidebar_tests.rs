@@ -496,3 +496,79 @@ fn sidebar_enter_and_double_click_open_review_then_switch_the_captured_branch() 
         );
     }
 }
+
+/// Branch create and delete show in the sidebar and on History's labels the moment they are
+/// accepted, while the repository's queue still holds them; the snapshot every request is
+/// checked against stays real. Success keeps the drawing until the real read shows it; a
+/// failure (an invalid name) drops its entry at once.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn branch_create_and_delete_show_at_once_and_a_failure_takes_its_entry_back() {
+    use shovel_core::branches::{Action, Manage};
+    use shovel_core::scheduler::Lane;
+    let f = RepositoryFixture::from("workspace-ref-optimistic", |fixture, _| {
+        fixture.command(&["branch", "other"]);
+    });
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.set_embed_viewports(true);
+    let mut app = f.workspace();
+    app.open(f.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| {
+        let tab = &app.tabs[0];
+        !tab.loading && tab.rows.is_some() && tab.sidebar.value.is_some()
+    });
+    let snapshot = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
+    let main = snapshot.references.iter().find(|r| r.name == "refs/heads/main").unwrap().clone();
+    let other = snapshot.references.iter().find(|r| r.name == "refs/heads/other").unwrap().clone();
+    // The repository's queue is held, so nothing below has run yet.
+    let (held, _) = app.scheduler.reserve(
+        snapshot.identity.fingerprint.clone(),
+        shovel_core::case::path_key(&snapshot.common_directory),
+        "held".into(),
+        Lane::Exclusive,
+        |_| {},
+    );
+    let git = app.git.clone().unwrap();
+    for action in [
+        Action::Create { name: "fresh".into(), start: main.clone() },
+        Action::Manage { branch: other.clone(), action: Manage::Delete },
+        Action::Create { name: "bad..name".into(), start: main.clone() },
+    ] {
+        assert!(app.operations.submit_branch("ActionTitleNewBranch", action, &snapshot, git.clone(), &app.scheduler, &ctx).is_some());
+    }
+    let row = |app: &mut Workspace, name: &str| {
+        crate::workspace_interaction_tests::accessibility(&ctx, app, vec![])
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(name) && node.bounds().is_some())
+            .map(|(_, node)| node.is_disabled())
+    };
+    assert_eq!(row(&mut app, "fresh"), Some(true), "drawn at once, muted and not clickable");
+    assert_eq!(row(&mut app, "bad..name"), Some(true));
+    assert_eq!(row(&mut app, "other"), None, "a deleted branch leaves at once");
+    assert_eq!(row(&mut app, "main"), Some(false));
+    let tab = &app.tabs[0];
+    let names = |references: &[shovel_core::git::Reference]| references.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&tab.history.as_ref().unwrap().snapshot.references), names(&snapshot.references), "the real state is untouched");
+    let rows = &tab.rows.as_ref().unwrap().index;
+    let labels: Vec<_> = app.operations.refs.tab(tab).entries(rows.entries(0..1)).remove(0).references.into_iter().map(|r| r.name).collect();
+    assert!(labels.contains(&"refs/heads/fresh".to_owned()) && !labels.contains(&"refs/heads/other".to_owned()), "{labels:?}");
+
+    assert!(app.scheduler.remove_waiting(held));
+    until(&mut app, &ctx, |app| !app.scheduler.has_accepted_work());
+    app.receive(&ctx);
+    // The failed create is gone at once; the successful ones stay drawn until the real read.
+    assert_eq!(row(&mut app, "bad..name"), None, "a failure takes its entry back");
+    assert!(row(&mut app, "fresh").is_some() && row(&mut app, "other").is_none(), "never blanks in between");
+    until(&mut app, &ctx, |app| {
+        let tab = &app.tabs[0];
+        // The real read shows the result and settles every drawn change.
+        !tab.loading
+            && tab.history.as_ref().unwrap().snapshot.references.iter().any(|r| r.name == "refs/heads/fresh")
+            && app.operations.refs.tab(tab).is_empty()
+    });
+    assert_eq!(row(&mut app, "fresh"), Some(false), "now a real branch");
+    assert_eq!(row(&mut app, "other"), None);
+    assert_eq!(f.command(&["branch", "--format=%(refname:short)"]), b"fresh\nmain\n");
+}
