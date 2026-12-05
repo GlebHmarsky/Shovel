@@ -232,6 +232,7 @@ impl Options {
                             .char_limit(1024)
                             .hint_text(&name),
                     );
+                    crate::workspace_style::text_field_focus(ui, &entry);
                     self.explicit |= entry.changed();
                     if entry.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                         ui.close();
@@ -421,11 +422,12 @@ impl Controller {
                 ui.add_enabled_ui(available && !busy, |ui| {
                     let label = strings::format("NetworkMenu", &[&text(kind.key())]);
                     crate::workspace_style::options_menu(ui, label, |ui| {
-                        use crate::context_menu::item;
+                        use crate::{context_menu::icon_item, workspace_style::MenuIcon};
                         if kind == Kind::Fetch {
-                            fetch_all = item(ui, text("FetchAllOpen"), None, true).clicked();
+                            fetch_all = icon_item(ui, MenuIcon::item("FetchAllOpen"), text("FetchAllOpen"), None, true).clicked();
                         }
-                        options = item(ui, text(kind.options_key()), None, true).clicked();
+                        let key = kind.options_key();
+                        options = icon_item(ui, MenuIcon::item(key), text(key), None, true).clicked();
                     });
                 });
                 if let (Some(path), Some(git)) = (path, git) {

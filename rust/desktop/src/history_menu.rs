@@ -1,5 +1,6 @@
 use super::*;
 use crate::strings::{format, text};
+use crate::workspace_style::{Icon, MenuIcon, icon};
 use shovel_core::{
     branches::Checkout,
     git::{Commit, Reference, Snapshot},
@@ -126,12 +127,14 @@ pub(super) enum Command {
     Compare,
 }
 
-fn button(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
-    context_menu::item(ui, text(label), None, enabled).clicked()
+/// An item labelled by the string `key`, with that key's icon ([`MenuIcon::item`]).
+fn button(ui: &mut egui::Ui, key: &str, enabled: bool) -> bool {
+    context_menu::icon_item(ui, MenuIcon::item(key), text(key), None, enabled).clicked()
 }
 
-fn button_text(ui: &mut egui::Ui, label: String, enabled: bool) -> bool {
-    context_menu::item(ui, label, None, enabled).clicked()
+/// An item with `key`'s icon and a label formatted from it.
+fn button_text(ui: &mut egui::Ui, key: &str, label: String, enabled: bool) -> bool {
+    context_menu::icon_item(ui, MenuIcon::item(key), label, None, enabled).clicked()
 }
 
 /// An item that, on a merge commit, becomes a submenu choosing the parent to apply against.
@@ -145,7 +148,7 @@ fn relative_to_parent(
         return button(ui, label, enabled).then_some(0);
     }
     let mut mainline = None;
-    context_menu::submenu(ui, text(label), enabled, |ui| {
+    context_menu::icon_submenu(ui, MenuIcon::item(label), text(label), enabled, |ui| {
         for (index, parent) in commit.parents.iter().enumerate() {
             let label = format("HistoryRevertParent", &[&(index + 1).to_string(), parent]);
             if context_menu::item(ui, label, None, true).clicked() {
@@ -173,7 +176,7 @@ impl HistoryMenu {
         use crate::operations::NetworkAction;
         context_menu::header(ui, branch);
         context_menu::separator(ui);
-        if !active && button_text(ui, format("HistoryBranchSwitch", &[branch]), writable) {
+        if !active && button_text(ui, "HistoryBranchSwitch", format("HistoryBranchSwitch", &[branch]), writable) {
             *choice = Some(Command::Switch(Checkout::Branch(reference.clone())));
         }
         if !active && button(ui, "HistoryBranchWorktree", writable) {
@@ -190,7 +193,7 @@ impl HistoryMenu {
                     .name
                     .strip_prefix("refs/remotes/")
                     .unwrap_or(&upstream.name);
-                if context_menu::item(ui, format("HistoryFastForwardTo", &[name]), None, writable).clicked() {
+                if context_menu::icon_item(ui, MenuIcon::item("HistoryFastForwardTo"), format("HistoryFastForwardTo", &[name]), None, writable).clicked() {
                     *choice = Some(Command::Integrate(
                         Action::Merge {
                             target: upstream.hash.clone(),
@@ -213,7 +216,7 @@ impl HistoryMenu {
         if !active && let Some(current) = snapshot.branch.as_deref() {
             context_menu::separator(ui);
             let integrate = writable && attached && other;
-            if button_text(ui, format("HistoryBranchMerge", &[branch, current]), integrate) {
+            if button_text(ui, "HistoryBranchMerge", format("HistoryBranchMerge", &[branch, current]), integrate) {
                 *choice = Some(Command::Integrate(
                     Action::Merge {
                         target: reference.hash.clone(),
@@ -222,7 +225,7 @@ impl HistoryMenu {
                     "HistoryMerge",
                 ));
             }
-            if button_text(ui, format("HistoryBranchRebase", &[current, branch]), integrate) {
+            if button_text(ui, "HistoryBranchRebase", format("HistoryBranchRebase", &[current, branch]), integrate) {
                 *choice = Some(Command::Integrate(
                     Action::Rebase {
                         target: reference.hash.clone(),
@@ -239,7 +242,7 @@ impl HistoryMenu {
             ui.ctx().copy_text(branch.to_owned());
         }
         context_menu::separator(ui);
-        let delete = context_menu::danger_item(ui, text("BranchManageTitleDeleteBranch"), None, writable && !active);
+        let delete = context_menu::icon_danger_item(ui, MenuIcon::item("BranchManageTitleDeleteBranch"), text("BranchManageTitleDeleteBranch"), None, writable && !active);
         if active {
             delete.on_disabled_hover_text(text("BranchManageCurrent"));
         } else if delete.clicked() {
@@ -259,7 +262,7 @@ impl HistoryMenu {
             Some(local) => {
                 let name = local.name.strip_prefix("refs/heads/").unwrap_or(&local.name);
                 let current = snapshot.branch.as_deref() == Some(name);
-                let switch = context_menu::item(ui, format("HistoryBranchSwitch", &[name]), None, writable && !current);
+                let switch = context_menu::icon_item(ui, MenuIcon::item("HistoryBranchSwitch"), format("HistoryBranchSwitch", &[name]), None, writable && !current);
                 if current {
                     switch.on_disabled_hover_text(format("HistoryRemoteCheckedOut", &[name]));
                 } else if switch.clicked() {
@@ -270,7 +273,7 @@ impl HistoryMenu {
                 }
             }
             None => {
-                if button_text(ui, format("HistoryRemoteCheckout", &[short]), writable) {
+                if button_text(ui, "HistoryRemoteCheckout", format("HistoryRemoteCheckout", &[short]), writable) {
                     *choice = Some(Command::Switch(Checkout::New {
                         name: short.to_owned(),
                         start: remote.clone(),
@@ -289,7 +292,7 @@ impl HistoryMenu {
         // Only a configured remote has a server to delete it on.
         if crate::remotes::split_remote_branch(snapshot, &remote.name).is_some() {
             context_menu::separator(ui);
-            if context_menu::danger_item(ui, text("RemoteBranchDeleteMenu"), None, true).clicked() {
+            if context_menu::icon_danger_item(ui, MenuIcon::item("RemoteBranchDeleteMenu"), text("RemoteBranchDeleteMenu"), None, true).clicked() {
                 *choice = Some(Command::DeleteRemote(remote.clone()));
             }
         }
@@ -308,7 +311,7 @@ impl HistoryMenu {
             self.branch_submenu(ui, label, writable, choice);
         }
         if !grouped.is_empty() {
-            context_menu::submenu(ui, text("HistoryRemoteBranches"), true, |ui| {
+            context_menu::icon_submenu(ui, MenuIcon::item("HistoryRemoteBranches"), text("HistoryRemoteBranches"), true, |ui| {
                 for label in grouped {
                     self.branch_submenu(ui, label, writable, choice);
                 }
@@ -325,7 +328,9 @@ impl HistoryMenu {
         };
         // Branch names are unique per kind; the salt keeps a local and a remote of the same text apart.
         ui.push_id((label.local, label.here, label.name), |ui| {
-            context_menu::submenu(ui, title, true, |ui| {
+            // A local branch shows the branch icon; a remote one the Remotes cloud.
+            let kind = if label.local { Icon::Branch } else { Icon::Glyph(icon::CLOUD) };
+            context_menu::icon_submenu(ui, Some(MenuIcon::Icon(kind)), title, true, |ui| {
                 if label.local {
                     self.local_branch(ui, label, writable, choice);
                 } else {
@@ -338,6 +343,7 @@ impl HistoryMenu {
     /// Order: the branches at this commit, checkout and create, integrate, compare and
     /// export, copy, then Reset last as the destructive action.
     pub(super) fn show(&self, ui: &mut egui::Ui, ready: bool) -> Option<Command> {
+        let _column = context_menu::IconColumn::begin(ui);
         let snapshot = &self.snapshot;
         let target = &self.commit.hash;
         let writable = ready && snapshot.operations.is_empty();
@@ -355,17 +361,17 @@ impl HistoryMenu {
         if self.branches(ui, writable, &mut choice) {
             context_menu::separator(ui);
         }
-        if blocked(context_menu::item(ui, text("HistoryMenuCheckoutCommit"), None, writable)).clicked() {
+        if blocked(context_menu::icon_item(ui, MenuIcon::item("HistoryMenuCheckoutCommit"), text("HistoryMenuCheckoutCommit"), None, writable)).clicked() {
             choice = Some(Command::Checkout);
         }
-        if blocked(context_menu::item(ui, text("RepositoryNewBranch"), None, writable)).clicked() {
+        if blocked(context_menu::icon_item(ui, MenuIcon::item("RepositoryNewBranch"), text("RepositoryNewBranch"), None, writable)).clicked() {
             choice = Some(Command::Create(true));
         }
-        if blocked(context_menu::item(ui, text("RepositoryNewTag"), None, writable)).clicked() {
+        if blocked(context_menu::icon_item(ui, MenuIcon::item("RepositoryNewTag"), text("RepositoryNewTag"), None, writable)).clicked() {
             choice = Some(Command::Create(false));
         }
         context_menu::separator(ui);
-        if blocked(context_menu::item(ui, text("HistoryMergeIntoCurrent"), None, writable && attached && other)).clicked() {
+        if blocked(context_menu::icon_item(ui, MenuIcon::item("HistoryMergeIntoCurrent"), text("HistoryMergeIntoCurrent"), None, writable && attached && other)).clicked() {
             choice = Some(Command::Integrate(
                 Action::Merge {
                     target: target.clone(),
@@ -374,7 +380,7 @@ impl HistoryMenu {
                 "HistoryMerge",
             ));
         }
-        if blocked(context_menu::item(ui, text("HistoryRebaseCurrent"), None, writable && attached && other)).clicked() {
+        if blocked(context_menu::icon_item(ui, MenuIcon::item("HistoryRebaseCurrent"), text("HistoryRebaseCurrent"), None, writable && attached && other)).clicked() {
             choice = Some(Command::Integrate(
                 Action::Rebase {
                     target: target.clone(),
@@ -382,8 +388,9 @@ impl HistoryMenu {
                 "HistoryRebase",
             ));
         }
-        let interactive = context_menu::item(
+        let interactive = context_menu::icon_item(
             ui,
+            MenuIcon::item("HistoryRebaseInteractive"),
             text("HistoryRebaseInteractive"),
             None,
             ready && self.interactive.is_ok(),
@@ -436,7 +443,7 @@ impl HistoryMenu {
             ui.ctx().copy_text(info);
         }
         context_menu::separator(ui);
-        let reset = context_menu::danger_item(ui, text("HistoryResetMenu"), None, writable && attached);
+        let reset = context_menu::icon_danger_item(ui, MenuIcon::item("HistoryResetMenu"), text("HistoryResetMenu"), None, writable && attached);
         let reset = if writable && !attached {
             reset.on_disabled_hover_text(text("HistoryResetNeedsBranch"))
         } else {
@@ -536,6 +543,104 @@ impl Workspace {
                     pane.select_worktree(&commit, snapshot, ctx);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::screenshot_scenes as scenes;
+    use crate::screenshots::{Shot, VARIANTS, WINDOW};
+    use crate::strings::text;
+    use crate::workspace_style::{MENU_ICON, MenuIcon};
+    use eframe::egui;
+
+    /// Where each label's text starts in the open menus, after checking it sits past an icon
+    /// column inside its row: the menu row named `label` (the widest node of that name) and
+    /// the painted text of that name on it.
+    fn label_starts(shot: &mut Shot, labels: &[String]) -> Vec<(String, f32)> {
+        shot.settle();
+        let mut out = shot.frame(vec![]);
+        let nodes = out.platform_output.accesskit_update.take().unwrap().nodes;
+        let texts: Vec<(String, egui::Rect)> = std::mem::take(&mut out.shapes)
+            .into_iter()
+            .filter_map(|clipped| match clipped.shape {
+                egui::Shape::Text(shape) => {
+                    Some((shape.galley.text().to_owned(), shape.galley.rect.translate(shape.pos.to_vec2())))
+                }
+                _ => None,
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        labels
+            .iter()
+            .map(|label| {
+                let row = nodes
+                    .iter()
+                    .filter_map(|(_, node)| (node.label() == Some(label.as_str())).then(|| node.bounds()).flatten())
+                    .max_by(|a, b| a.width().total_cmp(&b.width()))
+                    .unwrap_or_else(|| panic!("no menu row {label:?}"));
+                let (_, rect) = texts
+                    .iter()
+                    .find(|(text, rect)| text == label && rect.center().y > row.y0 as f32 && rect.center().y < row.y1 as f32)
+                    .unwrap_or_else(|| panic!("{label:?} painted no label"));
+                assert!(rect.left() - row.x0 as f32 >= MENU_ICON, "{label:?} has no icon column");
+                (label.clone(), rect.left())
+            })
+            .collect()
+    }
+
+    fn assert_aligned(menu: &str, starts: &[(String, f32)]) {
+        for (label, start) in starts {
+            assert!((start - starts[0].1).abs() <= 0.5, "{menu}: {label} starts at {start}, {} at {}", starts[0].0, starts[0].1);
+        }
+    }
+
+    /// The History commit menu with a branch submenu open, a sidebar stash menu and the Local
+    /// Changes file menu: in each, labels with an icon, without one, of a submenu and of a red
+    /// item start at one x after one icon column. Rows for toolbar actions reuse its icons.
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn context_menus_line_up_their_labels_after_one_icon_column_and_reuse_the_toolbar_icons() {
+        let keys = |keys: &[&str]| keys.iter().map(|key| text(key)).collect::<Vec<_>>();
+        let mut shot = Shot::new(VARIANTS[0], WINDOW);
+        scenes::history_branch_submenus(&mut shot);
+        // Checkout has no icon, New branch the toolbar's, Reset is red without one.
+        let commit = keys(&["HistoryMenuCheckoutCommit", "RepositoryNewBranch", "HistoryRebaseCurrent", "HistoryCopySha", "HistoryResetMenu"]);
+        let mut commit = label_starts(&mut shot, &commit);
+        commit.extend(label_starts(&mut shot, &["origin/main".to_owned()]));
+        assert_aligned("History", &commit);
+        // The origin/main submenu: a red item with an icon among plain ones.
+        let mut remote = vec![crate::strings::format("HistoryBranchSwitch", &["main"])];
+        remote.extend(keys(&["HistoryCopyBranchName", "RemoteBranchDeleteMenu"]));
+        assert_aligned("origin/main", &label_starts(&mut shot, &remote));
+
+        let mut shot = Shot::new(VARIANTS[0], WINDOW);
+        scenes::sidebar_stash_menu(&mut shot);
+        let stash = keys(&["ActionTitleStashApply", "ActionTitleStashPop", "ActionTitleStashDrop"]);
+        assert_aligned("sidebar stash", &label_starts(&mut shot, &stash));
+
+        let mut shot = Shot::new(VARIANTS[0], WINDOW);
+        scenes::local_changes_file_menu(&mut shot);
+        let file = keys(&["CommitStage", "CommitStageAll", "FileMenuOpen", "FileBlameMenu", "FileLfsMenu", "FileDiscardMenu"]);
+        assert_aligned("file", &label_starts(&mut shot, &file));
+
+        // A menu row for a toolbar action paints the toolbar's own icon.
+        for (keys, action) in [
+            (&["ActionTitleFetch", "FetchAllOpen"][..], "Fetch"),
+            (&["RepositoryPull", "SyncPullOnly"][..], "Pull"),
+            (&["RepositoryPush", "SyncPushOnly", "TagPushTo"][..], "Push"),
+            (&["Sync", "Publish"][..], "Sync"),
+            (&["RepositoryNewBranch", "BranchNewMenu"][..], "BranchToolbar"),
+        ] {
+            for key in keys {
+                assert!(MenuIcon::action(action).is_some() && MenuIcon::item(key) == MenuIcon::action(action), "{key}");
+            }
+        }
+        // The same actions as the top menu's rows keep their icons there.
+        use crate::repository_menu::Item;
+        for (item, key) in [(Item::Tag, "RepositoryNewTag"), (Item::Worktree, "RepositoryNewWorktree"), (Item::PruneWorktrees, "RepositoryPruneWorktrees")] {
+            assert_eq!(item.icon(), MenuIcon::item(key), "{key}");
         }
     }
 }

@@ -102,8 +102,7 @@ fn clone_options(ui: &mut egui::Ui, form: &mut Form) {
     ui.indent("clone-options", |ui| {
         ui.horizontal(|ui| {
             let depth_label = ui.label(text("CloneDepth"));
-            let depth = ui
-                .add(egui::TextEdit::singleline(&mut form.depth).desired_width(90.))
+            let depth = crate::workspace_style::text_field(ui, egui::TextEdit::singleline(&mut form.depth).desired_width(90.))
                 .labelled_by(depth_label.id);
             if depth.changed() {
                 // Only a whole number can be typed; 0 is refused by `Form::depth`.
@@ -409,11 +408,10 @@ impl Controller {
                     if self.kind == Kind::Clone {
                         let source_label = ui.label(text("CloneSource"));
                         let source = ui
-                            .add_enabled(
-                                !self.picking,
-                                egui::TextEdit::singleline(&mut form.source)
-                                    .desired_width(f32::INFINITY),
-                            )
+                            .add_enabled_ui(!self.picking, |ui| {
+                                crate::workspace_style::text_field(ui, egui::TextEdit::singleline(&mut form.source).desired_width(f32::INFINITY))
+                            })
+                            .inner
                             .labelled_by(source_label.id);
                         crate::workspace_style::dialog_initial_focus(ui, (), &[&source]);
                     }
@@ -424,11 +422,11 @@ impl Controller {
                     }));
                     ui.horizontal(|ui| {
                         let directory = ui
-                            .add_enabled(
-                                !self.picking,
-                                egui::TextEdit::singleline(&mut form.directory)
-                                    .desired_width((ui.available_width() - 93.).max(45.)),
-                            )
+                            .add_enabled_ui(!self.picking, |ui| {
+                                let width = (ui.available_width() - 93.).max(45.);
+                                crate::workspace_style::text_field(ui, egui::TextEdit::singleline(&mut form.directory).desired_width(width))
+                            })
+                            .inner
                             .labelled_by(directory_label.id);
                         crate::workspace_style::dialog_initial_focus(ui, (), &[&directory]);
                         if ui
@@ -453,10 +451,10 @@ impl Controller {
                     } else {
                         "InitBranch"
                     }));
-                    ui.add_enabled(
-                        !self.picking,
-                        egui::TextEdit::singleline(&mut form.branch).desired_width(f32::INFINITY),
-                    )
+                    ui.add_enabled_ui(!self.picking, |ui| {
+                        crate::workspace_style::text_field(ui, egui::TextEdit::singleline(&mut form.branch).desired_width(f32::INFINITY))
+                    })
+                    .inner
                     .labelled_by(branch_label.id);
                     if self.kind == Kind::Initialize {
                         ui.label(text("InitBranchHelp"));

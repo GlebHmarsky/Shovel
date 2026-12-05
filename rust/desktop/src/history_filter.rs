@@ -260,6 +260,7 @@ fn row(
                 .desired_width(fields * share)
                 .show(ui);
             let response = output.response;
+            crate::workspace_style::text_field_focus(ui, &response);
             name(ui, &response, hint);
             changed |= response.changed();
             // A text field gives up focus on the Esc that closes the bar.

@@ -206,7 +206,12 @@ impl Editor {
         let mut action = None;
         // Order: stage, open and inspect, copy, rules and patches, then Stash and
         // Discard last; hints name the file list's own shortcuts.
-        use crate::context_menu::{danger_item, header, item, keys, separator, submenu};
+        use crate::context_menu::{header, icon_danger_item, icon_item, icon_submenu, item, keys, separator, submenu};
+        use crate::workspace_style::MenuIcon;
+        // An item labelled by the string `key`, with that key's icon.
+        let keyed = |ui: &mut egui::Ui, key: &str, shortcut: Option<&str>, enabled: bool| {
+            icon_item(ui, MenuIcon::item(key), text(key), shortcut, enabled)
+        };
         use egui::{Key, Modifiers};
         crate::context_menu::popup(egui::Popup::new(
             egui::Id::unique("change-file-menu"),
@@ -216,6 +221,7 @@ impl Editor {
         ))
         .open_bool(&mut open)
         .show(|ui| {
+            let _column = crate::context_menu::IconColumn::begin(ui);
             let single = menu.selected.entries.len() == 1;
             let count = menu.selected.entries.len();
             header(ui, strings::plural("FileMenuSelection", count as u64, &[&count.to_string()]));
@@ -224,9 +230,9 @@ impl Editor {
             let stage_keys = text("FileMenuStageKeys");
             let all_keys = keys(ui.ctx(), Modifiers::SHIFT, Key::Enter);
             let discard_keys = keys(ui.ctx(), Modifiers::NONE, Key::Delete);
-            if item(
+            if keyed(
                 ui,
-                text(if staged { "CommitUnstage" } else { "CommitStage" }),
+                if staged { "CommitUnstage" } else { "CommitStage" },
                 Some(&stage_keys),
                 self.working_ready() && menu.selected.entries.iter().any(can_stage),
             )
@@ -235,9 +241,9 @@ impl Editor {
             {
                 action = Some(0);
             }
-            if item(
+            if keyed(
                 ui,
-                text(if staged { "CommitUnstageAll" } else { "CommitStageAll" }),
+                if staged { "CommitUnstageAll" } else { "CommitStageAll" },
                 Some(&all_keys),
                 self.working_ready()
                     && super::file_list::FileList::new(Some(&menu.selected.context), staged)
@@ -250,7 +256,7 @@ impl Editor {
                 action = Some(1);
             }
             separator(ui);
-            if item(ui, text("FileMenuOpen"), Some(&text("FileMenuOpenKeys")), enabled && single && !deleted)
+            if keyed(ui, "FileMenuOpen", Some(&text("FileMenuOpenKeys")), enabled && single && !deleted)
                 .on_hover_text(text("FileMenuOpenHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
@@ -263,7 +269,7 @@ impl Editor {
             {
                 action = Some(12);
             }
-            if item(ui, text("FileMenuExplorer"), None, enabled && single)
+            if keyed(ui, "FileMenuExplorer", None, enabled && single)
                 .on_hover_text(text("FileMenuExplorerHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
@@ -274,7 +280,7 @@ impl Editor {
             {
                 action = Some(13);
             }
-            if item(ui, text("FileExternalDiff"), None, enabled && single && supported)
+            if keyed(ui, "FileExternalDiff", None, enabled && single && supported)
                 .on_hover_text(text("FileDiffToolHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
@@ -296,7 +302,7 @@ impl Editor {
                     menu.selected.context.repository.head.is_some(),
                 ),
             ] {
-                if item(ui, text(key), None, enabled && single && available)
+                if keyed(ui, key, None, enabled && single && available)
                     .on_hover_text(text("FileHistoryHelp"))
                     .on_disabled_hover_text(if !enabled {
                         reason.clone()
@@ -312,14 +318,14 @@ impl Editor {
             }
             separator(ui);
             let any = !menu.selected.entries.is_empty();
-            if item(ui, text("FileMenuCopy"), Some(&text("FileMenuCopyKeys")), any).clicked() {
+            if keyed(ui, "FileMenuCopy", Some(&text("FileMenuCopyKeys")), any).clicked() {
                 action = Some(2);
             }
-            if item(ui, text("FileMenuCopyFull"), Some(&text("FileMenuCopyFullKeys")), any).clicked() {
+            if keyed(ui, "FileMenuCopyFull", Some(&text("FileMenuCopyFullKeys")), any).clicked() {
                 action = Some(3);
             }
             separator(ui);
-            if item(ui, text("FilePatchMenu"), None, enabled && supported)
+            if keyed(ui, "FilePatchMenu", None, enabled && supported)
                 .on_hover_text(text("FilePatchHelp"))
                 .on_disabled_hover_text(if !enabled {
                     reason.clone()
@@ -335,7 +341,7 @@ impl Editor {
                 .entries
                 .iter()
                 .all(|e| e.group == Group::Untracked);
-            submenu(ui, text("FileIgnoreMenu"), enabled && supported && untracked, |ui| {
+            icon_submenu(ui, MenuIcon::item("FileIgnoreMenu"), text("FileIgnoreMenu"), enabled && supported && untracked, |ui| {
                 if item(ui, text("FileIgnorePaths"), None, true)
                     .on_hover_text(text("FileIgnoreHelp"))
                     .clicked()
@@ -389,8 +395,9 @@ impl Editor {
             } else {
                 "ActionSequence"
             };
-            if item(
+            if icon_item(
                 ui,
+                MenuIcon::item("FileStashLabel"),
                 strings::format("FileStashLabel", &[&menu.selected.entries.len().to_string()]),
                 None,
                 enabled
@@ -407,8 +414,9 @@ impl Editor {
             {
                 action = Some(5);
             }
-            if danger_item(
+            if icon_danger_item(
                 ui,
+                MenuIcon::item("FileDiscardMenu"),
                 text("FileDiscardMenu"),
                 Some(&discard_keys),
                 enabled && supported,
@@ -729,9 +737,9 @@ impl Editor {
                     }
                     stash.then(|| {
                         let label = ui.label(text("StashMessage"));
-                        let field = ui
-                            .add(
-                                egui::TextEdit::singleline(&mut confirmation.message)
+                        let field = crate::workspace_style::text_field(
+                            ui,
+                            egui::TextEdit::singleline(&mut confirmation.message)
                                     .char_limit(4096)
                                     .hint_text(text("StashMessage")),
                             )

@@ -822,6 +822,29 @@ fn current_dialog_key() -> egui::Id {
     egui::Id::unique("current-dialog-initial-focus")
 }
 
+/// The outline of a focused text field: the theme's focus color, as on focused buttons.
+/// egui outlines a focused field in `selection.stroke`, which is also the selected-text
+/// color (white in every theme), so Light's white field showed no outline at all.
+pub fn text_field_focus_stroke(ui: &egui::Ui) -> Stroke {
+    Stroke::new(1., Palette::current(ui).focus)
+}
+
+/// Over a framed text field `response` that has focus, paints [`text_field_focus_stroke`]
+/// on its border. Every framed `TextEdit` goes through this or [`text_field`].
+pub fn text_field_focus(ui: &egui::Ui, response: &egui::Response) {
+    if response.has_focus() {
+        let radius = ui.visuals().widgets.active.corner_radius;
+        ui.painter().rect_stroke(response.rect, radius, text_field_focus_stroke(ui), egui::StrokeKind::Inside);
+    }
+}
+
+/// `ui.add(edit)` for a framed text field, with its focus outline ([`text_field_focus`]).
+pub fn text_field(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
+    let response = ui.add(edit);
+    text_field_focus(ui, &response);
+    response
+}
+
 /// Inside `show_dialog`: focuses the first enabled candidate once when the
 /// dialog opens, and again whenever `key` changes (a dialog that swaps forms).
 /// List the safe default first; never a destructive action.
@@ -1309,7 +1332,8 @@ pub fn options_menu(
         .min_size(egui::vec2(16., TOOLBAR_HEIGHT))
         .frame_when_inactive(false);
     let response = ui.add(button);
-    crate::context_menu::dropdown(&response, content);
+    // Every toolbar dropdown has the menus' icon column.
+    crate::context_menu::dropdown(&response, |ui| crate::context_menu::with_icons(ui, content));
     let p = Palette::current(ui);
     let color = if ui.is_enabled() { p.text } else { p.disabled };
     paint_icon(ui, response.rect.center(), icon::CARET_DOWN, OPTIONS_CARET, color);
@@ -1389,6 +1413,8 @@ pub enum MenuIcon {
     Fetch,
     Pull,
     Push,
+    /// The toolbar's Sync arrows ([`paint_sync_icon`]).
+    Sync,
 }
 
 impl MenuIcon {
@@ -1406,6 +1432,73 @@ impl MenuIcon {
             "Fetch" => Self::Fetch,
             "Pull" => Self::Pull,
             "Push" => Self::Push,
+            "Sync" => Self::Sync,
+            _ => return None,
+        })
+    }
+
+    /// The icon of a context or dropdown menu item by its label's string key, the same in every
+    /// menu: the toolbar's icon for a toolbar action ([`Self::action`]), a Phosphor glyph only
+    /// where one is clearly recognizable, otherwise `None` (an empty slot). The top menu bar's
+    /// rows keep their own table (`repository_menu::Item::icon`), with the same choices.
+    pub fn item(key: &str) -> Option<Self> {
+        let action = match key {
+            "ActionTitleFetch" | "FetchAllOpen" => "Fetch",
+            "RepositoryPull" | "SyncPullOnly" => "Pull",
+            // Pushing a tag or forcing a push is still a push.
+            "RepositoryPush" | "SyncPushOnly" | "TagPushTo" | "ForcePushOffer" => "Push",
+            "Sync" | "Publish" => "Sync",
+            "RepositoryNewBranch" | "BranchNewMenu" => "BranchToolbar",
+            // A submodule or worktree opens as a repository tab.
+            "SidebarOpenSubmodule" | "WorktreeOpen" => "OpenRepository",
+            _ => "",
+        };
+        if let Some(icon) = Self::action(action) {
+            return Some(icon);
+        }
+        Some(match key {
+            "RepositoryNewTag" => Self::glyph(icon::TAG),
+            "RepositoryNewWorktree" | "HistoryBranchWorktree" => Self::Icon(Icon::Worktree),
+            "SubmoduleAddMenu" => Self::Icon(Icon::Submarine),
+            "RepositoryPruneWorktrees" => Self::glyph(icon::BROOM),
+            "HistoryMergeIntoCurrent" | "HistoryBranchMerge" => Self::glyph(icon::GIT_MERGE),
+            "HistoryCherryPick" => Self::glyph(icon::CHERRIES),
+            "HistoryMenuRevertCommit" => Self::glyph(icon::ARROW_COUNTER_CLOCKWISE),
+            "HistoryFastForwardTo" => Self::glyph(icon::FAST_FORWARD),
+            "HistoryCompareWorktree" | "FileExternalDiff" => Self::glyph(icon::GIT_DIFF),
+            "HistoryExportPatch" | "FilePatchMenu" => Self::glyph(icon::EXPORT),
+            "HistoryCopySha" | "HistoryCopyInfo" | "HistoryCopyBranchName" | "FileMenuCopy" | "FileMenuCopyFull" => {
+                Self::glyph(icon::COPY)
+            }
+            "HistoryRenameBranch" => Self::glyph(icon::PENCIL_SIMPLE),
+            "HistoryRemoteBranches" => Self::glyph(icon::CLOUD),
+            "BranchManageTitleSetUpstream" => Self::glyph(icon::LINK),
+            "BranchManageTitleUnsetUpstream" => Self::glyph(icon::LINK_BREAK),
+            "SidebarLocate" => Self::glyph(icon::CROSSHAIR),
+            "CommitStage" | "LineStage" => Self::glyph(icon::PLUS),
+            "CommitUnstage" | "LineUnstage" => Self::glyph(icon::MINUS),
+            "FileMenuOpen" => Self::glyph(icon::ARROW_SQUARE_OUT),
+            "FileHistoryMenu" => Self::glyph(icon::CLOCK_COUNTER_CLOCKWISE),
+            "FileIgnoreMenu" => Self::glyph(icon::EYE_SLASH),
+            "FileStashLabel" => Self::glyph(icon::STACK_PLUS),
+            "FetchOptions" | "PullOptions" | "PushOptions" | "SyncOptions" => Self::glyph(icon::GEAR),
+            // The top menus' and the toolbar's own icons for the same actions.
+            "RefreshRepository" => Self::glyph(icon::ARROW_CLOCKWISE),
+            "RepositoryOpenExplorer" | "FileMenuExplorer" => Self::glyph(icon::ARROW_BEND_UP_RIGHT),
+            "RepositoryOpenConsole" => Self::glyph(icon::TERMINAL_WINDOW),
+            "MoveLeft" => Self::glyph(icon::ARROW_LEFT),
+            "MoveRight" => Self::glyph(icon::ARROW_RIGHT),
+            "CloseTab" => Self::glyph(icon::X),
+            // Destructive: deleting, removing, dropping or discarding.
+            "BranchManageTitleDeleteBranch"
+            | "RemoteBranchDeleteMenu"
+            | "TagDeleteMenu"
+            | "WorktreeRemoveMenu"
+            | "SubmoduleRemoveMenu"
+            | "ActionTitleStashDrop"
+            | "StashDropManyMenu"
+            | "FileDiscardMenu"
+            | "LineDiscard" => Self::glyph(icon::TRASH),
             _ => return None,
         })
     }
@@ -1420,18 +1513,20 @@ impl MenuIcon {
             Self::Fetch => network_arrow_scaled(ui.painter(), origin, scale, color, true, false),
             Self::Pull => network_arrow_scaled(ui.painter(), origin, scale, color, false, false),
             Self::Push => network_arrow_scaled(ui.painter(), origin, scale, color, false, true),
+            Self::Sync => sync_icon_scaled(ui.painter(), center, scale, color),
         }
     }
 
     /// The icon column cell of a menu item: [`MENU_ICON`] square, empty for `None`, so every
     /// label in the menu starts at the same place. It paints in the item's text color, which
-    /// follows hover, high contrast and a disabled item's fade.
-    pub fn cell(icon: Option<Self>) -> egui::Atom<'static> {
+    /// follows hover, high contrast and a disabled item's fade, or `color` when given: a
+    /// destructive item's red, like its label.
+    pub fn cell(icon: Option<Self>, color: Option<Color32>) -> egui::Atom<'static> {
         egui::AtomKind::closure(move |_, _| {
             let size = egui::Vec2::splat(MENU_ICON);
             let paint = move |ui: &egui::Ui, args: egui::AtomPaintArgs| {
                 if let Some(icon) = icon {
-                    icon.paint(ui, args.rect.center(), MENU_ICON, args.fallback_text_color);
+                    icon.paint(ui, args.rect.center(), MENU_ICON, color.unwrap_or(args.fallback_text_color));
                 }
             };
             egui::IntoSizedResult {
@@ -1446,9 +1541,14 @@ impl MenuIcon {
 /// The Sync icon, centred on `center`: the Pull arrow and the Push arrow at three quarters size,
 /// one down at the upper left and one up at the lower right, as one flat shape.
 pub fn paint_sync_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
-    let origin = center - egui::vec2(10., 10.);
-    let down = network_arrow_outline(origin, 0.75, false);
-    let up = network_arrow_outline(origin + egui::vec2(5., 5.), 0.75, true);
+    sync_icon_scaled(painter, center, 1., color);
+}
+
+/// [`paint_sync_icon`] in a box `20 * scale` points square.
+fn sync_icon_scaled(painter: &egui::Painter, center: egui::Pos2, scale: f32, color: Color32) {
+    let origin = center - egui::Vec2::splat(10. * scale);
+    let down = network_arrow_outline(origin, 0.75 * scale, false);
+    let up = network_arrow_outline(origin + egui::Vec2::splat(5. * scale), 0.75 * scale, true);
     painter.add(flat_polygons(&[down, up], color, painter.pixels_per_point()));
 }
 
@@ -1563,20 +1663,28 @@ pub mod icon {
     pub const ARROW_BEND_UP_RIGHT: char = '\u{e026}';
     pub const ARROW_CIRCLE_UP: char = '\u{e030}';
     pub const ARROW_CLOCKWISE: char = '\u{e036}';
+    pub const ARROW_COUNTER_CLOCKWISE: char = '\u{e038}';
     pub const ARROW_DOWN: char = '\u{e03e}';
+    pub const ARROW_LEFT: char = '\u{e058}';
     pub const ARROW_RIGHT: char = '\u{e06c}';
-    pub const ARROW_U_DOWN_LEFT: char = '\u{e07e}';
+    pub const ARROW_SQUARE_OUT: char = '\u{e5de}';
     pub const ARROW_UP: char = '\u{e08e}';
+    pub const ARROW_U_DOWN_LEFT: char = '\u{e07e}';
     pub const BROOM: char = '\u{ec54}';
     pub const CARET_DOWN: char = '\u{e136}';
     pub const CARET_RIGHT: char = '\u{e13a}';
     pub const CHECK: char = '\u{e182}';
+    pub const CHERRIES: char = '\u{e830}';
     pub const CIRCLE_HALF: char = '\u{e18c}';
     pub const CLOCK_COUNTER_CLOCKWISE: char = '\u{e1a0}';
     pub const CLOUD: char = '\u{e1aa}';
     pub const CLOUD_ARROW_DOWN: char = '\u{e1ac}';
     pub const COPY: char = '\u{e1ca}';
+    pub const CROSSHAIR: char = '\u{e1d6}';
     pub const DOTS_SIX_VERTICAL: char = '\u{eae2}';
+    pub const EXPORT: char = '\u{eaf0}';
+    pub const EYE_SLASH: char = '\u{e224}';
+    pub const FAST_FORWARD: char = '\u{e6a6}';
     pub const FILE: char = '\u{e230}';
     pub const FILE_TEXT: char = '\u{e23a}';
     pub const FOLDER: char = '\u{e24a}';
@@ -1584,12 +1692,18 @@ pub mod icon {
     pub const FOLDER_PLUS: char = '\u{e258}';
     pub const FUNNEL: char = '\u{e266}';
     pub const GEAR: char = '\u{e270}';
+    pub const GIT_DIFF: char = '\u{e27c}';
+    pub const GIT_MERGE: char = '\u{e280}';
     pub const KEYBOARD: char = '\u{e2d8}';
+    pub const LINK: char = '\u{e2e2}';
+    pub const LINK_BREAK: char = '\u{e2e4}';
     pub const LIST: char = '\u{e2f0}';
     pub const LIST_CHECKS: char = '\u{eadc}';
     pub const MAGNIFYING_GLASS: char = '\u{e30c}';
     pub const MINUS: char = '\u{e32a}';
     pub const MOON: char = '\u{e330}';
+    pub const PENCIL_SIMPLE: char = '\u{e3b4}';
+    pub const PLUS: char = '\u{e3d4}';
     pub const PROHIBIT: char = '\u{e3de}';
     pub const PULSE: char = '\u{e000}';
     pub const SQUARE: char = '\u{e45e}';
@@ -1598,6 +1712,7 @@ pub mod icon {
     pub const SUN: char = '\u{e472}';
     pub const TAG: char = '\u{e478}';
     pub const TERMINAL_WINDOW: char = '\u{eae8}';
+    pub const TRASH: char = '\u{e4a6}';
     pub const TREE_VIEW: char = '\u{ee48}';
     pub const X: char = '\u{e4f6}';
 
@@ -1610,9 +1725,11 @@ pub mod icon {
     ];
     /// The glyphs only menus use, at [`super::MENU_ICON`].
     #[cfg(test)]
-    pub const MENU: [char; 15] = [
-        ARROW_CIRCLE_UP, ARROW_CLOCKWISE, BROOM, CIRCLE_HALF, CLOCK_COUNTER_CLOCKWISE, CLOUD_ARROW_DOWN, FILE_TEXT,
-        FOLDER_PLUS, FUNNEL, GEAR, KEYBOARD, MOON, PULSE, STACK_PLUS, SUN,
+    pub const MENU: [char; 30] = [
+        ARROW_CIRCLE_UP, ARROW_CLOCKWISE, ARROW_COUNTER_CLOCKWISE, ARROW_LEFT, ARROW_SQUARE_OUT, BROOM, CHERRIES, CIRCLE_HALF,
+        CLOCK_COUNTER_CLOCKWISE, CLOUD_ARROW_DOWN, CROSSHAIR, EXPORT, EYE_SLASH, FAST_FORWARD, FILE_TEXT, FOLDER_PLUS,
+        FUNNEL, GEAR, GIT_DIFF, GIT_MERGE, KEYBOARD, LINK, LINK_BREAK, MOON,
+        PENCIL_SIMPLE, PLUS, PULSE, STACK_PLUS, SUN, TRASH,
     ];
 }
 
@@ -2015,6 +2132,54 @@ mod contrast_tests {
         };
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// A focused text field's last outline is the focus color, distinct from the field and the
+    /// panel around it, in Light, Dark and both high contrast schemes; selected text keeps its
+    /// own color.
+    #[test]
+    fn a_focused_text_field_shows_a_visible_outline_in_every_theme() {
+        let themes = [
+            ("Light", true, Palette::for_mode(false)),
+            ("Dark", false, Palette::for_mode(true)),
+            ("Aquatic", false, Palette::for_mode(true).with_contrast(ContrastColors::AQUATIC)),
+            ("Desert", true, Palette::for_mode(false).with_contrast(ContrastColors::DESERT)),
+        ];
+        for (name, light, p) in themes {
+            let ctx = egui::Context::default();
+            apply_palette(&ctx, light, p);
+            let id = egui::Id::unique("focused-text-field-test");
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            let mut text = "beacon".to_owned();
+            let mut rect = egui::Rect::NOTHING;
+            let mut fill = Color32::TRANSPARENT;
+            let mut output = None;
+            for _ in 0..2 {
+                let out = ctx.run_ui(Default::default(), |ui| {
+                    let response = text_field(ui, egui::TextEdit::singleline(&mut text).id(id));
+                    assert!(response.has_focus(), "{name}: the field has no focus");
+                    (rect, fill) = (response.rect, ui.visuals().text_edit_bg_color());
+                });
+                if let Some(previous) = output.replace(out) {
+                    egui::FullOutput::drop_without_applying_deltas(previous);
+                }
+            }
+            let mut out = output.unwrap();
+            let outline = std::mem::take(&mut out.shapes)
+                .into_iter()
+                .rev()
+                .find_map(|clipped| match clipped.shape {
+                    egui::Shape::Rect(shape) if shape.rect == rect && shape.stroke.width > 0. => Some(shape.stroke.color),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{name}: no outline"));
+            out.drop_without_applying_deltas();
+            assert_eq!(outline, p.focus, "{name}");
+            for under in [fill, p.panel, p.canvas] {
+                assert!(ratio(outline, under) >= 3., "{name}: outline {outline:?} on {under:?} has contrast {:.2}", ratio(outline, under));
+            }
+            assert_eq!(ctx.global_style().visuals.selection.stroke.color, p.selection_text, "{name}: selected text changed");
+        }
     }
 
     /// Each text, icon and flat shape `paint` draws with the pointer resting on it (or not),
@@ -2543,6 +2708,7 @@ mod icon_tests {
             ("Push".into(), Box::new(move |ui, color| network_arrow(ui.painter(), center, color, false, true))),
             ("Menu Pull".into(), Box::new(move |ui, color| MenuIcon::Pull.paint(ui, center, MENU_ICON, color))),
             ("Menu Push".into(), Box::new(move |ui, color| MenuIcon::Push.paint(ui, center, MENU_ICON, color))),
+            ("Menu Sync".into(), Box::new(move |ui, color| MenuIcon::Sync.paint(ui, center, MENU_ICON, color))),
             ("Options caret".into(), Box::new(move |ui, color| paint_icon(ui, center, icon::CARET_DOWN, OPTIONS_CARET, color))),
         ];
         // Shovel's own icons at the History label, row and toolbar sizes.

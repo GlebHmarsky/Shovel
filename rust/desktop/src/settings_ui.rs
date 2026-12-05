@@ -509,7 +509,8 @@ fn history(ui: &mut egui::Ui, values: &mut Settings) {
         }
     });
     form_row(ui, "SettingsGiteaServer", |ui, label| {
-        ui.add(
+        crate::workspace_style::text_field(
+            ui,
             egui::TextEdit::singleline(&mut avatars.site)
                 .desired_width(f32::INFINITY)
                 .char_limit(2048),
@@ -609,7 +610,8 @@ fn tools(ui: &mut egui::Ui, values: &mut Settings) {
                     .unwrap_or("")
                     .to_owned();
                 form_row(ui, name, |ui, label| {
-                    ui.add(
+                    crate::workspace_style::text_field(
+                        ui,
                         egui::TextEdit::singleline(&mut path)
                             .desired_width(f32::INFINITY)
                             .hint_text(text("SettingsAutoDetect"))
@@ -634,18 +636,20 @@ fn tools(ui: &mut egui::Ui, values: &mut Settings) {
     });
     if tool.mode == 1 {
         form_row(ui, "SettingsMergeName", |ui, label| {
-            ui.add(egui::TextEdit::singleline(&mut tool.tool_name).desired_width(f32::INFINITY))
+            crate::workspace_style::text_field(ui, egui::TextEdit::singleline(&mut tool.tool_name).desired_width(f32::INFINITY))
                 .labelled_by(label);
         });
         form_row(ui, "SettingsMergeExecutable", |ui, label| {
-            ui.add(
+            crate::workspace_style::text_field(
+                ui,
                 egui::TextEdit::singleline(&mut tool.executable_path).desired_width(f32::INFINITY),
             )
             .labelled_by(label);
         });
     } else if tool.mode == 2 {
         form_row(ui, "SettingsMergeCommand", |ui, label| {
-            ui.add(
+            crate::workspace_style::text_field(
+                ui,
                 egui::TextEdit::multiline(&mut tool.command)
                     .desired_width(f32::INFINITY)
                     .desired_rows(3),

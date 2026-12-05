@@ -430,13 +430,13 @@ impl Controller {
             let force = super::force_push::diverged_target(snapshot, &self.divergence.state);
             ui.add_enabled_ui(available && !running, |ui| {
                 workspace_style::options_menu(ui, text("SyncMenu"), |ui| {
-                    use crate::context_menu::{danger_item, item, separator, submenu};
+                    use crate::{context_menu::{icon_danger_item, icon_item, separator, submenu}, workspace_style::MenuIcon};
                     for (key, entry) in [
                         ("SyncPullOnly", MenuChoice::Pull),
                         ("SyncPushOnly", MenuChoice::Push),
                         ("SyncOptions", MenuChoice::Options),
                     ] {
-                        if item(ui, text(key), None, true).clicked() {
+                        if icon_item(ui, MenuIcon::item(key), text(key), None, true).clicked() {
                             choice = Some(entry);
                         }
                     }
@@ -450,7 +450,7 @@ impl Controller {
                     }
                     // Replacing remote commits is the destructive choice: last, in red.
                     separator(ui);
-                    let forced = danger_item(ui, text("ForcePushOffer"), None, force.is_some())
+                    let forced = icon_danger_item(ui, MenuIcon::item("ForcePushOffer"), text("ForcePushOffer"), None, force.is_some())
                         .on_disabled_hover_text(text("ForcePushMenuDisabled"));
                     if forced.clicked()
                         && let Some(target) = force.clone()

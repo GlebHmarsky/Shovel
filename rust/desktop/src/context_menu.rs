@@ -11,9 +11,10 @@
 //! menu closes any other, because egui keeps one context menu open per viewport and a
 //! right click elsewhere is a click outside the open one.
 //!
-//! A menu shown inside [`with_icons`] (the top menu bar's) has an icon column before its
-//! labels: every item, choice and submenu gets a [`MenuIcon::cell`], empty where no icon
-//! fits, so all labels line up. Menus outside it keep no column.
+//! A menu shown inside [`with_icons`] (the top menu bar, [`show_icons`] context menus and
+//! the toolbar dropdowns) has an icon column before its labels: every item, choice and
+//! submenu gets a [`MenuIcon::cell`], empty where no icon fits, so all labels line up. A
+//! destructive item paints its icon red like its label. Menus outside it keep no column.
 use crate::workspace_style::MenuIcon;
 use eframe::egui::{self, IntoAtoms, PopupCloseBehavior};
 
@@ -26,12 +27,29 @@ fn icon_column_id() -> egui::Id {
 /// Shows `add` with an icon column: items inside it, in submenus too, start with an icon
 /// cell, given or empty.
 pub fn with_icons<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let id = icon_column_id();
-    let depth = ui.ctx().data(|d| d.get_temp::<u32>(id)).unwrap_or(0);
-    ui.ctx().data_mut(|d| d.insert_temp(id, depth + 1));
-    let inner = add(ui);
-    ui.ctx().data_mut(|d| d.insert_temp(id, depth));
-    inner
+    let _column = IconColumn::begin(ui);
+    add(ui)
+}
+
+/// The icon column from here to the end of the enclosing block, for a menu body too long to
+/// wrap in [`with_icons`]: `let _column = IconColumn::begin(ui);`.
+pub struct IconColumn(egui::Context);
+
+impl IconColumn {
+    pub fn begin(ui: &egui::Ui) -> Self {
+        let id = icon_column_id();
+        let depth = ui.ctx().data(|d| d.get_temp::<u32>(id)).unwrap_or(0);
+        ui.ctx().data_mut(|d| d.insert_temp(id, depth + 1));
+        Self(ui.ctx().clone())
+    }
+}
+
+impl Drop for IconColumn {
+    fn drop(&mut self) {
+        let id = icon_column_id();
+        let depth = self.0.data(|d| d.get_temp::<u32>(id)).unwrap_or(1);
+        self.0.data_mut(|d| d.insert_temp(id, depth.saturating_sub(1)));
+    }
 }
 
 fn icon_column(ui: &egui::Ui) -> bool {
@@ -40,9 +58,19 @@ fn icon_column(ui: &egui::Ui) -> bool {
 
 /// The label's atoms: the icon cell first when the column is on.
 fn atoms(ui: &egui::Ui, icon: Option<MenuIcon>, text: impl Into<egui::WidgetText>) -> egui::Atoms<'static> {
+    colored_atoms(ui, icon, None, text)
+}
+
+/// [`atoms`] with the icon painted in `color` when given.
+fn colored_atoms(
+    ui: &egui::Ui,
+    icon: Option<MenuIcon>,
+    color: Option<egui::Color32>,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Atoms<'static> {
     let text: egui::WidgetText = text.into();
     if icon.is_some() || icon_column(ui) {
-        (MenuIcon::cell(icon), text).into_atoms()
+        (MenuIcon::cell(icon, color), text).into_atoms()
     } else {
         text.into_atoms()
     }
@@ -75,6 +103,11 @@ pub fn dropdown<R>(response: &egui::Response, add: impl FnOnce(&mut egui::Ui) ->
     popup(egui::Popup::menu(response).align(egui::RectAlign::BOTTOM_START))
         .show(add)
         .map(|inner| inner.inner)
+}
+
+/// [`show`] with the icon column ([`with_icons`]).
+pub fn show_icons<R>(response: &egui::Response, add: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    show(response, |ui| with_icons(ui, add))
 }
 
 /// Gives a menu popup anchored elsewhere (such as the Local Changes file menu, which
@@ -117,6 +150,17 @@ pub fn danger_item(
     enabled: bool,
 ) -> egui::Response {
     add(ui, None, label.into(), shortcut, enabled, true)
+}
+
+/// A [`danger_item`] with `icon` in the icon column, red like its label.
+pub fn icon_danger_item(
+    ui: &mut egui::Ui,
+    icon: Option<MenuIcon>,
+    label: impl Into<String>,
+    shortcut: Option<&str>,
+    enabled: bool,
+) -> egui::Response {
+    add(ui, icon, label.into(), shortcut, enabled, true)
 }
 
 /// One of several exclusive options, highlighted and spoken as selected when it is the
@@ -208,12 +252,13 @@ fn add(
 ) -> egui::Response {
     // High contrast has no red: the item keeps the system text colors, so hover shows it in
     // highlight text on the highlight like every other item.
-    let text = if danger && enabled && !crate::workspace_style::Palette::current(ui).high_contrast {
-        egui::RichText::new(&label).color(ui.visuals().error_fg_color)
-    } else {
-        egui::RichText::new(&label)
+    let red = (danger && enabled && !crate::workspace_style::Palette::current(ui).high_contrast)
+        .then(|| ui.visuals().error_fg_color);
+    let text = match red {
+        Some(red) => egui::RichText::new(&label).color(red),
+        None => egui::RichText::new(&label),
     };
-    let mut button = egui::Button::new(atoms(ui, icon, text));
+    let mut button = egui::Button::new(colored_atoms(ui, icon, red, text));
     if let Some(shortcut) = shortcut {
         // Pushed after a growing gap, so it ends at the item's right edge in weak text.
         button = button.shortcut_text(shortcut);
