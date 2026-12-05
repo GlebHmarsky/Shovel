@@ -624,7 +624,7 @@ const RECENT_INSET: f32 = 3.;
 /// text and the counter never run under it.
 const SUBJECT_TRAILING: f32 = RECENT_INSET + RECENT_BUTTON + 2.;
 
-/// The subject: any length, with its length against the recommended 50 ("12/50") at the
+/// The subject: any length, with the characters left of the recommended 50 ("38", "-3") at the
 /// text field's right edge, and right of it, still inside the box, the recent-messages
 /// button. Typed text never runs under the counter or the button.
 fn subject_field(
@@ -641,8 +641,8 @@ fn subject_field(
             .x
     };
     let gap = ui.spacing().item_spacing.x;
-    // Room for "999/50"; a longer count widens it in the next frame.
-    let counter = measure(ui, &subject_counter(999)).max(measure(ui, &subject_counter(value.chars().count())));
+    // Room for "-999"; a longer count widens it in the next frame.
+    let counter = measure(ui, &subject_counter(1049)).max(measure(ui, &subject_counter(value.chars().count())));
     let reserve = (FIELD_MARGIN.x + gap + counter).ceil().min(f32::from(i8::MAX));
     let full = ui.available_rect_before_wrap();
     let room = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - SUBJECT_TRAILING, full.bottom()));
@@ -706,9 +706,9 @@ fn recent_button(ui: &mut egui::Ui, field: egui::Rect) -> egui::Response {
     response.on_hover_text(label)
 }
 
-/// The subject's length against the recommended 50: "12/50".
+/// The characters left of the recommended 50, counting below zero past it: "38", "0", "-3".
 fn subject_counter(length: usize) -> String {
-    format!("{length}/{SUBJECT_RECOMMENDED}")
+    (SUBJECT_RECOMMENDED as i64 - length as i64).to_string()
 }
 
 /// A quiet grey up to 50, then yellow-orange, and red past 72 (50 + 22). High contrast

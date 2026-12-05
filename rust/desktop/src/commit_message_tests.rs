@@ -237,12 +237,12 @@ fn enter_backspace_and_a_pasted_message_move_between_subject_and_description() {
     assert_eq!(h.editor.draft.description, "Body.It pulses twice.\nThen waits.");
     // The commit message is the subject, a blank line and the description.
     assert_eq!(h.editor.draft.message(), "Fix the beacon!\n\nBody.It pulses twice.\nThen waits.");
-    // The subject's length against the recommended 50, inside the subject at its right.
+    // The characters left of the recommended 50, inside the subject at its right.
     let out = released(h.render(vec![]));
     let subject = node(&out, egui::Role::TextInput, None);
     assert!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
-        if t.galley.text() == "15/50" && subject.contains_rect(t.visual_bounding_rect())
-            && t.visual_bounding_rect().center().x > subject.center().x)), "15/50 in {subject:?}");
+        if t.galley.text() == "35" && subject.contains_rect(t.visual_bounding_rect())
+            && t.visual_bounding_rect().center().x > subject.center().x)), "35 in {subject:?}");
 }
 
 /// The labels of the buttons drawn in `out`, top to bottom: popup rows are buttons named by their text.

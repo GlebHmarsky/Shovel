@@ -553,7 +553,7 @@
   "CommitUnresolved": "Resolve and stage all conflicted files before committing.",
   "CommitNothingStaged": "Stage changes before committing.",
   "CommitReady": "Saves the staged changes. Hold Shift to also push.",
-  "CommitCharactersRemaining": "Subject length. Keep it within 50 characters; a longer subject is allowed.",
+  "CommitCharactersRemaining": "Characters left of the recommended 50. A longer subject is allowed; the count goes below zero.",
   "CommitDraftHelp": "Message retained while this repository tab remains open.",
   "CommitAmendTarget": "Replace commit {0}. This rewrites its hash.",
   "CommitAmend": "Amend",

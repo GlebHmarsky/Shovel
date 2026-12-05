@@ -12,8 +12,8 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     h.editor.files_width = 900.;
     h.stage("one.txt");
     h.until(|e| !e.action_busy());
-    // The subject counter counts from 50 inside the field: hidden while empty, grey up to
-    // 50, yellow-orange from 51 and red from 73, and it never limits typing.
+    // The subject counter counts down from 50 inside the field and below zero past it:
+    // hidden while empty, grey up to 50, yellow-orange from 51 and red from 73; it never limits typing.
     let counter = |h: &mut Harness, subject: &str| {
         h.editor.draft.subject = subject.into();
         let out = released(h.render(vec![]));
@@ -25,7 +25,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
             egui::Shape::Text(s) if field.contains_rect(s.visual_bounding_rect()) => Some(s),
             _ => None,
         });
-        let count = texts.find(|s| s.galley.text().ends_with("/50"))?;
+        let count = texts.find(|s| s.galley.text().parse::<i64>().is_ok() && s.galley.text() != subject)?;
         // Right of the typed text, which ends before it.
         let rect = count.visual_bounding_rect();
         assert!(rect.left() > field.center().x && field.right() - rect.right() < 12., "{rect:?} in {field:?}");
@@ -39,7 +39,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     assert_eq!(counter(&mut h, ""), None);
     let [(quiet, grey), (at, grey_too), (warn, orange), (still, orange_too), (over, red)] =
         [10, 50, 51, 72, 73].map(|length| counter(&mut h, &"S".repeat(length)).unwrap());
-    assert_eq!([&*quiet, &*at, &*warn, &*still, &*over], ["10/50", "50/50", "51/50", "72/50", "73/50"]);
+    assert_eq!([&*quiet, &*at, &*warn, &*still, &*over], ["40", "0", "-1", "-22", "-23"]);
     let palette = crate::workspace_style::Palette::current_in(&h.ctx);
     assert!(grey == palette.disabled && grey_too == grey);
     assert!(orange == orange_too && orange != grey && red != orange && red != grey);
@@ -50,7 +50,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     let out = released(h.render(vec![]));
     assert_eq!(h.editor.draft.subject, legacy_subject);
     assert!(out.shapes.iter().any(
-        |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "82/50")
+        |shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-32")
     ));
     let tree = out.platform_output.accesskit_update.as_ref().unwrap();
     let filter = text("CommitFilterName");
@@ -93,7 +93,7 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     assert!(
         out.shapes
             .iter()
-            .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "82/50"))
+            .any(|shape| matches!(&shape.shape, egui::Shape::Text(s) if s.galley.text() == "-32"))
     );
     h.select_all();
     h.render(vec![egui::Event::Paste("é".repeat(90))])
