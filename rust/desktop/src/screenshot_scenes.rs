@@ -85,6 +85,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "header-idle", size: WINDOW, build: header_idle },
     Scene { name: "header-pull-progress", size: WINDOW, build: header_pull_progress },
     Scene { name: "header-sync-pushing", size: WINDOW, build: header_sync_pushing },
+    Scene { name: "header-waiting", size: WINDOW, build: header_waiting },
     Scene { name: "header-housekeeping", size: WINDOW, build: header_housekeeping },
     Scene { name: "sync-running-busy", size: WINDOW, build: sync_running_busy },
     Scene { name: "header-narrow", size: egui::vec2(900., 620.), build: header_narrow },
@@ -1228,6 +1229,24 @@ fn header_operation(shot: &mut Shot, label: &'static str, step: Option<shovel_co
         queued: 0,
         reported: header_status::Reported { step, line: Some(line), fraction, remote: None },
     });
+    header_status::pin(Some((Some(busy), false)));
+    shot.settle();
+}
+
+/// A long stash running while a Pull clicked after it waits: the second line names the wait
+/// in the branch's place.
+fn header_waiting(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    let mut busy = header_status::Busy::user(header_status::Activity {
+        request: 1,
+        label: "ActionTitleStashCreate",
+        target: None,
+        status: strings::text("ActionStageStashing"),
+        running: true,
+        queued: 1,
+        reported: header_status::Reported::default(),
+    });
+    busy.waiting = Some(strings::format("HeaderWaitingFor", &["Pull", &strings::text("ActionTitleStashCreate")]));
     header_status::pin(Some((Some(busy), false)));
     shot.settle();
 }

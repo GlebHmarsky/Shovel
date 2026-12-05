@@ -101,6 +101,23 @@ fn matches(list: &List, target: &Target) -> bool {
             .iter()
             .any(|e| e.hash == target.hash && e.selector == target.selector)
 }
+/// Where `target` is in `list`: where it was reviewed, or, while `refs_hold` (only Shovel's own
+/// earlier jobs changed the stash list since the review), the one entry with its commit, whose
+/// `stash@{n}` number may have moved.
+fn locate(list: &List, target: &Target, refs_hold: bool) -> Option<usize> {
+    if matches(list, target) {
+        return list
+            .entries
+            .iter()
+            .position(|e| e.hash == target.hash && e.selector == target.selector);
+    }
+    if !refs_hold {
+        return None;
+    }
+    let mut found = list.entries.iter().enumerate().filter(|(_, e)| e.hash == target.hash);
+    let (index, _) = found.next()?;
+    found.next().is_none().then_some(index)
+}
 impl Git {
     pub fn stashes(&self, expected: &Snapshot, cancel: &Cancellation) -> Result<List, Error> {
         if identity::read(&expected.worktree)? != expected.identity {
@@ -213,6 +230,22 @@ impl Git {
         action: &Action,
         progress: Option<Progress>,
     ) -> Result<(Completed, Option<ConflictOrigin>), Error> {
+        self.execute_stash_handed_off(expected, false, action, progress)
+            .map(|(completed, conflict, _)| (completed, conflict))
+    }
+
+    /// [`Self::execute_stash_with_conflict`] for a queued request, returning the repository as
+    /// the action read it under the mutation gate before it ran, for the scheduler's hand-off to
+    /// the next one. `handed_off`: `expected` is the state Shovel's own earlier jobs left since
+    /// the user reviewed the action ([`crate::scheduler::Handoffs::reviewed`]); a reviewed stash
+    /// is then found by its commit while the refs are still exactly that state.
+    pub fn execute_stash_handed_off(
+        &self,
+        expected: &Snapshot,
+        handed_off: bool,
+        action: &Action,
+        progress: Option<Progress>,
+    ) -> Result<(Completed, Option<ConflictOrigin>, Snapshot), Error> {
         let cancel = Cancellation::default();
         let stage = |s| {
             if let Some(callback) = &progress {
@@ -230,11 +263,20 @@ impl Git {
             return Err(Error::Code("ActionChanged"));
         }
         let root = &fresh.worktree;
+        let refs_hold = handed_off && fresh.fingerprint == expected.fingerprint;
         if let Action::DropMany(targets) = action {
             return self
-                .drop_reviewed_stashes((expected, &fresh), current, targets, &cancel, stage)
-                .map(|completed| (completed, None));
+                .drop_reviewed_stashes((expected, &fresh), current, (targets, refs_hold), &cancel, stage)
+                .map(|completed| (completed, None, fresh.clone()));
         }
+        let selector = match action {
+            Action::Apply { target, .. } | Action::Drop(target) => Some(
+                locate(&current, target, refs_hold)
+                    .map(|index| current.entries[index].selector.clone())
+                    .ok_or(Error::Code("StashChanged"))?,
+            ),
+            Action::Create { .. } | Action::DropMany(_) => None,
+        };
         if !matches!(action, Action::Drop(_)) {
             if !fresh.operations.is_empty() {
                 return Err(Error::Code("ActionSequence"));
@@ -277,9 +319,6 @@ impl Git {
                 restore_index,
                 ..
             } => {
-                if !matches(&current, target) {
-                    return Err(Error::Code("StashChanged"));
-                }
                 args.extend([
                     "apply".into(),
                     if *restore_index {
@@ -291,13 +330,11 @@ impl Git {
                     target.hash.clone(),
                 ]);
             }
-            Action::Drop(target) => {
-                if !matches(&current, target)
-                    || self.stashes(expected, &cancel)?.stamp != current.stamp
-                {
+            Action::Drop(_) => {
+                if self.stashes(expected, &cancel)?.stamp != current.stamp {
                     return Err(Error::Code("StashChanged"));
                 }
-                args.extend(["drop".into(), target.selector.clone()]);
+                args.extend(["drop".into(), selector.clone().unwrap_or_default()]);
             }
             Action::DropMany(_) => unreachable!(),
         }
@@ -315,7 +352,7 @@ impl Git {
         let mut conflict = None;
         let result = (|| -> Result<Option<&'static str>, Error> {
             let succeeded = log.write(self, root, args)?;
-            if let Action::Apply { target, pop, .. } = action {
+            if let (Action::Apply { target, pop, .. }, Some(selector)) = (action, &selector) {
                 let unmerged =
                     match self.local_read(root, &["ls-files", "--unmerged", "-z"], &cancel) {
                         Ok(unmerged) => unmerged,
@@ -357,7 +394,7 @@ impl Git {
                             "submodule.recurse=false",
                             "stash",
                             "drop",
-                            &target.selector,
+                            selector,
                         ],
                     ) {
                         Ok(true) => {}
@@ -370,7 +407,7 @@ impl Git {
         stage(Stage::Reconciling);
         let mut completed = log.finish(self, root, Some(&fresh), result)?;
         completed.preserves_worktree = matches!(action, Action::Drop(_));
-        Ok((completed, conflict))
+        Ok((completed, conflict, fresh))
     }
 
     /// `expected` is the reviewed snapshot; `fresh`, this action's read of it, verifies the finish.
@@ -378,7 +415,7 @@ impl Git {
         &self,
         (expected, fresh): (&Snapshot, &Snapshot),
         current: List,
-        targets: &[Target],
+        (targets, refs_hold): (&[Target], bool),
         cancel: &Cancellation,
         stage: impl Fn(Stage),
     ) -> Result<Completed, Error> {
@@ -396,18 +433,7 @@ impl Git {
         }
         let indices: std::collections::BTreeSet<_> = targets
             .iter()
-            .filter_map(|target| {
-                if target
-                    .list_stamp
-                    .as_ref()
-                    .is_some_and(|stamp| *stamp != current.stamp)
-                {
-                    return None;
-                }
-                current.entries.iter().position(|entry| {
-                    entry.selector == target.selector && entry.hash == target.hash
-                })
-            })
+            .filter_map(|target| locate(&current, target, refs_hold))
             .collect();
         if indices.is_empty() || indices.len() != targets.len() {
             return Err(Error::Code("StashChanged"));

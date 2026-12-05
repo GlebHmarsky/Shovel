@@ -421,7 +421,7 @@ impl Controller {
             let button = if path.is_none() || git.is_none() {
                 button.on_disabled_hover_text(text("ActionInspectionNeeded"))
             } else if running {
-                button.on_disabled_hover_text(NetworkAction::Sync.running_tip())
+                button.on_disabled_hover_text(path.map_or_else(|| NetworkAction::Sync.running_tip(), |path| self.busy_tip(NetworkAction::Sync, path, scheduler)))
             } else {
                 button.on_disabled_hover_text(&tooltip)
             };

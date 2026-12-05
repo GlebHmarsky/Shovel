@@ -5,7 +5,78 @@ use crate::{
     workspace_style::{Palette, radius, type_scale},
 };
 
+/// A waiting request's "waiting for" line shows in the header only once it has waited this
+/// long, so a click that starts at once never flashes it (style guide: loading never flashes).
+pub(crate) const WAIT_SHOWN: Duration = Duration::from_millis(300);
+
+/// An Activity label as a short action name ("Create stash", "Pull").
+fn action_name(label: &str) -> String {
+    text(label).trim_end_matches('…').trim_end().to_owned()
+}
+
 impl Controller {
+    /// The name of the running request `run` waits behind ("Create stash"): the scheduler's
+    /// running work in a lane that holds `run`'s, named as Activity names it. `None` when `run`
+    /// is not waiting, or waits for something Activity does not list (repository loading).
+    fn blocker(&self, run: &Run, records: &[shovel_core::scheduler::Record]) -> Option<String> {
+        let own = records.iter().find(|record| record.id == run.request && !record.running)?;
+        let holding = records.iter().find(|record| {
+            record.running && record.common == own.common && record.lane.conflicts(own.lane)
+        })?;
+        if holding.is_automatic_fetch() {
+            return Some(text("RustAutomaticFetch"));
+        }
+        let holder = self.runs.iter().find(|other| other.request != 0 && other.request == holding.id)?;
+        Some(action_name(holder.label))
+    }
+
+    /// Activity's line for a waiting entry: "Waiting for Create stash" while it waits behind a
+    /// listed request, otherwise its status.
+    fn waiting_status(&self, run: &Run, records: &[shovel_core::scheduler::Record]) -> String {
+        match (run.done, self.blocker(run, records)) {
+            (false, Some(blocker)) => strings::format("ActivityWaitingFor", &[&blocker]),
+            _ => run.status.clone(),
+        }
+    }
+
+    /// The tooltip of a busy network button: what its request waits for ("Waiting for: Create
+    /// stash"), or that it already runs.
+    pub fn busy_tip(&self, action: NetworkAction, path: &Path, scheduler: &Scheduler) -> String {
+        let records = scheduler.active_records();
+        self.runs
+            .iter()
+            .filter(|run| {
+                !run.done
+                    && !run.background
+                    && action.blocking().contains(&run.label)
+                    && crate::Workspace::same_path(&run.path, path)
+            })
+            .find_map(|run| self.blocker(run, &records))
+            .map_or_else(|| action.running_tip(), |blocker| strings::format("WaitingForTip", &[&blocker]))
+    }
+
+    /// The header's second line while a user request in `path` waits behind another: "Pull:
+    /// waiting for Create stash", the oldest such request, once it has waited [`WAIT_SHOWN`].
+    /// Before then, how long until it shows, so the header can repaint then.
+    pub fn header_waiting(&self, path: &Path, scheduler: &Scheduler) -> (Option<String>, Option<Duration>) {
+        let records = scheduler.active_records();
+        let Some((run, blocker)) = self
+            .runs
+            .iter()
+            .filter(|run| {
+                !run.done && !run.dialog_open && !run.background && crate::Workspace::same_path(&run.path, path)
+            })
+            .find_map(|run| Some((run, self.blocker(run, &records)?)))
+        else {
+            return (None, None);
+        };
+        let waited = (Utc::now() - run.started).to_std().unwrap_or_default();
+        if waited < WAIT_SHOWN {
+            return (None, Some(WAIT_SHOWN - waited));
+        }
+        (Some(strings::format("HeaderWaitingFor", &[&action_name(run.label), &blocker])), None)
+    }
+
     pub fn summary(&self, path: &std::path::Path) -> Option<String> {
         let mut runs = self
             .runs
@@ -254,7 +325,7 @@ impl Controller {
                                     .result
                                     .clone()
                                     .or_else(|| self.live_line(run, automatic))
-                                    .unwrap_or_else(|| run.status.clone()),
+                                    .unwrap_or_else(|| self.waiting_status(run, &records)),
                                 failed: run.ending == Some(Ending::Failed),
                                 time: (!(run.background && !run.done))
                                     .then(|| crate::dates::clock(ui.ctx(), &run.ended.unwrap_or(run.started))),
@@ -303,7 +374,7 @@ impl Controller {
                 .show(ui, |ui| {
                     if shown.is_empty() {
                         if !selected.done {
-                            ui.label(RichText::new(&selected.status).color(palette.muted));
+                            ui.label(RichText::new(self.waiting_status(selected, &records)).color(palette.muted));
                         }
                     } else {
                         ui.add(egui::Label::new(RichText::new(shown).monospace()).selectable(true));

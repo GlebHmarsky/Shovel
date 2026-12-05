@@ -5,12 +5,22 @@ use std::{
     thread,
 };
 
+#[path = "handoff.rs"]
+mod handoff;
+pub use handoff::Handoffs;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
     Read,
     Fetch,
     WorkingCopy,
     Exclusive,
+}
+impl Lane {
+    /// Whether work in these lanes of one common directory waits for each other.
+    pub fn conflicts(self, other: Self) -> bool {
+        conflicts(self, other)
+    }
 }
 fn conflicts(a: Lane, b: Lane) -> bool {
     if a == Lane::Read || b == Lane::Read {
@@ -83,6 +93,7 @@ impl State {
 #[derive(Clone)]
 pub struct Scheduler {
     state: Arc<Mutex<State>>,
+    handoffs: Handoffs,
 }
 impl Default for Scheduler {
     fn default() -> Self {
@@ -93,10 +104,16 @@ impl Default for Scheduler {
                 running: BTreeMap::new(),
                 completed: VecDeque::new(),
             })),
+            handoffs: Handoffs::default(),
         }
     }
 }
 impl Scheduler {
+    /// The repository states Shovel's own accepted jobs handed on, for the jobs queued after
+    /// them. A failed job forgets its repository's hand-off.
+    pub fn handoffs(&self) -> Handoffs {
+        self.handoffs.clone()
+    }
     /// Duplicate action keys share an accepted request. Conflicting mutations
     /// preserve submission order even across linked worktrees; reads bypass it.
     pub fn submit(
@@ -423,6 +440,7 @@ impl Scheduler {
             if !record.is_automatic_fetch()
                 && matches!(outcome, Outcome::Failed | Outcome::Conflict | Outcome::WorkerFailed)
             {
+                self.handoffs.forget(&record.repository);
                 let mut index = 0;
                 while index < state.waiting.len() {
                     if state.waiting[index].record.repository == record.repository {
