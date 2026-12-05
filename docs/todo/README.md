@@ -22,6 +22,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [performance.md](performance.md) | Startup and history speed, Continuous History, tab memory | P2: opening speed |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [batch-2026-12/](batch-2026-12/README.md) | The owner's 24 requests of 2026-12-04, one file per task | Waiting for the owner's go-ahead |
+| [optimistic-ui.md](optimistic-ui.md) | Instant display for stash, branches, tags and Commit: design and owner decisions | P1: A, queue hand-off |
 | [flash-audit-low.md](flash-audit-low.md) | Remaining one-frame flashes from the 2026-12 audit | P2 |
 | [backlog.md](backlog.md) | Optional advanced Git features | — |
 
