@@ -259,19 +259,28 @@ fn diff_remains_visible_during_selection_refresh_and_after_the_file_becomes_clea
     };
     let before_selection = assert_visible(&mut h, "one");
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
+    let switched = Instant::now();
     h.click("Unstaged · Modified · two.txt");
     started.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(!h.editor.diff_current);
     assert_eq!(assert_visible(&mut h, "one"), before_selection);
+    // "Showing previous diff" waits for `CHECKING_DELAY`: a quick re-read shows nothing.
+    let previous = text("CommitDiffPrevious");
+    assert!(!painted(&mut h, &previous) || switched.elapsed() >= crate::recovery_ui::CHECKING_DELAY);
+    thread::sleep(crate::recovery_ui::CHECKING_DELAY);
+    assert!(painted(&mut h, &previous));
     release.send(()).unwrap();
     h.until(|editor| editor.diff_current);
     let before_refresh = assert_visible(&mut h, "two");
 
     fs::write(h.editor.path.join("two.txt"), "updated\n").unwrap();
     let (started, release) = crate::history_cache::tests::hold_read(h.editor.path.clone());
+    let refreshed = Instant::now();
     h.refresh();
     started.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(assert_visible(&mut h, "two"), before_refresh);
+    // The same file's line actions stay enabled while it is briefly read again.
+    assert!(h.editor.line_actions().unwrap().enabled || refreshed.elapsed() >= crate::recovery_ui::CHECKING_DELAY);
     release.send(()).unwrap();
     h.until(|editor| editor.diff_current && editor.diff.as_ref().is_some_and(|diff| {
         diff.lines.iter().any(|line| line.text == "updated")
@@ -694,4 +703,74 @@ fn rapid_stage_and_unstage_clicks_on_moved_rows_end_exactly_as_git_status() {
         (Group::Unstaged, "one.txt".into(), 'M'),
     ]);
     assert!(h.editor.verified.is_none());
+}
+
+/// Whether the next frame paints `label`.
+fn painted(h: &mut Harness, label: &str) -> bool {
+    released(h.render(vec![])).shapes.iter().any(|shape| matches!(&shape.shape,
+        egui::Shape::Text(text) if text.galley.text() == label))
+}
+
+/// A button's state in the next frame: `None` when it is not drawn, else whether it is disabled.
+fn button_state(h: &mut Harness, label: &str) -> Option<bool> {
+    let out = released(h.render(vec![]));
+    let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+    nodes.iter()
+        .find(|(_, n)| n.label() == Some(label) && n.role() == egui::Role::Button && n.bounds().is_some())
+        .map(|(_, n)| n.is_disabled())
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn staging_the_focused_file_keeps_its_diff_until_the_next_one_arrives() {
+    let mut h = Harness::new();
+    h.click("Unstaged · Modified · one.txt");
+    h.until(|editor| editor.diff_current);
+    let release = hold_index(&h);
+    let staged = Instant::now();
+    h.click(&text("CommitStage"));
+    h.until(|e| e.path.join(".git/queue-entered").exists());
+    // The focus moved on to two.txt, whose diff waits for the stage: one.txt's stays.
+    assert_eq!(h.editor.focused.as_ref().map(|entry| entry.path.as_str()), Some("two.txt"));
+    assert!(h.editor.diff.as_ref().is_some_and(|diff| diff.lines.iter().any(|line| line.text == "one")));
+    assert!(!painted(&mut h, &text("DiffLoading")));
+    assert!(!painted(&mut h, &text("CommitDiffPrevious")) || staged.elapsed() >= crate::recovery_ui::CHECKING_DELAY);
+    drop(release);
+    h.until(|e| !e.has_working_queue() && e.diff_current);
+    assert!(h.editor.diff.as_ref().is_some_and(|diff| diff.lines.iter().any(|line| line.text == "two")));
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_stage_during_a_paused_merge_keeps_continue_drawn_and_still_refuses_it() {
+    let mut h = Harness::new();
+    h.git(&["switch", "-c", "side"]);
+    fs::write(h.editor.path.join("side"), "side\n").unwrap();
+    h.git(&["add", "side"]);
+    h.git(&["commit", "-m", "side"]);
+    h.git(&["switch", "main"]);
+    h.git(&["merge", "--no-ff", "--no-commit", "side"]);
+    h.editor.refresh(&h.ctx);
+    h.until(|e| !e.loading && e.context.as_ref().unwrap().repository.operations == ["merge"]);
+    let label = crate::recovery_ui::continue_label(shovel_core::recovery::Kind::Merge);
+    let checking = text("RecoveryStatusChecking");
+    assert_eq!(button_state(&mut h, &label), Some(false));
+
+    let release = hold_index(&h);
+    let staged = Instant::now();
+    h.stage("one.txt");
+    h.until(|e| e.path.join(".git/queue-entered").exists());
+    // Drawn but disabled while Local Changes is read again, and Continue is refused.
+    assert_eq!(button_state(&mut h, &label), Some(true));
+    assert!(!painted(&mut h, &checking) || staged.elapsed() >= crate::recovery_ui::CHECKING_DELAY);
+    h.editor.request_primary_action(false, &h.ctx);
+    assert!(h.editor.take_continue_request().is_none());
+    // A longer wait shows the checking text beside the button, which stays.
+    thread::sleep(crate::recovery_ui::CHECKING_DELAY);
+    assert!(painted(&mut h, &checking));
+    assert_eq!(button_state(&mut h, &label), Some(true));
+    drop(release);
+    h.until(|e| !e.has_working_queue() && !e.loading && !e.refresh_pending);
+    assert_eq!(button_state(&mut h, &label), Some(false));
+    assert!(!painted(&mut h, &checking));
 }

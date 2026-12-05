@@ -1,7 +1,7 @@
 //! The operation banner above History: hidden while Shovel's own Sync rebases, shown for
 //! a pause from outside Shovel once it has lasted `recovery_ui::EXTERNAL_PAUSE`.
 use super::*;
-use crate::workspace_interaction_tests::{RepositoryFixture, sidebar_click, sidebar_point, until};
+use crate::workspace_interaction_tests::{RepositoryFixture, frame, sidebar_click, sidebar_point, until};
 use std::time::{Duration, Instant};
 
 fn paused(app: &Workspace) -> bool {
@@ -138,11 +138,32 @@ fn an_outside_rebase_shows_its_banner_after_two_seconds_until_it_continues() {
         assert!(!disabled, "{label}");
     }
 
+    // Window focus and F5 recheck the conflicts: the verified Resolve button stays drawn
+    // and Skip and Abort stay put, with no checking text before `CHECKING_DELAY`.
+    let labels = ["ConflictResolve", "ActionTitleSkip", "ActionTitleAbort"];
+    let places = |app: &mut Workspace| {
+        labels.map(|label| sidebar_point(&ctx, app, &strings::text(label)).map(|(place, _)| place))
+    };
+    // Focus changes the window's spacing, so it is measured in a focused window.
+    frame(&ctx, &mut app, vec![egui::Event::WindowFocused(true)]).drop_without_applying_deltas();
+    until(&mut app, &ctx, |app| settled(app) && app.tab_markers.verified_conflicts(&app.tabs[0]) == Some(true));
+    let before = places(&mut app);
+    let rechecked = Instant::now();
+    app.tab_markers.invalidate(app.tabs[0].id);
+    app.refresh_at(0, &ctx);
+    assert!(app.tabs[0].loading);
+    assert_eq!(places(&mut app), before);
+    let checking = sidebar_point(&ctx, &mut app, &strings::text("RecoveryStatusChecking"));
+    assert!(checking.is_none() || rechecked.elapsed() >= recovery_ui::CHECKING_DELAY);
+    // Continue is still refused while the file is unresolved.
+    let continue_label = recovery_ui::continue_label(shovel_core::recovery::Kind::Rebase);
+    assert!(sidebar_point(&ctx, &mut app, &continue_label).is_none());
+    until(&mut app, &ctx, |app| settled(app) && app.tab_markers.verified_conflicts(&app.tabs[0]) == Some(true));
+
     // Resolved outside, continued from the banner: the banner goes away.
     fixture.command(&["checkout", "--theirs", "--", "file"]);
     fixture.command(&["add", "file"]);
     until(&mut app, &ctx, |app| app.tab_markers.verified_conflicts(&app.tabs[0]) == Some(false));
-    let continue_label = recovery_ui::continue_label(shovel_core::recovery::Kind::Rebase);
     sidebar_click(&ctx, &mut app, &continue_label, egui::PointerButton::Primary);
     until(&mut app, &ctx, |app| {
         !app.scheduler.has_accepted_work() && !app.operations.has_pending(&fixture.root)

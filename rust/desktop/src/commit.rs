@@ -140,6 +140,16 @@ pub struct Editor {
     conflict: Option<crate::conflict::Pane>,
     reveal_conflict: bool,
     continue_request: Option<Arc<Context>>,
+    /// The footer drew Continue for the paused sequence and has seen no conflict since:
+    /// it stays drawn, disabled, while Local Changes is read again.
+    continue_shown: bool,
+    /// Since when the footer's Continue has been rechecked (see `recovery_ui::checking_waited`).
+    continue_checking: Option<Instant>,
+    /// Since when the shown diff has not been confirmed current (see `recovery_ui::checking_waited`).
+    diff_stale_since: Option<Instant>,
+    /// A line action clicked while the diff was briefly being read again; it runs once the
+    /// re-read diff matches and the action is allowed (see `line_actions`).
+    held_line: Option<crate::diff_view::LineCommand>,
     operation_output: String,
     leave: Option<Leave>,
     exit_cancelled: bool,
@@ -250,6 +260,10 @@ impl Editor {
             conflict: None,
             reveal_conflict: false,
             continue_request: None,
+            continue_shown: false,
+            continue_checking: None,
+            diff_stale_since: None,
+            held_line: None,
             operation_output: String::new(),
             leave: None,
             exit_cancelled: false,
@@ -807,6 +821,15 @@ impl Editor {
             None
         };
         let moved_focus = moved.is_some();
+        // The displayed file now has rows in a list it had none in: staged or unstaged,
+        // not discarded or committed.
+        let moved_side = moved_focus
+            && self.displayed_file.as_ref().is_some_and(|(_, path)| {
+                [Group::Unstaged, Group::Untracked, Group::Staged].into_iter().any(|group| {
+                    context.change(group, path).is_some()
+                        && self.context.as_ref().is_some_and(|old| old.change(group, path).is_none())
+                })
+            });
         let focus = kept.or(moved);
         // A resolved conflict must not reveal the previous comparison behind its resolver.
         if self.focused.as_ref().is_some_and(|entry| {
@@ -856,8 +879,13 @@ impl Editor {
                 let key = (focus.group, focus.path.clone());
                 self.selection = BTreeSet::from([key.clone()]);
                 self.selection_anchor = Some(key);
-                // The departed file's changes are gone: never show them under the new focus.
-                self.clear_diff();
+                // A discarded, committed or cleaned file's changes are gone: never show them
+                // under the new focus. A staged or unstaged one still exists on the other
+                // side, so its diff stays until the next file's diff arrives (it may wait
+                // for the stage to finish).
+                if !moved_side {
+                    self.clear_diff();
+                }
             }
             self.show_diff(focus, ctx);
         } else {
