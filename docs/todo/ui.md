@@ -11,6 +11,8 @@ Owner-reported UI work from the 2026-11-29 inbox and the 2026-11-30 "Shovel UI i
 
 - [ ] **P2** Light theme: the commit message box shows no focus border, because `selection.stroke` uses the white selection text color.
 
+- [ ] **P2** Flicker audit 2026-12-05 (0.86.0): the 18 Low findings L1–L18 (one or two frames each) are open; the High and Medium ones are being fixed. Report: ask the orchestrator for `flash-audit.md`, or re-run the audit read-only.
+
 ## Toolbar and icons
 
 
