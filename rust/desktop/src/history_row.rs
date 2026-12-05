@@ -214,6 +214,7 @@ pub(super) fn visible_ref(name: &str) -> bool {
             .is_some_and(|(_, branch)| branch == "HEAD")
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Style<'a> {
     pub list_focused: bool,
     pub worktree: &'a std::path::Path,
@@ -245,27 +246,8 @@ fn stroke_matching(text: Color32, background: Color32, pixels_per_point: f32) ->
 /// `foreground` is the row's text color. `line` replaces it for this commit's own lane
 /// lines on a muted (incoming) row, so they read as the same gray as its text.
 fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, line: Color32, style: &Style<'_>) {
-    let colors = if ui.visuals().dark_mode {
-        [0xdba24a, 0xd78279, 0x82b787, 0x7eabe0, 0xb398d5]
-    } else {
-        [0x855812, 0x9a3836, 0x387348, 0x355f99, 0x75538e]
-    };
-    let lane_color = |i: usize| {
-        let value = colors[i % colors.len()];
-        if p.high_contrast || (style.incoming && i == entry.graph.color) {
-            foreground
-        } else if style.current_lane_color == Some(i) {
-            p.accent_control(ui.visuals().dark_mode).0
-        } else {
-            Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
-        }
-    };
-    let point = |lane: usize, y: f32| {
-        egui::pos2(
-            rect.left() + 8. + 16. * lane as f32,
-            rect.top() + rect.height() * y,
-        )
-    };
+    let lane_color = |i: usize| lane_color(ui, p, style, i, entry.graph.color, foreground);
+    let point = |lane: usize, y: f32| lane_point(rect, lane, y);
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
     let curve = |a: Pos2, b: Pos2, stroke: Stroke| {
         if a.x == b.x {
@@ -323,6 +305,28 @@ fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, l
     }
 }
 
+/// The color of lane color `i` in a row whose own commit has color `own`.
+fn lane_color(ui: &Ui, p: &Palette, style: &Style<'_>, i: usize, own: usize, foreground: Color32) -> Color32 {
+    let colors = if ui.visuals().dark_mode {
+        [0xdba24a, 0xd78279, 0x82b787, 0x7eabe0, 0xb398d5]
+    } else {
+        [0x855812, 0x9a3836, 0x387348, 0x355f99, 0x75538e]
+    };
+    let value = colors[i % colors.len()];
+    if p.high_contrast || (style.incoming && i == own) {
+        foreground
+    } else if style.current_lane_color == Some(i) {
+        p.accent_control(ui.visuals().dark_mode).0
+    } else {
+        Color32::from_rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
+    }
+}
+
+/// Where lane `lane` crosses height `y` (0 top, 1 bottom) of a row's graph column `rect`.
+fn lane_point(rect: Rect, lane: usize, y: f32) -> Pos2 {
+    egui::pos2(rect.left() + 8. + 16. * lane as f32, rect.top() + rect.height() * y)
+}
+
 /// A row the History stream has not reached yet: the row's place, with faint
 /// bars where its subject, author and date will be.
 pub fn placeholder(ui: &mut Ui, lanes: usize, p: &Palette) {
@@ -345,7 +349,98 @@ pub fn placeholder(ui: &mut Ui, lanes: usize, p: &Palette) {
 }
 
 pub fn show(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette) -> egui::Response {
-    row(ui, entry, lanes, style, p, false)
+    use crate::commit::pending;
+    let Some(at) = entry.references.iter().position(|r| r.name == pending::MARKER) else {
+        return row(ui, entry, lanes, style, p, false);
+    };
+    let mut entry = entry.clone();
+    entry.references.remove(at);
+    let Some(commit) = pending::find(style.worktree, &entry.commit.hash) else {
+        return row(ui, &entry, lanes, style, p, false);
+    };
+    pending_row(ui, &commit, &entry, lanes, &style, p);
+    let response = row(ui, &entry, lanes, style, p, false);
+    // HEAD's own lane now continues up into the pending commit's dot.
+    let graph = Rect::from_min_size(response.rect.min, egui::vec2(lanes as f32 * 16., HEIGHT));
+    let color = lane_color(ui, p, &style, entry.graph.color, entry.graph.color, p.history_text);
+    ui.painter().with_clip_rect(ui.clip_rect().intersect(graph)).line_segment(
+        [lane_point(graph, entry.graph.node, 0.), lane_point(graph, entry.graph.node, 0.5)],
+        Stroke::new(LINE_WIDTH, color),
+    );
+    response
+}
+
+/// The temporary row of a commit Local Changes accepted, above `head`, the HEAD row it will
+/// follow: its subject, author and "now", with "Committing…" for the hash and a hollow dot on
+/// HEAD's lane until Git created it, then the hash and a filled dot until History lists the
+/// real row. Lanes passing HEAD's row from above pass this one too. Nothing to click: it is
+/// not a commit yet.
+fn pending_row(ui: &mut Ui, commit: &crate::commit::pending::Pending, head: &Entry, lanes: usize, style: &Style<'_>, p: &Palette) {
+    let graph_width = lanes as f32 * 16.;
+    let width = ui.available_width().max(graph_width + 599.);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
+    let created = commit.created.as_deref();
+    let subject = if commit.subject.is_empty() { strings::text("EmptyCommitSubject") } else { commit.subject.clone() };
+    let state = strings::text(if created.is_some() { "HistoryCommitted" } else { "HistoryCommitting" });
+    response.widget_info(|| {
+        let description = strings::format("HistoryPendingAccessible", &[&subject, &commit.author, &state]);
+        egui::WidgetInfo::labeled(egui::Role::Row, true, description)
+    });
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let fg = p.history_text;
+    ui.painter().rect_filled(rect, 0., if response.hovered() { p.row_hover } else { p.canvas });
+    let column = |x: f32, w: f32| Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()));
+    let graph = column(rect.left(), graph_width);
+    let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(graph));
+    for segment in head.graph.lines.iter().filter(|segment| segment.from_y == 0.) {
+        let color = lane_color(ui, p, style, segment.color, head.graph.color, fg);
+        painter.line_segment([lane_point(graph, segment.from, 0.), lane_point(graph, segment.from, 1.)], Stroke::new(LINE_WIDTH, color));
+    }
+    if let Some(StashLink::Base { lane, shared }) = head.graph.stash_link {
+        let gray = if p.high_contrast { fg } else { Color32::from_gray(if ui.visuals().dark_mode { 168 } else { 102 }) };
+        let rail = |y| lane_point(graph, lane, y) - egui::vec2(if shared { 8. } else { 0. }, 0.);
+        painter.line_segment([rail(0.), rail(1.)], Stroke::new(1.7, gray));
+    }
+    let color = lane_color(ui, p, style, head.graph.color, head.graph.color, fg);
+    let center = lane_point(graph, head.graph.node, 0.5);
+    painter.line_segment([center, lane_point(graph, head.graph.node, 1.)], Stroke::new(LINE_WIDTH, color));
+    if created.is_some() {
+        painter.circle_filled(center, 3.3, color);
+    } else {
+        // Hollow, on the row's background, so the lane line stops at its ring.
+        painter.circle(center, 3.3, p.canvas, Stroke::new(1.5, color));
+    }
+    let hash = column(rect.right() - 76., 72.);
+    let date = column(hash.left() - 154., 150.);
+    let author = column(date.left() - 134., 130.);
+    let font = FontId::proportional(type_scale::BODY);
+    match created {
+        Some(hash_text) => text(ui, hash, &hash_text[..hash_text.len().min(8)], FontId::monospace(type_scale::MONOSPACE), p.muted),
+        None => text(ui, hash, &strings::text("HistoryCommitting"), FontId::proportional(type_scale::SMALL), p.muted),
+    }
+    text(ui, date, &strings::text("HistoryCommitNow"), font.clone(), p.muted);
+    let now = chrono::Local::now().fixed_offset();
+    let shown = Commit {
+        hash: created.unwrap_or_default().to_owned(),
+        parents: vec![commit.parent.clone()],
+        author: commit.author.clone(),
+        email: commit.email.clone(),
+        authored: now,
+        committer: commit.author.clone(),
+        committer_email: commit.email.clone(),
+        committed: now,
+        message: commit.subject.clone(),
+    };
+    if !commit.author.is_empty() {
+        let avatar = Rect::from_center_size(egui::pos2(author.left() + 10., author.center().y), egui::vec2(20., 20.));
+        paint_avatar(ui, avatar, &shown, p, style.worktree);
+        text(ui, column(author.left() + 25., author.width() - 25.), &commit.author, font.clone(), fg);
+    }
+    let subject_rect = column(rect.left() + graph_width + 6., author.left() - rect.left() - graph_width - 12.);
+    subject_line(ui, subject_rect, &subject, String::new(), style.inline_description, font, fg, p);
+    response.on_hover_text(state);
 }
 
 /// A row read ahead of the History stream: its text with a placeholder graph,

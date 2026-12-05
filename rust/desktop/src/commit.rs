@@ -16,7 +16,7 @@ use std::{
     collections::BTreeSet,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -151,6 +151,13 @@ pub struct Editor {
     /// re-read diff matches and the action is allowed (see `line_actions`).
     held_line: Option<crate::diff_view::LineCommand>,
     operation_output: String,
+    /// Why the last Commit (or its push) or a stash of these files failed, shown under the
+    /// diff above `operation_output`.
+    operation_error: Option<String>,
+    /// Shovel's own stash push in this worktree (see `stash_hold`).
+    stash_hold: Option<stash_hold::Hold>,
+    /// The author name and email Git records, as last read for a commit's History row.
+    author: Arc<Mutex<Option<(String, String)>>>,
     leave: Option<Leave>,
     exit_cancelled: bool,
     file_menu: Option<file_menu::Menu>,
@@ -265,6 +272,9 @@ impl Editor {
             diff_stale_since: None,
             held_line: None,
             operation_output: String::new(),
+            operation_error: None,
+            stash_hold: None,
+            author: Arc::default(),
             leave: None,
             exit_cancelled: false,
             file_menu: None,
@@ -486,7 +496,7 @@ impl Editor {
         if self.read_workers.stopping() {
             return;
         }
-        if self.loading || self.action_busy() {
+        if self.loading || self.action_busy() || self.stash_running() {
             self.refresh_pending = true;
             return;
         }
@@ -562,6 +572,7 @@ impl Editor {
                 crate::recovery_ui::own_run(&self.scheduler.active_records(), fingerprint);
             self.pause_gate.observe(running, Instant::now());
         }
+        self.observe_stash();
         while let Ok(event) = self.receiver.try_recv() {
             if matches!(
                 event,
@@ -692,6 +703,7 @@ impl Editor {
             && self.initialized
             && !self.loading
             && !self.action_busy()
+            && !self.stash_running()
         {
             match self.refresh_paths.take() {
                 Some(touched) if !self.refresh_pending => self.refresh_touched(touched, ctx),
@@ -764,6 +776,7 @@ impl Editor {
             return false;
         }
         self.snapshot_error = None;
+        self.settle_stash(&context);
         let context = Arc::new(context);
         if self.verified.is_some() {
             // Pending changes stay drawn on top of each newer real snapshot.
@@ -1038,6 +1051,14 @@ mod file_tree;
 mod message;
 #[path = "commit_optimistic.rs"]
 mod optimistic;
+#[path = "commit_instant.rs"]
+mod instant;
+#[path = "commit_pending.rs"]
+pub(crate) mod pending;
+#[path = "commit_stash_hold.rs"]
+mod stash_hold;
+#[path = "commit_waiting.rs"]
+mod waiting;
 #[path = "commit_patch.rs"]
 mod patch;
 #[path = "commit_queue.rs"]

@@ -1076,6 +1076,8 @@ impl Editor {
             return;
         }
         match shortcut {
+            // Rows a stash push takes are neither discarded nor staged meanwhile.
+            Shortcut::Discard | Shortcut::Stage(_) if self.stash_holding() => {}
             Shortcut::Open => self.begin_shell(selection, false, ctx),
             Shortcut::Discard if files::supported(&selection.entries) => {
                 self.file_confirmation = Some(Confirmation::new(selection, FileAction::Discard));

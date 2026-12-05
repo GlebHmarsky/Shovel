@@ -120,6 +120,8 @@ struct Entry {
     activity: OwnedActivity,
     stage: bool,
     dirty: bool,
+    /// A Commit drawn at once (not Amend): its message, which comes back if it never runs.
+    instant: Option<drafts::Text>,
 }
 #[derive(Default)]
 pub(super) struct Queue {
@@ -252,10 +254,41 @@ impl Editor {
     pub(super) fn committing(&self) -> bool {
         self.queue.has_commit()
     }
+    /// Nothing can be staged, discarded, edited or committed now; while Shovel's own stash
+    /// push runs here too (see `stash_hold`), though only the rows it takes are drawn dimmed.
     pub(super) fn working_blocked(&self) -> bool {
+        self.rows_blocked() || self.stash_holding()
+    }
+    /// [`Self::working_blocked`] for every row alike.
+    pub(super) fn rows_blocked(&self) -> bool {
         (self.busy && !self.has_working_queue())
             || self.patch_picking
             || self.conflict.as_ref().is_some_and(|pane| pane.mutating)
+    }
+    /// What the pending Commit waits for while another request in this repository runs, as
+    /// its button's tooltip names it.
+    pub(super) fn commit_waiting_for(&self) -> Option<String> {
+        let request = self
+            .queue
+            .entries
+            .values()
+            .find(|e| !e.activity.done && matches!(e.activity.label, "Commit" | "CommitAndPush"))?
+            .activity
+            .request;
+        let records = self.scheduler.active_records();
+        let own = records.iter().find(|record| record.id == request && !record.running)?;
+        let holding = records
+            .iter()
+            .find(|record| record.running && record.common == own.common && record.lane.conflicts(own.lane))?;
+        let label = self
+            .queue
+            .entries
+            .values()
+            .map(|entry| &entry.activity)
+            .chain(self.file_activity.as_ref().map(|(activity, _)| activity))
+            .find(|activity| activity.request == holding.id)
+            .map(|activity| activity.label);
+        Some(waiting::holder_name(holding, label))
     }
     pub(super) fn working_ready(&self) -> bool {
         self.current_context().is_some() && !self.working_blocked()
@@ -364,6 +397,7 @@ impl Editor {
             },
         };
         let committing = matches!(action, Action::Commit { .. });
+        let instant = matches!(action, Action::Commit { amend: false, .. }).then(|| submitted.clone()).flatten();
         self.queue.entries.insert(
             id,
             Entry {
@@ -378,11 +412,13 @@ impl Editor {
                 },
                 stage: matches!(action, Action::Stage(_)),
                 dirty: true,
+                instant: instant.clone(),
             },
         );
         match &action {
             Action::Stage(entries) => self.begin_optimistic(optimistic::Owner::Queue(id), optimistic::Kind::Stage, entries.clone(), ctx),
             Action::Unstage(entries) => self.begin_optimistic(optimistic::Owner::Queue(id), optimistic::Kind::Unstage, entries.clone(), ctx),
+            Action::Commit { message, .. } if instant.is_some() => self.begin_commit(id, message, &context, ctx),
             _ => {}
         }
         self.busy = true;
@@ -398,11 +434,33 @@ impl Editor {
         let ctx = ctx.clone();
         let owned = self.queue.owned.clone();
         let authentication = self.authentication.clone();
+        let handoffs = self.scheduler.handoffs();
         self.scheduler.activate(request, move || {
             let _ = tx.send(Event::WorkingStarted(id));
             ctx.request_repaint();
             let owned_context = owned.lock().unwrap().clone();
             let (context, action) = adopt_owned(&context, owned_context.as_ref(), action, &provisional);
+            // A Commit reads the repository under the mutation gate before it runs, so the jobs
+            // queued after it can be checked against the state it leaves (`Handoffs`), and is
+            // itself checked against what Shovel's own earlier jobs left since the click.
+            let commit = matches!(action, Action::Commit { .. });
+            let gate = commit
+                .then(|| shovel_core::working::MutationGate::acquire(&context.repository.common_directory, false).ok())
+                .flatten();
+            let before = gate
+                .as_ref()
+                .and_then(|_| git.inspect(&context.repository.worktree, &Cancellation::default()).ok());
+            let repository = context.repository.identity.fingerprint.clone();
+            // Amend rewrites the commit it was reviewed on, so it never follows a moved HEAD.
+            let follows = matches!(action, Action::Commit { amend: false, .. });
+            let context = match follows.then(|| handoffs.reviewed(&repository, &context.repository, false)).flatten() {
+                Some(handed) => {
+                    let mut adopted = (*context).clone();
+                    adopted.repository = handed;
+                    Arc::new(adopted)
+                }
+                None => context,
+            };
             let output_tx = tx.clone();
             let output_ctx = ctx.clone();
             let stream = Arc::new(crate::activity_output::OutputStream::default());
@@ -411,6 +469,13 @@ impl Editor {
                 output_ctx.request_repaint();
             });
             let mut result = git.execute_working_for_editor(&context, &action, Some(callback));
+            if let (Some(before), Ok(completed)) = (&before, &result)
+                && completed.succeeded()
+                && let Ok(after) = &completed.updated
+            {
+                handoffs.record(&repository, before, &after.repository);
+            }
+            drop(gate);
             let push = if let (Ok(completed), Some(target)) = (&mut result, push)
                 && completed.succeeded()
             {
@@ -529,6 +594,10 @@ impl Editor {
         self.refresh_history = true;
         let settled = self.settle_optimistic(optimistic::Owner::Queue(id));
         let mut applied = false;
+        let instant = self.queue.entries.get(&id).and_then(|entry| entry.instant.clone());
+        // The commit Git created, when it did (`Some(None)`: it reported no hash).
+        let created = result.as_ref().ok().filter(|r| r.succeeded()).map(|r| r.commit.clone());
+        let push_failed = push.as_ref().is_some_and(|report| report.failed);
         if let Some(entry) = self.queue.entries.get_mut(&id) {
             entry.activity.failed = push.as_ref().is_some_and(|p| p.failed)
                 || !(matches!(result, Err(working::Error::SelectionGone))
@@ -592,11 +661,36 @@ impl Editor {
                 self.failed_commit |= submitted.is_some();
             }
         }
+        if let Some(draft) = instant {
+            match &created {
+                Some(hash) => self.commit_created(id, hash.as_deref()),
+                // Already kept among the recent messages above.
+                None => {
+                    self.restore_commit(id, draft);
+                }
+            }
+            // Under the diff: why the commit failed, or why its push did (the commit stays).
+            if created.is_none() || push_failed {
+                self.operation_error = self.status.clone();
+                self.operation_output = shovel_core::network::redact(&output);
+            }
+        }
         self.finish_optimistic(settled, applied, ctx);
         self.finish_working(id, output);
     }
     pub(super) fn working_removed(&mut self, id: u64, outcome: Outcome, ctx: &egui::Context) {
         self.end_optimistic(optimistic::Owner::Queue(id), ctx);
+        // A commit that never ran gives its message back, or keeps it among the recent ones.
+        if let Some(draft) = self
+            .queue
+            .entries
+            .get_mut(&id)
+            .filter(|entry| !entry.activity.done)
+            .and_then(|entry| entry.instant.take())
+            && !self.restore_commit(id, draft.clone())
+        {
+            self.remember_message(draft, ctx);
+        }
         let Some(entry) = self
             .queue
             .entries

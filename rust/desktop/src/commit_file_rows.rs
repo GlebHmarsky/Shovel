@@ -113,9 +113,21 @@ fn paint_text(ui: &egui::Ui, rect: egui::Rect, left: f32, text: &str, color: egu
     painter.galley(egui::pos2(left, rect.center().y - galley.size().y / 2.), galley, color);
 }
 
-pub(super) fn file_row(ui: &mut egui::Ui, id: egui::Id, entry: &Change, state: RowState, look: Look) -> egui::Response {
+/// A file row; `stashed`: a stash push takes it, so it is marked "being stashed" at its right.
+pub(super) fn file_row(ui: &mut egui::Ui, id: egui::Id, entry: &Change, state: RowState, look: Look, stashed: bool) -> egui::Response {
     let selected = state.selected;
-    let (rect, response, fg) = row(ui, id, state);
+    let (mut rect, response, fg) = row(ui, id, state);
+    if stashed {
+        let mark = text("CommitBeingStashed");
+        let font = egui::FontId::proportional(crate::workspace_style::type_scale::SMALL);
+        let galley = ui.painter().layout_no_wrap(mark, font, Palette::current(ui).muted);
+        let width = galley.size().x;
+        let left = rect.right() - width - 8.;
+        if left > rect.left() + 80. {
+            ui.painter().galley(egui::pos2(left, rect.center().y - galley.size().y / 2.), galley, fg);
+            rect.max.x = left - 4.;
+        }
+    }
     let highlighted = inverted(&Palette::current(ui), selected, &response);
     let code = match entry.group {
         Group::Conflicted => 'M',
@@ -156,10 +168,11 @@ pub(super) fn file_row(ui: &mut egui::Ui, id: egui::Id, entry: &Change, state: R
         } else {
             strings::format("CommitChangeRow", &[&group, &kind, path])
         };
-        match original {
+        let status = match original {
             Some(old) => strings::format("CommitOriginalPath", &[&status, old]),
             None => status,
-        }
+        };
+        if stashed { strings::format("CommitBeingStashedRow", &[&status]) } else { status }
     };
     response.widget_info(|| {
         egui::WidgetInfo::selected(

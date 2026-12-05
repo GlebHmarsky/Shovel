@@ -55,6 +55,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "activity-push-progress", size: WINDOW, build: activity_push_progress },
     Scene { name: "local-changes", size: WINDOW, build: local_changes },
     Scene { name: "local-changes-empty", size: WINDOW, build: local_changes_empty },
+    Scene { name: "local-changes-stashing", size: WINDOW, build: local_changes_stashing },
+    Scene { name: "history-committing", size: WINDOW, build: history_committing },
     Scene { name: "local-changes-hunk-hover", size: WINDOW, build: local_changes_hunk_hover },
     Scene { name: "local-changes-line-pick", size: WINDOW, build: local_changes_line_pick },
     Scene { name: "commit-window", size: WINDOW, build: commit_window },
@@ -682,6 +684,30 @@ fn changes_opened(shot: &mut Shot, inline: bool) -> Repo {
 pub(crate) fn local_changes(shot: &mut Shot) {
     let repo = changes(shot);
     shot.keep(repo);
+}
+
+/// A stash push running: the staged and unstaged rows it takes stay, dimmed and marked
+/// "Being stashed"; the untracked ones it leaves are drawn as usual.
+fn local_changes_stashing(shot: &mut Shot) {
+    let repo = changes(shot);
+    shot.app.editors[0].pin_stash_hold();
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// A commit accepted and still running: its temporary row above HEAD, with "now",
+/// "Committing…" for the hash and a hollow dot on HEAD's lane.
+fn history_committing(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    crate::commit::pending::begin(crate::commit::pending::Pending::new(
+        repo.root.clone(),
+        1,
+        head,
+        "Polish the beacon timing".into(),
+        ("Ada Lovelace".into(), "ada@example.invalid".into()),
+    ));
+    open(shot, repo);
 }
 
 /// The same changes in the separate Commit window.

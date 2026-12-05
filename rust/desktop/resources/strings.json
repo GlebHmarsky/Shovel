@@ -1820,5 +1820,15 @@
   "RebasePlanLocalChanges": "Commit or stash local changes first, or choose Stash and Rebase.",
   "ActionTitleRebaseInteractive": "Interactive rebase",
   "RecoveryRebaseEditing": "Rebase stopped to edit {0}. Amend it or add commits, then continue.",
-  "RecoveryConfirmSkipEdit": "Discard uncommitted changes and continue the {1} in {0}?\nBranch: {2}\nOriginal tip: {3}\nCommit {4} stays as it is now."
+  "RecoveryConfirmSkipEdit": "Discard uncommitted changes and continue the {1} in {0}?\nBranch: {2}\nOriginal tip: {3}\nCommit {4} stays as it is now.",
+  "HistoryCommitting": "Committing…",
+  "HistoryCommitted": "Committed",
+  "HistoryCommitNow": "now",
+  "HistoryPendingAccessible": "{0} by {1}. {2}",
+  "CommitBeingStashed": "Being stashed",
+  "CommitBeingStashedRow": "{0}, being stashed",
+  "CommitStashRunning": "Wait for the stash to finish.",
+  "CommitStashFailed": "The stash failed. These files were not stashed.",
+  "CommitStashPartial": "The stash was saved, but some files could not be reset. The stash also holds the files still listed here.",
+  "CommitWaitingOther": "another action"
 }

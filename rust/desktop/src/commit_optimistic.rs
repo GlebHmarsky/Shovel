@@ -1,5 +1,6 @@
 //! The optimistic display layer of Local Changes. Stage, Unstage and Discard move or hide
-//! their rows the moment they are accepted; Git runs as before. Only the drawn snapshot
+//! their rows the moment they are accepted, and Commit takes the staged rows away; Git runs
+//! as before. Only the drawn snapshot
 //! changes: the read Git produced stays in `verified` while any request is pending, every
 //! request is validated against that real state (provisional rows are resolved against it on
 //! the worker), and once the last request ends the drawn snapshot is the real one again. A
@@ -18,6 +19,8 @@ pub(super) enum Kind {
     Stage,
     Unstage,
     Discard,
+    /// Every row staged by then leaves: a commit takes the whole index.
+    Commit,
 }
 pub(super) struct Pending {
     owner: Owner,
@@ -117,7 +120,11 @@ pub(super) fn overlay(real: &Context, pending: &[Pending]) -> Context {
                         entries.remove(at);
                     }
                 }
+                Kind::Commit => {}
             }
+        }
+        if change.kind == Kind::Commit {
+            entries.retain(|entry| entry.group != Group::Staged);
         }
     }
     entries.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| a.path.cmp(&b.path)));
@@ -179,7 +186,9 @@ impl Editor {
     }
     /// Whether a pending Stage or Unstage moves rows of `path` to the other list.
     pub(super) fn moving(&self, path: &str) -> bool {
-        self.optimistic.iter().any(|pending| pending.kind != Kind::Discard && pending.touches(path))
+        self.optimistic
+            .iter()
+            .any(|pending| matches!(pending.kind, Kind::Stage | Kind::Unstage) && pending.touches(path))
     }
     /// Draws the real snapshot with every pending change on top, or the real one alone.
     pub(super) fn redisplay(&mut self, ctx: &egui::Context) {
