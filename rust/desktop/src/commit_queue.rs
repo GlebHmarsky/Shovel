@@ -527,7 +527,8 @@ impl Editor {
             push,
         } = completed;
         self.refresh_history = true;
-        self.end_optimistic(optimistic::Owner::Queue(id), ctx);
+        let settled = self.settle_optimistic(optimistic::Owner::Queue(id));
+        let mut applied = false;
         if let Some(entry) = self.queue.entries.get_mut(&id) {
             entry.activity.failed = push.as_ref().is_some_and(|p| p.failed)
                 || !(matches!(result, Err(working::Error::SelectionGone))
@@ -577,7 +578,7 @@ impl Editor {
                 }
                 match result.updated {
                     Ok(context) => {
-                        self.apply(context, ctx);
+                        applied = self.apply(context, ctx);
                         self.refresh_pending |= self.needs_full_read(result.needs_full_scan);
                     }
                     Err(error) => self.failed_reinspection(error_text(error)),
@@ -591,6 +592,7 @@ impl Editor {
                 self.failed_commit |= submitted.is_some();
             }
         }
+        self.finish_optimistic(settled, applied, ctx);
         self.finish_working(id, output);
     }
     pub(super) fn working_removed(&mut self, id: u64, outcome: Outcome, ctx: &egui::Context) {

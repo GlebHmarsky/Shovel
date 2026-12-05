@@ -665,7 +665,9 @@ impl Editor {
             self.refresh_history = true;
             if let Some(result) = refresh.context {
                 match result {
-                    Ok(context) => self.apply(context, ctx),
+                    Ok(context) => {
+                        self.apply(context, ctx);
+                    }
                     Err(error) => self.failed_reinspection(error),
                 }
             }
@@ -756,9 +758,10 @@ impl Editor {
         );
         self.pause_gate.admit(self.scan_started, paused, running)
     }
-    fn apply(&mut self, context: Context, ctx: &egui::Context) {
+    /// Shows a newer real snapshot; false when it belongs to another repository.
+    fn apply(&mut self, context: Context, ctx: &egui::Context) -> bool {
         if !self.accept_identity(&context.repository.identity) {
-            return;
+            return false;
         }
         self.snapshot_error = None;
         let context = Arc::new(context);
@@ -769,6 +772,7 @@ impl Editor {
         } else {
             self.show_context(context, ctx);
         }
+        true
     }
     /// Draws `context`, keeping the selection and focus on rows that are still in their list.
     fn show_context(&mut self, context: Arc<Context>, ctx: &egui::Context) {
@@ -783,6 +787,7 @@ impl Editor {
         // A row stays while its path is still in the same list. Staging or unstaging a whole
         // file moves it to the other list, which it does not follow; a resolved conflict does.
         let mode = self.file_view.mode;
+        let previous_selection = self.selection.clone();
         let matching_row = |group, path: &str| {
             context.change(group, path).or_else(|| {
                 [
@@ -811,12 +816,9 @@ impl Editor {
             .as_ref()
             .and_then(|old| matching_row(old.group, &old.path))
             .cloned();
-        // The focused file left its list: the next file there takes its place.
+        // The focused file left its list: another file takes its place (see `next_focus`).
         let moved = if kept.is_none() && self.focused.is_some() {
-            self.focus_neighbours()
-                .into_iter()
-                .find_map(|(group, path)| context.change(group, &path))
-                .cloned()
+            self.next_focus(&context, &previous_selection)
         } else {
             None
         };
@@ -825,10 +827,11 @@ impl Editor {
         // not discarded or committed.
         let moved_side = moved_focus
             && self.displayed_file.as_ref().is_some_and(|(_, path)| {
-                [Group::Unstaged, Group::Untracked, Group::Staged].into_iter().any(|group| {
-                    context.change(group, path).is_some()
-                        && self.context.as_ref().is_some_and(|old| old.change(group, path).is_none())
-                })
+                self.moving(path)
+                    || [Group::Unstaged, Group::Untracked, Group::Staged].into_iter().any(|group| {
+                        context.change(group, path).is_some()
+                            && self.context.as_ref().is_some_and(|old| old.change(group, path).is_none())
+                    })
             });
         let focus = kept.or(moved);
         // A resolved conflict must not reveal the previous comparison behind its resolver.
@@ -904,25 +907,65 @@ impl Editor {
         self.displayed_file = None;
         self.diff_view.selection.clear();
     }
-    /// The files around the focused one in its list as drawn, nearest first: those below
-    /// it, then those above it from the closest up.
-    fn focus_neighbours(&self) -> Vec<(Group, String)> {
-        let Some(focus) = &self.focused else {
-            return Vec::new();
+    /// Where the focus goes when the focused file leaves its list (Stage, Unstage, Discard,
+    /// Commit, an outside change): the file after the last selected one that left, or the one
+    /// before when none is below; once that list is empty, the first file that left as it now
+    /// appears in the other list (Unstaged <-> Staged), so its diff stays on screen. A
+    /// discarded file has no other side to move to: its remaining staged rows come first.
+    /// `None` only when neither list offers a row.
+    fn next_focus(&self, context: &Context, selected: &BTreeSet<(Group, String)>) -> Option<Change> {
+        let focus = self.focused.as_ref()?;
+        let mode = self.file_view.mode;
+        let (after, left) = self.focus_neighbours(context, selected);
+        let same = || after.iter().find_map(|(group, path)| context.change(*group, path));
+        let other = || {
+            left.iter().find_map(|path| {
+                [Group::Unstaged, Group::Untracked, Group::Staged]
+                    .into_iter()
+                    .filter(|&group| list_of(mode, group) != list_of(mode, focus.group))
+                    .find_map(|group| context.change(group, path))
+            })
         };
+        if self.discarding(&focus.path) {
+            other().or_else(same)
+        } else {
+            same().or_else(other)
+        }
+        .cloned()
+    }
+    /// The focused file's list as drawn, split around the selected files that left it: the
+    /// rest nearest first (those below the last one that left, then those above it from the
+    /// closest up), and the paths that left in drawn order.
+    fn focus_neighbours(
+        &self,
+        context: &Context,
+        selected: &BTreeSet<(Group, String)>,
+    ) -> (Vec<(Group, String)>, Vec<String>) {
+        let Some(focus) = &self.focused else {
+            return Default::default();
+        };
+        let mode = self.file_view.mode;
         let around = |entries: &[Change], panes: &[file_tree::PaneModel]| {
             panes.iter().find_map(|pane| {
-                let files = pane.files().collect::<Vec<_>>();
-                let at = files.iter().position(|&entry| {
-                    entries[entry].group == focus.group && entries[entry].path == focus.path
-                })?;
-                Some(
-                    files[at + 1..]
+                let files = pane.files().map(|entry| &entries[entry]).collect::<Vec<_>>();
+                files.iter().position(|entry| entry.group == focus.group && entry.path == focus.path)?;
+                // A selected row left when no row of its path stays in this list.
+                let left = |entry: &Change| {
+                    (selected.contains(&(entry.group, entry.path.clone()))
+                        || (entry.group == focus.group && entry.path == focus.path))
+                        && !context.entries.iter().any(|row| {
+                            row.path == entry.path && list_of(mode, row.group) == list_of(mode, entry.group)
+                        })
+                };
+                let last = files.iter().rposition(|entry| left(entry))?;
+                Some((
+                    files[last + 1..]
                         .iter()
-                        .chain(files[..at].iter().rev())
-                        .map(|&entry| (entries[entry].group, entries[entry].path.clone()))
+                        .chain(files[..last].iter().rev())
+                        .map(|entry| (entry.group, entry.path.clone()))
                         .collect::<Vec<_>>(),
-                )
+                    files.iter().filter(|entry| left(entry)).map(|entry| entry.path.clone()).collect(),
+                ))
             })
         };
         if let Some(rows) = &self.file_view.rows
@@ -931,10 +974,10 @@ impl Editor {
             return found;
         }
         // Rows not drawn for this snapshot (a hidden editor): lay its lists out once.
-        let Some(context) = &self.context else {
-            return Vec::new();
+        let Some(shown) = &self.context else {
+            return Default::default();
         };
-        let entries = &context.entries;
+        let entries = &shown.entries;
         let panes = file_tree::build(entries, self.file_view.mode, &|entry| {
             self.file_view.shows(&entries[entry].path)
         });

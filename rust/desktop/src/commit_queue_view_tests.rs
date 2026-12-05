@@ -310,9 +310,9 @@ fn diff_remains_visible_during_selection_refresh_and_after_the_file_becomes_clea
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn staging_or_unstaging_the_focused_file_moves_focus_to_the_next_file_in_its_list() {
+fn files_leaving_their_list_select_the_next_file_or_the_same_file_in_the_other_list() {
     let mut h = Harness::new();
-    let focus = |h: &Harness| h.editor.focused.as_ref().map(|entry| (entry.group, entry.path.clone()));
+    let focus = |e: &Editor| e.focused.as_ref().map(|entry| (entry.group, entry.path.clone()));
     let diff_shows = |h: &mut Harness, line: &str| {
         let output = released(h.render(vec![]));
         output.shapes.iter().any(|shape| matches!(&shape.shape,
@@ -321,21 +321,86 @@ fn staging_or_unstaging_the_focused_file_moves_focus_to_the_next_file_in_its_lis
     // Staging one.txt selects two.txt below it in Unstaged, not one.txt in Staged.
     h.stage("one.txt");
     h.until(|e| !e.busy && e.diff_current);
-    assert_eq!(focus(&h), Some((Group::Unstaged, "two.txt".into())));
+    assert_eq!(focus(&h.editor), Some((Group::Unstaged, "two.txt".into())));
     assert_eq!(h.editor.selection, BTreeSet::from([(Group::Unstaged, "two.txt".into())]));
     assert!(diff_shows(&mut h, " + two") && !diff_shows(&mut h, " + one"));
-    // Staging the last unstaged file leaves Unstaged empty: no focus, an empty diff pane.
+    // Staging the last unstaged file selects it in Staged at once, its diff still drawn, and
+    // no frame between the moved row and Git's own read loses that selection.
+    let release = h.barrier();
     h.click(&text("CommitStage"));
-    h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.group(Group::Unstaged).is_empty()));
-    assert_eq!(focus(&h), None);
-    assert!(h.editor.diff.is_none() && !diff_shows(&mut h, " + two"));
-    // Unstaging moves along Staged the same way, to the file above when none is below.
-    h.click("Staged · Modified · two.txt");
-    h.until(|e| e.diff_current);
+    let staged_two = Some((Group::Staged, "two.txt".to_owned()));
+    assert_eq!(focus(&h.editor), staged_two);
+    assert!(diff_shows(&mut h, " + two"));
+    release.send(()).unwrap();
+    h.until(|e| {
+        assert_eq!(focus(e), staged_two, "{:?}", e.status);
+        assert_eq!(e.selection, BTreeSet::from([(Group::Staged, "two.txt".into())]));
+        assert!(e.diff.is_some());
+        !e.busy && e.verified.is_none() && e.diff_current
+    });
+    assert!(diff_shows(&mut h, " + two"));
+    // Unstaging every staged file empties Staged: the first of them is selected in Unstaged.
+    h.click("Staged · Modified · one.txt");
+    h.select_all();
+    assert_eq!(h.editor.selection.len(), 2);
     h.click(&text("CommitUnstage"));
-    h.until(|e| !e.busy && e.diff_current);
-    assert_eq!(focus(&h), Some((Group::Staged, "one.txt".into())));
-    assert!(diff_shows(&mut h, " + one") && !diff_shows(&mut h, " + two"));
+    h.until(|e| !e.busy && e.verified.is_none() && e.diff_current);
+    assert_eq!(focus(&h.editor), Some((Group::Unstaged, "one.txt".into())));
+    assert_eq!(h.editor.selection, BTreeSet::from([(Group::Unstaged, "one.txt".into())]));
+    // Several files staged at once: the file after the last of them is selected.
+    fs::write(h.editor.path.join("other.txt"), "other
+").unwrap();
+    h.refresh();
+    h.until(|e| !e.loading && e.context.as_ref().is_some_and(|c| c.change(Group::Unstaged, "other.txt").is_some()));
+    h.modifiers = egui::Modifiers::SHIFT;
+    h.click("Unstaged · Modified · other.txt");
+    h.modifiers = egui::Modifiers::NONE;
+    assert_eq!(h.editor.selection.len(), 2);
+    h.click(&text("CommitStage"));
+    h.until(|e| !e.busy && e.verified.is_none() && e.diff_current);
+    assert_eq!(focus(&h.editor), Some((Group::Unstaged, "two.txt".into())));
+    assert!(diff_shows(&mut h, " + two"));
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn discard_selects_the_files_staged_side_then_the_next_file_and_clears_only_when_none_is_left() {
+    let mut h = Harness::new();
+    let focus = |e: &Editor| e.focused.as_ref().map(|entry| (entry.group, entry.path.clone()));
+    let discard = |h: &mut Harness, row: &str| {
+        let point = h.point(row);
+        h.render(vec![egui::Event::PointerMoved(point)]).drop_without_applying_deltas();
+        for pressed in [true, false] {
+            h.render(vec![egui::Event::PointerButton {
+                pos: point,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }])
+            .drop_without_applying_deltas();
+        }
+        h.click(&text("FileDiscardMenu"));
+        h.click(&text("FileDiscardButton"));
+        h.until(|e| !e.busy && e.verified.is_none() && (e.focused.is_none() || e.diff_current));
+    };
+    // two.txt has staged changes and newer unstaged ones.
+    h.git(&["add", "two.txt"]);
+    fs::write(h.editor.path.join("two.txt"), "two again
+").unwrap();
+    h.refresh();
+    h.until(|e| !e.loading && e.context.as_ref().is_some_and(|c| c.change(Group::Staged, "two.txt").is_some()));
+    // Without staged changes, the next file in the list takes the selection.
+    discard(&mut h, "Unstaged · Modified · one.txt");
+    assert_eq!(focus(&h.editor), Some((Group::Unstaged, "two.txt".into())));
+    // With them, the same file is selected in Staged, its staged diff shown.
+    discard(&mut h, "Unstaged · Modified · two.txt");
+    assert_eq!(focus(&h.editor), Some((Group::Staged, "two.txt".into())));
+    assert_eq!(h.editor.selection, BTreeSet::from([(Group::Staged, "two.txt".into())]));
+    assert!(h.editor.diff.as_ref().is_some_and(|diff| diff.lines.iter().any(|line| line.text == "two")));
+    // Nothing left to select: the diff pane empties.
+    discard(&mut h, "Staged · Modified · two.txt");
+    assert_eq!(focus(&h.editor), None);
+    assert!(h.editor.diff.is_none() && h.editor.selection.is_empty());
 }
 
 #[test]
