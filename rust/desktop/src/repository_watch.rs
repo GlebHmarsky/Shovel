@@ -95,6 +95,40 @@ pub(super) struct Watch {
     available: Arc<AtomicBool>,
     identity: Arc<OnceLock<String>>,
     due: Option<Instant>,
+    /// Shovel's own stash running here at the last poll ([`Self::hold`]).
+    stash: Option<Stash>,
+}
+
+/// Shovel's own stash running in a watched worktree, and the files it wrote so far.
+struct Stash {
+    request: u64,
+    since: Instant,
+    written: BTreeSet<String>,
+    reported: usize,
+}
+
+/// What [`Watch::hold`] did with this poll's notifications.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Held {
+    /// No stash of Shovel's runs here: notifications refresh views as usual.
+    No,
+    /// Dropped. The stash (scheduler request) has now written this many files, a number
+    /// shown once it has run [`PROGRESS_DELAY`].
+    Running { request: u64, written: Option<usize> },
+    /// Dropped: the stash ended and its result reads everything again.
+    Ended { request: u64 },
+}
+
+/// Progress text waits this long, so a quick stash shows none (style guide: no flash).
+const PROGRESS_DELAY: Duration = Duration::from_millis(300);
+
+/// The scheduler request of Shovel's own stash (create, apply, pop or drop) running now in
+/// the worktree with this identity.
+fn running_stash(records: &[shovel_core::scheduler::Record], fingerprint: &str) -> Option<u64> {
+    records
+        .iter()
+        .find(|record| record.running && record.repository == fingerprint && record.key.starts_with("stash:"))
+        .map(|record| record.id)
 }
 
 impl Watch {
@@ -149,6 +183,7 @@ impl Watch {
                 available,
                 identity,
                 due: None,
+                stash: None,
             },
             ready,
         ))
@@ -176,6 +211,38 @@ impl Watch {
         }
         self.due = None;
         Changes(self.pending.swap(0, Ordering::AcqRel))
+    }
+
+    /// While Shovel's own stash (`running`, its scheduler request) rewrites this worktree, and
+    /// on the poll after it ended, drops every notification so far: the stash's result is
+    /// read in full when it ends, and reads started meanwhile would compete with it. The
+    /// worktree files the notifications named are counted as the stash's progress.
+    pub(super) fn hold(&mut self, running: Option<u64>) -> Held {
+        let held = match (running, self.stash.take()) {
+            (None, None) => return Held::No,
+            (None, Some(ended)) => Held::Ended { request: ended.request },
+            (Some(request), stash) => {
+                let mut stash = stash.filter(|stash| stash.request == request).unwrap_or(Stash {
+                    request,
+                    since: Instant::now(),
+                    written: BTreeSet::new(),
+                    reported: 0,
+                });
+                stash.written.extend(self.take_touched().paths);
+                let count = stash.written.len();
+                let written = (count != stash.reported && stash.since.elapsed() >= PROGRESS_DELAY)
+                    .then(|| {
+                        stash.reported = count;
+                        count
+                    });
+                self.stash = Some(stash);
+                Held::Running { request, written }
+            }
+        };
+        self.pending.store(0, Ordering::Release);
+        self.due = None;
+        drop(self.take_touched());
+        held
     }
 
     /// What the worktree changes [`Self::poll`] reported named; call it after a poll that
@@ -206,7 +273,29 @@ impl super::Tab {
 impl super::Workspace {
     pub(super) fn poll_repository_changes(&mut self, ctx: &egui::Context) {
         let active = self.tabs.get(self.selected).map(|tab| tab.id);
+        let records = self.scheduler.active_records();
+        let board = self.operations.progress.clone();
         for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
+            // Shovel's own stash rewrites the worktree, index and stash reflog while it runs.
+            // Git reports no progress for it; the files it wrote show in the header and Activity.
+            let stash = tab
+                .observed_snapshot()
+                .and_then(|snapshot| running_stash(&records, &snapshot.identity.fingerprint));
+            match tab.view.watch.as_mut().map_or(Held::No, |watch| watch.hold(stash)) {
+                Held::No => {}
+                Held::Running { request, written } => {
+                    if let Some(count) = written {
+                        let key = crate::header_status::Key::Request(request);
+                        let line = crate::strings::format("StashUpdatingFiles", &[&count.to_string()]);
+                        board.observe(key, ctx, None)(true, format!("{line}\r").as_bytes());
+                    }
+                    continue;
+                }
+                Held::Ended { request } => {
+                    board.forget(&crate::header_status::Key::Request(request));
+                    continue;
+                }
+            }
             let changes = tab
                 .view
                 .watch
@@ -675,6 +764,60 @@ mod tests {
             "return to dirty tab with fresh history: {:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn notifications_during_shovels_own_stash_are_dropped_until_its_result_reads_again() {
+        let record = |key: &str, running: bool| shovel_core::scheduler::Record {
+            id: 1,
+            repository: "fingerprint".into(),
+            common: "common".into(),
+            key: key.into(),
+            lane: shovel_core::scheduler::Lane::Exclusive,
+            running,
+            outcome: None,
+        };
+        assert_eq!(running_stash(&[record("stash:Create", true)], "fingerprint"), Some(1));
+        assert_eq!(running_stash(&[record("stash:Create", false)], "fingerprint"), None);
+        assert_eq!(running_stash(&[record("stash:Create", true)], "another"), None);
+        assert_eq!(running_stash(&[record("checkout:main", true)], "fingerprint"), None);
+
+        let mut watch = Watch {
+            stop: Arc::new(event().unwrap()),
+            pending: Arc::new(AtomicU8::new(0)),
+            touched: Default::default(),
+            available: Arc::new(AtomicBool::new(true)),
+            identity: Default::default(),
+            due: None,
+            stash: None,
+        };
+        let notify = |watch: &Watch, path: &str| {
+            watch.touched.lock().unwrap().paths.insert(path.into());
+            watch.pending.store(Changes::BOTH.0, Ordering::Release);
+        };
+        let ctx = egui::Context::default();
+        notify(&watch, "a.bin");
+        assert_eq!(watch.hold(None), Held::No, "without a stash notifications pass");
+        // The stash rewrites files: nothing reaches the views while it runs, and the files
+        // it wrote are counted once it has run long enough to show a number without a flash.
+        assert_eq!(watch.hold(Some(7)), Held::Running { request: 7, written: None });
+        assert_eq!(watch.pending.load(Ordering::Acquire), 0);
+        assert!(watch.take_touched().paths.is_empty());
+        watch.stash.as_mut().unwrap().since -= PROGRESS_DELAY;
+        notify(&watch, "b.bin");
+        assert_eq!(watch.hold(Some(7)), Held::Running { request: 7, written: Some(2) });
+        notify(&watch, "b.bin");
+        assert_eq!(watch.hold(Some(7)), Held::Running { request: 7, written: None }, "unchanged");
+        // Its last writes, published as it ended, go too: its result reads everything.
+        notify(&watch, "c.bin");
+        assert_eq!(watch.hold(None), Held::Ended { request: 7 });
+        assert_eq!(watch.pending.load(Ordering::Acquire), 0);
+        // Later changes are someone else's and refresh as usual, after the debounce.
+        notify(&watch, "d.bin");
+        assert_eq!(watch.hold(None), Held::No);
+        watch.due = Some(Instant::now());
+        assert!(watch.poll(&ctx).worktree());
+        assert_eq!(watch.take_touched().paths.len(), 1);
     }
 
     #[test]

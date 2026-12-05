@@ -807,6 +807,10 @@ pub fn quick_actions(
 }
 
 #[cfg(test)]
+#[path = "stash_lfs_tests.rs"]
+mod lfs_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use shovel_core::process::{self, Lifetime};

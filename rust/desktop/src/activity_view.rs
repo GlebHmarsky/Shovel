@@ -92,13 +92,25 @@ impl Controller {
             }
         }
         let shown = running.or_else(|| waiting.first().copied())?;
+        // Stage, Unstage and Discard never roll the header, but while an operation holds the
+        // repository (a long stash) they wait behind it: count them, so a click shows.
+        let held = self
+            .runs
+            .iter()
+            .filter(|run| {
+                !run.done
+                    && crate::header_status::QUIET_LABELS.contains(&run.label)
+                    && path.is_some_and(|path| crate::Workspace::same_path(&run.path, path))
+                    && records.iter().any(|record| record.id == run.request && !record.running)
+            })
+            .count();
         Some(crate::header_status::Activity {
             request: shown.request,
             label: shown.label,
             target: shown.target.clone(),
             status: shown.status.clone(),
             running: running.is_some(),
-            queued: waiting.len() - usize::from(running.is_none()),
+            queued: waiting.len() - usize::from(running.is_none()) + held,
             reported: self
                 .progress
                 .get(&crate::header_status::Key::Run(shown.sequence))
