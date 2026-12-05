@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.89.0 - 2026-12-05
+
+- Staging, unstaging or discarding a file keeps a file selected: the next file in the list, or the same file in the other list when its list empties (for a discarded file, its staged changes when it has them). The diff no longer goes blank between the click and Git's result.
+
 ## Rust 0.88.1 - 2026-12-05
 
 - Publishes the 0.88.0 changes below. 0.88.0 was never released because one of its tests did not wait long enough on the slower build server; Shovel itself is unchanged.
