@@ -176,7 +176,7 @@ impl Workspace {
                         if response.clicked_by(egui::PointerButton::Middle) {
                             action = Some(workspace_tabs::TabAction::Close(tab.id));
                         }
-                        context_menu::show(&response, |ui| {
+                        context_menu::show_icons(&response, |ui| {
                             use workspace_tabs::TabAction;
                             use egui::{Key, Modifiers};
                             // Shortcuts act on the selected tab, so only its menu shows them.
@@ -201,7 +201,8 @@ impl Workspace {
                                     context_menu::separator(ui);
                                 }
                                 for (key, command, enabled, shortcut) in group {
-                                    if context_menu::item(ui, strings::text(key), shortcut.as_deref(), enabled).clicked() {
+                                    let icon = workspace_style::MenuIcon::item(key);
+                                    if context_menu::icon_item(ui, icon, strings::text(key), shortcut.as_deref(), enabled).clicked() {
                                         action = Some(command);
                                     }
                                 }
@@ -214,7 +215,8 @@ impl Workspace {
                                 action = Some(TabAction::Counts(tab.id, !counts_on));
                             }
                             context_menu::separator(ui);
-                            if context_menu::item(ui, strings::text("CloseTab"), close.as_deref(), true).clicked() {
+                            let icon = workspace_style::MenuIcon::item("CloseTab");
+                            if context_menu::icon_item(ui, icon, strings::text("CloseTab"), close.as_deref(), true).clicked() {
                                 action = Some(TabAction::Close(tab.id));
                             }
                             if context_menu::item(ui, strings::text("CloseOtherTabs"), None, count > 1).clicked() {

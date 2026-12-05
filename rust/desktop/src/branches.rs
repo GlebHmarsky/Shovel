@@ -437,8 +437,10 @@ impl Dialogs {
                 // New branch first, then a branch to switch to, the upstream, and deleting
                 // a branch last in red: the shared menu items, so it reads like the others.
                 crate::workspace_style::options_menu(ui, text("BranchMenu"), |ui| {
-                    use crate::context_menu::{danger_item, item, separator, submenu};
-                    if item(ui, text("BranchNewMenu"), None, true).clicked() {
+                    use crate::context_menu::{icon_danger_item, icon_item, icon_submenu, separator};
+                    use crate::workspace_style::{Icon, MenuIcon};
+                    let branch = Some(MenuIcon::Icon(Icon::Branch));
+                    if icon_item(ui, MenuIcon::item("BranchNewMenu"), text("BranchNewMenu"), None, true).clicked() {
                         if let Some(snapshot) = snapshot {
                             self.create(snapshot);
                         } else {
@@ -454,21 +456,22 @@ impl Dialogs {
                     separator(ui);
                     for reference in branches() {
                         let name = reference.name.trim_start_matches("refs/heads/");
-                        if item(ui, name, None, true).clicked() {
+                        if icon_item(ui, branch, name, None, true).clicked() {
                             self.checkout(snapshot, Checkout::Branch(reference.clone()));
                         }
                     }
                     separator(ui);
                     for action in [Management::SetUpstream, Management::UnsetUpstream] {
-                        if item(ui, text(action.title()), None, true).clicked() {
+                        if icon_item(ui, MenuIcon::item(action.title()), text(action.title()), None, true).clicked() {
                             self.manage(snapshot, action, None);
                         }
                     }
                     separator(ui);
-                    submenu(ui, text("BranchManageTitleDeleteBranch"), true, |ui| {
+                    let delete = "BranchManageTitleDeleteBranch";
+                    icon_submenu(ui, MenuIcon::item(delete), text(delete), true, |ui| {
                         for reference in branches() {
                             let name = reference.name.trim_start_matches("refs/heads/");
-                            if danger_item(ui, name, None, true).clicked() {
+                            if icon_danger_item(ui, branch, name, None, true).clicked() {
                                 self.confirm_delete(snapshot, reference);
                             }
                         }
@@ -488,18 +491,20 @@ impl Dialogs {
         deferred
     }
     pub fn ref_menu(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, reference: &Reference) {
-        use crate::context_menu::{danger_item, item, separator};
+        use crate::context_menu::{icon_danger_item, icon_item, separator};
+        use crate::workspace_style::MenuIcon;
         if reference.name.starts_with("refs/heads/") {
-            if item(ui, text("ActionTitleSwitchBranch"), None, true).clicked() {
+            if icon_item(ui, MenuIcon::item("ActionTitleSwitchBranch"), text("ActionTitleSwitchBranch"), None, true).clicked() {
                 self.checkout(snapshot, Checkout::Branch(reference.clone()));
             }
             for action in [Management::SetUpstream, Management::UnsetUpstream] {
-                if item(ui, text(action.title()), None, true).clicked() {
+                if icon_item(ui, MenuIcon::item(action.title()), text(action.title()), None, true).clicked() {
                     self.manage(snapshot, action, Some(reference));
                 }
             }
             separator(ui);
-            if danger_item(ui, text("BranchManageTitleDeleteBranch"), None, true).clicked() {
+            let delete = "BranchManageTitleDeleteBranch";
+            if icon_danger_item(ui, MenuIcon::item(delete), text(delete), None, true).clicked() {
                 self.confirm_delete(snapshot, reference);
             }
         }

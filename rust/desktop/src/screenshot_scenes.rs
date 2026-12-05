@@ -25,6 +25,11 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-file-menu", size: WINDOW, build: local_changes_file_menu },
     Scene { name: "sidebar-stashes", size: WINDOW, build: sidebar_stashes },
     Scene { name: "sidebar-sections", size: WINDOW, build: sidebar_sections },
+    Scene { name: "sidebar-stash-menu", size: WINDOW, build: sidebar_stash_menu },
+    Scene { name: "sidebar-branch-menu", size: WINDOW, build: sidebar_branch_menu },
+    Scene { name: "sidebar-tag-menu", size: WINDOW, build: sidebar_tag_menu },
+    Scene { name: "sidebar-remote-menu", size: WINDOW, build: sidebar_remote_menu },
+    Scene { name: "sidebar-worktrees-menu", size: WINDOW, build: sidebar_worktrees_menu },
     Scene { name: "history-sync-labels", size: WINDOW, build: history_sync_labels },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
@@ -65,6 +70,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
     Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
     Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
+    Scene { name: "local-changes-message-focused", size: WINDOW, build: local_changes_message_focused },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
     Scene { name: "local-changes-suggestions", size: WINDOW, build: local_changes_suggestions },
     Scene { name: "local-changes-minimum", size: MINIMUM, build: local_changes_minimum },
@@ -337,7 +343,7 @@ pub(crate) fn history_row_menu(shot: &mut Shot) {
 
 /// The History row menu on the commit carrying `main` and `origin/main`, with the
 /// `origin/main` submenu open beside the `main (current)` one.
-fn history_branch_submenus(shot: &mut Shot) {
+pub(crate) fn history_branch_submenus(shot: &mut Shot) {
     history_row_menu(shot);
     shot.click("origin/main");
 }
@@ -413,6 +419,48 @@ fn sidebar_stashes(shot: &mut Shot) {
     let references = tab.history.as_ref().unwrap().snapshot.references.clone();
     let second = references.iter().find(|r| r.name == "stash@{1}").unwrap();
     tab.view.stash_selection.select(second, &references, egui::Modifiers::SHIFT);
+    shot.pointer_away();
+}
+
+/// A stash row's menu in the sidebar: Apply and Pop, then the red Drop with its icon.
+pub(crate) fn sidebar_stash_menu(shot: &mut Shot) {
+    let repo = Repo::project();
+    repo.write("README.md", "# Lighthouse\n\nDraft\n");
+    repo.git(&["stash", "push", "--quiet", "-m", "Try a brighter beam"]);
+    open(shot, repo);
+    shot.right_click("stash@{0}  On main: Try a brighter beam");
+    shot.pointer_away();
+}
+
+/// A branch row's menu in the sidebar: Switch, the upstream, then the red Delete.
+fn sidebar_branch_menu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    shot.right_click("fix/timeout");
+    shot.pointer_away();
+}
+
+/// The tag row's menu with Push to open on its remote, above the red Delete.
+fn sidebar_tag_menu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    shot.click(&format!("{}  1", strings::text("Tags")));
+    shot.right_click("v1.0");
+    shot.click(&strings::text("TagPushTo"));
+}
+
+/// A remote's header menu: Fetch with the toolbar's icon, then Add and Manage remotes.
+fn sidebar_remote_menu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    let title = format!("{}  ", strings::text("Remotes"));
+    let header = shot.find(|node| node.label().is_some_and(|label| label.starts_with(&title))).expect("the Remotes header");
+    shot.click_at(header.center(), egui::PointerButton::Primary);
+    shot.right_click("origin");
+    shot.pointer_away();
+}
+
+/// The Worktrees section header's menu: New worktree and Prune.
+fn sidebar_worktrees_menu(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    shot.right_click(&format!("{}  1", strings::text("Worktrees")));
     shot.pointer_away();
 }
 
@@ -888,6 +936,16 @@ Fixes the fog test.";
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", body);
     shot.settle();
     shot.keep(repo);
+}
+
+/// The same message with the caret in its subject: the box's focus outline, Light included.
+fn local_changes_message_focused(shot: &mut Shot) {
+    local_changes_message(shot);
+    let subject = shot
+        .find(|node| node.value() == Some("Retry the beacon pulse with backoff"))
+        .expect("the commit subject field");
+    shot.click_at(subject.center(), egui::PointerButton::Primary);
+    shot.pointer_away();
 }
 
 /// The subject's recent-messages list: Ada's own commits (the configured `user.email`) on

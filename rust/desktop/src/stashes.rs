@@ -757,6 +757,8 @@ pub fn quick_actions(
     dialogs: &mut crate::branches::Dialogs,
     scheduler: &Scheduler,
 ) {
+    // The History stash row's menu and the sidebar's: both with the icon column.
+    let _column = crate::context_menu::IconColumn::begin(ui);
     let ctx = ui.ctx().clone();
     let selected = Target {
         hash: target.reference.hash.clone(),
@@ -767,8 +769,9 @@ pub fn quick_actions(
         ("ActionTitleStashApply", false),
         ("ActionTitleStashPop", true),
     ] {
-        let response = crate::context_menu::item(
+        let response = crate::context_menu::icon_item(
             ui,
+            crate::workspace_style::MenuIcon::item(key),
             text(key),
             None,
             git.is_some() && target.snapshot.operations.is_empty(),
@@ -796,7 +799,13 @@ pub fn quick_actions(
         }
     }
     crate::context_menu::separator(ui);
-    if crate::context_menu::danger_item(ui, text("ActionTitleStashDrop"), None, git.is_some()).clicked() {
+    if crate::context_menu::icon_danger_item(
+        ui,
+        crate::workspace_style::MenuIcon::item("ActionTitleStashDrop"),
+        text("ActionTitleStashDrop"),
+        None,
+        git.is_some(),
+    ).clicked() {
         dialogs.confirm_stash_drop(target.snapshot, selected, target.message);
     }
 }
