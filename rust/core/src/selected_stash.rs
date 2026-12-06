@@ -116,14 +116,17 @@ impl Git {
             if !log.run(&request(&git, root, ["read-tree", head]))? {
                 return Ok(());
             }
+            // `reset`, like Unstage and Git's own stash, never runs hooks;
+            // `restore` would run post-checkout with the private index exported.
             if !tracked.is_empty() {
                 let mut r = request(
                     &git,
                     root,
                     [
-                        "restore".to_owned(),
-                        "--staged".into(),
-                        format!("--source={tree}"),
+                        "reset".to_owned(),
+                        "--quiet".into(),
+                        "--no-refresh".into(),
+                        tree.into(),
                         "--pathspec-from-file=-".into(),
                         "--pathspec-file-nul".into(),
                     ],
@@ -176,9 +179,10 @@ impl Git {
                     self,
                     root,
                     [
-                        "restore".to_owned(),
-                        "--staged".into(),
-                        format!("--source={head}"),
+                        "reset".to_owned(),
+                        "--quiet".into(),
+                        "--no-refresh".into(),
+                        head.into(),
                         "--pathspec-from-file=-".into(),
                         "--pathspec-file-nul".into(),
                     ],

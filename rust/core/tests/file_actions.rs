@@ -626,7 +626,7 @@ fn filesystem_partial_failure_retains_removed_count_and_remaining_readonly_file(
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn selected_stash_preserves_unrelated_index_and_restores_only_selected_index_content() {
+fn selected_stash_preserves_unrelated_index_restores_only_selected_content_and_runs_no_checkout_hook() {
     let f = Fixture::new();
     f.base();
     fs::write(f.root.join("file.txt"), "selected staged\n").unwrap();
@@ -640,8 +640,16 @@ fn selected_stash_preserves_unrelated_index_and_restores_only_selected_index_con
     let c = f.context();
     let mut entries = selected(&c, Group::Unstaged, &["file.txt"]);
     entries.extend(selected(&c, Group::Untracked, &["-new שלום[1].txt"]));
+    // Stashing is not a checkout: a failing post-checkout hook must never run.
+    let hook = f.root.join(".git/hooks/post-checkout");
+    fs::write(&hook, "#!/bin/sh
+echo ran >> \"$0.ran\"
+exit 1
+").unwrap();
     let r = f.git.stash_files(&c, &entries, "selected שלום").unwrap();
     assert!(r.succeeded(), "{:?} {}", r.message, r.output);
+    assert!(!f.root.join(".git/hooks/post-checkout.ran").exists());
+    fs::remove_file(hook).unwrap();
     let saved = r.saved_stash.unwrap();
     assert_eq!(f.cmd(&["rev-parse", "refs/stash"]), saved);
     assert_eq!(

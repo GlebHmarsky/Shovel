@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.91.1 - 2026-12-07
+
+- Stashing selected files no longer runs the repository's post-checkout hook. Shovel prepared the stash with a Git command that counts as a checkout, so hooks such as plugin updaters ran during the stash, could fail with "unable to read" errors in other repositories, and stopped the stash. Stashing selected files now runs no hooks, like Git's own stash, and no longer waits for them.
+
 ## Rust 0.91.0 - 2026-12-05
 
 - Commit shows at once: the staged files and message leave, and History shows the new commit on top with "Committing…" and a hollow dot until Git finishes. A refused commit gives back its files and message with the error under the diff; if you already typed a new message, the failed one goes to Recent messages instead.
