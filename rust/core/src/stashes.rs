@@ -423,9 +423,16 @@ impl Git {
             .references
             .iter()
             .filter(|reference| reference.name.starts_with("stash@{"))
-            .map(|reference| (&reference.name, &reference.hash));
-        if !reviewed.eq(current
-            .entries
+            .map(|reference| (&reference.name, &reference.hash))
+            .collect::<Vec<_>>();
+        // A snapshot shows only the newest stashes; the list must start with them.
+        let shown = if reviewed.len() == git::STASHES_SHOWN {
+            current.entries.len().min(reviewed.len())
+        } else {
+            current.entries.len()
+        };
+        if !reviewed.into_iter().eq(current
+            .entries[..shown]
             .iter()
             .map(|entry| (&entry.selector, &entry.hash)))
         {

@@ -17,6 +17,11 @@ use std::{
 };
 
 const MAX_HISTORY: usize = 4 * 1024 * 1024;
+/// The refs listing may be as large as a capture can be: large repositories carry many
+/// thousands of tags and remote branches.
+const MAX_REFS: usize = 64 * 1024 * 1024;
+/// A snapshot lists at most this many stashes, newest first; older ones stay in Git.
+pub const STASHES_SHOWN: usize = 256;
 const FORMAT: &str = "--format=tformat:%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B";
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -765,7 +770,7 @@ impl Git {
                 "HEAD", "refs/heads/", "refs/remotes/", "refs/tags/", "refs/replace/", "refs/stash",
             ],
             Lifetime::Read,
-            MAX_HISTORY,
+            MAX_REFS,
         );
         let raw = require(process::run_admitted(&request, cancel, None, admitted)?)?;
         let mut refs = text(&raw.stdout);
@@ -779,7 +784,7 @@ impl Git {
                             "reflog",
                             "show",
                             "--format=%H",
-                            "--max-count=257",
+                            format!("--max-count={STASHES_SHOWN}").as_str(),
                             "refs/stash",
                             "--",
                         ],
@@ -788,9 +793,6 @@ impl Git {
                     )?
                     .stdout,
             );
-            if stashes.len() > 256 {
-                return Err(Error::Limit);
-            }
             for (i, hash) in stashes.iter().enumerate() {
                 if !oid(hash) {
                     return Err(Error::Invalid);
