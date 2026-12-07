@@ -101,10 +101,29 @@ impl Git {
         path: &std::path::Path,
         cancel: &Cancellation,
     ) -> Result<Vec<Submodule>, Error> {
-        modules(
-            &self
-                .read(path, ["ls-files", "--stage", "-z"], cancel, 4 * 1024 * 1024)?
-                .stdout,
-        )
+        // Streamed: a large index lists more than any capture holds, and only its
+        // gitlinks (mode 160000) are kept.
+        let (pending, links) = self.read_streamed(
+            path,
+            ["ls-files", "--stage", "-z"],
+            cancel,
+            (Vec::new(), Vec::new()),
+            |(pending, links): &mut (Vec<u8>, Vec<u8>), bytes: &[u8]| {
+                pending.extend_from_slice(bytes);
+                let mut start = 0;
+                while let Some(end) = pending[start..].iter().position(|b| *b == 0) {
+                    let record = &pending[start..=start + end];
+                    if record.starts_with(b"160000 ") {
+                        links.extend_from_slice(record);
+                    }
+                    start += end + 1;
+                }
+                pending.drain(..start);
+            },
+        )?;
+        if !pending.is_empty() {
+            return Err(Error::Code("GitErrorInvalidOutput"));
+        }
+        modules(&links)
     }
 }

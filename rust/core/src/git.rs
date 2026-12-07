@@ -421,6 +421,34 @@ impl Git {
         request.idle_deadline = true;
         require(process::run(&request, cancel, None)?)
     }
+    /// A read whose standard output has no size limit: `consume` folds each piece into
+    /// `state` as Git writes it, and nothing is captured. Like History's stream it holds
+    /// its read slot only until the first output, and its deadline counts from Git's last
+    /// sign of work.
+    pub(crate) fn read_streamed<S: Send + 'static>(
+        &self,
+        root: &Path,
+        args: impl IntoIterator<Item = impl Into<OsString>>,
+        cancel: &Cancellation,
+        state: S,
+        consume: impl Fn(&mut S, &[u8]) + Send + Sync + 'static,
+    ) -> Result<S, Error> {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(Some(state)));
+        let sink = shared.clone();
+        let callback: process::OutputCallback = std::sync::Arc::new(move |error, bytes| {
+            if !error && let Some(state) = sink.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                consume(state, bytes);
+            }
+        });
+        // Only standard error is captured.
+        let mut request = self.request(root, args, Lifetime::Read, 1024 * 1024);
+        request.stream = true;
+        request.idle_deadline = true;
+        require(process::run(&request, cancel, Some(callback))?)?;
+        // The output has ended, so no piece can arrive after the state is taken.
+        let state = shared.lock().unwrap_or_else(|e| e.into_inner()).take();
+        state.ok_or(Error::Invalid)
+    }
     pub(crate) fn inspect_directories(
         &self,
         root: &Path,

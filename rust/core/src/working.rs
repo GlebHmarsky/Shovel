@@ -3,6 +3,7 @@
 use crate::{
     git::{self, Git, Snapshot},
     identity,
+    index_file::ListingStamps,
     process::{self, Cancellation, Lifetime, OutputCallback},
 };
 use serde::{Deserialize, Serialize};
@@ -63,23 +64,31 @@ pub struct Context {
     pub(crate) reconciled: bool,
 }
 /// The ordinary `.git/index` bytes that `index_stamp` was read from, with Git's
-/// `ls-files --stage --debug` listing of them. Identical bytes give an identical
-/// listing, so a check while the file is unchanged needs no Git process.
+/// `ls-files --stage --debug` listing of them while that is small. Identical bytes
+/// give an identical listing, so a check while the file is unchanged needs no Git process.
 #[derive(Clone, Default)]
-pub(crate) struct IndexCopy(Option<std::sync::Arc<(Vec<u8>, Vec<u8>)>>);
+pub(crate) struct IndexCopy(Option<std::sync::Arc<CopiedIndex>>);
+struct CopiedIndex {
+    image: Vec<u8>,
+    listing: Option<Vec<u8>>,
+}
 impl IndexCopy {
-    fn new(image: Option<Vec<u8>>, listing: Vec<u8>) -> Self {
-        Self(image.map(|image| std::sync::Arc::new((image, listing))))
+    fn new(image: Option<Vec<u8>>, listing: Option<Vec<u8>>) -> Self {
+        Self(image.map(|image| std::sync::Arc::new(CopiedIndex { image, listing })))
     }
-    /// The listing, while `current` (the index file now) is the copied file.
+    /// Whether `current` (the index file now) is the copied file.
+    fn unchanged(&self, current: Option<Vec<u8>>) -> bool {
+        self.0.as_deref().is_some_and(|copy| current.as_ref() == Some(&copy.image))
+    }
+    /// The listing, while `current` is the copied file and the listing was kept.
     fn listing(&self, current: Option<Vec<u8>>) -> Option<&[u8]> {
         let copy = self.0.as_deref()?;
-        (current.as_ref() == Some(&copy.0)).then_some(copy.1.as_slice())
+        (current.as_ref() == Some(&copy.image)).then_some(copy.listing.as_deref()).flatten()
     }
 }
 impl std::fmt::Debug for IndexCopy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "IndexCopy({:?})", self.0.as_ref().map(|copy| copy.0.len()))
+        write!(f, "IndexCopy({:?})", self.0.as_ref().map(|copy| copy.image.len()))
     }
 }
 impl Context {
@@ -552,22 +561,29 @@ impl Git {
     ) -> Result<bool, Error> {
         if context
             .index_copy
-            .listing(self.regular_index_image(&context.repository))
-            .is_some()
+            .unchanged(self.regular_index_image(&context.repository))
         {
             return Ok(true);
         }
         Ok(self.semantic_index(&context.repository, cancel)? == context.index_stamp)
     }
-    fn index_listing(&self, repository: &Snapshot, cancel: &Cancellation) -> Result<Vec<u8>, Error> {
-        Ok(self
-            .read(
-                &repository.worktree,
-                ["ls-files", "--stage", "--debug", "-z"],
-                cancel,
-                64 * 1024 * 1024,
-            )?
-            .stdout)
+    /// Git's listing of the index, stamped as it arrives: Unreal-size indexes list more than
+    /// any capture holds. The listing itself is kept while it is at most `keep` bytes.
+    fn index_listing(
+        &self,
+        repository: &Snapshot,
+        targets: &BTreeSet<&str>,
+        keep: usize,
+        cancel: &Cancellation,
+    ) -> Result<crate::index_file::Stamped, Error> {
+        self.read_streamed(
+            &repository.worktree,
+            ["ls-files", "--stage", "--debug", "-z"],
+            cancel,
+            ListingStamps::new(targets, keep),
+            ListingStamps::push,
+        )?
+        .finish()
     }
     fn index_stamps(
         &self,
@@ -575,7 +591,8 @@ impl Git {
         targets: &BTreeSet<&str>,
         cancel: &Cancellation,
     ) -> Result<(String, Option<String>), Error> {
-        listing_stamps(&self.index_listing(repository, cancel)?, targets)
+        let stamped = self.index_listing(repository, targets, 0, cancel)?;
+        Ok((stamped.stamp, stamped.outside))
     }
     /// The index stamp, and a copy of the index file when it held still while
     /// Git listed it.
@@ -586,17 +603,15 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<(String, Option<String>, IndexCopy), Error> {
         let image = self.regular_index_image(repository);
-        let listing = self.index_listing(repository, cancel)?;
-        let (stamp, outside) = listing_stamps(&listing, targets)?;
-        let image = image.filter(|before| {
-            listing.len() <= INDEX_COPY_LIMIT
-                && self.regular_index_image(repository).as_ref() == Some(before)
-        });
-        Ok((stamp, outside, IndexCopy::new(image, listing)))
+        let keep = if image.is_some() { INDEX_COPY_LIMIT } else { 0 };
+        let stamped = self.index_listing(repository, targets, keep, cancel)?;
+        let image = image.filter(|before| self.regular_index_image(repository).as_ref() == Some(before));
+        Ok((stamped.stamp, stamped.outside, IndexCopy::new(image, stamped.listing)))
     }
 }
 
-/// Listings above this stay uncopied, so a context holds at most this plus the index file.
+/// Listings above this are not kept, so a context holds at most this plus the index file.
+/// The file alone still shows that the index is unchanged.
 const INDEX_COPY_LIMIT: usize = 8 * 1024 * 1024;
 
 /// The semantic stamp of an `ls-files --stage --debug -z` listing, and with
@@ -605,54 +620,10 @@ fn listing_stamps(
     output: &[u8],
     targets: &BTreeSet<&str>,
 ) -> Result<(String, Option<String>), Error> {
-    let mut digest = Sha256::new();
-    let mut outside = (!targets.is_empty()).then(Sha256::new);
-    let mut offset = 0;
-    while offset < output.len() {
-        let end = output[offset..]
-            .iter()
-            .position(|b| *b == 0)
-            .ok_or(Error::Invalid)?
-            + offset;
-        let record = &output[offset..=end];
-        digest.update(record);
-        offset = end + 1;
-        let mut last = "";
-        for prefix in ["  ctime: ", "  mtime: ", "  dev: ", "  uid: ", "  size: "] {
-            let end = output[offset..]
-                .iter()
-                .position(|b| *b == b'\n')
-                .ok_or(Error::Invalid)?
-                + offset;
-            last = std::str::from_utf8(&output[offset..end])
-                .map_err(|_| Error::Invalid)?
-                .trim_end_matches('\r');
-            offset = end + 1;
-            if !last.starts_with(prefix) {
-                return Err(Error::Invalid);
-            }
-        }
-        let flags =
-            u32::from_str_radix(last.split_once("flags: ").ok_or(Error::Invalid)?.1, 16)
-                .map_err(|_| Error::Invalid)?;
-        let semantic_flags = (flags & 0x60008000).to_le_bytes();
-        digest.update(semantic_flags);
-        if let Some(outside) = &mut outside {
-            let tab = record
-                .iter()
-                .position(|b| *b == b'\t')
-                .ok_or(Error::Invalid)?;
-            let path = std::str::from_utf8(&record[tab + 1..record.len() - 1]);
-            if !path.is_ok_and(|p| targets.contains(p)) {
-                outside.update(record);
-                outside.update(semantic_flags);
-            }
-        }
-    }
-    Ok((
-        format!("{:X}", digest.finalize()),
-        outside.map(|hash| format!("{:X}", hash.finalize())),
-    ))
+    let mut stamps = ListingStamps::new(targets, 0);
+    stamps.push(output);
+    let stamped = stamps.finish()?;
+    Ok((stamped.stamp, stamped.outside))
 }
 impl Git {
     fn working_filters(
@@ -874,7 +845,7 @@ impl Git {
             })?;
             let working = (|| {
                 let index = match previous {
-                    Some(p) if p.index_copy.listing(self.regular_index_image(&directories)).is_some() => {
+                    Some(p) if p.index_copy.unchanged(self.regular_index_image(&directories)) => {
                         (p.index_stamp.clone(), p.index_copy.clone())
                     }
                     _ => {
@@ -937,9 +908,7 @@ impl Git {
         } else {
             String::new()
         };
-        let index_held = index_copy
-            .listing(self.regular_index_image(&repository))
-            .is_some();
+        let index_held = index_copy.unchanged(self.regular_index_image(&repository));
         if !index_held && index_stamp != self.semantic_index(&repository, cancel)?
             || identity::read(root)? != repository.identity
             || git::operation_markers(&repository.git_directory) != repository.operations
@@ -1423,7 +1392,7 @@ impl Git {
             Ok(identity::read(root)? == reviewed.identity
                 && git::operation_markers(&reviewed.git_directory) == reviewed.operations
                 && crate::recovery::read(&reviewed.git_directory, &reviewed.operations)? == reviewed.recovery
-                && context.index_copy.listing(self.regular_index_image(reviewed)).is_some())
+                && context.index_copy.unchanged(self.regular_index_image(reviewed)))
         };
         if !current()? {
             return Ok(None);
@@ -1525,7 +1494,7 @@ impl Git {
             .any(|entry| !ordinary_modification(entry) || !targets.contains(entry.path.as_str()))
             || identity::read(root)? != reviewed.identity
             || git::operation_markers(&reviewed.git_directory) != reviewed.operations
-            || index_copy.listing(self.regular_index_image(reviewed)).is_none()
+            || !index_copy.unchanged(self.regular_index_image(reviewed))
                 && self.semantic_index(reviewed, cancel)? != after
             || identity::read(root)? != reviewed.identity
         {
@@ -1547,7 +1516,7 @@ impl Git {
     // Bound this fast check to an ordinary worktree index. Split and sparse
     // index extensions and alternate index locations require Git's reader.
     fn regular_index_image(&self, repository: &Snapshot) -> Option<Vec<u8>> {
-        const LIMIT: u64 = 4 * 1024 * 1024;
+        const LIMIT: u64 = 64 * 1024 * 1024;
         if self.environment.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("GIT_INDEX_FILE") && value.is_some()
         }) {
@@ -1559,10 +1528,7 @@ impl Git {
         }
         let mut bytes = Vec::new();
         file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-        (bytes.len() as u64 <= LIMIT
-            && bytes.starts_with(b"DIRC")
-            && !bytes.windows(4).any(|bytes| matches!(bytes, b"link" | b"sdir")))
-            .then_some(bytes)
+        (bytes.len() as u64 <= LIMIT && crate::index_file::ordinary(&bytes)).then_some(bytes)
     }
 
     fn validated_index(
