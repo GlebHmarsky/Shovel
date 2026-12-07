@@ -174,14 +174,27 @@ impl Editor {
         ui.painter().rect_filled(rect, 0., palette.panel);
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1., palette.border));
         let inner = rect.shrink2(egui::vec2(6., 0.));
+        let sides: &[bool] = match model.pane {
+            Pane::Unstaged => &[false],
+            Pane::Staged => &[true],
+            Pane::Combined => &[true, false],
+        };
+        // The pane with untracked rows says when Git collapsed their folders; the note sits in
+        // the header's spare room beside the title, so it never moves the rows.
+        let collapsed = model.pane != Pane::Staged
+            && self.context.as_ref().is_some_and(|context| context.collapsed_untracked);
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+            let room = ui.available_width() - 96. * sides.len() as f32;
+            if collapsed && room > 24. {
+                ui.allocate_ui(egui::vec2(room, inner.height()), |ui| {
+                    let note = egui::RichText::new(text("CommitUntrackedCollapsed"))
+                        .size(crate::workspace_style::type_scale::SMALL)
+                        .color(palette.muted);
+                    ui.add(egui::Label::new(note).truncate());
+                });
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let sides: &[bool] = match model.pane {
-                    Pane::Unstaged => &[false],
-                    Pane::Staged => &[true],
-                    Pane::Combined => &[true, false],
-                };
                 for &staged in sides {
                     self.stage_button(ui, staged, actionable[usize::from(staged)] > 0, model.pane == Pane::Combined, ctx);
                 }
