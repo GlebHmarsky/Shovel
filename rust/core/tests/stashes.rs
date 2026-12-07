@@ -340,6 +340,39 @@ fn bulk_drop_rejects_a_changed_reflog_and_drops_only_reviewed_ordinals() {
     assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "base\n");
 }
 
+/// More stashes than a snapshot shows still open the repository with the newest ones,
+/// and a reviewed drop among them still runs.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn more_stashes_than_shown_open_with_the_newest_and_still_drop() {
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
+    let mut hashes = Vec::new();
+    for message in ["older", "newest"] {
+        fs::write(f.root.join("file"), message).unwrap();
+        command(&f.git, &f.root, &["stash", "push", "-m", message]);
+        hashes.push(command(&f.git, &f.root, &["rev-parse", "refs/stash"]));
+    }
+    // 300 entries, oldest first: the older stash 299 times under the newest.
+    let zero = "0".repeat(hashes[0].len());
+    let line = |hash: &str| format!("{zero} {hash} Fixture <fixture@example.invalid> 1600000000 +0000\tOn main: entry\n");
+    let reflog = line(&hashes[0]).repeat(299) + &line(&hashes[1]);
+    fs::write(f.root.join(".git/logs/refs/stash"), reflog).unwrap();
+
+    let snapshot = f.snapshot();
+    let shown = snapshot.references.iter().filter(|r| r.name.starts_with("stash@{")).collect::<Vec<_>>();
+    assert_eq!(shown.len(), shovel_core::git::STASHES_SHOWN);
+    assert_eq!((shown[0].name.as_str(), &shown[0].hash), ("stash@{0}", &hashes[1]));
+    let list = f.git.stashes(&snapshot, &cancel).unwrap();
+    assert_eq!(list.entries.len(), 300);
+    let target = Target::reviewed(&list, &list.entries[0]);
+    let dropped = f.git.execute_stash(&snapshot, &Action::DropMany(vec![target]), None).unwrap();
+    assert!(dropped.succeeded(), "{} {:?}", dropped.output, dropped.message);
+    let after = f.git.stashes(&snapshot, &cancel).unwrap();
+    assert_eq!(after.entries.len(), 299);
+    assert!(after.entries.iter().all(|entry| entry.hash == hashes[0]));
+}
+
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn explicit_drop_removes_only_reviewed_saved_data_and_preserves_worktree() {

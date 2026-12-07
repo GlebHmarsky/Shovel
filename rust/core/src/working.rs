@@ -3,6 +3,7 @@
 use crate::{
     git::{self, Git, Snapshot},
     identity,
+    index_file::ListingStamps,
     process::{self, Cancellation, Lifetime, OutputCallback},
 };
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,9 @@ pub struct Context {
     pub(crate) filters: Vec<OsString>,
     pub(crate) standard_lfs: bool,
     pub(crate) index_copy: IndexCopy,
+    /// The repository has more untracked files than Local Changes can list, so `entries`
+    /// shows each wholly untracked folder as one `dir/` row (Git's `--untracked-files=normal`).
+    pub collapsed_untracked: bool,
     /// A targeted reconciliation built this context right after its action, which
     /// confirmed the identity and configuration of `repository` under the mutation gate,
     /// so the full read that follows may take its directories instead of running
@@ -63,23 +67,31 @@ pub struct Context {
     pub(crate) reconciled: bool,
 }
 /// The ordinary `.git/index` bytes that `index_stamp` was read from, with Git's
-/// `ls-files --stage --debug` listing of them. Identical bytes give an identical
-/// listing, so a check while the file is unchanged needs no Git process.
+/// `ls-files --stage --debug` listing of them while that is small. Identical bytes
+/// give an identical listing, so a check while the file is unchanged needs no Git process.
 #[derive(Clone, Default)]
-pub(crate) struct IndexCopy(Option<std::sync::Arc<(Vec<u8>, Vec<u8>)>>);
+pub(crate) struct IndexCopy(Option<std::sync::Arc<CopiedIndex>>);
+struct CopiedIndex {
+    image: Vec<u8>,
+    listing: Option<Vec<u8>>,
+}
 impl IndexCopy {
-    fn new(image: Option<Vec<u8>>, listing: Vec<u8>) -> Self {
-        Self(image.map(|image| std::sync::Arc::new((image, listing))))
+    fn new(image: Option<Vec<u8>>, listing: Option<Vec<u8>>) -> Self {
+        Self(image.map(|image| std::sync::Arc::new(CopiedIndex { image, listing })))
     }
-    /// The listing, while `current` (the index file now) is the copied file.
+    /// Whether `current` (the index file now) is the copied file.
+    fn unchanged(&self, current: Option<Vec<u8>>) -> bool {
+        self.0.as_deref().is_some_and(|copy| current.as_ref() == Some(&copy.image))
+    }
+    /// The listing, while `current` is the copied file and the listing was kept.
     fn listing(&self, current: Option<Vec<u8>>) -> Option<&[u8]> {
         let copy = self.0.as_deref()?;
-        (current.as_ref() == Some(&copy.0)).then_some(copy.1.as_slice())
+        (current.as_ref() == Some(&copy.image)).then_some(copy.listing.as_deref()).flatten()
     }
 }
 impl std::fmt::Debug for IndexCopy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "IndexCopy({:?})", self.0.as_ref().map(|copy| copy.0.len()))
+        write!(f, "IndexCopy({:?})", self.0.as_ref().map(|copy| copy.image.len()))
     }
 }
 impl Context {
@@ -360,8 +372,15 @@ pub fn path(root: &Path, relative: &str) -> Result<PathBuf, Error> {
     }
     Ok(root.join(relative))
 }
+/// The most rows a status read gives; the Local Changes list draws only the visible ones.
+const MAX_ROWS: usize = 200_000;
+/// The most status output read: the largest capture a process may have.
+const MAX_STATUS: usize = 64 * 1024 * 1024;
 pub fn parse_status(bytes: &[u8]) -> Result<Vec<Change>, Error> {
-    if bytes.len() > 4 * 1024 * 1024 {
+    parse_status_rows(bytes, MAX_ROWS)
+}
+fn parse_status_rows(bytes: &[u8], max_rows: usize) -> Result<Vec<Change>, Error> {
+    if bytes.len() > MAX_STATUS {
         return Err(Error::Limit);
     }
     let text = std::str::from_utf8(bytes).map_err(|_| Error::Invalid)?;
@@ -449,7 +468,7 @@ pub fn parse_status(bytes: &[u8]) -> Result<Vec<Change>, Error> {
                 }
             }
         }
-        if entries.len() > 20000 {
+        if entries.len() > max_rows {
             return Err(Error::Limit);
         }
         if entries.last().is_some_and(|e| e.path.is_empty()) {
@@ -458,6 +477,14 @@ pub fn parse_status(bytes: &[u8]) -> Result<Vec<Change>, Error> {
     }
     entries.sort_by(|a, b| a.group.cmp(&b.group).then(a.path.cmp(&b.path)));
     Ok(entries)
+}
+
+/// The HEAD commit and branch a status read saw, and its rows.
+type BranchRows = (Vec<u8>, Vec<u8>, Vec<Change>);
+/// A status read with its branch header.
+fn branch_rows(bytes: &[u8]) -> Result<BranchRows, Error> {
+    let status = status_branch(bytes)?;
+    Ok((status.head.to_vec(), status.branch.to_vec(), parse_status(status.rows)?))
 }
 
 struct BranchStatus<'a> {
@@ -552,22 +579,29 @@ impl Git {
     ) -> Result<bool, Error> {
         if context
             .index_copy
-            .listing(self.regular_index_image(&context.repository))
-            .is_some()
+            .unchanged(self.regular_index_image(&context.repository))
         {
             return Ok(true);
         }
         Ok(self.semantic_index(&context.repository, cancel)? == context.index_stamp)
     }
-    fn index_listing(&self, repository: &Snapshot, cancel: &Cancellation) -> Result<Vec<u8>, Error> {
-        Ok(self
-            .read(
-                &repository.worktree,
-                ["ls-files", "--stage", "--debug", "-z"],
-                cancel,
-                64 * 1024 * 1024,
-            )?
-            .stdout)
+    /// Git's listing of the index, stamped as it arrives: Unreal-size indexes list more than
+    /// any capture holds. The listing itself is kept while it is at most `keep` bytes.
+    fn index_listing(
+        &self,
+        repository: &Snapshot,
+        targets: &BTreeSet<&str>,
+        keep: usize,
+        cancel: &Cancellation,
+    ) -> Result<crate::index_file::Stamped, Error> {
+        self.read_streamed(
+            &repository.worktree,
+            ["ls-files", "--stage", "--debug", "-z"],
+            cancel,
+            ListingStamps::new(targets, keep),
+            ListingStamps::push,
+        )?
+        .finish()
     }
     fn index_stamps(
         &self,
@@ -575,7 +609,8 @@ impl Git {
         targets: &BTreeSet<&str>,
         cancel: &Cancellation,
     ) -> Result<(String, Option<String>), Error> {
-        listing_stamps(&self.index_listing(repository, cancel)?, targets)
+        let stamped = self.index_listing(repository, targets, 0, cancel)?;
+        Ok((stamped.stamp, stamped.outside))
     }
     /// The index stamp, and a copy of the index file when it held still while
     /// Git listed it.
@@ -586,17 +621,15 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<(String, Option<String>, IndexCopy), Error> {
         let image = self.regular_index_image(repository);
-        let listing = self.index_listing(repository, cancel)?;
-        let (stamp, outside) = listing_stamps(&listing, targets)?;
-        let image = image.filter(|before| {
-            listing.len() <= INDEX_COPY_LIMIT
-                && self.regular_index_image(repository).as_ref() == Some(before)
-        });
-        Ok((stamp, outside, IndexCopy::new(image, listing)))
+        let keep = if image.is_some() { INDEX_COPY_LIMIT } else { 0 };
+        let stamped = self.index_listing(repository, targets, keep, cancel)?;
+        let image = image.filter(|before| self.regular_index_image(repository).as_ref() == Some(before));
+        Ok((stamped.stamp, stamped.outside, IndexCopy::new(image, stamped.listing)))
     }
 }
 
-/// Listings above this stay uncopied, so a context holds at most this plus the index file.
+/// Listings above this are not kept, so a context holds at most this plus the index file.
+/// The file alone still shows that the index is unchanged.
 const INDEX_COPY_LIMIT: usize = 8 * 1024 * 1024;
 
 /// The semantic stamp of an `ls-files --stage --debug -z` listing, and with
@@ -605,54 +638,10 @@ fn listing_stamps(
     output: &[u8],
     targets: &BTreeSet<&str>,
 ) -> Result<(String, Option<String>), Error> {
-    let mut digest = Sha256::new();
-    let mut outside = (!targets.is_empty()).then(Sha256::new);
-    let mut offset = 0;
-    while offset < output.len() {
-        let end = output[offset..]
-            .iter()
-            .position(|b| *b == 0)
-            .ok_or(Error::Invalid)?
-            + offset;
-        let record = &output[offset..=end];
-        digest.update(record);
-        offset = end + 1;
-        let mut last = "";
-        for prefix in ["  ctime: ", "  mtime: ", "  dev: ", "  uid: ", "  size: "] {
-            let end = output[offset..]
-                .iter()
-                .position(|b| *b == b'\n')
-                .ok_or(Error::Invalid)?
-                + offset;
-            last = std::str::from_utf8(&output[offset..end])
-                .map_err(|_| Error::Invalid)?
-                .trim_end_matches('\r');
-            offset = end + 1;
-            if !last.starts_with(prefix) {
-                return Err(Error::Invalid);
-            }
-        }
-        let flags =
-            u32::from_str_radix(last.split_once("flags: ").ok_or(Error::Invalid)?.1, 16)
-                .map_err(|_| Error::Invalid)?;
-        let semantic_flags = (flags & 0x60008000).to_le_bytes();
-        digest.update(semantic_flags);
-        if let Some(outside) = &mut outside {
-            let tab = record
-                .iter()
-                .position(|b| *b == b'\t')
-                .ok_or(Error::Invalid)?;
-            let path = std::str::from_utf8(&record[tab + 1..record.len() - 1]);
-            if !path.is_ok_and(|p| targets.contains(p)) {
-                outside.update(record);
-                outside.update(semantic_flags);
-            }
-        }
-    }
-    Ok((
-        format!("{:X}", digest.finalize()),
-        outside.map(|hash| format!("{:X}", hash.finalize())),
-    ))
+    let mut stamps = ListingStamps::new(targets, 0);
+    stamps.push(output);
+    let stamped = stamps.finish()?;
+    Ok((stamped.stamp, stamped.outside))
 }
 impl Git {
     fn working_filters(
@@ -702,21 +691,47 @@ impl Git {
         let (filters, standard_lfs) = filter_overrides(config_values(&raw)?)?;
         Ok((stamp, filters, standard_lfs, crate::remotes::names(&raw)))
     }
-    fn read_worktree_status(
+    /// The whole worktree's status rows with every untracked file listed, or when those are
+    /// more than `max_rows` rows or Git's output limit, with each wholly untracked folder
+    /// collapsed into one `dir/` row, and `true`. The rest of the rows are the same either way.
+    fn collapsing_status<T>(
         &self,
         root: &Path,
         filters: &[OsString],
-        full: bool,
-        paths: &BTreeSet<&str>,
+        branch_header: bool,
         cancel: &Cancellation,
-    ) -> Result<Vec<Change>, Error> {
-        parse_status(&self.read_status_bytes(root, filters, full, paths, false, cancel)?)
+        parse: impl Fn(&[u8]) -> Result<T, Error>,
+    ) -> Result<(T, bool), Error> {
+        let none = BTreeSet::new();
+        match self.status_bytes(root, filters, (true, true), &none, branch_header, cancel) {
+            Ok(bytes) => match parse(&bytes) {
+                Err(Error::Limit) => {}
+                parsed => return Ok((parsed?, false)),
+            },
+            Err(Error::Limit) => {}
+            Err(error) => return Err(error),
+        }
+        let bytes = self.status_bytes(root, filters, (false, true), &none, branch_header, cancel)?;
+        Ok((parse(&bytes)?, true))
     }
     fn read_status_bytes(
         &self,
         root: &Path,
         filters: &[OsString],
         full: bool,
+        paths: &BTreeSet<&str>,
+        branch_header: bool,
+        cancel: &Cancellation,
+    ) -> Result<Vec<u8>, Error> {
+        self.status_bytes(root, filters, (full, full), paths, branch_header, cancel)
+    }
+    /// `git status` of `paths` (all with none), every untracked file listed with
+    /// `all_untracked`, renames found with `renames`.
+    fn status_bytes(
+        &self,
+        root: &Path,
+        filters: &[OsString],
+        (all_untracked, renames): (bool, bool),
         paths: &BTreeSet<&str>,
         branch_header: bool,
         cancel: &Cancellation,
@@ -730,13 +745,13 @@ impl Git {
                 "status",
                 "--porcelain=v2",
                 "-z",
-                if full {
+                if all_untracked {
                     "--untracked-files=all"
                 } else {
                     "--untracked-files=normal"
                 },
                 "--ignore-submodules=dirty",
-                if full { "--renames" } else { "--no-renames" },
+                if renames { "--renames" } else { "--no-renames" },
                 "--ignored=no",
             ]
             .map(OsString::from),
@@ -746,7 +761,11 @@ impl Git {
         }
         args.push("--".into());
         args.extend(paths.iter().map(OsString::from));
-        Ok(self.read_while_working(root, args, cancel, 4 * 1024 * 1024)?.stdout)
+        match self.read_while_working(root, args, cancel, MAX_STATUS) {
+            Ok(result) => Ok(result.stdout),
+            Err(git::Error::Command { outcome: process::Outcome::OutputLimit, .. }) => Err(Error::Limit),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn has_local_changes(
@@ -781,8 +800,11 @@ impl Git {
             return Err(Error::Stale);
         }
         let (filters, standard_lfs) = self.working_filters(root, cancel)?;
-        let mut entries =
-            self.read_worktree_status(root, &filters, full, &BTreeSet::new(), cancel)?;
+        let mut entries = if full {
+            self.collapsing_status(root, &filters, false, cancel, parse_status)?.0
+        } else {
+            parse_status(&self.read_status_bytes(root, &filters, false, &BTreeSet::new(), false, cancel)?)?
+        };
         if standard_lfs
             && (full
                 || entries
@@ -856,7 +878,7 @@ impl Git {
         // ahead of the scan, and only combine status with the branch it saw.
         let (
             (mut repository, head_message),
-            (status_head, status_branch, entries, (index_stamp, index_copy), config_stamp, filters, standard_lfs, remotes),
+            ((status_head, status_branch, collapsed_untracked), entries, (index_stamp, index_copy), config_stamp, filters, standard_lfs, remotes),
         ) = std::thread::scope(|scope| {
             let metadata = std::thread::Builder::new().spawn_scoped(scope, || {
                 // Remote names come from the config listing the scan reads below.
@@ -874,7 +896,7 @@ impl Git {
             })?;
             let working = (|| {
                 let index = match previous {
-                    Some(p) if p.index_copy.listing(self.regular_index_image(&directories)).is_some() => {
+                    Some(p) if p.index_copy.unchanged(self.regular_index_image(&directories)) => {
                         (p.index_stamp.clone(), p.index_copy.clone())
                     }
                     _ => {
@@ -888,16 +910,13 @@ impl Git {
                 if identity::read(root)? != directories.identity {
                     return Err(Error::Stale);
                 }
-                let status =
-                    self.read_status_bytes(root, &filters, true, &BTreeSet::new(), true, cancel)?;
-                let status = status_branch(&status)?;
-                let mut entries = parse_status(status.rows)?;
+                let ((head, branch, mut entries), collapsed) =
+                    self.collapsing_status(root, &filters, true, cancel, branch_rows)?;
                 if standard_lfs {
                     crate::lfs::normalize(self, root, &mut entries, cancel)?;
                 }
                 Ok((
-                    status.head.to_vec(),
-                    status.branch.to_vec(),
+                    (head, branch, collapsed),
                     entries,
                     index,
                     config_stamp,
@@ -937,9 +956,7 @@ impl Git {
         } else {
             String::new()
         };
-        let index_held = index_copy
-            .listing(self.regular_index_image(&repository))
-            .is_some();
+        let index_held = index_copy.unchanged(self.regular_index_image(&repository));
         if !index_held && index_stamp != self.semantic_index(&repository, cancel)?
             || identity::read(root)? != repository.identity
             || git::operation_markers(&repository.git_directory) != repository.operations
@@ -956,6 +973,7 @@ impl Git {
             filters,
             standard_lfs,
             index_copy,
+            collapsed_untracked,
             reconciled: false,
         })
     }
@@ -1435,7 +1453,7 @@ impl Git {
             Ok(identity::read(root)? == reviewed.identity
                 && git::operation_markers(&reviewed.git_directory) == reviewed.operations
                 && crate::recovery::read(&reviewed.git_directory, &reviewed.operations)? == reviewed.recovery
-                && context.index_copy.listing(self.regular_index_image(reviewed)).is_some())
+                && context.index_copy.unchanged(self.regular_index_image(reviewed)))
         };
         if !current()? {
             return Ok(None);
@@ -1458,6 +1476,10 @@ impl Git {
         }
         if paths.is_empty() {
             return Ok(Some(context.clone()));
+        }
+        // A path read lists each untracked file; collapsed folders need the full read.
+        if context.collapsed_untracked {
+            return Ok(None);
         }
         let targets = paths.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let status = self.read_status_bytes(root, &context.filters, true, &targets, true, cancel)?;
@@ -1537,7 +1559,7 @@ impl Git {
             .any(|entry| !ordinary_modification(entry) || !targets.contains(entry.path.as_str()))
             || identity::read(root)? != reviewed.identity
             || git::operation_markers(&reviewed.git_directory) != reviewed.operations
-            || index_copy.listing(self.regular_index_image(reviewed)).is_none()
+            || !index_copy.unchanged(self.regular_index_image(reviewed))
                 && self.semantic_index(reviewed, cancel)? != after
             || identity::read(root)? != reviewed.identity
         {
@@ -1559,7 +1581,7 @@ impl Git {
     // Bound this fast check to an ordinary worktree index. Split and sparse
     // index extensions and alternate index locations require Git's reader.
     fn regular_index_image(&self, repository: &Snapshot) -> Option<Vec<u8>> {
-        const LIMIT: u64 = 4 * 1024 * 1024;
+        const LIMIT: u64 = 64 * 1024 * 1024;
         if self.environment.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("GIT_INDEX_FILE") && value.is_some()
         }) {
@@ -1571,10 +1593,7 @@ impl Git {
         }
         let mut bytes = Vec::new();
         file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-        (bytes.len() as u64 <= LIMIT
-            && bytes.starts_with(b"DIRC")
-            && !bytes.windows(4).any(|bytes| matches!(bytes, b"link" | b"sdir")))
-            .then_some(bytes)
+        (bytes.len() as u64 <= LIMIT && crate::index_file::ordinary(&bytes)).then_some(bytes)
     }
 
     fn validated_index(
@@ -1636,5 +1655,118 @@ impl Git {
         Ok(self
             .file_diff(context, entry, crate::diff::Options::default(), cancel)?
             .patch)
+    }
+}
+
+#[cfg(test)]
+mod large_repository_tests {
+    use super::*;
+
+    /// A new repository in its own folder, Git with isolated configuration, and a runner.
+    fn fixture() -> (tempfile::TempDir, PathBuf, Git, impl Fn(&[&str]) -> String) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repository");
+        fs::create_dir(&root).unwrap();
+        let config = temp.path().join("isolated.gitconfig");
+        fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n[core]\nautocrlf = false\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let (runner, directory) = (git.clone(), root.clone());
+        let run = move |args: &[&str]| {
+            let request = runner.request(&directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
+            let result = process::run(&request, &Cancellation::default(), None).unwrap();
+            assert!(result.success(), "{result:?}");
+            String::from_utf8(result.stdout).unwrap()
+        };
+        run(&["init", "--quiet", "--initial-branch=main"]);
+        (temp, root, git, run)
+    }
+
+    /// The streamed stamps are the stamps of the whole captured listing, which hash each
+    /// entry's record and its intent-to-add, skip-worktree and assume-unchanged flags, in
+    /// pieces of any size; the outside stamp leaves the targets out.
+    #[test]
+    fn streamed_index_stamps_equal_the_stamps_of_the_captured_listing() {
+        let (_temp, root, git, run) = fixture();
+        let root = root.as_path();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(root.join(name), name).unwrap();
+        }
+        run(&["add", "a.txt", "b.txt"]);
+        run(&["add", "--intent-to-add", "c.txt"]);
+        run(&["update-index", "--assume-unchanged", "b.txt"]);
+        let listing = git
+            .read(root, ["ls-files", "--stage", "--debug", "-z"], &Cancellation::default(), 1 << 20)
+            .unwrap()
+            .stdout;
+        let targets = BTreeSet::from(["b.txt"]);
+        let (mut all, mut outside) = (Sha256::new(), Sha256::new());
+        let mut flagged = 0;
+        let mut rest = std::str::from_utf8(&listing).unwrap();
+        while let Some((record, after)) = rest.split_once('\0') {
+            let mut lines = after.splitn(6, '\n');
+            let size = lines.nth(4).unwrap();
+            rest = lines.next().unwrap();
+            let flags = u32::from_str_radix(size.rsplit_once("flags: ").unwrap().1.trim_end(), 16).unwrap();
+            let semantic = (flags & 0x6000_8000).to_le_bytes();
+            flagged += usize::from(semantic != [0; 4]);
+            let record = format!("{record}\0");
+            all.update(&record);
+            all.update(semantic);
+            if !targets.contains(record.split_once('\t').unwrap().1.trim_end_matches('\0')) {
+                outside.update(&record);
+                outside.update(semantic);
+            }
+        }
+        assert!(rest.is_empty() && flagged == 2, "{flagged} flagged entries");
+        let expected = (format!("{:X}", all.finalize()), Some(format!("{:X}", outside.finalize())));
+        for piece in [1, 7, listing.len()] {
+            let mut stamps = ListingStamps::new(&targets, usize::MAX);
+            listing.chunks(piece).for_each(|chunk| stamps.push(chunk));
+            let stamped = stamps.finish().unwrap();
+            assert_eq!((stamped.stamp, stamped.outside), expected);
+            assert_eq!(stamped.listing.as_deref(), Some(listing.as_slice()));
+        }
+        let repository = git.inspect_directories(root, &Cancellation::default()).unwrap();
+        assert_eq!(git.index_stamps(&repository, &targets, &Cancellation::default()).unwrap(), expected);
+        assert_eq!(listing_stamps(&listing[..listing.len() - 1], &targets).ok(), None);
+    }
+
+    /// More untracked rows than the limit read again with each wholly untracked folder as one
+    /// row; tracked rows and untracked files beside tracked ones stay as they are.
+    #[test]
+    fn too_many_untracked_rows_collapse_untracked_folders() {
+        let (_temp, root, git, run) = fixture();
+        let root = root.as_path();
+        fs::write(root.join("tracked.txt"), "one").unwrap();
+        run(&["add", "tracked.txt"]);
+        run(&["commit", "--quiet", "-m", "Tracked"]);
+        fs::write(root.join("tracked.txt"), "two").unwrap();
+        fs::write(root.join("new.txt"), "new").unwrap();
+        fs::create_dir(root.join("build")).unwrap();
+        for index in 0..6 {
+            fs::write(root.join(format!("build/{index}.o")), "object").unwrap();
+        }
+        let read = |max_rows: usize| {
+            git.collapsing_status(root, &[], true, &Cancellation::default(), |bytes| {
+                parse_status_rows(status_branch(bytes)?.rows, max_rows)
+            })
+            .unwrap()
+        };
+        let rows = |entries: &[Change]| entries.iter().map(|e| (e.group, e.path.clone())).collect::<Vec<_>>();
+        let (listed, collapsed) = read(100);
+        assert!(!collapsed);
+        assert_eq!(listed.len(), 8);
+        let (entries, collapsed) = read(5);
+        assert!(collapsed);
+        assert_eq!(
+            rows(&entries),
+            [
+                (Group::Unstaged, "tracked.txt".to_owned()),
+                (Group::Untracked, "build/".to_owned()),
+                (Group::Untracked, "new.txt".to_owned()),
+            ]
+        );
     }
 }

@@ -17,6 +17,11 @@ use std::{
 };
 
 const MAX_HISTORY: usize = 4 * 1024 * 1024;
+/// The refs listing may be as large as a capture can be: large repositories carry many
+/// thousands of tags and remote branches.
+const MAX_REFS: usize = 64 * 1024 * 1024;
+/// A snapshot lists at most this many stashes, newest first; older ones stay in Git.
+pub const STASHES_SHOWN: usize = 256;
 const FORMAT: &str = "--format=tformat:%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B";
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -416,6 +421,34 @@ impl Git {
         request.idle_deadline = true;
         require(process::run(&request, cancel, None)?)
     }
+    /// A read whose standard output has no size limit: `consume` folds each piece into
+    /// `state` as Git writes it, and nothing is captured. Like History's stream it holds
+    /// its read slot only until the first output, and its deadline counts from Git's last
+    /// sign of work.
+    pub(crate) fn read_streamed<S: Send + 'static>(
+        &self,
+        root: &Path,
+        args: impl IntoIterator<Item = impl Into<OsString>>,
+        cancel: &Cancellation,
+        state: S,
+        consume: impl Fn(&mut S, &[u8]) + Send + Sync + 'static,
+    ) -> Result<S, Error> {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(Some(state)));
+        let sink = shared.clone();
+        let callback: process::OutputCallback = std::sync::Arc::new(move |error, bytes| {
+            if !error && let Some(state) = sink.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                consume(state, bytes);
+            }
+        });
+        // Only standard error is captured.
+        let mut request = self.request(root, args, Lifetime::Read, 1024 * 1024);
+        request.stream = true;
+        request.idle_deadline = true;
+        require(process::run(&request, cancel, Some(callback))?)?;
+        // The output has ended, so no piece can arrive after the state is taken.
+        let state = shared.lock().unwrap_or_else(|e| e.into_inner()).take();
+        state.ok_or(Error::Invalid)
+    }
     pub(crate) fn inspect_directories(
         &self,
         root: &Path,
@@ -765,7 +798,7 @@ impl Git {
                 "HEAD", "refs/heads/", "refs/remotes/", "refs/tags/", "refs/replace/", "refs/stash",
             ],
             Lifetime::Read,
-            MAX_HISTORY,
+            MAX_REFS,
         );
         let raw = require(process::run_admitted(&request, cancel, None, admitted)?)?;
         let mut refs = text(&raw.stdout);
@@ -779,7 +812,7 @@ impl Git {
                             "reflog",
                             "show",
                             "--format=%H",
-                            "--max-count=257",
+                            format!("--max-count={STASHES_SHOWN}").as_str(),
                             "refs/stash",
                             "--",
                         ],
@@ -788,9 +821,6 @@ impl Git {
                     )?
                     .stdout,
             );
-            if stashes.len() > 256 {
-                return Err(Error::Limit);
-            }
             for (i, hash) in stashes.iter().enumerate() {
                 if !oid(hash) {
                     return Err(Error::Invalid);
