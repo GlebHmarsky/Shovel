@@ -178,7 +178,8 @@ pub struct Request {
     /// Standard output goes only to the callback and is never captured, so
     /// `capture_limit` bounds standard error alone. A streaming read holds its
     /// read slot only until its first output: the slot pays for the start and
-    /// the first rows, and a long stream must not starve the other reads.
+    /// the first rows, and a long stream must not starve the other reads. An
+    /// accepted command keeps its command slot until it exits.
     pub(crate) stream: bool,
     /// Standard input that arrives after the start, instead of `input`, so the
     /// start overlaps the work that produces it. Dropping the sender unsent
@@ -414,7 +415,8 @@ impl Drop for Attributes {
 /// A streamed standard output: every byte goes to the callback, none is kept,
 /// and the read permit is released when the first bytes arrive.
 struct Streamed {
-    permit: Arc<Mutex<Option<Permit<'static>>>>,
+    /// The read permit to release at the first output; none for an accepted command.
+    permit: Option<Arc<Mutex<Option<Permit<'static>>>>>,
 }
 
 /// Reads one pipe to its end, keeping at most `limit` bytes. The callback sees every byte, also
@@ -440,7 +442,9 @@ fn drain(
             }
             received.fetch_add(count as u64, Ordering::Relaxed);
             if let Some(streamed) = &streamed {
-                drop(streamed.permit.lock().unwrap_or_else(|e| e.into_inner()).take());
+                if let Some(permit) = &streamed.permit {
+                    drop(permit.lock().unwrap_or_else(|e| e.into_inner()).take());
+                }
                 if let Some(callback) = &callback {
                     callback(is_error, &buffer[..count]);
                 }
@@ -604,7 +608,9 @@ fn run_before_launch(
         (overflow.clone(), received.clone()),
         callback.clone(),
         false,
-        request.stream.then(|| Streamed { permit: permit.clone() }),
+        request.stream.then(|| Streamed {
+            permit: (request.lifetime != Lifetime::AcceptedCommand).then(|| permit.clone()),
+        }),
     )?;
     let stderr = drain(
         stderr_read,

@@ -69,8 +69,8 @@ impl Git {
                 .cloned()
                 .collect::<Vec<_>>(),
         );
-        let tracked_input = files::input(&tracked)?;
-        let all_input = files::input(&files::paths(entries))?;
+        let tracked_input = files::pathspec_input(&tracked)?;
+        let all_input = files::pathspec_input(&files::paths(entries))?;
         let before = self.selected_stash_tip(context, &cancel)?;
         let mut log = Transcript::default();
         let mut saved = None;
@@ -113,7 +113,9 @@ impl Git {
             {
                 return Err(Error::Code("CommitStale"));
             }
-            if !log.run(&request(&git, root, ["read-tree", head]))? {
+            // `--reset` keeps the stat data of entries HEAD matches, so `stash push` hashes only
+            // the selection, not every tracked file through its clean filter.
+            if !log.run(&request(&git, root, ["read-tree", "--reset", head]))? {
                 return Ok(());
             }
             // `reset`, like Unstage and Git's own stash, never runs hooks;
@@ -190,6 +192,19 @@ impl Git {
                 r.input = tracked_input;
                 if !log.run(&r)? {
                     return Err(Error::Code("FileStashIndexRetained"));
+                }
+                // Record the restored files' stat data, or every later status (which never
+                // writes the index) hashes them again through their clean filter. Only an
+                // optimisation: its failure leaves the stash done.
+                let restored = files::head_paths(entries);
+                if !restored.is_empty() {
+                    let mut r = request(
+                        self,
+                        root,
+                        ["add", "--refresh", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                    );
+                    r.input = files::pathspec_input(&restored)?;
+                    let _ = crate::process::run(&r, &cancel, None);
                 }
             }
             Ok(())

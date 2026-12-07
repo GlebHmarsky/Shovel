@@ -50,11 +50,14 @@ jobs:
         run: ./scripts/Test-ReleasePolicy.ps1
       - name: Lint
         run: cargo clippy --locked -j 1 --workspace --all-targets -- -D warnings
-      - name: Historical files and appearance regressions
+      - name: Historical files, hooks and appearance regressions
         run: |
           # These scenarios are in the slow tier; this gate keeps running them on every Beta.
           cargo test --locked -j 1 -p shovel-core --features slow-tests --test historical --test file_history -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Native historical-file regression failed.' }
+          # What hooks see on Stage and Commit (0.91.1 leaked Shovel's environment into them).
+          cargo test --locked -j 1 -p shovel-core --features slow-tests --test working_copy stage_and_commit_give_hooks -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'Hook environment regression failed.' }
           foreach ($filter in @('file_history::tests', 'comparison::tests', 'history_row::tests', 'commit::file_menu_tests::inspect_tests::file_inspection_menu')) {
             cargo test --locked -j 1 -p shovel-desktop --features slow-tests --bin Shovel $filter -- --test-threads=1
             if ($LASTEXITCODE -ne 0) { throw "Desktop regression failed: $filter" }

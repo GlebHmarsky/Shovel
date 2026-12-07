@@ -1248,7 +1248,7 @@ impl Git {
                     return Err(Error::SelectionGone);
                 }
                 for target in targets {
-                    input.extend_from_slice(target.as_bytes());
+                    input.extend_from_slice(crate::files::literal(&target).as_bytes());
                     input.push(0);
                 }
                 let mut args = if !unstage {
@@ -1298,7 +1298,8 @@ impl Git {
                     "-c",
                     "color.ui=false",
                     "commit",
-                    "--cleanup=strip",
+                    // As `git commit --file` in a terminal: lines starting with `#` stay.
+                    "--cleanup=whitespace",
                     "--file=-",
                 ]
                 .map(OsString::from)
@@ -1309,11 +1310,11 @@ impl Git {
                 args
             }
         };
-        let mut args_with_literal = vec!["--literal-pathspecs".into()];
-        args_with_literal.extend(args);
+        // Pathspecs are `:(literal)`: the global `--literal-pathspecs` would reach hooks as
+        // `GIT_LITERAL_PATHSPECS=1`, and a hook's own glob would then match nothing.
         let mut request = self.request(
             root,
-            args_with_literal,
+            args,
             Lifetime::AcceptedCommand,
             1024 * 1024,
         );
@@ -1374,12 +1375,23 @@ impl Git {
             return Err(Error::Stale);
         }
         let rows = if status {
-            let status = self.read_status_bytes(root, &context.filters, true, targets, true, cancel)?;
+            // Pathspecs go on the Windows command line (`status` has no `--pathspec-from-file`);
+            // a wide selection reads the whole status and keeps its rows.
+            let wide = targets.iter().map(|p| p.len() + 3).sum::<usize>() > 12000;
+            let pathspecs = if wide { &BTreeSet::new() } else { targets };
+            let status = self.read_status_bytes(root, &context.filters, true, pathspecs, true, cancel)?;
             let status = status_branch(&status)?;
             if !status_matches(status.head, status.branch, reviewed) {
                 return Err(Error::Stale);
             }
-            parse_status(status.rows)?
+            let mut rows = parse_status(status.rows)?;
+            if wide {
+                rows.retain(|row| {
+                    targets.contains(row.path.as_str())
+                        || row.original.as_deref().is_some_and(|o| targets.contains(o))
+                });
+            }
+            rows
         } else {
             Vec::new()
         };

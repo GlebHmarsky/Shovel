@@ -308,6 +308,43 @@ fn initial_stage_unstage_commit_and_partial_staging_preserve_exact_content() {
         "first\n"
     );
 }
+/// What hooks see reaches every repository that has one, and 0.91.1 shipped a leak of
+/// Shovel's own environment into them. About 30 Git starts, so slow tier, but CI runs it on
+/// every Beta (`.github/workflows/rust-windows.yml`).
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn stage_and_commit_give_hooks_a_terminal_environment_and_keep_hash_lines() {
+    let (temp, git) = fixture();
+    let root = temp.path();
+    let cancel = Cancellation::default();
+    fs::write(root.join("[b].txt"), "selected\n").unwrap();
+    fs::write(root.join("b.txt"), "a glob would match this\n").unwrap();
+    fs::write(
+        root.join(".git/hooks/pre-commit"),
+        "#!/bin/sh\necho \"literal=${GIT_LITERAL_PATHSPECS-unset} index=${GIT_INDEX_FILE-unset}\" > .git/hook.log\ngit diff --cached --name-only -- '*.txt' >> .git/hook.log\n",
+    )
+    .unwrap();
+    let review = git.working_copy(root, &cancel).unwrap();
+    let row = review.entries.iter().find(|e| e.path == "[b].txt").unwrap().clone();
+    let staged = git.execute_working(&review, &Action::Stage(vec![row]), None).unwrap();
+    assert!(staged.command.success());
+    // The path is literal: the glob `[b].txt` would also stage `b.txt`.
+    assert_eq!(command(&git, root, &["diff", "--cached", "--name-only"]), "[b].txt\n");
+    let message = "#123 Fix the parser\n\n# Heading\nbody";
+    let result = git
+        .execute_working(
+            &staged.updated.unwrap(),
+            &Action::Commit { message: message.into(), amend: false },
+            None,
+        )
+        .unwrap();
+    assert!(result.command.success(), "{}", String::from_utf8_lossy(&result.command.stderr));
+    assert_eq!(command(&git, root, &["log", "-1", "--format=%B"]).trim_end(), message);
+    let log = fs::read_to_string(root.join(".git/hook.log")).unwrap();
+    let (environment, globbed) = log.split_once('\n').unwrap();
+    assert!(environment.starts_with("literal=unset index=") && !environment.contains("shovel"), "{log}");
+    assert_eq!(globbed, "[b].txt\n");
+}
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_rejects_changed_index_but_accepts_stat_refresh() {

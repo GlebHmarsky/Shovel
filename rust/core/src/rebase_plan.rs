@@ -183,7 +183,15 @@ pub(crate) fn kept_message_editor(request: &mut Request, git_directory: &Path) -
     true
 }
 
+/// Git's comment marker while Shovel supplies a rebase's messages. Git still strips its own
+/// notes ("This is a combination of 2 commits", "Conflicts:"), written with this marker, but
+/// keeps message lines that start with `#`, such as "#123 Fix the parser".
+const COMMENT: &str = "core.commentString=;shovel;";
+
 fn message_editor(request: &mut Request, messages: &Path, git_directory: &Path) {
+    // A stopped Shovel rebase always keeps its messages directory, so Continue and Skip
+    // use the marker its notes were written with.
+    request.arguments.splice(0..0, ["-c".into(), COMMENT.into()]);
     let environment = [
         ("GIT_EDITOR", MESSAGE_EDITOR.into()),
         ("SHOVEL_REBASE_MESSAGES", shell_path(messages)),

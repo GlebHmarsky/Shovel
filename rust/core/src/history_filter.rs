@@ -13,7 +13,7 @@
 //!
 //! Stashes are not listed while a filter is active.
 use crate::git::{Commit, Error, Git};
-use crate::process::Cancellation;
+use crate::process::{self, Cancellation, Lifetime};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -139,10 +139,15 @@ impl Git {
         if commits.is_empty() {
             return Ok(Vec::new());
         }
-        let mut args = vec!["rev-list".to_owned(), "--no-walk=unsorted".into(), "--parents".into()];
-        args.extend(commits.iter().map(|commit| commit.hash.clone()));
-        args.push("--".into());
-        let output = self.read(root, args, cancel, 1024 * 1024)?.stdout;
+        // Thousands of hashes exceed the Windows command line; standard input has no limit.
+        let mut request = self.request(
+            root,
+            ["rev-list", "--no-walk=unsorted", "--parents", "--stdin", "--"],
+            Lifetime::Read,
+            1024 * 1024,
+        );
+        request.input = commits.iter().flat_map(|commit| commit.hash.bytes().chain(Some(b'\n'))).collect();
+        let output = crate::git::require(process::run(&request, cancel, None)?)?.stdout;
         let real = String::from_utf8_lossy(&output)
             .lines()
             .filter_map(|line| {
@@ -296,5 +301,9 @@ mod tests {
         let branch_message = Filter { reference: Some("refs/heads/side".into()), message: "SIDE".into(), ..Filter::default() };
         assert_eq!(subjects(&read(branch_message)), ["Side spaced FIX", "Side work"]);
         assert!(read(Filter { message: "no such text".into(), ..Filter::default() }).is_empty());
+        // A filtered segment of 1,000 commits is longer than the Windows command line.
+        let mut many = all.iter().cycle().take(1000).map(|e| e.commit.clone()).collect::<Vec<_>>();
+        let rewritten = git.restore_real_parents(&root, &mut many, &cancel).unwrap();
+        assert_eq!((rewritten.len(), many[999].parents.clone()), (1000, all[249].commit.parents.clone()));
     }
 }

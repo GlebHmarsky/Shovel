@@ -116,7 +116,7 @@ fn interactive_rebase_reorders_rewords_squashes_with_its_message_fixes_up_and_dr
     let result = f
         .rebase(
             &[
-                (1, Reword, Some("one reworded\n\nwith a body")),
+                (1, Reword, Some("#1 one reworded\n\nwith a body")),
                 (3, Pick, None),
                 (2, Squash, None),
                 (4, Fixup, Some("combined\n\nkept body")),
@@ -128,7 +128,7 @@ fn interactive_rebase_reorders_rewords_squashes_with_its_message_fixes_up_and_dr
     assert!(result.succeeded(), "{} {:?}", result.output, result.message);
     assert_eq!(
         f.messages(),
-        ["combined\n\nkept body", "one reworded\n\nwith a body\nHooked: yes", "base"]
+        ["combined\n\nkept body", "#1 one reworded\n\nwith a body\nHooked: yes", "base"]
     );
     assert_eq!(f.cmd(&["ls-tree", "--name-only", "HEAD"]), "a\nb\nc\nd\nfile");
     assert!(f.snapshot().operations.is_empty());
@@ -140,7 +140,7 @@ fn interactive_rebase_edit_stops_for_amending_and_continue_uses_the_planned_mess
     use Step::*;
     let f = Fixture::new(&[("one", "a", "a\n"), ("two", "b", "b\n"), ("three", "c", "c\n")]);
     let result = f
-        .rebase(&[(1, Edit, None), (2, Reword, Some("two reworded")), (3, Pick, None)], false)
+        .rebase(&[(1, Edit, None), (2, Reword, Some("#2 two reworded")), (3, Pick, None)], false)
         .unwrap();
     assert!(!result.succeeded() && !result.has_conflicts, "{}", result.output);
     let state = f.snapshot().recovery.expect("the rebase is paused");
@@ -149,7 +149,8 @@ fn interactive_rebase_edit_stops_for_amending_and_continue_uses_the_planned_mess
     f.cmd(&["commit", "--amend", "--no-edit", "--all"]);
     let continued = f.recover(recovery::Action::Continue);
     assert!(continued.succeeded(), "{} {:?}", continued.output, continued.message);
-    assert_eq!(f.messages(), ["three", "two reworded", "one", "base"]);
+    // Lines starting with `#` are message text, not comments.
+    assert_eq!(f.messages(), ["three", "#2 two reworded", "one", "base"]);
     assert_eq!(f.cmd(&["show", "HEAD~2:a"]), "amended");
 }
 

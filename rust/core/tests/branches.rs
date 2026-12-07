@@ -277,6 +277,8 @@ fn keep_rejects_collision_and_discard_preserves_untracked_ignored_files() {
             sink.lock().unwrap().push_str(&String::from_utf8_lossy(bytes));
         }
     });
+    // One click, one checkout: the hook runs once, for the switch (flag 1).
+    fs::write(f.root.join(".git/hooks/post-checkout"), "#!/bin/sh\necho $3 >> .git/checkout-flags\n").unwrap();
     let discarded = f.checkout_observed(branch("refs/heads/target"), Changes::DiscardTracked, Some(output));
     assert!(
         discarded.succeeded(),
@@ -285,6 +287,7 @@ fn keep_rejects_collision_and_discard_preserves_untracked_ignored_files() {
         discarded.message
     );
     assert!(observed.lock().unwrap().contains("Updating files: 100%"), "{}", discarded.output);
+    assert_eq!(fs::read_to_string(f.root.join(".git/checkout-flags")).unwrap(), "1\n");
     assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "target\n");
     assert_eq!(
         fs::read_to_string(f.root.join("untracked")).unwrap(),

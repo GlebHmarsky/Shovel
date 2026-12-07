@@ -25,6 +25,8 @@ impl Drop for PrivateIndex {
         let _ = fs::remove_file(lock);
     }
 }
+/// An accepted file command. Pathspecs must be [`literal`]: the global `--literal-pathspecs`
+/// would reach hooks and filters as `GIT_LITERAL_PATHSPECS=1` and break their own globs.
 pub(crate) fn file_request(
     git: &Git,
     root: &Path,
@@ -33,7 +35,6 @@ pub(crate) fn file_request(
     let mut r = git.request(
         root,
         [
-            "--literal-pathspecs",
             "-c",
             "core.fsmonitor=false",
             "-c",
@@ -104,6 +105,20 @@ pub fn paths(entries: &[Change]) -> Vec<String> {
     }
     paths.into_iter().collect()
 }
+/// The paths of tracked rows that HEAD has: a staged rename's original, never a renamed or
+/// copied row's own path. HEAD's mode on such a row is the original's.
+pub(crate) fn head_paths(entries: &[Change]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| e.group != Group::Untracked && !e.head_mode.is_empty() && e.head_mode != "000000")
+        .filter_map(|e| match &e.original {
+            Some(original) => (e.group == Group::Staged && e.code == 'R').then(|| original.clone()),
+            None => Some(e.path.clone()),
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
 pub fn supported(entries: &[Change]) -> bool {
     !entries.is_empty()
         && entries.iter().all(|entry| {
@@ -148,6 +163,15 @@ pub(crate) fn regular(root: &Path, relative: &str) -> Result<PathBuf, Error> {
     }
     Ok(path)
 }
+/// `path` as a pathspec that matches only itself.
+pub(crate) fn literal(path: &str) -> String {
+    format!(":(literal){path}")
+}
+/// [`input`] for `--pathspec-from-file`, each path [`literal`].
+pub(crate) fn pathspec_input(paths: &[String]) -> Result<Vec<u8>, Error> {
+    input(&paths.iter().map(|p| literal(p)).collect::<Vec<_>>())
+}
+/// NUL-terminated paths for `--stdin -z` and `--pathspec-file-nul`, at most 1 MiB.
 pub(crate) fn input(paths: &[String]) -> Result<Vec<u8>, Error> {
     let mut input = Vec::new();
     for path in paths {
@@ -276,7 +300,7 @@ impl Git {
                 "--pathspec-file-nul".into(),
             ],
         );
-        request.input = input(paths).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        request.input = pathspec_input(paths).map_err(|_| std::io::ErrorKind::InvalidInput)?;
         crate::process::run(&request, &Cancellation::default(), output)?;
         Ok(())
     }
@@ -309,8 +333,8 @@ impl Git {
         }
         let targets = selected.iter().map(String::as_str).collect::<BTreeSet<_>>();
         let cancel = Cancellation::default();
-        // One `check-attr` answers every attribute question below about unstaged files.
-        let attributes = if context.standard_lfs && entries.iter().any(|e| e.group == Group::Unstaged) {
+        // One `check-attr` answers every attribute question below.
+        let attributes = if context.standard_lfs {
             crate::lfs::attributes(self, root, &selected.iter().map(String::as_str).collect::<Vec<_>>(), &cancel)?
         } else {
             Default::default()
@@ -346,65 +370,65 @@ impl Git {
                 .cloned()
                 .collect::<Vec<_>>(),
         );
-        let stdin = input(&tracked)?;
-        if !staged && !tracked.is_empty() {
-            // Staged discard's `restore` already lets Git LFS download in one batch.
-            let missing = crate::lfs::missing_objects(self, context, entries, lfs.as_deref(), &attributes, &cancel)
-                .unwrap_or_default();
-            if !missing.is_empty() {
-                let _ = self.prefetch_lfs(context, &missing, output.clone());
-            }
-        }
+        // Staged discard unstages, then writes HEAD's files like unstaged discard; neither
+        // runs `post-checkout`, which `restore` would. Paths HEAD lacks become untracked
+        // and are deleted, as `restore --staged --worktree` would.
+        let (restored, added): (Vec<String>, Vec<String>) = if staged && fresh.repository.head.is_some() {
+            let restored = head_paths(entries);
+            let added = tracked.iter().filter(|p| !restored.contains(p)).cloned().collect();
+            (restored, added)
+        } else if staged {
+            (Vec::new(), Vec::new())
+        } else {
+            (tracked.clone(), Vec::new())
+        };
+        let restore_input = input(&restored)?;
+        let pathspecs = pathspec_input(&tracked)?;
         let mut log = Transcript::default();
         let mut filesystem_changes = 0;
+        let request = |args: &[&str], stdin: Vec<u8>| {
+            let mut request = file_request(self, root, args.iter().copied());
+            request.input = stdin;
+            request
+                .environment
+                .insert("GIT_EDITOR".into(), Some("false".into()));
+            request
+        };
         let result = (|| -> Result<(), Error> {
-            if !tracked.is_empty() {
-                let args: Vec<OsString> = if !staged {
-                    ["checkout-index", "--index", "--force", "--stdin", "-z"]
-                        .map(Into::into)
-                        .to_vec()
-                } else if let Some(head) = &fresh.repository.head {
-                    vec![
-                        "restore".into(),
-                        "--staged".into(),
-                        "--worktree".into(),
-                        "--no-recurse-submodules".into(),
-                        format!("--source={head}").into(),
-                        "--progress".into(),
-                        "--pathspec-from-file=-".into(),
-                        "--pathspec-file-nul".into(),
-                    ]
-                } else {
-                    [
-                        "rm",
-                        "--cached",
-                        "--ignore-unmatch",
-                        "-f",
-                        "--pathspec-from-file=-",
-                        "--pathspec-file-nul",
-                    ]
-                    .map(Into::into)
-                    .to_vec()
+            if staged && !tracked.is_empty() {
+                let unstage = match &fresh.repository.head {
+                    Some(head) => request(
+                        &["reset", "--quiet", "--no-refresh", head, "--pathspec-from-file=-", "--pathspec-file-nul"],
+                        pathspecs.clone(),
+                    ),
+                    None => request(
+                        &["rm", "--cached", "--ignore-unmatch", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                        pathspecs.clone(),
+                    ),
                 };
-                let mut request = self.request(
-                    root,
-                    [
-                        "--literal-pathspecs",
-                        "-c",
-                        "core.fsmonitor=false",
-                        "-c",
-                        "submodule.recurse=false",
-                    ],
-                    Lifetime::AcceptedCommand,
-                    1024 * 1024,
-                );
-                request.arguments.extend(args);
-                request.input = stdin;
-                request
-                    .environment
-                    .insert("GIT_EDITOR".into(), Some("false".into()));
-                if !log.run_observed(&request, output.clone())? {
+                if !log.run_observed(&unstage, output.clone())? {
                     return Ok(());
+                }
+            }
+            if !restored.is_empty() {
+                // `checkout-index` has no delayed checkout; download missing LFS objects
+                // in one batch first. The index now holds the blobs it writes.
+                let missing = crate::lfs::missing_objects(self, context, entries, lfs.as_deref(), &attributes, &cancel)
+                    .unwrap_or_default();
+                if !missing.is_empty() {
+                    let _ = self.prefetch_lfs(context, &missing, output.clone());
+                }
+                let write = request(&["checkout-index", "--index", "--force", "--stdin", "-z"], restore_input.clone());
+                if !log.run_observed(&write, output.clone())? {
+                    return Ok(());
+                }
+            }
+            for path in &added {
+                let target = regular(root, path)?;
+                match remove_file(&target) {
+                    Ok(()) => filesystem_changes += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(Error::Code("RustFileDeleteFailed")),
                 }
             }
             for entry in entries.iter().filter(|e| {

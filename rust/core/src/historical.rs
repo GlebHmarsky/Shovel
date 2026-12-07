@@ -9,11 +9,12 @@ use crate::{
 };
 use std::{
     fs,
+    io::Write,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
-pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct Target {
     pub repository: Snapshot,
@@ -104,12 +105,16 @@ impl Git {
         validate(target)?;
         Ok(entries)
     }
-    pub fn historical_bytes(
+    /// The file `target` names, smudged as Git would check it out at `destination`, written
+    /// to a new temporary file in `directory`; none when the commit has no such file. Git's
+    /// output goes straight to the file, so the size is unlimited and never held in memory.
+    fn historical_file(
         &self,
         target: &Target,
         destination: &str,
+        directory: &Path,
         cancel: &Cancellation,
-    ) -> Result<Option<Vec<u8>>, Error> {
+    ) -> Result<Option<tempfile::TempPath>, Error> {
         validate(target)?;
         working::path(&target.repository.worktree, destination)?;
         let Some(commit) = &target.commit else {
@@ -142,7 +147,22 @@ impl Git {
         if parts.len() != 3 || !matches!(parts[0], "100644" | "100755") || parts[1] != "blob" {
             return Err(Error::Code("FileActionUnsupported"));
         }
-        let request = self.request(
+        let temporary = tempfile::Builder::new()
+            .prefix(".shovel-historical-")
+            .tempfile_in(directory)?;
+        let file = Mutex::new(temporary.as_file().try_clone()?);
+        let failure = Arc::new(Mutex::new(None::<std::io::Error>));
+        let failed = failure.clone();
+        let callback: crate::process::OutputCallback = Arc::new(move |error, bytes| {
+            let mut failed = failed.lock().unwrap_or_else(|e| e.into_inner());
+            if !error && failed.is_none() {
+                let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(e) = file.write_all(bytes) {
+                    *failed = Some(e);
+                }
+            }
+        });
+        let mut request = self.request(
             root,
             [
                 "cat-file",
@@ -151,9 +171,10 @@ impl Git {
                 parts[2],
             ],
             crate::process::Lifetime::AcceptedCommand,
-            MAX_BYTES,
+            1024 * 1024,
         );
-        let result = crate::process::run(&request, cancel, None)?;
+        request.stream = true;
+        let result = crate::process::run(&request, cancel, Some(callback))?;
         if !result.command_succeeded() {
             return Err(crate::git::Error::Command {
                 outcome: result.outcome,
@@ -162,8 +183,12 @@ impl Git {
             }
             .into());
         }
+        if let Some(e) = failure.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            return Err(e.into());
+        }
+        temporary.as_file().sync_all()?;
         validate(target)?;
-        Ok(Some(result.stdout))
+        Ok(Some(temporary.into_temp_path()))
     }
     pub fn export_historical(&self, target: &Target, destination: &Path) -> Result<usize, Error> {
         if !destination.is_absolute() {
@@ -194,11 +219,12 @@ impl Git {
         if fs::symlink_metadata(&file).is_ok_and(|m| m.file_attributes() & 0x400 != 0) {
             return Err(Error::Code("FileActionUnsupported"));
         }
-        let bytes = self
-            .historical_bytes(target, &target.path, &Cancellation::default())?
+        let temporary = self
+            .historical_file(target, &target.path, &parent, &Cancellation::default())?
             .ok_or(Error::Code("HistoricalAbsent"))?;
-        self.write_patch(&file, &bytes)?;
-        Ok(bytes.len())
+        let size = fs::metadata(&temporary)?.len() as usize;
+        crate::patches::replace_file(temporary, &file)?;
+        Ok(size)
     }
     pub fn review_historical_restore(
         &self,
@@ -233,7 +259,13 @@ impl Git {
         let _gate = MutationGate::acquire(&review.source.repository.common_directory, false)?;
         validate(&review.source)?;
         let cancel = Cancellation::default();
-        let bytes = self.historical_bytes(&review.source, &review.destination, &cancel)?;
+        // Beside the index: never in the worktree, where status would list it.
+        let temporary = self.historical_file(
+            &review.source,
+            &review.destination,
+            &review.source.repository.git_directory,
+            &cancel,
+        )?;
         let current = self.working_copy(root, &cancel)?;
         if current.index_stamp != review.index
             || current.config_stamp != review.config
@@ -244,14 +276,14 @@ impl Git {
             return Err(Error::Code("CommitStale"));
         }
         let destination = safe_file(root, &review.destination)?;
-        if let Some(bytes) = bytes {
+        if let Some(temporary) = temporary {
             // Only create validated in-worktree parents. Native filters ran above;
             // the real index and unrelated paths are never written.
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent)?;
             }
             safe_file(root, &review.destination)?;
-            self.write_patch(&destination, &bytes)?;
+            crate::patches::replace_file(temporary, &destination)?;
         } else {
             match crate::files::remove_file(&destination) {
                 Ok(()) => {}

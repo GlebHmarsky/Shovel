@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.91.2 - 2026-12-07
+
+- Reset File To and Save as no longer cut a file over 64 MiB short. Shovel used to write only the first 64 MiB of a large old version and report success; the file now goes straight from Git to disk, whatever its size.
+- Discarding staged files, checking out with "Discard tracked changes" and picking Current or Incoming in a conflict no longer run the repository's post-checkout hook. Checkout with discard runs it once, for the switch, as `git switch` does, instead of twice. A failing hook no longer reports a discard as failed after it was done, or leaves a picked side unstaged.
+- Commit hooks see the same environment as in a terminal. Shovel used to tell Git to read every path literally for the whole command, which hooks inherited, so a hook checking `'*.txt'` saw no files. Shovel now marks only its own paths as literal.
+- Commit messages keep lines that start with `#`, such as "#123 Fix the parser" or a Markdown heading, as `git commit` does with a message file. An interactive rebase keeps them in reworded and squashed messages too, and Git's own notes are still removed.
+- Stashing selected files no longer runs every tracked file through its clean filter (Git LFS), only the selected ones, and the stashed files no longer look changed to every later refresh.
+- Discarding hundreds of files at once and filtering History by a file with many commits no longer fail on Windows' command-line length limit.
+
 ## Rust 0.91.1 - 2026-12-07
 
 - Stashing selected files no longer runs the repository's post-checkout hook. Shovel prepared the stash with a Git command that counts as a checkout, so hooks such as plugin updaters ran during the stash, could fail with "unable to read" errors in other repositories, and stopped the stash. Stashing selected files now runs no hooks, like Git's own stash, and no longer waits for them.

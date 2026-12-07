@@ -16,7 +16,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    MOVEFILE_COPY_ALLOWED, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const FLAGS: [&str; 10] = [
@@ -244,29 +244,34 @@ impl Git {
             .tempfile_in(parent)?;
         temporary.write_all(bytes)?;
         temporary.as_file().sync_all()?;
-        let temporary = temporary.into_temp_path();
-        let wide = |p: &Path| {
-            p.as_os_str()
-                .encode_wide()
-                .chain(Some(0))
-                .collect::<Vec<_>>()
-        };
-        let source = wide(&temporary);
-        let dest = wide(target);
-        // Both paths are absolute, owned, NUL-terminated UTF-16. The source is
-        // our closed regular temporary file on the same volume as the target.
-        if unsafe {
-            MoveFileExW(
-                source.as_ptr(),
-                dest.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        } == 0
-        {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        Ok(())
+        replace_file(temporary.into_temp_path(), target)
     }
+}
+
+/// Moves our closed, synced temporary file over `target` in one rename, or as a copy when
+/// they are on different volumes. A failed move deletes the temporary file.
+pub(crate) fn replace_file(temporary: tempfile::TempPath, target: &Path) -> Result<(), Error> {
+    let wide = |p: &Path| {
+        p.as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>()
+    };
+    let source = wide(&temporary);
+    let dest = wide(target);
+    // Both paths are absolute, owned, NUL-terminated UTF-16. The source is
+    // our closed regular temporary file.
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            dest.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH | MOVEFILE_COPY_ALLOWED,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

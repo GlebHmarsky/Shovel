@@ -590,15 +590,16 @@ impl Git {
                         if !log.write(
                             self,
                             root,
+                            // `reset` runs no hook; `restore` would run `post-checkout`
+                            // once more before the switch runs it.
                             [
                                 "-c",
                                 "submodule.recurse=false",
-                                "restore",
-                                "--source=HEAD",
-                                "--staged",
-                                "--worktree",
-                                "--",
-                                ".",
+                                "reset",
+                                "--hard",
+                                "--quiet",
+                                "--no-recurse-submodules",
+                                "HEAD",
                             ],
                         )? {
                             return Ok(None);

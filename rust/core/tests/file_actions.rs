@@ -364,17 +364,33 @@ fn staged_rename_addition_and_deletion_restore_head_only_for_selected_paths() {
     f.cmd(&["mv", "file.txt", "renamed.txt"]);
     fs::remove_file(f.root.join("other.txt")).unwrap();
     fs::write(f.root.join("-literal[1] שלום.txt"), "new\n").unwrap();
+    // More path text than `status` can take on the Windows command line.
+    let wide = (0..300)
+        .map(|i| format!("a-long-folder-name/a-long-file-name-{i:04}.txt"))
+        .collect::<Vec<_>>();
+    fs::create_dir(f.root.join("a-long-folder-name")).unwrap();
+    for path in &wide {
+        fs::write(f.root.join(path), "wide\n").unwrap();
+    }
     f.cmd(&["add", "--all"]);
     fs::write(f.root.join("keep.txt"), "untouched\n").unwrap();
+    fs::write(f.root.join("1.txt"), "glob match\n").unwrap();
+    // Discarding is not a checkout.
+    fs::write(
+        f.root.join(".git/hooks/post-checkout"),
+        "#!/bin/sh\necho wrong >> .git/checkout-hook\n",
+    )
+    .unwrap();
     let c = f.context();
-    let entries = selected(
-        &c,
-        Group::Staged,
-        &["renamed.txt", "other.txt", "-literal[1] שלום.txt"],
-    );
+    let mut paths = vec!["renamed.txt", "other.txt", "-literal[1] שלום.txt"];
+    paths.extend(wide.iter().map(String::as_str));
+    let entries = selected(&c, Group::Staged, &paths);
     assert_eq!(entries[0].original.as_deref(), Some("file.txt"));
     let r = f.git.discard_files(&c, &entries).unwrap();
     assert!(r.succeeded(), "{}", r.output);
+    assert!(!f.root.join(".git/checkout-hook").exists());
+    assert!(!f.root.join("a-long-folder-name/a-long-file-name-0299.txt").exists());
+    assert_eq!(fs::read(f.root.join("1.txt")).unwrap(), b"glob match\n");
     assert_eq!(fs::read(f.root.join("file.txt")).unwrap(), b"base\n");
     assert_eq!(fs::read(f.root.join("other.txt")).unwrap(), b"other\n");
     assert!(!f.root.join("renamed.txt").exists());
@@ -629,6 +645,14 @@ fn filesystem_partial_failure_retains_removed_count_and_remaining_readonly_file(
 fn selected_stash_preserves_unrelated_index_restores_only_selected_content_and_runs_no_checkout_hook() {
     let f = Fixture::new();
     f.base();
+    for i in 0..30 {
+        fs::write(f.root.join(format!("u{i}.txt")), "unrelated\n").unwrap();
+    }
+    f.cmd(&["add", "--all"]);
+    f.cmd(&["commit", "-m", "unrelated"]);
+    // Counts clean-filter runs: stashing hashes the selection, not every tracked file.
+    fs::write(f.root.join(".git/info/attributes"), "*.txt filter=count\n").unwrap();
+    f.configure(&[("filter.count.clean", "echo x >> ../clean-count; cat")]);
     fs::write(f.root.join("file.txt"), "selected staged\n").unwrap();
     fs::write(f.root.join("other.txt"), "unrelated staged\n").unwrap();
     f.cmd(&["add", "file.txt", "other.txt"]);
@@ -646,9 +670,15 @@ fn selected_stash_preserves_unrelated_index_restores_only_selected_content_and_r
 echo ran >> \"$0.ran\"
 exit 1
 ").unwrap();
+    let _ = fs::remove_file(f._temp.path().join("clean-count"));
     let r = f.git.stash_files(&c, &entries, "selected שלום").unwrap();
     assert!(r.succeeded(), "{:?} {}", r.message, r.output);
     assert!(!f.root.join(".git/hooks/post-checkout.ran").exists());
+    let cleaned = fs::read_to_string(f._temp.path().join("clean-count")).unwrap_or_default();
+    // 41 when the private index lost every stat entry; about 11 for the selection and checks.
+    assert!(cleaned.lines().count() < 20, "{} clean-filter runs", cleaned.lines().count());
+    // The restored file's stat data is recorded, so later reads do not hash it again.
+    assert!(!f.cmd(&["diff-files", "--name-only"]).contains("file.txt"));
     fs::remove_file(hook).unwrap();
     let saved = r.saved_stash.unwrap();
     assert_eq!(f.cmd(&["rev-parse", "refs/stash"]), saved);
@@ -818,7 +848,7 @@ fn selected_stash_retains_saved_rename_and_index_after_native_path_cleanup_failu
     // rejects the now-absent staged-deletion endpoint. Preserve that native
     // partial failure; do not retry, drop the saved entry or reset real files.
     assert!(!r.succeeded());
-    assert!(r.output.contains("pathspec 'file.txt'"), "{}", r.output);
+    assert!(r.output.contains("file.txt' did not match"), "{}", r.output);
     let hash = r.saved_stash.unwrap();
     assert_eq!(f.cmd(&["rev-parse", "refs/stash"]), hash);
     assert_eq!(

@@ -669,7 +669,7 @@ impl Git {
             "--no-prompt".into(),
             format!("--tool={name}").into(),
             "--".into(),
-            preview.change.path.clone().into(),
+            crate::files::literal(&preview.change.path).into(),
         ]);
         Ok((args, custom))
     }
@@ -681,11 +681,12 @@ impl Git {
         self.validate_conflict(preview, &cancel)?;
         let file = regular(root, &preview.change.path)?;
         let mut log = Transcript::default();
+        // Pathspecs are `:(literal)`: the global `--literal-pathspecs` would reach hooks
+        // and the merge tool as `GIT_LITERAL_PATHSPECS=1`.
         let mut write = |args: Vec<OsString>, custom: Option<String>| -> Result<bool, Error> {
             let mut request = self.request(
                 root,
                 [
-                    "--literal-pathspecs",
                     "-c",
                     "core.fsmonitor=false",
                     "-c",
@@ -741,8 +742,9 @@ impl Git {
                 } else {
                     let (index, args): (usize, &[&str]) = match choice {
                         Choice::Base => (0, &["checkout-index", "--force", "--stage=1", "--"]),
-                        Choice::Current => (1, &["restore", "--worktree", "--no-recurse-submodules", "--ours", "--"]),
-                        Choice::Incoming => (2, &["restore", "--worktree", "--no-recurse-submodules", "--theirs", "--"]),
+                        // `checkout-index` runs no hook; `restore --ours` would run `post-checkout`.
+                        Choice::Current => (1, &["checkout-index", "--force", "--stage=2", "--"]),
+                        Choice::Incoming => (2, &["checkout-index", "--force", "--stage=3", "--"]),
                         Choice::Edited(_) | Choice::External(_) => unreachable!(),
                     };
                     if preview.sides[index].is_none() {
@@ -759,7 +761,7 @@ impl Git {
                     }
                 }
                 write(
-                    ["add", "--all", "--", &preview.change.path]
+                    ["add", "--all", "--", &crate::files::literal(&preview.change.path)]
                         .map(OsString::from)
                         .to_vec(),
                     None,

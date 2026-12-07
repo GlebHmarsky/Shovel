@@ -70,7 +70,7 @@ impl Git {
                     || !log.run(&file_request(
                         &git,
                         root,
-                        ["add", "--intent-to-add", "--", &entry.path],
+                        ["add", "--intent-to-add", "--", &files::literal(&entry.path)],
                     ))?
                 {
                     return Ok(());
@@ -93,7 +93,7 @@ impl Git {
                 }
             }
             args.extend(["--no-exit-code".into(), "--".into()]);
-            args.extend(files::paths(entries).into_iter().map(Into::into));
+            args.extend(files::paths(entries).iter().map(|p| files::literal(p).into()));
             log.run(&file_request(&git, root, args))?;
             Ok(())
         })();

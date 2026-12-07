@@ -397,7 +397,7 @@ pub(crate) fn discard_changes(
     }
     Ok(Some(changed))
 }
-/// The selected unstaged rows whose index blob is a standard Git LFS pointer without a
+/// The paths of selected rows whose restored blob is a standard Git LFS pointer without a
 /// complete object in the local store, so writing them would download it. `known` is
 /// [`discard_changes`]'s result when it applied; otherwise pointers are read, with the
 /// `filter` of each selected path from `attributes`.
@@ -418,19 +418,28 @@ pub(crate) fn missing_objects(
     if let Some(known) = known {
         objects.extend(known.iter().map(|(e, p)| (e.path.clone(), p.clone())));
     } else {
+        // The blob each row's file is written from: the index's for unstaged rows, HEAD's
+        // (at the original path of a rename) for staged ones.
         let candidates = selected
             .iter()
-            .filter(|e| {
-                e.group == Group::Unstaged
-                    && matches!(e.index_mode.as_str(), "100644" | "100755")
-                    && matches!(e.index_object.len(), 40 | 64)
-                    && e.index_object.bytes().all(|b| b.is_ascii_hexdigit())
+            .filter_map(|e| {
+                let (path, mode, object) = match (e.group, e.code) {
+                    (Group::Unstaged, _) => (&e.path, &e.index_mode, &e.index_object),
+                    (Group::Staged, 'A' | 'C') => return None,
+                    (Group::Staged, 'R') => (e.original.as_ref()?, &e.head_mode, &e.head_object),
+                    (Group::Staged, _) => (&e.path, &e.head_mode, &e.head_object),
+                    _ => return None,
+                };
+                (matches!(mode.as_str(), "100644" | "100755")
+                    && matches!(object.len(), 40 | 64)
+                    && object.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then_some((path, object))
             })
             .collect::<Vec<_>>();
         let candidates = candidates
             .into_iter()
-            .map(|e| match attributes.get(&e.path) {
-                Some([filter, ..]) => Ok((filter == "lfs").then_some(e)),
+            .map(|(path, object)| match attributes.get(path) {
+                Some([filter, ..]) => Ok((filter == "lfs").then_some((path, object))),
                 None => Err(Error::Invalid),
             })
             .filter_map(Result::transpose)
@@ -442,13 +451,13 @@ pub(crate) fn missing_objects(
         read_pointers(
             git,
             root,
-            &candidates.iter().map(|e| e.index_object.clone()).collect(),
+            &candidates.iter().map(|(_, object)| (*object).clone()).collect(),
             &mut pointers,
             cancel,
         )?;
-        for entry in candidates {
-            if let Some(Some(pointer)) = pointers.get(&entry.index_object) {
-                objects.push((entry.path.clone(), pointer.clone()));
+        for (path, object) in candidates {
+            if let Some(Some(pointer)) = pointers.get(object) {
+                objects.push((path.clone(), pointer.clone()));
             }
         }
     }

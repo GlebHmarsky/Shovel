@@ -278,7 +278,7 @@ fn stage_rejects_lfs_conflicts_and_base_restores_the_original_pointer() {
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn native_side_selection_runs_hooks_stages_one_file_and_keeps_merge_pending() {
+fn native_side_selection_runs_no_checkout_hook_stages_one_file_and_keeps_merge_pending() {
     let f = Fixture::conflict(Encoding::Utf8, false);
     let preview = f.preview();
     assert!(preview.can_edit);
@@ -315,10 +315,8 @@ fn native_side_selection_runs_hooks_stages_one_file_and_keeps_merge_pending() {
         fs::read(f.root.join("conflict.txt")).unwrap(),
         b"incoming\r\n"
     );
-    assert_eq!(
-        fs::read_to_string(f.root.join("hook-evidence")).unwrap(),
-        "native-checkout\n"
-    );
+    // Picking a side is not a checkout.
+    assert!(!f.root.join("hook-evidence").exists());
     assert!(f.root.join(".git/MERGE_HEAD").exists());
     assert_eq!(f.cmd(&["show", ":conflict.txt"]), "incoming");
     assert_eq!(
