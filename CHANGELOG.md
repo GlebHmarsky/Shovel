@@ -8,6 +8,11 @@
 - Commit messages keep lines that start with `#`, such as "#123 Fix the parser" or a Markdown heading, as `git commit` does with a message file. An interactive rebase keeps them in reworded and squashed messages too, and Git's own notes are still removed.
 - Stashing selected files no longer runs every tracked file through its clean filter (Git LFS), only the selected ones, and the stashed files no longer look changed to every later refresh.
 - Discarding hundreds of files at once and filtering History by a file with many commits no longer fail on Windows' command-line length limit.
+- Very large repositories open and show their changes instead of failing with an output-limit error:
+  - Local Changes lists up to 200,000 files. With more untracked files, as in a freshly initialized game project, each untracked folder shows as one row and the list header says so.
+  - Repositories with hundreds of thousands of tracked files, tens of thousands of branches and tags, or more than 256 stashes open; History and the sidebar show the newest 256 stashes.
+  - A file name containing "link" or "sdir", such as `Hyperlink.h`, no longer turns off Shovel's quick check of the index.
+  - The output-limit message no longer blames commit messages.
 
 ## Rust 0.91.1 - 2026-12-07
 
