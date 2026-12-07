@@ -180,7 +180,7 @@
   "GitErrorCommandFailed": "Git could not inspect this folder. See the Git output tab for its original message.",
   "GitErrorCancelled": "Inspection stopped. The previous snapshot was invalidated; Refresh to inspect the current state.",
   "GitErrorTimedOut": "Git did not finish within the read timeout and was stopped. Interactive commands are not supported in this preview.",
-  "GitErrorOutputLimit": "Git produced more output than this reader permits. Inspection was stopped; unusually large commit messages may require another Git tool.",
+  "GitErrorOutputLimit": "Git's output was larger than Shovel can read, so the read was stopped.",
   "GitErrorNotWorktree": "This folder is not an accessible Git working tree. Bare repositories are not supported in this preview.",
   "GitErrorInvalidOutput": "Git returned metadata this version cannot interpret. No repository changes were requested.",
   "GitErrorChangedDuringRead": "Repository references or history boundaries changed. Choose Repository → Refresh history before continuing.",
