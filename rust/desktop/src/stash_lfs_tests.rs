@@ -182,6 +182,7 @@ impl Run {
                 done: false,
                 failed: false,
                 reopen_commit: None,
+                inline: false,
             },
         );
         let busy = crate::header_status::current(&self.app.operations, &Default::default(), &self.app.scheduler, Some(&self.root))

@@ -284,6 +284,7 @@ fn owned(request: u64, done: bool) -> crate::commit::OwnedActivity {
         done,
         failed: done,
         reopen_commit: None,
+        inline: false,
     }
 }
 

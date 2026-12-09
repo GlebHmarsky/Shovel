@@ -39,6 +39,8 @@ pub mod identity;
 #[cfg(windows)]
 mod index_file;
 #[cfg(windows)]
+pub mod index_lock;
+#[cfg(windows)]
 pub mod image_bytes;
 #[cfg(windows)]
 pub mod initialization;

@@ -721,7 +721,8 @@ fn stage_moves_the_row_before_git_runs_and_a_failed_stage_puts_it_back_with_its_
     assert!(!shown.iter().any(|l| l == "Unstaged · Modified · one.txt"), "{shown:?}");
     assert_eq!(h.editor.focused.as_ref().map(|e| (e.group, e.path.as_str())), Some((Group::Unstaged, "two.txt")));
     assert!(h.editor.real_context().unwrap().change(Group::Unstaged, "one.txt").is_some());
-    // Another process holds the index lock, so `git add` fails.
+    // Another process holds the index lock for longer than Shovel waits, so `git add` fails
+    // and Local Changes names the lock.
     let lock = h.editor.path.join(".git/index.lock");
     fs::write(&lock, "").unwrap();
     release.send(()).unwrap();
@@ -729,7 +730,12 @@ fn stage_moves_the_row_before_git_runs_and_a_failed_stage_puts_it_back_with_its_
     let shown = file_rows(&mut h);
     assert!(shown.iter().any(|l| l == "Unstaged · Modified · one.txt"), "{shown:?}");
     assert!(!shown.iter().any(|l| l == "Staged · Modified · one.txt"), "{shown:?}");
-    assert_eq!(h.editor.status, Some(text("ActionFailedShort")));
+    let message = strings::format("IndexLocked", &["\u{1}"]);
+    let (before, after) = message.split_once('\u{1}').unwrap();
+    let status = h.editor.status.clone().unwrap();
+    assert!(status.starts_with(before) && status.ends_with(after) && status.contains(r".git\index.lock"), "{status}");
+    // Activity records the failure without opening its failure window.
+    assert_eq!(h.activity.failure_path(), None);
     assert!(h.editor.verified.is_none() && h.editor.optimistic.is_empty());
     fs::remove_file(lock).unwrap();
 }

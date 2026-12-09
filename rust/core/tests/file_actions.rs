@@ -444,11 +444,13 @@ fn stale_index_directory_replacement_and_native_lock_failure_do_not_delete_targe
     );
     let c = f.context();
     fs::write(f.root.join(".git/index.lock"), "external lock").unwrap();
-    let r = f
+    // Held past Shovel's wait: the discard names the lock and changes nothing.
+    let error = f
         .git
         .discard_files(&c, &selected(&c, Group::Staged, &["file.txt"]))
+        .err()
         .unwrap();
-    assert!(!r.succeeded());
+    assert_eq!(error.code(), "IndexLocked");
     assert_eq!(fs::read(f.root.join("file.txt")).unwrap(), b"worktree\n");
     assert_eq!(
         fs::read(f.root.join(".git/index.lock")).unwrap(),

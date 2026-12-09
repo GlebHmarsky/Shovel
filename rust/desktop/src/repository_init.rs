@@ -264,6 +264,7 @@ impl Controller {
                         done: false,
                         failed: false,
                         reopen_commit: None,
+                        inline: false,
                     });
                 }
                 Event::Output(stream) => {
@@ -276,6 +277,7 @@ impl Controller {
                         done: false,
                         failed: false,
                         reopen_commit: None,
+                        inline: false,
                     });
                 }
                 Event::Completed(result) => {
@@ -341,6 +343,7 @@ impl Controller {
                             done: true,
                             failed,
                             reopen_commit: None,
+                            inline: false,
                         });
                     }
                     completed = Some(Completion {
@@ -360,6 +363,7 @@ impl Controller {
                         done: true,
                         failed: false,
                         reopen_commit: None,
+                        inline: false,
                     });
                 }
             }
@@ -554,6 +558,7 @@ impl Controller {
             done: false,
             failed: false,
             reopen_commit: None,
+            inline: false,
         });
         let tx = self.sender.clone();
         let ctx = ctx.clone();

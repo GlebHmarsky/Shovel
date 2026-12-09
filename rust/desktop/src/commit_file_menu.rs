@@ -905,6 +905,7 @@ impl Editor {
                 done: false,
                 failed: false,
                 reopen_commit: None,
+                inline: false,
             });
         }
     }
@@ -923,6 +924,7 @@ impl Editor {
             .as_ref()
             .is_ok_and(|r| r.succeeded() && r.updated.is_ok()))
         .then_some(action.phase());
+        let inline = matches!(result, Err(operation::Error::Working(shovel_core::working::Error::IndexLocked(_))));
         match result {
             Ok(result) => {
                 let partial = !result.succeeded()
@@ -972,7 +974,7 @@ impl Editor {
                 }
             }
             Err(error) => {
-                self.status = Some(text(&error.code()));
+                self.status = Some(crate::operations::error_status(&error));
                 self.output = crate::operations::error_log(&error);
                 self.refresh(ctx);
             }
@@ -987,6 +989,7 @@ impl Editor {
                 activity.status = status;
                 activity.output = output;
                 activity.failed = failed;
+                activity.inline = inline;
                 activity.done = true;
             });
         }

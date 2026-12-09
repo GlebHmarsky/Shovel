@@ -444,6 +444,18 @@ impl Git {
             Ok(())
         })();
         let (commands, output, output_truncated) = log.into_parts();
+        // The first command met another program's index lock for longer than Shovel waits
+        // ([`crate::index_lock`]): nothing changed.
+        if let ([first], 0) = (commands.as_slice(), filesystem_changes)
+            && let Some(lock) = crate::index_lock::refused_command(first, &output)
+        {
+            return Err(working::Error::IndexLocked(if lock.as_os_str().is_empty() {
+                context.repository.git_directory.join("index.lock")
+            } else {
+                lock
+            })
+            .into());
+        }
         let completed = result.is_ok() && commands.iter().all(Command::succeeded);
         let reconciled = completed
             .then(|| self.discard_reconciled(context, entries, &targets, (&outside, &attributes), &cancel))

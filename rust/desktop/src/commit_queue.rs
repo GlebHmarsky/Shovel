@@ -115,6 +115,9 @@ pub(crate) struct OwnedActivity {
     pub done: bool,
     pub failed: bool,
     pub reopen_commit: Option<Arc<FailedCommit>>,
+    /// The failure is explained where the action was taken (another program's index lock):
+    /// Activity records it without opening the failure window.
+    pub inline: bool,
 }
 struct Entry {
     activity: OwnedActivity,
@@ -409,6 +412,7 @@ impl Editor {
                     done: false,
                     failed: false,
                     reopen_commit: None,
+                    inline: false,
                 },
                 stage: matches!(action, Action::Stage(_)),
                 dirty: true,
@@ -602,6 +606,8 @@ impl Editor {
             entry.activity.failed = push.as_ref().is_some_and(|p| p.failed)
                 || !(matches!(result, Err(working::Error::SelectionGone))
                     || result.as_ref().is_ok_and(|r| r.succeeded() && r.updated.is_ok()));
+            // Local Changes names another program's index lock under the files.
+            entry.activity.inline = matches!(result, Err(working::Error::IndexLocked(_)));
             if !result.as_ref().is_ok_and(|r| r.succeeded())
                 && let Some((owner, draft)) = &submitted
             {

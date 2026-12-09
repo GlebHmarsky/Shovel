@@ -443,6 +443,7 @@
   "ActionIdentityChanged": "The repository identity changed or could not be verified. Close this dialog and reopen the repository.",
   "ActionUnsupportedRemote": "This remote configuration cannot be represented safely yet (multiple URLs, unusual name or too many remotes). Use your terminal for this configuration.",
   "ActionOtherInstance": "Another Shovel instance is changing this repository or a linked worktree. Wait for it to finish, then reopen this dialog.",
+  "IndexLocked": "Another program is using the Git index: {0} exists. Shovel waited for it and changed nothing. Try again when that program finishes, or delete the file if no Git program is running.",
   "ActionChanged": "Repository refs, HEAD or configuration changed while this dialog was open. Nothing was started. Reopen the dialog to review current targets.",
   "ActionChangedAfterFetch": "Fetch completed, but repository state changed before fast-forwarding. The local branch was not advanced by Shovel. Review history and reopen the dialog.",
   "ActionSequence": "Finish or abort the paused Git operation first.",
