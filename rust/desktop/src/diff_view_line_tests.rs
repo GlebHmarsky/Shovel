@@ -200,3 +200,57 @@ fn picked_text_selects_every_line_it_touches_copies_and_drives_line_commands() {
     p.key(egui::Key::Delete);
     assert_eq!(p.command.take(), Some(LineCommand::Discard));
 }
+
+#[test]
+fn changed_lines_paint_one_solid_block_and_a_gutter_click_picks_one_whole_line() {
+    let mut p = Probe::new(LineActions { staged: false, discard: true, enabled: true });
+    for scale in [1., 1.5] {
+        p.ctx.set_pixels_per_point(scale);
+        let out = p.frame(vec![]);
+        let palette = crate::workspace_style::Palette::current_in(&p.ctx);
+        let fills = [palette.diff_added_background, palette.diff_removed_background];
+        let mut strips = out.shapes.iter().filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) if fills.contains(&rect.fill) => Some(rect.rect),
+            _ => None,
+        }).collect::<Vec<_>>();
+        out.drop_without_applying_deltas();
+        strips.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        // -two, +TWO, +extra, then (after the unchanged "three") -four, +FOUR.
+        assert_eq!(strips.len(), 5, "{strips:?}");
+        for pair in strips[..3].windows(2).chain(strips[3..].windows(2)) {
+            assert_eq!(pair[0].bottom(), pair[1].top(), "no gap between changed lines at {scale}: {strips:?}");
+        }
+        assert!(strips.iter().all(|strip| strip.x_range() == strips[0].x_range()), "full width, one edge: {strips:?}");
+    }
+    p.ctx.set_pixels_per_point(1.);
+
+    // A click on a changed line's numbers selects just that line; its buttons say "line".
+    let gutter = |p: &mut Probe, label: &str| {
+        let row = p.row(label);
+        egui::pos2(row.left() + 3., row.center().y)
+    };
+    let at = gutter(&mut p, TWO_OLD);
+    p.press(at, egui::PointerButton::Primary);
+    assert_eq!(p.selected(), selected(&[TWO_OLD]));
+    assert!(p.buttons(&text("HunkStageName")).is_empty(), "the hovered block offers the line's buttons instead");
+    let stage = p.buttons(&text("LineStageOne"));
+    assert_eq!(stage.len(), 1);
+    p.press(stage[0].rect.center(), egui::PointerButton::Primary);
+    assert_eq!(p.command.take(), Some(LineCommand::Stage));
+    assert_eq!(p.selected(), selected(&[TWO_OLD]));
+
+    // Ctrl+click adds a line; the buttons count them again.
+    let at = gutter(&mut p, EXTRA);
+    let ctrl = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::COMMAND };
+    p.step(vec![egui::Event::PointerMoved(at)]);
+    p.step(vec![egui::Event::ModifiersChanged(egui::Modifiers::COMMAND), ctrl(true)]);
+    p.step(vec![ctrl(false), egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+    assert_eq!(p.selected(), selected(&[TWO_OLD, EXTRA]));
+    assert_eq!(p.buttons(&text("LineStage")).len(), 1);
+
+    // Side by side, the new column's gutter takes the added line, not the removed one beside it.
+    p.view.side_by_side = true;
+    let at = gutter(&mut p, FOUR_NEW);
+    p.press(at, egui::PointerButton::Primary);
+    assert_eq!(p.selected(), selected(&[FOUR_NEW]));
+}
