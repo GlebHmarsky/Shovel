@@ -12,11 +12,11 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 
 | File | Covers | Top item |
 | --- | --- | --- |
-| [batches.md](batches.md) | Order of the 2026-12-09 change list (C01–C19): patch batches, then Minor | Batch 4: C05 + C07, C10 |
+| [batches.md](batches.md) | Order of the 2026-12-09 change list (C01–C19): patch batches, then Minor | Batch 5 (Minor): C17 LFS Prune |
 | [git-core.md](git-core.md) | Git process queue and index locking | — |
-| [local-changes.md](local-changes.md) | Commit box, Amend, recent messages, Stage/Commit buttons | P1: C05 recent messages |
+| [local-changes.md](local-changes.md) | Commit box, Amend, recent messages, Stage/Commit buttons | — |
 | [history.md](history.md) | Commit details pane | — |
-| [repo-tabs.md](repo-tabs.md) | Tab menu, background tab progress, instant Local Changes | P1: C10 background tab progress |
+| [repo-tabs.md](repo-tabs.md) | Tab menu, background tab progress, instant Local Changes | — |
 | [toolbar.md](toolbar.md) | Sync/Pull/Push mode menu, Branch button | — |
 | [dialogs-style.md](dialogs-style.md) | Focus style, default buttons in confirm dialogs | — |
 | [diff.md](diff.md) | Diff rendering and line staging | — |

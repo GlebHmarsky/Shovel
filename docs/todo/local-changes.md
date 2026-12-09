@@ -1,12 +1,7 @@
 # Local Changes
 
-Change list of 2026-12-09 ([owner's list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5KCdL)). Batches and effort sizes: [batches.md](batches.md). C05 → C07 share the commit area files, so they run one after another.
+Change list of 2026-12-09 ([owner's list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5KCdL)). Batches and effort sizes: [batches.md](batches.md).
 
-- [ ] **P1** C05 **Recent messages show only real commits.** Turn off the "not committed" drafts history with a hardcoded `false` constant (code stays). List only commits made in this repository by the current `user.email`. Add "Show from all repositories" in the dropdown, read from Shovel's own small log of commits made through Shovel (message, repo, date); never scan other repositories' history.
-  Check: tests: typed drafts never listed; other authors' commits never listed; a commit in repo A appears in repo B only with the box ticked; no Git process runs for other repositories.
-  Effort: M · Needs: C04 (menu icon). Parked follow-up: [settings.md](settings.md) C18.
-- [ ] **P1** C07 **Split buttons instead of Shift-only actions.** Stage and Unstage get a chevron inside the button, behind a thin vertical divider, opening "Stage All" / "Unstage All"; Shift stays a shortcut. Commit's chevron offers "Commit and Push" (plain push; a rejected push shows the standard explanation) and "Commit and Sync" (commit, then the existing Sync).
-  Check: every action reachable with the mouse alone; tests for both Commit variants, including a rejected push; screenshots.
-  Effort: M · Needs: C04, C09.
 
-Shipped: C04 (0.91.4), C06 (0.91.5). C06 readings: the amend confirmation dialog is gone (the pushed warning is the hint); a merge is shown against its first parent; Unstage on an amend row returns that file to the parent's version. Note: the "click selects everything" bug could not be reproduced headlessly; the old blue outline and resizing box were the likely cause and are gone.
+None open from the 2026-12-09 list. Shipped: C04 (0.91.4), C06 (0.91.5), C05 and C07 (0.91.6). C06 readings: the amend confirmation dialog is gone (the pushed warning is the hint); a merge is shown against its first parent; Unstage on an amend row returns that file to the parent's version. Note: the "click selects everything" bug could not be reproduced headlessly; the old blue outline and resizing box were the likely cause and are gone.
+C05 readings: a failed commit's message is still kept and listed; Shovel's own commit log (`CommitDrafts/shovel-commits.json`, newest 200) records only commits from the commit box. C07 readings: with Amend on, the menu offers only Amend and Push (Amend and Sync would rebase the amend onto the commit it replaces); Commit and Sync needs an upstream.

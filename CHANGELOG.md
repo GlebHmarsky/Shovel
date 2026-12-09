@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.91.6 - 2026-12-09
+
+- Stage, Unstage and Commit are split buttons: their chevrons offer Stage All, Unstage All, Commit and Push, and the new Commit and Sync (commit, then fetch, pull with rebase and push), so nothing depends on holding Shift.
+- When Commit and Push is refused because the remote has new commits, it explains what to do and offers Force push (with lease), as Push does.
+- Recent messages lists only commits you made in this repository and messages of commits that failed. Text you typed and then cleared or replaced no longer fills the list.
+- A "Show from all repositories" checkbox in Recent messages lists commits you made through Shovel in other repositories, for example to reuse a submodule's message when committing its bump in the parent. The choice is remembered.
+- Tabs you aren't viewing show a spinner while a command you started there runs; hover it for the action and Git's progress. When the command ends, the tab updates its counts and shows a green check or red cross until you open it.
+
 ## Rust 0.91.5 - 2026-12-09
 
 - Amend works as in Fork: ticking it fills in the last commit's message, the button reads "Amend Last Commit", and Staged shows everything the amended commit will contain; Unstage there takes a file out of it. Unticking brings your draft back.
