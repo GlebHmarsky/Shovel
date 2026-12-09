@@ -259,15 +259,8 @@ impl Dialog {
                         .stroke((1., p.accent))
                         .min_size(egui::vec2(76., 28.));
                 let save = ui.add(save);
-                if save.has_focus() {
-                    // The accent outline hides egui's own focus look.
-                    ui.painter().rect_stroke(
-                        save.rect.expand(2.),
-                        f32::from(crate::workspace_style::radius::SMALL),
-                        egui::Stroke::new(1.5, p.focus),
-                        egui::StrokeKind::Outside,
-                    );
-                }
+                // The accent border hides egui's own focus look: focus strengthens it instead.
+                crate::workspace_style::button_focus(ui, &save, Some(p.accent));
                 if save.clicked() {
                     match self.validate() {
                         Ok(()) if self.identity.dirty() => {

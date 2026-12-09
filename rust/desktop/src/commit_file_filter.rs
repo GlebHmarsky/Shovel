@@ -382,9 +382,7 @@ fn hover_fill(ui: &egui::Ui, response: &egui::Response, open: bool, p: &Palette)
     if ui.is_enabled() && (open || response.hovered() || response.is_pointer_button_down_on()) {
         ui.painter().rect_filled(rect, radius, if open || response.is_pointer_button_down_on() { p.pressed } else { p.hover });
     }
-    if response.has_focus() {
-        ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
-    }
+    crate::workspace_style::button_focus(ui, response, None);
 }
 
 /// One mode in the dropdown: a check on the current one, the mode's icon, its name.

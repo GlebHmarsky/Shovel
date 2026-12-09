@@ -53,3 +53,8 @@ pub(crate) fn open_file_history(editor: &mut Editor, group: Group, path: &str) -
     editor.inspector = Some(inspector);
     true
 }
+
+/// A file confirmation (discard, stash or ignore) is open.
+pub(crate) fn file_confirmation_open(editor: &Editor) -> bool {
+    editor.file_confirmation.is_some()
+}
