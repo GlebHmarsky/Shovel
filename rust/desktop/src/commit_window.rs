@@ -17,6 +17,8 @@ impl Editor {
             );
             self.files_width = value("FilesWidth", 380., 250., 3000.);
             self.unstaged_share = value("UnstagedShare", 0.5, 0., 1.);
+            let (min, max) = message::MESSAGE_HEIGHT_LIMITS;
+            self.message_area = layout.get("MessageHeight").and_then(|v| v.as_f64()).map(|v| (v as f32).clamp(min, max));
         }
         if let Some(layout) = crate::window_geometry::saved_layout(settings, "CommitWindow") {
             self.size = egui::vec2(
@@ -38,6 +40,9 @@ impl Editor {
             ("UnstagedShare", self.unstaged_share),
         ] {
             layout.insert(key.into(), serde_json::json!(value));
+        }
+        if let Some(height) = self.message_area {
+            layout.insert("MessageHeight".into(), serde_json::json!(height));
         }
         settings.set("CommitLayout", serde_json::Value::Object(layout));
         crate::window_geometry::save_layout(settings, "CommitWindow", self.size, false);

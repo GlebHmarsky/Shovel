@@ -59,7 +59,7 @@ fn ctrl_shift_enter_commits_and_pushes_the_reviewed_upstream_after_the_window_cl
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn shift_click_preserves_new_draft_and_reports_a_non_fast_forward_separately() {
+fn commit_and_push_from_the_chevron_preserves_new_draft_and_reports_a_non_fast_forward_separately() {
     let mut h = Harness::new();
     let remote = h.upstream();
     let external = h.git(&[
@@ -80,9 +80,9 @@ fn shift_click_preserves_new_draft_and_reports_a_non_fast_forward_separately() {
     h.editor.draft.subject = "local work".into();
     h.editor.edited();
     let barrier = h.barrier();
-    h.modifiers = egui::Modifiers::SHIFT;
+    // The chevron beside Commit offers Commit and Push to the mouse alone.
+    h.click(&text("CommitMoreActions"));
     h.click(&text("CommitAndPush"));
-    h.modifiers = egui::Modifiers::NONE;
     assert!(!h.editor.open && h.editor.blocks_exit());
     h.editor.draft.subject = "next draft".into();
     h.editor.edited();

@@ -1446,7 +1446,8 @@ impl MenuIcon {
             "ActionTitleFetch" | "FetchAllOpen" => "Fetch",
             "RepositoryPull" | "SyncPullOnly" => "Pull",
             // Pushing a tag or forcing a push is still a push.
-            "RepositoryPush" | "SyncPushOnly" | "TagPushTo" | "ForcePushOffer" => "Push",
+            "RepositoryPush" | "SyncPushOnly" | "TagPushTo" | "ForcePushOffer" | "CommitAndPush" => "Push",
+            "Commit" => "Commit",
             "Sync" | "Publish" => "Sync",
             "RepositoryNewBranch" | "BranchNewMenu" => "BranchToolbar",
             // A submodule or worktree opens as a repository tab.

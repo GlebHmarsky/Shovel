@@ -76,6 +76,9 @@ pub struct Editor {
     unstaged_share: f32,
     /// Height of the commit message panel in the last frame.
     pub(super) message_height: f32,
+    /// The message block's height, set by dragging its top edge and saved; `None` until
+    /// then, for the default height.
+    message_area: Option<f32>,
     pub external_merge_tool: shovel_core::conflicts::ToolSettings,
     stash_conflict: Option<Arc<shovel_core::stashes::ConflictOrigin>>,
     git: Arc<Git>,
@@ -215,6 +218,7 @@ impl Editor {
             files_width: 380.,
             unstaged_share: 0.5,
             message_height: 0.,
+            message_area: None,
             external_merge_tool: Default::default(),
             stash_conflict: None,
             git,

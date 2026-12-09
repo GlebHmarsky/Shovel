@@ -50,7 +50,7 @@ impl<'a> FileList<'a> {
 const HEADER_HEIGHT: f32 = 28.;
 /// Neither file list gets shorter than three rows by dragging the splitter.
 pub(super) const MIN_LIST_HEIGHT: f32 = 3. * ROW_HEIGHT;
-/// While the message box grows, the file lists keep their headers and four rows each:
+/// However high the message block is dragged, the file lists keep their headers and four rows each:
 /// the filter bar above the panes (at its open height), then each pane's header and four rows.
 pub(super) const FILE_LISTS_MINIMUM: f32 = file_filter::BAR_HEIGHT + 2. * (HEADER_HEIGHT + 4. * ROW_HEIGHT) + 8.;
 
