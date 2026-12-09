@@ -11,6 +11,10 @@ use std::{cell::Cell, fs, path::Path};
 pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "history", size: WINDOW, build: history },
     Scene { name: "history-hover-card", size: WINDOW, build: history_hover_card },
+    Scene { name: "details-plain", size: WINDOW, build: details_plain },
+    Scene { name: "details-rebased", size: WINDOW, build: details_rebased },
+    Scene { name: "details-merge", size: WINDOW, build: details_merge },
+    Scene { name: "details-parent-card", size: WINDOW, build: details_parent_card },
     Scene { name: "history-filter", size: WINDOW, build: history_filter },
     Scene { name: "menu-submenu", size: WINDOW, build: menu_submenu },
     Scene { name: "menu-file", size: WINDOW, build: menu_file },
@@ -393,6 +397,66 @@ fn history_hover_card(shot: &mut Shot) {
         style.interaction.show_tooltips_only_when_still = false;
     });
     shot.hover = Some("Tune the beacon interval.".into());
+}
+
+/// The Commit tab of a plain commit: the author alone, its SHA and one parent, the
+/// subject and its description, then the changed files.
+fn details_plain(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let message = "Tune the beacon interval
+
+Five seconds keeps the beam visible from the harbor
+without draining the battery.
+
+Measured on the night run.";
+    repo.commit(ADA, message, &[
+        ("src/beacon.rs", b"pub fn pulse() { retry() }
+fn retry() {}
+const INTERVAL: u32 = 5;
+"),
+        ("docs/beacon/interval.md", b"# Interval
+
+Five seconds.
+"),
+    ]);
+    open(shot, repo);
+    select(shot, "Tune the beacon interval");
+}
+
+/// A commit Grace wrote and Ada rebased onto `main` later: Author and Committer side by
+/// side, each with its own picture, email and date.
+fn details_rebased(shot: &mut Shot) {
+    let repo = Repo::project();
+    repo.git(&["switch", "--quiet", "feature/dashboard"]);
+    let message = "Show the beacon state on the dashboard
+
+Green while pulsing, amber while retrying.";
+    repo.commit(GRACE, message, &[("src/dashboard.rs", b"pub fn draw() { state() }
+fn state() {}
+")]);
+    repo.git(&["rebase", "--quiet", "main"]);
+    repo.git(&["switch", "--quiet", "main"]);
+    open(shot, repo);
+    select(shot, "Show the beacon state on the dashboard");
+}
+
+/// A merge: two parent links.
+fn details_merge(shot: &mut Shot) {
+    open(shot, Repo::tracked());
+    select(shot, "Merge branch 'fix/timeout'");
+}
+
+/// The merge's second parent link hovered: its card with the short hash, subject, author
+/// and date.
+fn details_parent_card(shot: &mut Shot) {
+    details_merge(shot);
+    let merge = commit_named(shot, "Merge branch 'fix/timeout'");
+    shot.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let parent = crate::commit_summary::short(&merge.parents[1]).to_owned();
+    shot.hover = Some(strings::format("CommitParentLink", &[&parent]));
 }
 
 /// History while its stream is still listing: the rows read so far, then
