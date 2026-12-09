@@ -495,21 +495,80 @@ fn typing_part_of_a_changed_file_suggests_it_tab_inserts_and_escape_closes() {
     let mut h = Harness::new();
     focus_subject(&mut h);
     h.render(vec![egui::Event::Text("Fix tw".into())]).drop_without_applying_deltas();
-    assert!(buttons(&released(h.render(vec![]))).contains(&"two.txt".to_owned()));
+    assert!(buttons(&released(h.render(vec![]))).contains(&"two".to_owned()));
     tap(&mut h, egui::Key::Tab, egui::Modifiers::NONE);
-    assert_eq!(h.editor.draft.subject, "Fix two.txt");
+    assert_eq!(h.editor.draft.subject, "Fix two");
     h.render(vec![egui::Event::Text(" and ne".into())]).drop_without_applying_deltas();
-    // "ne" is inside "one.txt": a word containing the typed text is suggested too.
-    assert!(buttons(&released(h.render(vec![]))).contains(&"one.txt".to_owned()));
+    // "ne" is inside "one": a word containing the typed text is suggested too.
+    assert!(buttons(&released(h.render(vec![]))).contains(&"one".to_owned()));
     // Escape closes the suggestions, not the Commit window.
     tap(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
     assert!(h.editor.open);
-    assert!(!buttons(&released(h.render(vec![]))).contains(&"one.txt".to_owned()));
+    assert!(!buttons(&released(h.render(vec![]))).contains(&"one".to_owned()));
     // With the popup closed, Enter moves to the description as before.
     tap(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
     h.render(vec![egui::Event::Text("Body".into())]).drop_without_applying_deltas();
-    assert_eq!(h.editor.draft.subject, "Fix two.txt and ne");
+    assert_eq!(h.editor.draft.subject, "Fix two and ne");
     assert_eq!(h.editor.draft.description, "Body");
+}
+
+/// Ctrl+Space as the app gets it: no text, since egui types none for a key held with Ctrl;
+/// a space sent alongside is dropped anyway.
+fn summon(h: &mut Harness) {
+    let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+    let mut events = key(egui::Key::Space, ctrl).to_vec();
+    events.insert(1, egui::Event::Text(" ".into()));
+    h.render(events).drop_without_applying_deltas();
+}
+
+#[test]
+fn ctrl_space_opens_the_bare_file_names_at_the_caret_without_typing_a_space() {
+    let mut h = Harness::new();
+    h.git(&["checkout", "--", "."]);
+    let root = h.editor.path.clone();
+    fs::create_dir_all(root.join("a/b")).unwrap();
+    for name in ["a/b/PlayerController.cpp", "PlayerController.h", "Lobby.uasset"] {
+        fs::write(root.join(name), "x
+").unwrap();
+    }
+    h.git(&["add", "."]);
+    h.refresh();
+    h.until(|e| !e.loading && e.context.as_ref().is_some_and(|c| c.group(Group::Staged).len() == 3));
+    let files = |h: &mut Harness| {
+        let shown = buttons(&released(h.render(vec![])));
+        let words = ["PlayerController", "Lobby"].map(|word| shown.iter().any(|label| label == word));
+        // No path or extension is ever offered (the file list's rows have longer labels).
+        let unwanted = ["a/b/PlayerController.cpp", "PlayerController.cpp", "PlayerController.h", "Lobby.uasset", "a", "a/b"];
+        assert!(!shown.iter().any(|label| unwanted.contains(&label.as_str())), "{shown:?}");
+        assert!(shown.iter().filter(|label| *label == "PlayerController").count() <= 1, "listed once: {shown:?}");
+        words
+    };
+    // In the empty description, Ctrl+Space lists every file, once, and types nothing.
+    focus_subject(&mut h);
+    tap(&mut h, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(files(&mut h), [false, false], "nothing typed: no automatic suggestions");
+    summon(&mut h);
+    assert_eq!(files(&mut h), [true, true]);
+    assert_eq!(h.editor.draft, drafts::Text::default());
+    // Escape closes the list, not the Commit window.
+    tap(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(h.editor.open);
+    assert_eq!(files(&mut h), [false, false]);
+    // One letter is too few for the automatic list; Ctrl+Space shows its matches and they
+    // follow the typing.
+    h.render(vec![egui::Event::Text("P".into())]).drop_without_applying_deltas();
+    assert_eq!(files(&mut h), [false, false]);
+    summon(&mut h);
+    assert_eq!(files(&mut h), [true, false]);
+    h.render(vec![egui::Event::Text("la".into())]).drop_without_applying_deltas();
+    assert_eq!(files(&mut h), [true, false]);
+    // After Escape, "Pla" stays closed until Ctrl+Space opens it again.
+    tap(&mut h, egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(files(&mut h), [false, false]);
+    summon(&mut h);
+    assert_eq!(files(&mut h), [true, false]);
+    tap(&mut h, egui::Key::Tab, egui::Modifiers::NONE);
+    assert_eq!(h.editor.draft.description, "PlayerController");
 }
 
 /// A context with Shovel's fonts and Dark theme, so the body font of egui's placeholders

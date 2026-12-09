@@ -94,6 +94,21 @@ pub(super) fn take(ctx: &egui::Context, owner: egui::Id) -> Option<(Popup, Vec<e
     }
 }
 
+/// Takes Ctrl+Space (which opens the suggestions) from this pass's input and whether it
+/// was pressed. egui types no text for a key held with Ctrl; a space some keyboard layer
+/// still sends alongside it is dropped too, so the field never gets one.
+pub(super) fn take_summon(ctx: &egui::Context) -> bool {
+    let summon = |event: &egui::Event| {
+        matches!(event, egui::Event::Key { key: egui::Key::Space, modifiers, .. }
+            if modifiers.ctrl && !modifiers.alt && !modifiers.shift)
+    };
+    ctx.input_mut(|input| {
+        let pressed = input.events.iter().any(|event| summon(event) && matches!(event, egui::Event::Key { pressed: true, .. }));
+        input.events.retain(|event| !summon(event) && !(pressed && matches!(event, egui::Event::Text(text) if text == " ")));
+        pressed
+    })
+}
+
 /// Whether `events` hold a press of `key` with `modifiers`.
 pub(super) fn pressed(events: &[egui::Event], key: egui::Key, ctrl: bool) -> bool {
     events.iter().any(|event| matches!(event, egui::Event::Key { key: k, pressed: true, modifiers, .. }
