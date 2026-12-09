@@ -243,10 +243,7 @@ pub fn sync_button(
         if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, f32::from(crate::workspace_style::radius::SMALL), visuals.bg_fill);
         }
-        if response.has_focus() {
-            ui.painter()
-                .rect_stroke(rect, f32::from(crate::workspace_style::radius::SMALL), Stroke::new(1., p.focus), egui::StrokeKind::Inside);
-        }
+        workspace_style::button_focus(ui, &response, None);
         // High contrast draws the icon like the caption: highlight text on a hovered button.
         let color = if !ui.is_enabled() {
             p.disabled
@@ -628,11 +625,10 @@ impl Controller {
                     let label = RichText::new(text("Sync")).strong();
                     let primary = if ready {
                         let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
-                        egui::Button::new(label.color(foreground)).fill(fill)
+                        workspace_style::filled_button(ui, true, egui::Button::new(label.color(foreground)).min_size(size), fill)
                     } else {
-                        egui::Button::new(label)
+                        ui.add_enabled(false, egui::Button::new(label).min_size(size))
                     };
-                    let primary = ui.add_enabled(ready, primary.min_size(size));
                     let primary = if busy {
                         primary.on_disabled_hover_text(NetworkAction::Sync.running_tip())
                     } else {
@@ -642,14 +638,6 @@ impl Controller {
                     (primary, cancel)
                 });
                 workspace_style::dialog_initial_focus(ui, "sync-options", &[&primary, &cancel]);
-                if primary.has_focus() {
-                    ui.painter().rect_stroke(
-                        primary.rect.expand(2.),
-                        f32::from(crate::workspace_style::radius::SMALL),
-                        Stroke::new(1.5, palette.focus),
-                        egui::StrokeKind::Outside,
-                    );
-                }
                 if primary.clicked()
                     && let Some(git) = git
                 {

@@ -99,6 +99,9 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "header-narrow", size: egui::vec2(900., 620.), build: header_narrow },
     Scene { name: "sidebar-branch-creating", size: WINDOW, build: sidebar_branch_creating },
     Scene { name: "sidebar-stash-pushing", size: WINDOW, build: sidebar_stash_pushing },
+    Scene { name: "focus-discard", size: WINDOW, build: focus_discard },
+    Scene { name: "focus-discard-cancel", size: WINDOW, build: focus_discard_cancel },
+    Scene { name: "focus-fetch-tabbed", size: WINDOW, build: focus_fetch_tabbed },
 ];
 
 /// Authors, so the names and generated avatars in the pictures stay the same.
@@ -383,6 +386,30 @@ pub(crate) fn local_changes_file_menu(shot: &mut Shot) {
     shot.right_click("Unstaged · Modified · src/config.rs");
     shot.pointer_away();
     shot.keep(repo);
+}
+
+/// The file menu → Discard… on an unstaged file: the review starts on its red Discard, whose
+/// border shows the focus.
+fn focus_discard(shot: &mut Shot) {
+    let repo = changes(shot);
+    shot.right_click("Unstaged · Modified · src/config.rs");
+    shot.click(&strings::text("FileDiscardMenu"));
+    shot.until("the discard review", |app| commit::screenshot_hooks::file_confirmation_open(&app.editors[0]));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// [`focus_discard`] after Tab: Cancel has the focus, Discard rests.
+fn focus_discard_cancel(shot: &mut Shot) {
+    focus_discard(shot);
+    shot.key(egui::Key::Tab, egui::Modifiers::NONE);
+}
+
+/// The Fetch form after Tab from its focused Fetch: Cancel has the focus, Fetch rests.
+fn focus_fetch_tabbed(shot: &mut Shot) {
+    fetch_dialog(shot);
+    shot.key(egui::Key::Tab, egui::Modifiers::NONE);
 }
 
 /// The commit hover card over a row with a description, the row below it selected.

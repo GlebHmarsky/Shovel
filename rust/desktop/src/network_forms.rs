@@ -636,19 +636,16 @@ impl Controller {
                 ui.add_space(
                     ui.available_width() - button_size.x * 2. - ui.spacing().item_spacing.x,
                 );
-                let mut primary = egui::Button::new(RichText::new(text(primary_key)).strong())
-                    .min_size(button_size);
                 // The same action already waiting or running: this one would be refused.
                 let ready = git.is_some() && !busy;
-                if ready {
+                let primary = if ready {
                     let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
-                    primary = egui::Button::new(
-                        RichText::new(text(primary_key)).strong().color(foreground),
-                    )
-                    .min_size(button_size)
-                    .fill(fill);
-                }
-                let primary = ui.add_enabled(ready, primary);
+                    let button = egui::Button::new(RichText::new(text(primary_key)).strong().color(foreground))
+                        .min_size(button_size);
+                    crate::workspace_style::filled_button(ui, true, button, fill)
+                } else {
+                    ui.add_enabled(false, egui::Button::new(RichText::new(text(primary_key)).strong()).min_size(button_size))
+                };
                 let primary = if busy {
                     primary.on_disabled_hover_text(NetworkAction::from(kind).running_tip())
                 } else {
@@ -663,14 +660,6 @@ impl Controller {
                         cancel.request_focus();
                     }
                     self.options_opened = true;
-                }
-                if primary.has_focus() {
-                    ui.painter().rect_stroke(
-                        primary.rect.expand(2.),
-                        f32::from(crate::workspace_style::radius::SMALL),
-                        egui::Stroke::new(1.5, palette.focus),
-                        egui::StrokeKind::Outside,
-                    );
                 }
                 if primary.clicked()
                     && let Some(git) = git

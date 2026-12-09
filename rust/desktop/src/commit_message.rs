@@ -694,6 +694,7 @@ fn recent_button(ui: &mut egui::Ui, field: egui::Rect) -> egui::Response {
         let fill = if response.is_pointer_button_down_on() { palette.pressed } else { palette.hover };
         ui.painter().rect_filled(rect, crate::workspace_style::radius::SMALL, fill);
     }
+    crate::workspace_style::button_focus(ui, &response, None);
     let color = if ui.is_enabled() { ui.style().interact(&response).fg_stroke.color } else { palette.disabled };
     crate::workspace_style::Icon::RecentMessages.paint(ui, rect.center(), 16., color);
     response.on_hover_text(label)

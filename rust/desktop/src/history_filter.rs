@@ -309,9 +309,7 @@ fn close_button(ui: &mut egui::Ui, size: f32, palette: &workspace_style::Palette
     } else if response.hovered() {
         painter.rect_filled(rect, f32::from(workspace_style::radius::SMALL), palette.hover);
     }
-    if response.has_focus() {
-        painter.rect_stroke(rect, f32::from(workspace_style::radius::SMALL), egui::Stroke::new(1.5, palette.focus), egui::StrokeKind::Inside);
-    }
+    workspace_style::button_focus(ui, &response, None);
     let color = if response.hovered() || response.has_focus() { palette.text } else { palette.muted };
     workspace_style::paint_icon(ui, rect.center(), workspace_style::icon::X, 13., color);
     response

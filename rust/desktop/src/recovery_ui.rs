@@ -295,17 +295,13 @@ impl Workspace {
                         match conflicts {
                             Some(true) => {
                                 let (fill, text) = palette.accent_control(ui.visuals().dark_mode);
-                                resolve = ui
-                                    .add_enabled(
-                                        current && self.git.is_some() && self.draft_store.is_some(),
-                                        egui::Button::new(
-                                            RichText::new(strings::text("ConflictResolve"))
-                                                .strong()
-                                                .color(text),
-                                        )
-                                        .fill(fill),
-                                    )
-                                    .clicked();
+                                resolve = crate::workspace_style::filled_button(
+                                    ui,
+                                    current && self.git.is_some() && self.draft_store.is_some(),
+                                    egui::Button::new(RichText::new(strings::text("ConflictResolve")).strong().color(text)),
+                                    fill,
+                                )
+                                .clicked();
                             }
                             Some(false) => {
                                 if ui

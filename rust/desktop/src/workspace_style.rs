@@ -620,14 +620,7 @@ fn dialog_heading(ui: &mut egui::Ui, title: &str, dismissible: bool) -> bool {
                 } else {
                     palette.disabled
                 };
-                if response.has_focus() {
-                    painter.rect_stroke(
-                        rect,
-                        f32::from(radius::SMALL),
-                        Stroke::new(1.5, palette.focus),
-                        egui::StrokeKind::Inside,
-                    );
-                }
+                button_focus(ui, &response, None);
                 paint_icon(ui, rect.center(), icon::X, 16., foreground);
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 28.),
@@ -845,6 +838,71 @@ pub fn text_field(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response
     response
 }
 
+/// Button borders (style guide, "Button focus"). A button shows keyboard focus by making its
+/// own border stronger in its own hue, never with a separate outline: a plain button's gray
+/// border turns a strong gray, a filled button's softer, lighter rim turns a vivid shade of
+/// its fill (brighter in Dark, deeper in Light). Focus is 2 px against a 1 px rest border; high
+/// contrast keeps the window text color and shows focus by width alone, 3 px.
+impl Palette {
+    /// A button's border at rest: the plain gray border, or for a button filled with `hue` a
+    /// softer, lighter rim of that hue.
+    pub fn button_border(&self, hue: Option<Color32>) -> Stroke {
+        match hue {
+            Some(hue) if !self.high_contrast => Stroke::new(1., hue.lerp_to_gamma(Color32::WHITE, 0.35)),
+            _ => Stroke::new(1., self.border),
+        }
+    }
+
+    /// The border of a focused button whose fill (or, for a plain button, `None`) is `hue`.
+    pub fn button_focus_border(&self, hue: Option<Color32>, dark: bool) -> Stroke {
+        let color = match hue {
+            _ if self.high_contrast => self.border,
+            None => self.muted,
+            Some(hue) => {
+                let mut hsva = egui::ecolor::HsvaGamma::from(hue);
+                hsva.s = (hsva.s * 1.2).min(1.);
+                hsva.v = if dark { 1. } else { hsva.v * 0.75 };
+                hsva.into()
+            }
+        };
+        // High contrast keeps one color, so its focus border is a pixel wider still.
+        Stroke::new(if self.high_contrast { BUTTON_FOCUS_WIDTH + 1. } else { BUTTON_FOCUS_WIDTH }, color)
+    }
+}
+
+/// The width of a focused button's border outside high contrast (a resting border is 1 px).
+pub const BUTTON_FOCUS_WIDTH: f32 = 2.;
+
+/// Over a focused button `response` filled with `hue` (`None` for a plain or frameless one),
+/// paints its focus border ([`Palette::button_focus_border`]); nothing when it has no focus.
+/// egui's own buttons get the plain one from the theme; call this for a button that sets its
+/// own fill or stroke, or paints itself.
+pub fn button_focus(ui: &egui::Ui, response: &egui::Response, hue: Option<Color32>) {
+    if response.has_focus() {
+        let stroke = Palette::current(ui).button_focus_border(hue, ui.visuals().dark_mode);
+        ui.painter().rect_stroke(response.rect, f32::from(radius::SMALL), stroke, egui::StrokeKind::Inside);
+    }
+}
+
+/// Adds `button` filled with `hue` and its border ([`Palette::button_border`]), with the
+/// focus border in its place while it has focus. The caller sets the label's contrasting color.
+pub fn filled_button(ui: &mut egui::Ui, enabled: bool, button: egui::Button<'_>, hue: Color32) -> egui::Response {
+    let response = ui.add_enabled(enabled, button.fill(hue));
+    if !response.enabled() {
+        return response;
+    }
+    if response.has_focus() {
+        button_focus(ui, &response, Some(hue));
+    } else {
+        // egui sizes a button for its theme border's width in each state, so `Button::stroke`
+        // of another width would shift it: the hued border is painted over that one instead.
+        let mut border = Palette::current(ui).button_border(Some(hue));
+        border.width = border.width.max(ui.style().interact(&response).bg_stroke.width);
+        ui.painter().rect_stroke(response.rect, f32::from(radius::SMALL), border, egui::StrokeKind::Inside);
+    }
+    response
+}
+
 /// Inside `show_dialog`: focuses the first enabled candidate once when the
 /// dialog opens, and again whenever `key` changes (a dialog that swaps forms).
 /// List the safe default first; never a destructive action.
@@ -1022,9 +1080,10 @@ fn apply_palette(ctx: &egui::Context, light: bool, p: Palette) {
         widget.corner_radius = radius::SMALL.into();
         widget.expansion = 0.;
     }
-    // egui paints a focused button, radio or checkbox with the active style;
-    // the focus color keeps keyboard focus visible where Light's fill matches rest.
-    v.widgets.active.bg_stroke = Stroke::new(1.5, p.focus);
+    // egui paints a focused (or pressed) button, combo box, radio or checkbox with the active
+    // style: its border turns the plain button's focus border, which keeps keyboard focus
+    // visible where Light's fill matches rest.
+    v.widgets.active.bg_stroke = p.button_focus_border(None, !light);
     if p.high_contrast {
         // Secondary text stays solid window text; only disabled text is gray.
         v.weak_text_color = Some(p.muted);
@@ -1107,10 +1166,7 @@ pub fn action_with_count(
         if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
             ui.painter().rect_filled(rect, f32::from(radius::SMALL), state.bg_fill);
         }
-        if response.has_focus() {
-            ui.painter()
-                .rect_stroke(rect, f32::from(radius::SMALL), Stroke::new(1., p.focus), egui::StrokeKind::Inside);
-        }
+        button_focus(ui, &response, None);
         if let Some(icon) = MenuIcon::action(key) {
             icon.paint(ui, egui::pos2(rect.center().x, rect.top() + 11.), 20., color);
         }
@@ -1355,9 +1411,7 @@ pub fn corner_menu(ui: &mut egui::Ui, rect: egui::Rect, id: egui::Id, label: &st
     }
     let color = if ui.is_enabled() { p.text } else { p.disabled };
     paint_icon(ui, rect.center(), icon::LIST, 14., color);
-    if response.has_focus() {
-        painter.rect_stroke(rect, f32::from(radius::SMALL), Stroke::new(1.5, p.focus), egui::StrokeKind::Inside);
-    }
+    button_focus(ui, &response, None);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     response.on_hover_text(label)
 }
@@ -2198,6 +2252,95 @@ mod contrast_tests {
                 assert!(ratio(outline, under) >= 3., "{name}: outline {outline:?} on {under:?} has contrast {:.2}", ratio(outline, under));
             }
             assert_eq!(ctx.global_style().visuals.selection.stroke.color, p.selection_text, "{name}: selected text changed");
+        }
+    }
+
+    /// Every stroked rectangle in `shapes`, as (rect, stroke), in paint order.
+    fn stroked_rects(shapes: Vec<egui::epaint::ClippedShape>) -> Vec<(egui::Rect, Stroke)> {
+        fn walk(shape: egui::Shape, out: &mut Vec<(egui::Rect, Stroke)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.into_iter().for_each(|shape| walk(shape, out)),
+                egui::Shape::Rect(rect) if rect.stroke.width > 0. => out.push((rect.rect, rect.stroke)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.into_iter().for_each(|clipped| walk(clipped.shape, &mut out));
+        out
+    }
+
+    /// A plain, an accent-filled and a red button, each with and without keyboard focus: focus
+    /// paints no blue outline (nor any stroke outside the button) and changes the button's own
+    /// border, to another color in Light and Dark and a wider one in high contrast. The focus
+    /// border keeps 3:1 against the dialog behind it.
+    #[test]
+    fn a_focused_button_strengthens_its_own_border_and_paints_no_blue_outline() {
+        let themes = [
+            ("Light", true, Palette::for_mode(false)),
+            ("Dark", false, Palette::for_mode(true)),
+            ("Aquatic", false, Palette::for_mode(true).with_contrast(ContrastColors::AQUATIC)),
+            ("Desert", true, Palette::for_mode(false).with_contrast(ContrastColors::DESERT)),
+        ];
+        let blues = [Palette::for_mode(false).focus, Palette::for_mode(true).focus];
+        for (name, light, p) in themes {
+            for kind in ["plain", "accent", "danger"] {
+                // The button's border, unfocused then focused.
+                let mut borders = Vec::new();
+                for focused in [false, true] {
+                    let ctx = egui::Context::default();
+                    apply_palette(&ctx, light, p);
+                    let id = egui::Id::unique(("focused-button-test", kind));
+                    let mut rect = egui::Rect::NOTHING;
+                    let mut output = None;
+                    for _ in 0..3 {
+                        let out = ctx.run_ui(Default::default(), |ui| {
+                            ui.add_space(20.);
+                            ui.horizontal(|ui| {
+                                ui.add_space(20.);
+                                let response = ui.push_id(id, |ui| match kind {
+                                    "plain" => ui.add(egui::Button::new("Cancel")),
+                                    "accent" => {
+                                        let (fill, text) = p.accent_control(!light);
+                                        filled_button(ui, true, egui::Button::new(egui::RichText::new("Fetch").color(text)), fill)
+                                    }
+                                    _ => crate::commit::danger_button::show(ui, true, "Discard".into()),
+                                });
+                                let response = response.inner;
+                                if focused {
+                                    response.request_focus();
+                                }
+                                rect = response.rect;
+                            });
+                        });
+                        if let Some(previous) = output.replace(out) {
+                            egui::FullOutput::drop_without_applying_deltas(previous);
+                        }
+                    }
+                    let mut out = output.unwrap();
+                    let strokes = stroked_rects(std::mem::take(&mut out.shapes));
+                    out.drop_without_applying_deltas();
+                    for (shape, stroke) in &strokes {
+                        if !p.high_contrast {
+                            assert!(!blues.contains(&stroke.color), "{name} {kind} focused={focused}: blue stroke {stroke:?}");
+                        }
+                        assert!(rect.expand(0.5).contains_rect(*shape), "{name} {kind}: a stroke outside the button, {shape:?} around {rect:?}");
+                    }
+                    let border = strokes
+                        .iter()
+                        .rev()
+                        .find(|(shape, _)| (shape.min - rect.min).length() < 0.5 && (shape.max - rect.max).length() < 0.5)
+                        .map(|(_, stroke)| *stroke)
+                        .unwrap_or_else(|| panic!("{name} {kind} focused={focused}: no border"));
+                    borders.push(border);
+                }
+                let (rest, focus) = (borders[0], borders[1]);
+                if p.high_contrast {
+                    assert!(focus.width > rest.width, "{name} {kind}: focus {focus:?} is no wider than rest {rest:?}");
+                } else {
+                    assert_ne!(focus.color, rest.color, "{name} {kind}: focus keeps the resting border color");
+                }
+                assert!(ratio(focus.color, p.panel) >= 3., "{name} {kind}: focus {focus:?} on the dialog has contrast {:.2}", ratio(focus.color, p.panel));
+            }
         }
     }
 
