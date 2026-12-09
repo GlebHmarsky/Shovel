@@ -1,5 +1,5 @@
-//! Suggestions while typing the commit message: the changed files' paths and names, and
-//! identifiers from the changed lines of the diff on screen. Nothing runs Git for them:
+//! Suggestions while typing the commit message: the changed files' bare names, and
+//! identifiers from the changed lines of the diff on screen; Ctrl+Space opens them on demand. Nothing runs Git for them:
 //! they come from the snapshot and the diff already read, and follow every new snapshot
 //! (stage, unstage, discard) and diff.
 use super::*;
@@ -53,6 +53,9 @@ struct Inner {
     selected: usize,
     /// The word whose suggestions Escape closed: (field, start, typed).
     dismissed: Option<(Field, usize, String)>,
+    /// The word Ctrl+Space opened the suggestions for, (field, start): they stay open while
+    /// it is typed, however short it is.
+    summoned: Option<(Field, usize)>,
     /// The suggestions shown in the last pass, to keep the selection on the same word.
     shown: Vec<String>,
 }
@@ -83,21 +86,29 @@ fn identifiers(line: &str) -> impl Iterator<Item = &str> {
         })
 }
 
+/// What a changed file is suggested as: its name without folders or extension
+/// (`PlayerController` of `Source/PlayerController.cpp`), since messages name files that
+/// way. Everything from the name's first dot after its first character goes, so
+/// `Foo.generated.h` gives `Foo`; a dotfile such as `.gitignore` keeps its whole name.
+fn file_word(path: &str) -> Option<&str> {
+    let name = path.trim_end_matches('/').rsplit('/').next()?;
+    let end = name.char_indices().skip(1).find(|&(_, c)| c == '.').map_or(name.len(), |(i, _)| i);
+    Some(&name[..end]).filter(|stem| !stem.is_empty())
+}
+
+/// The changed (not ignored) files' paths in `context`.
+fn paths(context: Option<&Context>) -> impl Iterator<Item = &str> {
+    context
+        .into_iter()
+        .flat_map(|context| &context.entries)
+        .filter(|entry| entry.group != Group::Ignored)
+        .map(|entry| entry.path.as_str())
+}
+
 /// The words of the changed files in `context` and of the changed lines of `diff`.
 fn collect(context: Option<&Context>, diff: Option<&shovel_core::diff::FileDiff>) -> Vec<Word> {
-    let mut words = std::collections::BTreeSet::new();
-    if let Some(context) = context {
-        for entry in &context.entries {
-            if entry.group == Group::Ignored {
-                continue;
-            }
-            let path = entry.path.trim_end_matches('/');
-            words.insert(path.to_owned());
-            if let Some((_, name)) = path.rsplit_once('/') {
-                words.insert(name.to_owned());
-            }
-        }
-    }
+    let mut words: std::collections::BTreeSet<String> =
+        paths(context).filter_map(file_word).map(str::to_owned).collect();
     if let Some(diff) = diff {
         let changed = diff.lines.iter().filter(|line| {
             matches!(line.kind, shovel_core::diff::LineKind::Added | shovel_core::diff::LineKind::Removed)
@@ -116,16 +127,17 @@ fn collect(context: Option<&Context>, diff: Option<&shovel_core::diff::FileDiff>
     words.into_iter().map(|text| Word { lower: text.to_lowercase(), text }).collect()
 }
 
-/// `words` in lowercase, with every path segment and file name stem (`beacon` of
-/// `src/beacon.rs`).
-fn known(words: &[Word]) -> std::collections::HashSet<String> {
+/// `words` and the changed files' `paths` in lowercase, with every path segment and file
+/// name stem (`beacon` of `src/beacon.rs`).
+fn known<'a>(words: &[Word], paths: impl Iterator<Item = &'a str>) -> std::collections::HashSet<String> {
     let mut known = std::collections::HashSet::new();
-    for word in words {
-        for segment in word.lower.split(['/', '\\']) {
+    let paths = paths.map(|path| path.trim_end_matches('/').to_lowercase());
+    for word in words.iter().map(|word| word.lower.clone()).chain(paths) {
+        for segment in word.split(['/', '\\']) {
             known.insert(segment.split('.').next().unwrap_or(segment).to_owned());
             known.insert(segment.to_owned());
         }
-        known.insert(word.lower.clone());
+        known.insert(word);
     }
     known
 }
@@ -168,7 +180,7 @@ impl Editor {
         );
         if inner.source.as_ref() != Some(&source) {
             inner.words = collect(self.context.as_deref(), self.diff.as_ref());
-            inner.known = Arc::new(known(&inner.words));
+            inner.known = Arc::new(known(&inner.words, paths(self.context.as_deref())));
             inner.source = Some(source);
         }
     }
@@ -183,7 +195,8 @@ impl Editor {
     }
 
     /// Shows the suggestions for the word before `caret`, takes `keys` (Up, Down, Tab or
-    /// Enter to insert, Escape to close) and inserts a chosen one.
+    /// Enter to insert, Escape to close) and inserts a chosen one. `summon` (Ctrl+Space)
+    /// opens them for the word however short it is, every suggestion when none is started.
     pub(super) fn suggest(
         &mut self,
         ui: &egui::Ui,
@@ -191,12 +204,14 @@ impl Editor {
         caret: Option<Caret>,
         keys: &[egui::Event],
         ids: (egui::Id, egui::Id),
+        summon: bool,
     ) {
         let ctx = ui.ctx().clone();
         let state = self.suggestions(&ctx);
         let mut inner = state.0.lock().unwrap();
         let Some(caret) = caret else {
             inner.shown.clear();
+            inner.summoned = None;
             return;
         };
         let value = match caret.field {
@@ -210,7 +225,16 @@ impl Editor {
         }
         let start = chars[..caret.index].iter().rposition(|&c| !word_char(c)).map_or(0, |i| i + 1);
         let typed: String = chars[start..caret.index].iter().collect();
-        if typed.chars().count() < MIN_TYPED
+        if summon {
+            inner.summoned = Some((caret.field, start));
+            inner.dismissed = None;
+        }
+        // The caret left the summoned word: back to suggesting as one types.
+        let summoned = inner.summoned == Some((caret.field, start));
+        if !summoned {
+            inner.summoned = None;
+        }
+        if (!summoned && typed.chars().count() < MIN_TYPED)
             || inner.dismissed.as_ref().is_some_and(|d| *d == (caret.field, start, typed.clone()))
         {
             inner.shown.clear();
@@ -237,6 +261,7 @@ impl Editor {
         let mut chosen = (keys::pressed(keys, egui::Key::Tab, false) || keys::pressed(keys, egui::Key::Enter, false))
             .then(|| shown[inner.selected].clone());
         if dismiss {
+            inner.summoned = None;
             inner.dismissed = Some((caret.field, start, typed));
             inner.shown.clear();
             return;
@@ -291,6 +316,7 @@ impl Editor {
             return;
         };
         inner.shown.clear();
+        inner.summoned = None;
         drop(inner);
         let value = match caret.field {
             Field::Subject => &mut self.draft.subject,
@@ -317,5 +343,23 @@ mod tests {
             .into();
         assert_eq!(matching(&words, "beac"), ["Beacon", "beacon.rs", "rebeacon", "src/beacon.rs"]);
         assert_eq!(identifiers("let pulse_rate = beacon.pulse(2);").collect::<Vec<_>>(), ["pulse_rate", "beacon", "pulse"]);
+        // Nothing typed yet (Ctrl+Space): every word, shorter ones first.
+        assert_eq!(matching(&words, ""), ["other", "Beacon", "rebeacon", "beacon.rs", "src/beacon.rs"]);
+    }
+
+    #[test]
+    fn changed_files_are_suggested_by_bare_name_once_without_folders_or_extension() {
+        let paths = ["a/b/PlayerController.cpp", "PlayerController.h", "Lobby.uasset"];
+        let words: Vec<_> = {
+            let mut found: Vec<_> = paths.iter().filter_map(|path| file_word(path)).collect();
+            found.sort();
+            found.dedup();
+            found
+        };
+        assert_eq!(words, ["Lobby", "PlayerController"]);
+        assert_eq!(file_word(".gitignore"), Some(".gitignore"));
+        assert_eq!(file_word("Source/Foo.generated.h"), Some("Foo"));
+        assert_eq!(file_word("Content/Maps/"), Some("Maps"));
+        assert_eq!(file_word("README"), Some("README"));
     }
 }

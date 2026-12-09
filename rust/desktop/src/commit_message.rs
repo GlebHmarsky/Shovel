@@ -217,6 +217,7 @@ impl Editor {
             let keys = keys.unwrap_or_default();
             self.undo_recent(ui, ids.0, ids.1);
             let focused = ui.memory(|memory| memory.has_focus(ids.0) || memory.has_focus(ids.1));
+            let summon = focused && keys::take_summon(&ctx);
             let before = focused.then(|| self.draft.clone());
             let fields = message_box(ui, ids, &mut self.draft, footer.top() - FOOTER_GAP);
             if fields.changed {
@@ -234,7 +235,7 @@ impl Editor {
                 self.choose_recent(&ctx, chosen, ids.0, ids.1);
             }
             let caret = fields.caret.filter(|_| !self.recent_open(&ctx));
-            self.suggest(ui, owner, caret, pick(keys::Popup::Suggestions), ids);
+            self.suggest(ui, owner, caret, pick(keys::Popup::Suggestions), ids, summon);
             self.spell(ui, owner, &fields.shown, pick(keys::Popup::Spelling));
             if let Some(push) = commit_shortcut {
                 self.request_primary_action(push, &ctx);
