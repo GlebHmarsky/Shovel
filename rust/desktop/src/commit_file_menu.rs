@@ -461,7 +461,7 @@ impl Editor {
                         },
                         menu.selected.context.clone(),
                         None,
-                        None,
+                        queue::After::Nothing,
                         ctx,
                     );
                 }

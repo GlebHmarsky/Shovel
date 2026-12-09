@@ -195,7 +195,7 @@ impl Editor {
             && self.context.as_ref().is_some_and(|context| context.collapsed_untracked);
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-            let room = ui.available_width() - 96. * sides.len() as f32;
+            let room = ui.available_width() - (96. + crate::workspace_style::SPLIT_CHEVRON) * sides.len() as f32;
             if collapsed && room > 24. {
                 ui.allocate_ui(egui::vec2(room, inner.height()), |ui| {
                     let note = egui::RichText::new(text("CommitUntrackedCollapsed"))
@@ -212,28 +212,33 @@ impl Editor {
         });
     }
 
-    /// Stage (or Unstage with `staged`) the selection; with Shift, every visible file.
+    /// Stage (or Unstage with `staged`) the selection, a split button whose chevron offers
+    /// Stage All (Unstage All): every visible file. Shift turns the button itself into it.
     fn stage_button(&mut self, ui: &mut egui::Ui, staged: bool, any: bool, compact: bool, ctx: &egui::Context) {
         let selected = self.selection.iter().any(|(group, _)| {
             if staged { *group == Group::Staged } else { group.can_stage() }
         });
-        let all = ui.input(|i| i.modifiers.shift);
-        let key = match (staged, all) {
-            (false, false) => "CommitStage",
-            (false, true) => "CommitStageAll",
-            (true, false) => "CommitUnstage",
-            (true, true) => "CommitUnstageAll",
-        };
-        let width = if compact { 0. } else { 88. };
-        if ui
-            .add_enabled(
-                self.working_ready() && if all { any } else { selected },
-                egui::Button::new(text(key)).min_size(egui::vec2(width, 22.)),
-            )
-            .on_hover_text(text(if staged { "CommitUnstageShift" } else { "CommitStageShift" }))
-            .clicked()
-        {
-            self.stage(staged, all, ctx);
+        let shift = ui.input(|i| i.modifiers.shift);
+        let (one, all) = if staged { ("CommitUnstage", "CommitUnstageAll") } else { ("CommitStage", "CommitStageAll") };
+        let ready = self.working_ready();
+        let width = if compact { 0. } else { 88. + crate::workspace_style::SPLIT_CHEVRON };
+        let mut every = false;
+        let action = crate::workspace_style::split_button(
+            ui,
+            &text(if shift { all } else { one }),
+            ready && if shift { any } else { selected },
+            egui::vec2(width, 22.),
+            &text(if staged { "CommitUnstageMenu" } else { "CommitStageMenu" }),
+            |ui| {
+                let icon = crate::workspace_style::MenuIcon::item(all);
+                every = crate::context_menu::icon_item(ui, icon, text(all), None, ready && any).clicked();
+            },
+        );
+        let tip = text(if staged { "CommitUnstageShift" } else { "CommitStageShift" });
+        if action.on_hover_text(&tip).on_disabled_hover_text(tip).clicked() {
+            self.stage(staged, shift, ctx);
+        } else if every {
+            self.stage(staged, true, ctx);
         }
     }
 

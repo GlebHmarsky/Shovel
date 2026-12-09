@@ -183,7 +183,7 @@ impl Editor {
         if target == working::LineTarget::Discard {
             self.line_discard = Some(LineDiscard { context, action });
         } else {
-            self.submit_captured(action, context, None, None, ctx);
+            self.submit_captured(action, context, None, queue::After::Nothing, ctx);
         }
     }
     /// The one confirmation for Discard lines, naming the file and the number of lines.
@@ -238,7 +238,7 @@ impl Editor {
         }
         if accept {
             let LineDiscard { context, action } = review;
-            self.submit_captured(action, context, None, None, ctx);
+            self.submit_captured(action, context, None, queue::After::Nothing, ctx);
         }
     }
 }

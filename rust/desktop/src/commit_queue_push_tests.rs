@@ -59,7 +59,7 @@ fn ctrl_shift_enter_commits_and_pushes_the_reviewed_upstream_after_the_window_cl
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn commit_and_push_from_the_chevron_preserves_new_draft_and_reports_a_non_fast_forward_separately() {
+fn commit_and_push_from_the_chevron_preserves_new_draft_and_explains_a_rejected_push() {
     let mut h = Harness::new();
     let remote = h.upstream();
     let external = h.git(&[
@@ -98,15 +98,56 @@ fn commit_and_push_from_the_chevron_preserves_new_draft_and_reports_a_non_fast_f
     assert_eq!(h.editor.draft.subject, "next draft");
     assert!(!h.editor.failed_commit);
     assert_eq!(h.activity.failure_path(), Some(h.editor.path.as_path()));
-    assert!(h.editor.status.as_ref().unwrap().contains(&created));
-    assert!(
-        h.editor
-            .status
-            .as_ref()
-            .unwrap()
-            .contains("Use Push to retry")
-    );
+    assert_eq!(h.editor.status, Some(strings::format("CommitCreatedPushRejected", &[&created])));
     assert!(h.editor.output.contains("[rejected]"));
+    // Its failure window explains the refusal as a refused Push does, and offers the forced push.
+    h.activity.poll(&h.ctx);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 700.)));
+    let mut texts = vec![];
+    for _ in 0..2 {
+        let output = ctx.run_ui(egui::RawInput { screen_rect: screen, ..Default::default() }, |_| h.activity.show_failure(&ctx));
+        texts = released(output).platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .filter_map(|(_, node)| node.label().or(node.value()).map(str::to_owned))
+            .collect::<Vec<_>>();
+    }
+    for expected in [text("ForcePushRejectedHint"), text("ForcePushOffer")] {
+        assert!(texts.contains(&expected), "missing {expected}: {texts:?}");
+    }
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn commit_and_sync_commits_then_fetches_rebases_onto_the_remote_and_pushes() {
+    let mut h = Harness::new();
+    let remote = h.upstream();
+    // Sync pushes with Git's own defaults, so the upstream keeps the branch's name.
+    h.git(&["push", "-u", "team", "main"]);
+    let external = h.git(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "remote work"]);
+    h.git(&["push", "team", &format!("{external}:refs/heads/main")]);
+    h.editor.refresh(&h.ctx);
+    h.until(|e| !e.loading && e.push_target().is_some_and(|t| t.branch == "main"));
+    h.stage("one.txt");
+    h.until(|e| !e.busy);
+    h.editor.draft.subject = "local work".into();
+    h.editor.edited();
+    h.click(&text("CommitMoreActions"));
+    h.click(&text("CommitAndSync"));
+    assert!(!h.editor.open && h.editor.blocks_exit());
+    h.until(|e| !e.busy && !e.draft_dirty && !e.draft_saving);
+    let committed = h.editor.take_sync_request().expect("the commit hands the repository to Sync");
+    assert_eq!(h.git(&["log", "-1", "--format=%s"]), "local work");
+    // What the workspace does with it: the toolbar's Sync, with its saved (here default) options.
+    let git = h.editor.git.clone();
+    h.activity.sync_or_publish(&shovel_core::settings::Settings::default(), &committed, &git, &h.editor.scheduler, &h.ctx);
+    h.until(|e| !e.scheduler.has_accepted_work());
+    h.activity.poll(&h.ctx);
+    let head = h.git(&["rev-parse", "HEAD"]);
+    assert_eq!(h.git(&["log", "-1", "--format=%P"]), external, "rebased onto the fetched remote commit");
+    assert_eq!(h.git(&["log", "-1", "--format=%s"]), "local work");
+    assert_eq!(command(&h.editor.git, &remote, &["rev-parse", "main"]), head, "pushed");
+    assert!(h.activity.failures().is_empty());
 }
 
 #[test]

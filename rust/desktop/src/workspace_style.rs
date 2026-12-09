@@ -1444,6 +1444,77 @@ pub fn options_menu(
     response.on_hover_text(label)
 }
 
+/// Width of the chevron part inside a [`split_button`].
+pub const SPLIT_CHEVRON: f32 = 18.;
+
+/// A split button (Stage, Unstage, Commit): one button body whose right end, behind a thin
+/// vertical divider, is a chevron that opens `menu` as a dropdown
+/// ([`crate::context_menu::dropdown`], with the menus' icon column). The action, `label`,
+/// can be disabled while the chevron stays usable, so the menu's choices are always
+/// reachable with the mouse alone. `size` is the least size of the whole body; each part has
+/// its own hover, pressed state and keyboard focus. Focus on either part strengthens the body's
+/// own border ([`Palette::button_focus_border`]) and shades the focused part as pressed.
+/// Returns the action's response.
+pub fn split_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    enabled: bool,
+    size: egui::Vec2,
+    menu_label: &str,
+    menu: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let padding = ui.spacing().button_padding;
+    let width = (galley.size().x + 2. * padding.x).max(size.x - SPLIT_CHEVRON) + SPLIT_CHEVRON;
+    let height = size.y.max(galley.size().y + 2. * padding.y).max(ui.spacing().interact_size.y);
+    let (rect, body) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let chevron_rect = egui::Rect::from_min_max(egui::pos2(rect.right() - SPLIT_CHEVRON, rect.top()), rect.max);
+    let action_rect = egui::Rect::from_min_max(rect.min, egui::pos2(chevron_rect.left(), rect.bottom()));
+    let mut action_ui = ui.new_child(egui::UiBuilder::new().max_rect(action_rect));
+    if !enabled {
+        action_ui.disable();
+    }
+    let action = action_ui.interact(action_rect, body.id.with("action"), egui::Sense::click());
+    action.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, action.enabled(), label));
+    let chevron = ui.interact(chevron_rect, body.id.with("chevron"), egui::Sense::click());
+    chevron.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, chevron.enabled(), menu_label));
+    crate::context_menu::dropdown(&chevron, |ui| crate::context_menu::with_icons(ui, menu));
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&chevron));
+
+    let p = Palette::current(ui);
+    let painter = ui.painter();
+    let round = radius::SMALL;
+    let left = egui::CornerRadius { nw: round, sw: round, ne: 0, se: 0 };
+    let right = egui::CornerRadius { nw: 0, sw: 0, ne: round, se: round };
+    let widgets = &ui.visuals().widgets;
+    let rest = if ui.is_enabled() { widgets.inactive } else { widgets.noninteractive };
+    painter.rect_filled(rect, round, rest.weak_bg_fill);
+    // A part shows its own state as egui's buttons do (a focused one as pressed), so the
+    // focused part stands out inside the one border.
+    for (part, part_rect, corners, held) in [(&action, action_rect, left, false), (&chevron, chevron_rect, right, open)] {
+        if part.enabled() && (held || part.hovered() || part.has_focus() || part.is_pointer_button_down_on()) {
+            let state = if held { &widgets.active } else { ui.style().interact(part) };
+            painter.rect_filled(part_rect, corners, state.weak_bg_fill);
+        }
+    }
+    let border = if action.has_focus() || chevron.has_focus() {
+        p.button_focus_border(None, ui.visuals().dark_mode)
+    } else {
+        rest.bg_stroke
+    };
+    painter.rect_stroke(rect, round, border, egui::StrokeKind::Inside);
+    let divider = painter.round_to_pixel_center(chevron_rect.left());
+    painter.vline(divider, chevron_rect.y_range().shrink(4.), Stroke::new(1., p.border));
+    let color = |part: &egui::Response| {
+        if part.enabled() { ui.style().interact(part).text_color() } else { p.disabled }
+    };
+    painter.galley_with_override_text_color(action_rect.center() - galley.size() / 2., galley, color(&action));
+    paint_icon(ui, chevron_rect.center(), icon::CARET_DOWN, OPTIONS_CARET, color(&chevron));
+    chevron.on_hover_text(menu_label);
+    action
+}
+
 /// Size of the three-line menu button in a header block's corner.
 pub const CORNER_MENU_SIZE: f32 = 18.;
 
@@ -1549,7 +1620,7 @@ impl MenuIcon {
             // Pushing a tag or forcing a push is still a push.
             "RepositoryPush" | "SyncPushOnly" | "TagPushTo" | "ForcePushOffer" | "CommitAndPush" | "CommitAmendAndPush" => "Push",
             "Commit" | "CommitAmendLast" => "Commit",
-            "Sync" | "Publish" => "Sync",
+            "Sync" | "Publish" | "CommitAndSync" => "Sync",
             "RepositoryNewBranch" | "BranchNewMenu" => "BranchToolbar",
             // A submodule or worktree opens as a repository tab.
             "SidebarOpenSubmodule" | "WorktreeOpen" => "OpenRepository",
