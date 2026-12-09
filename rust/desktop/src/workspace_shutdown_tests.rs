@@ -443,7 +443,10 @@ fn update_restart_checks_index_without_enumerating_large_reference_sets() {
     }
     let refs = repo.root.join(".git/packed-refs");
     std::fs::write(&refs, &packed).unwrap();
-    assert!(repo.git.inspect(&repo.root, &Cancellation::default()).is_err());
+    // Opening such a repository succeeds (0.91.2); the restart check must too,
+    // and it must leave refs, HEAD and the index untouched.
+    repo.git.inspect(&repo.root, &Cancellation::default()).unwrap();
+    let index = std::fs::read(repo.root.join(".git/index")).unwrap();
     let target = Repository {
         path: repo.root.clone(),
         observed: Some(shovel_core::identity::read(&repo.root).unwrap()),
@@ -452,6 +455,7 @@ fn update_restart_checks_index_without_enumerating_large_reference_sets() {
     check_repositories(Some(&repo.git), &[target]).unwrap();
     assert_eq!(std::fs::read_to_string(refs).unwrap(), packed);
     assert_eq!(repo.command(&["rev-parse", "HEAD"]), head);
+    assert_eq!(std::fs::read(repo.root.join(".git/index")).unwrap(), index);
 }
 
 #[test]
