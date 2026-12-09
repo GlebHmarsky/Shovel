@@ -34,6 +34,8 @@ enum Event {
     },
     DraftSaved(u64, Result<drafts::Snapshot, String>),
     DraftCopied(u64, std::io::Result<Option<PathBuf>>),
+    /// Amend's view, read for this HEAD and index stamp (see `commit_amend`).
+    AmendLoaded(amend::Key, Result<Arc<working::AmendView>, working::Error>),
     WorkingStarted(u64),
     WorkingPushing(u64),
     WorkingOutput(u64, Arc<crate::activity_output::OutputStream>),
@@ -133,7 +135,16 @@ pub struct Editor {
     draft_saved_at: Instant,
     recovery_id: String,
     amend: bool,
-    confirm_amend: Option<message::CommitReview>,
+    /// Amend's view of the last commit, which Staged shows while Amend is ticked.
+    amend_view: Option<Arc<working::AmendView>>,
+    /// What `amend_view` was last asked for.
+    amend_read: Option<amend::Key>,
+    /// The user's own draft while Amend shows the last commit's message; saved, and given back on untick.
+    amend_draft: Option<drafts::Text>,
+    /// Amend's Unstage requests not yet finished, and finished ones whose rows stay moved
+    /// until the view of the new index arrives.
+    amend_unstaging: BTreeSet<u64>,
+    amend_holding: BTreeSet<u64>,
     pub(crate) authentication: Option<crate::operations::ExternalAuthentication>,
     /// The header and Activity's board, which reads a discard's Git LFS download progress.
     pub(crate) progress: Option<crate::header_status::Board>,
@@ -263,7 +274,11 @@ impl Editor {
             draft_saved_at: Instant::now(),
             recovery_id: uuid::Uuid::new_v4().simple().to_string(),
             amend: false,
-            confirm_amend: None,
+            amend_view: None,
+            amend_read: None,
+            amend_draft: None,
+            amend_unstaging: BTreeSet::new(),
+            amend_holding: BTreeSet::new(),
             authentication: None,
             progress: None,
             file_activity: None,
@@ -351,7 +366,6 @@ impl Editor {
         self.loading = false;
         self.refresh_pending = false;
         self.diff_deferred = false;
-        self.confirm_amend = None;
         self.file_confirmation = None;
         self.line_discard = None;
         self.file_menu = None;
@@ -394,8 +408,7 @@ impl Editor {
         true
     }
     pub fn has_prompt(&self) -> bool {
-        self.confirm_amend.is_some()
-            || self.leave.is_some()
+        self.leave.is_some()
             || self.file_confirmation.is_some()
             || self.line_discard.is_some()
     }
@@ -643,6 +656,7 @@ impl Editor {
                 Event::DraftLoaded { retry, result } => self.loaded_draft(retry, result),
                 Event::DraftSaved(sequence, result) => self.saved_draft(sequence, result),
                 Event::DraftCopied(sequence, result) => self.copied_draft(sequence, result),
+                Event::AmendLoaded(key, result) => self.amend_loaded(key, result, ctx),
                 Event::WorkingStarted(id) => self.working_started(id),
                 Event::WorkingPushing(id) => self.working_pushing(id),
                 Event::WorkingOutput(id, stream) => self.working_output(id, &stream.take_pending()),
@@ -751,6 +765,7 @@ impl Editor {
                 );
             }
         }
+        self.sync_amend(ctx);
         std::mem::take(&mut self.refresh_history)
     }
     fn failed_reinspection(&mut self, detail: String) {
@@ -1029,6 +1044,8 @@ impl Editor {
     }
 }
 
+#[path = "commit_amend.rs"]
+mod amend;
 #[path = "commit_conflict.rs"]
 mod conflict_routing;
 #[cfg(test)]

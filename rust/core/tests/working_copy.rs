@@ -729,3 +729,71 @@ fn reading_named_paths_again_equals_a_full_read_or_asks_for_one() {
     command(&git, root, &["add", "edited.txt"]);
     assert!(git.refresh_paths(&full, &paths, &cancel).unwrap().is_none());
 }
+
+/// Amend's Staged rows: the index against HEAD's first parent (the empty tree for a root
+/// commit), so a file only in the last commit, a newly staged file and a file in both show
+/// once each; Unstage there takes a file back to the parent's version, keeping the worktree.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn amend_view_merges_the_last_commit_with_staged_files_and_unstages_from_it() {
+    let (temp, git) = fixture();
+    let root = temp.path();
+    let cancel = Cancellation::default();
+    let paths = |view: &shovel_core::working::AmendView| {
+        view.entries.iter().map(|e| (e.path.clone(), e.code)).collect::<Vec<_>>()
+    };
+    let unstage = |context: &shovel_core::working::Context, view: &shovel_core::working::AmendView, path: &[&str]| {
+        let entries = view.entries.iter().filter(|e| path.contains(&e.path.as_str())).cloned().collect();
+        let action = Action::AmendUnstage { entries, head: view.head.clone(), base: view.base.clone() };
+        let done = git.execute_working(context, &action, None).unwrap();
+        assert!(done.command.success(), "{:?}", done.command);
+        done.updated.unwrap()
+    };
+    for (name, text) in [("both.txt", "one\n"), ("drop.txt", "drop\n")] {
+        fs::write(root.join(name), text).unwrap();
+    }
+    command(&git, root, &["add", "both.txt", "drop.txt"]);
+    command(&git, root, &["commit", "-m", "root"]);
+    let context = git.working_copy(root, &cancel).unwrap();
+    let view = git.amend_view(&context, &cancel).unwrap();
+    assert_eq!(view.base, "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+    assert_eq!(paths(&view), [("both.txt".into(), 'A'), ("drop.txt".into(), 'A')]);
+    let context = unstage(&context, &view, &["drop.txt"]);
+    assert!(context.change(Group::Untracked, "drop.txt").is_some());
+
+    fs::write(root.join("both.txt"), "two\n").unwrap();
+    fs::write(root.join("last.txt"), "last\n").unwrap();
+    command(&git, root, &["add", "both.txt", "last.txt"]);
+    command(&git, root, &["commit", "-m", "last"]);
+    fs::write(root.join("both.txt"), "three\n").unwrap();
+    fs::write(root.join("new.txt"), "new\n").unwrap();
+    command(&git, root, &["add", "both.txt", "new.txt"]);
+    let context = git.working_copy(root, &cancel).unwrap();
+    let view = git.amend_view(&context, &cancel).unwrap();
+    assert_eq!(view.base, command(&git, root, &["rev-parse", "HEAD~1"]).trim());
+    assert_eq!(paths(&view), [("both.txt".into(), 'M'), ("drop.txt".into(), 'D'), ("last.txt".into(), 'A'), ("new.txt".into(), 'A')]);
+    assert!(!view.pushed);
+    // The file in both shows the last commit's change and the staged one together.
+    let mut shown = context.clone();
+    shown.entries.retain(|e| e.group != Group::Staged);
+    shown.entries.extend(view.entries.iter().cloned());
+    shown.entries.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| a.path.cmp(&b.path)));
+    let both = shown.change(Group::Staged, "both.txt").unwrap().clone();
+    let diff = git.file_diff_preview_against(&shown, &both, &view.base, &cancel).unwrap();
+    let text = diff.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>();
+    assert!(text.contains(&"one") && text.contains(&"three") && !text.contains(&"two"), "{text:?}");
+    // Any remote-tracking branch holding HEAD makes it pushed.
+    command(&git, root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert!(git.amend_view(&context, &cancel).unwrap().pushed);
+
+    let context = unstage(&context, &view, &["both.txt", "last.txt"]);
+    assert_eq!(paths(&git.amend_view(&context, &cancel).unwrap()), [("drop.txt".into(), 'D'), ("new.txt".into(), 'A')]);
+    assert_eq!(fs::read_to_string(root.join("both.txt")).unwrap(), "three\n");
+    assert_eq!(command(&git, root, &["show", ":both.txt"]), "one\n");
+    assert!(context.change(Group::Untracked, "last.txt").is_some());
+    // A view read for another HEAD changes nothing.
+    command(&git, root, &["commit", "--allow-empty", "-m", "moved"]);
+    let moved = git.working_copy(root, &cancel).unwrap();
+    let stale = Action::AmendUnstage { entries: view.entries.clone(), head: view.head.clone(), base: view.base.clone() };
+    assert!(git.execute_working(&moved, &stale, None).is_err());
+}

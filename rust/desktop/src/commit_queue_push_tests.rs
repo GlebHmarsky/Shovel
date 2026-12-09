@@ -111,36 +111,19 @@ fn commit_and_push_from_the_chevron_preserves_new_draft_and_reports_a_non_fast_f
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn amend_confirmation_keeps_the_reviewed_head_and_destination_through_refresh() {
+fn amend_waiting_behind_another_request_never_follows_a_moved_head() {
     let mut h = Harness::new();
     let remote = h.upstream();
     let original = h.git(&["rev-parse", "HEAD"]);
-    h.editor.amend = true;
+    h.editor.set_amend(true, &h.ctx);
     h.editor.draft.subject = "reviewed replacement".into();
     h.editor.edited();
+    let release = h.barrier();
     h.commit_shortcut(true, false);
-    assert!(h.editor.confirm_amend.is_some() && !h.editor.busy);
+    assert!(h.editor.busy, "Amend and Push runs without a review");
     h.git(&["commit", "--allow-empty", "-m", "external commit"]);
     let external = h.git(&["rev-parse", "HEAD"]);
-    h.editor.refresh(&h.ctx);
-    h.until(|e| {
-        !e.loading && e.context.as_ref().unwrap().repository.head.as_ref() == Some(&external)
-    });
-    let frame = released(h.render(vec![]));
-    let nodes = &frame
-        .platform_output
-        .accesskit_update
-        .as_ref()
-        .unwrap()
-        .nodes;
-    assert!(
-        nodes
-            .iter()
-            .any(|(_, n)| n.value().is_some_and(|v| v.contains(&original[..8])))
-    );
-    assert!(nodes.iter().any(|(_, n)| n.value()
-        == Some(strings::format("CommitPushTarget", &["team", "review/main"]).as_str())));
-    h.click(&text("CommitAmendReview"));
+    drop(release);
     h.until(|e| !e.busy);
     assert_eq!(h.git(&["rev-parse", "HEAD"]), external);
     assert_eq!(
@@ -153,15 +136,13 @@ fn amend_confirmation_keeps_the_reviewed_head_and_destination_through_refresh() 
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn confirmed_amend_and_merge_from_the_editor_preserve_native_parents() {
+fn amend_and_merge_from_the_editor_preserve_native_parents() {
     let mut h = Harness::new();
     let first = h.git(&["rev-parse", "HEAD"]);
-    h.editor.amend = true;
+    h.editor.set_amend(true, &h.ctx);
     h.editor.draft.subject = "amended base".into();
     h.editor.edited();
     h.commit_shortcut(false, false);
-    assert!(h.editor.confirm_amend.is_some());
-    h.click(&text("CommitAmendReview"));
     h.until(|e| !e.busy && !e.draft_saving && !e.draft_dirty);
     let amended = h.git(&["rev-parse", "HEAD"]);
     assert_ne!(first, amended);

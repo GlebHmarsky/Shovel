@@ -242,20 +242,6 @@ fn commit_window_reviews_start_on_their_answer_and_tab_in_footer_order() {
     let [close, cancel] = ["WindowClose", "ActionCancel"].map(text);
     let head = h.editor.context.as_ref().unwrap().repository.head.clone();
 
-    // Amend rewrites history: it starts on Cancel, so Enter keeps HEAD.
-    h.editor.amend = true;
-    h.editor.draft.subject = "reviewed replacement".into();
-    h.editor.edited();
-    h.editor.request_commit(false, &h.ctx);
-    assert!(h.editor.confirm_amend.is_some());
-    let amend = text("CommitAmendReview");
-    let mut render = |e| h.render(e);
-    assert_keyboard_path(&mut render, &cancel, &[&*close, &*amend, &*cancel]);
-    tap(&mut render, Key::Enter, Modifiers::NONE);
-    drop(render);
-    assert!(h.editor.confirm_amend.is_none() && !h.editor.busy);
-    h.editor.amend = false;
-
     // A stash starts on its message field, and Escape cancels it.
     h.menu();
     h.click(&strings::format("FileStashLabel", &["1"]));

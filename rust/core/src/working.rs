@@ -18,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{Foundation::*, System::Threading::*};
+mod amend;
+pub use amend::AmendView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Group {
@@ -115,6 +117,14 @@ pub enum Action {
     Commit {
         message: String,
         amend: bool,
+    },
+    /// Takes Amend's rows (an [`AmendView`] of `head`) out of the amended commit: their
+    /// index entries go back to `base`, the last commit's parent, and the worktree keeps
+    /// every change, now unstaged.
+    AmendUnstage {
+        entries: Vec<Change>,
+        head: String,
+        base: String,
     },
     Hunks {
         preview: std::sync::Arc<crate::diff::HunkPreview>,
@@ -230,7 +240,7 @@ fn index_targets<'a>(context: &Context, action: &'a Action) -> BTreeSet<&'a str>
         Action::Stage(entries) | Action::Unstage(entries) => entries.as_slice(),
         Action::Hunks { preview, .. } => std::slice::from_ref(&preview.change),
         Action::Lines { change, .. } => std::slice::from_ref(&**change),
-        Action::Commit { .. } => return BTreeSet::new(),
+        Action::Commit { .. } | Action::AmendUnstage { .. } => return BTreeSet::new(),
     };
     // status takes pathspecs on the Windows command line. Wide selections and
     // rename/copy partners use the complete native status/reconciliation path.
@@ -1286,6 +1296,37 @@ impl Git {
                         .map(OsString::from)
                         .to_vec()
                 };
+                args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"].map(OsString::from));
+                args
+            }
+            Action::AmendUnstage { entries, head, base } => {
+                if reviewed.head.as_ref() != Some(head)
+                    || !reviewed.operations.is_empty()
+                    || !crate::diff::object_id(base)
+                    || entries.is_empty()
+                    || entries.iter().any(|entry| entry.group != Group::Staged)
+                {
+                    return Err(Error::Stale);
+                }
+                // The view was read for this HEAD; a commit made since has other files.
+                let current = self.read(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], &cancel, 4096)?;
+                if String::from_utf8_lossy(&current.stdout).trim() != head {
+                    return Err(Error::Stale);
+                }
+                let mut targets = BTreeSet::new();
+                for entry in entries {
+                    for name in std::iter::once(&entry.path).chain(&entry.original) {
+                        path(root, name)?;
+                        targets.insert(name.clone());
+                    }
+                }
+                for target in targets {
+                    input.extend_from_slice(crate::files::literal(&target).as_bytes());
+                    input.push(0);
+                }
+                // `reset <tree-ish> -- <paths>` sets those index entries to the base's, and
+                // drops the ones the base lacks; the worktree is not touched.
+                let mut args: Vec<OsString> = vec!["reset".into(), "--quiet".into(), "--no-refresh".into(), base.into()];
                 args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"].map(OsString::from));
                 args
             }

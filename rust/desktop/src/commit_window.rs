@@ -180,7 +180,6 @@ impl Editor {
         }
         if !self.inline
             && enabled
-            && self.confirm_amend.is_none()
             && self.leave.is_none()
             && self.file_menu.is_none()
             && self.file_confirmation.is_none()
@@ -232,7 +231,6 @@ impl Editor {
         self.open_conflict();
         self.show_diff_pane(ui);
         if enabled {
-            self.show_amend_review(&ctx);
             self.show_file_menu(&ctx);
             self.show_file_confirmation(&ctx);
             self.show_line_discard(&ctx);
