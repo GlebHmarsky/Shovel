@@ -27,7 +27,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 | Area | Modules |
 | --- | --- |
 | Git reads and history | `git` (reads, snapshots), `graph` (lanes, one row at a time), `history_index` (compact streamed rows), `history_stream` (`git log` streaming and the commit count), `history_filter` (filtered `log` arguments), `history_cache` (startup preview), `sidebar`, `divergence` |
-| Working copy | `working` (status, stage, commit; `working/amend`: Amend's rows and pushed check), `diff` (bounded diffs, hunks), `image_bytes` (old and new image bytes for previews, LFS store), `line_staging` (patches for selected diff lines), `files` (selected-file actions), `file_rules` (ignore targets and attributes), `file_tools` (external diff), `lfs`, `patches`, `drafts` (+ `drafts/recent`: uncommitted messages and your own commits; `drafts/words`: spelling words) |
+| Working copy | `working` (status, stage, commit; `working/amend`: Amend's rows and pushed check), `diff` (bounded diffs, hunks), `image_bytes` (old and new image bytes for previews, LFS store), `line_staging` (patches for selected diff lines), `files` (selected-file actions), `file_rules` (ignore targets and attributes), `file_tools` (external diff), `lfs`, `patches`, `drafts` (+ `drafts/recent`: the recent-messages list, your own commits and failed ones; `drafts/commit_log`: Shovel's log of commits made through it; `drafts/words`: spelling words) |
 | Branches and history actions | `branches`, `history_actions` (reset, revert, cherry-pick), `rebase_plan` (interactive rebase todo and messages), `repository_actions` (Repository menu), `recovery` (sequences), `reflog` (reflog pages, lost commits), `conflicts`, `conflict_text` |
 | Stashes and files | `stashes`, `selected_stash`, `historical` (historical file actions), `file_history` (history, Blame) |
 | Network and repositories | `network` (fetch/pull/push), `sync`, `force_push` (rejection check, review, lease), `authentication` (askpass broker), `remotes`, `cloning`, `initialization`, `submodules` |
@@ -48,7 +48,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 
 - Profile: `%LOCALAPPDATA%\ShovelRust\Foundation`, or an explicit `--data-directory PATH` for isolated tests.
   - `settings.json` is versioned and bounded (512 KiB; `NetworkActions` keeps 400 entries). Saves are atomic with a backup, competing writers are detected, and a failed save keeps your edits.
-  - `CommitDrafts/` holds revisioned drafts per worktree, and `<key>.recent.json` with the newest 20 uncommitted messages (text and time only), and `spelling-words.json` with the words added to the dictionary (2000 max).
+  - `CommitDrafts/` holds revisioned drafts per worktree, `<key>.recent.json` with the newest 20 failed commits' messages (text and time only; typed text is kept only with `drafts::TYPED_HISTORY`, off), `shovel-commits.json` with the newest 200 commits made through Shovel (message, worktree path, time; 4 MiB max, read for "Show from all repositories" instead of other repositories' history), and `spelling-words.json` with the words added to the dictionary (2000 max).
   - `history-view.json` is a disposable cache of each tab's first screen of history.
 - No credentials, Git output or diffs are ever persisted.
 - The folder name `ShovelRust` is kept so existing installs keep their data. See [todo/cleanup.md](todo/cleanup.md).

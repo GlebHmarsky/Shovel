@@ -184,6 +184,10 @@ pub struct Editor {
     files_focus: Option<egui::Id>,
     /// The file panes' view mode, filter, collapsed folders and cached rows.
     file_view: file_filter::State,
+    /// The recent-messages list also shows commits made through Shovel in other
+    /// repositories (its saved checkbox), and whether the checkbox changed it since the
+    /// workspace last took it.
+    recent_all_repositories: (bool, bool),
     patch_picking: bool,
     shell_launcher: crate::file_shell::Launcher,
     pub(super) inspector: Option<crate::file_history::Inspector>,
@@ -208,6 +212,7 @@ impl Editor {
             pane.update_saved_tool(self.external_merge_tool.clone());
         }
         self.apply_file_view(settings);
+        self.recent_all_repositories.0 = settings.commit_recent_all_repositories();
     }
 
     pub fn new(path: PathBuf, git: Arc<Git>, scheduler: Scheduler, store: drafts::Store) -> Self {
@@ -306,6 +311,7 @@ impl Editor {
             diff_deferred: false,
             files_focus: None,
             file_view: Default::default(),
+            recent_all_repositories: (false, false),
             patch_picking: false,
             shell_launcher: Arc::new(crate::file_shell::launch),
             inspector: None,

@@ -648,11 +648,14 @@ impl Editor {
                 }));
             }
         }
-        // A failed commit's message stays in the recent messages.
-        if !result.as_ref().is_ok_and(|r| r.succeeded())
-            && let Some((_, draft)) = &submitted
-        {
-            self.remember_message(draft.clone(), ctx);
+        // A failed commit's message stays in the recent messages; a commit made goes to
+        // Shovel's own log, for the other repositories' lists.
+        if let Some((_, draft)) = &submitted {
+            if created.is_some() {
+                self.log_commit(draft.clone(), ctx);
+            } else {
+                self.remember_message(draft.clone(), drafts::Kept::Failed, ctx);
+            }
         }
         match result {
             Ok(result) => {
@@ -729,7 +732,7 @@ impl Editor {
             .and_then(|entry| entry.instant.take())
             && !self.restore_commit(id, draft.clone())
         {
-            self.remember_message(draft, ctx);
+            self.remember_message(draft, drafts::Kept::Failed, ctx);
         }
         let Some(entry) = self
             .queue

@@ -181,6 +181,7 @@ impl eframe::App for Workspace {
         self.file_windows.append(&mut more_windows);
         let mut native_owner_blocks = false;
         let mut file_view = None;
+        let mut recent_scope = None;
         self.sync_inspector_layouts(false);
         for view in &mut self.stash_views {
             let enabled = stash_input && (!stash_confirmation || view.confirming());
@@ -223,6 +224,15 @@ impl eframe::App for Workspace {
                 self.preferences_dirty = true;
             }
             file_view = editor.take_file_view_change().or(file_view);
+            recent_scope = editor.take_recent_scope_change().or(recent_scope);
+        }
+        // So is the recent messages' "Show from all repositories".
+        if let Some(all) = recent_scope {
+            self.settings.set(shovel_core::settings::COMMIT_RECENT_ALL_REPOSITORIES, serde_json::json!(all));
+            self.preferences_dirty = true;
+            for editor in &mut self.editors {
+                editor.apply_recent_scope(&self.settings);
+            }
         }
         // The file view mode is app-wide: save it and show it in every Local Changes.
         if let Some(mode) = file_view {

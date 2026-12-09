@@ -626,6 +626,7 @@
   "CommitRecentEmpty": "No recent messages",
   "CommitRecentFailed": "Some recent messages could not be read.",
   "CommitRecentUncommitted": "Not committed",
+  "CommitRecentAllRepositories": "Show from all repositories",
   "CommitSpellingAdd": "Add to dictionary",
   "CommitSpellingNone": "No suggestions",
   "CommitSpellingSaveFailed": "A word could not be saved; it stays until Shovel closes. {0}",
