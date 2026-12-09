@@ -91,9 +91,11 @@ fn release_views(tab: &mut Tab, editors: &mut [commit::Editor], kept: &[&std::pa
     avatars::release(ctx, &released, kept);
 }
 
-/// Estimated bytes a background tab holds: rows, refs and its comparison.
-fn held_bytes(tab: &Tab) -> usize {
-    tab.view.bytes + tab.comparison.as_ref().map_or(0, comparison::Pane::bytes)
+/// Estimated bytes a background tab holds: rows, refs, its comparison and its last known
+/// Local Changes rows. Those rows stay in every tier (capped by
+/// [`tab_markers::PREVIEW_BYTES`]) so Local Changes opens with them; they only count here.
+fn held_bytes(tab: &Tab, markers: &tab_markers::Controller) -> usize {
+    tab.view.bytes + tab.comparison.as_ref().map_or(0, comparison::Pane::bytes) + markers.preview_bytes(tab.id)
 }
 
 impl Workspace {
@@ -167,7 +169,7 @@ impl Workspace {
             }
         }
         let background = |tabs: &[Tab]| -> usize {
-            tabs.iter().enumerate().filter(|(index, _)| *index != selected).map(|(_, tab)| held_bytes(tab)).sum()
+            tabs.iter().enumerate().filter(|(index, _)| *index != selected).map(|(_, tab)| held_bytes(tab, &self.tab_markers)).sum()
         };
         if !idle.is_empty() || background(&self.tabs) > BACKGROUND_BYTES {
             let records = self.scheduler.active_records();
@@ -223,11 +225,11 @@ impl Workspace {
         let mut background = (0, 0usize);
         for (index, tab) in self.tabs.iter().enumerate() {
             if index != self.selected {
-                background = (background.0 + 1, background.1 + held_bytes(tab));
+                background = (background.0 + 1, background.1 + held_bytes(tab, &self.tab_markers));
             }
             lines.push(strings::format(
                 "TabMemoryTab",
-                &[&tab.name(), &tab.view.tier.label(), &diff_view::binary_size(held_bytes(tab) as u64)],
+                &[&tab.name(), &tab.view.tier.label(), &diff_view::binary_size(held_bytes(tab, &self.tab_markers) as u64)],
             ));
         }
         let status = strings::plural(

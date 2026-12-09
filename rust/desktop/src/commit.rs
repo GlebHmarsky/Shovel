@@ -61,7 +61,10 @@ pub struct Editor {
     /// The real snapshot while `context` shows pending changes; `None` when they are the same.
     verified: Option<Arc<Context>>,
     optimistic: Vec<optimistic::Pending>,
+    /// The workspace's last known rows, drawn until the first read (see [`Self::seed_preview`]).
     preview_rows: Option<Arc<[Change]>>,
+    /// Since when `preview_rows` have been drawn, to dim them only after a lasting read.
+    preview_since: Option<Instant>,
     pub failed_commit: bool,
     pub failed_operation: Option<&'static str>,
     pub status: Option<String>,
@@ -204,6 +207,7 @@ impl Editor {
             verified: None,
             optimistic: Vec::new(),
             preview_rows: None,
+            preview_since: None,
             failed_commit: false,
             failed_operation: None,
             status: None,
@@ -303,8 +307,10 @@ impl Editor {
             .as_deref()
             .filter(|_| self.snapshot_error.is_none())
     }
+    /// Draws the workspace's last known rows until this editor's own read arrives; they are
+    /// display only (see [`Self::working_ready`]).
     pub(super) fn seed_preview(&mut self, rows: Arc<[Change]>) {
-        if self.context.is_none() {
+        if self.context.is_none() && self.snapshot_error.is_none() {
             self.preview_rows = Some(rows);
         }
     }

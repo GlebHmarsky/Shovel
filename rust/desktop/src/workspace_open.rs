@@ -284,6 +284,9 @@ impl Workspace {
             if inline && !editor.open && (!observed_recently || editor.current_context().is_none()) {
                 editor.external_changed();
             }
+            if let Some(rows) = self.tab_markers.preview_rows(tab) {
+                editor.seed_preview(rows);
+            }
             tab.local_changes = inline;
             editor.inline = inline;
             editor.activate();
