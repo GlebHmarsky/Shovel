@@ -39,6 +39,11 @@ impl Workers {
     pub fn stopping(&self) -> bool {
         self.0.lock().unwrap().stopping
     }
+    /// Reads started so far: tests count the background reads (each starts Git) of an idle window.
+    #[cfg(test)]
+    pub fn started(&self) -> u64 {
+        self.0.lock().unwrap().next
+    }
     pub fn idle(&self) -> bool {
         self.0.lock().unwrap().active.is_empty()
     }

@@ -18,10 +18,14 @@ use std::{
 const KEY: &str = "RepositoryTabMarkers";
 /// Repositories whose tab shows ↓behind ↑ahead, by path key; absent means off.
 const COUNTS_KEY: &str = "RepositoryTabCounts";
-/// How often a tab with a chosen marker color is checked for local changes.
+/// How often a tab with a chosen marker color is checked for local changes while Windows does
+/// not watch its repository, and how soon a failed check is tried again.
 const INTERVAL: Duration = Duration::from_secs(15);
-/// How often a tab with counts on and no marker rereads Git's last fetch time.
+/// How often a tab with counts on and no marker rereads Git's last fetch time without a watch.
 const FETCH_INTERVAL: Duration = Duration::from_secs(60);
+/// A watched repository is checked again when its watch reports a change (`invalidate`); this
+/// slow fallback only covers notifications Windows may drop, so an idle window starts no Git.
+const WATCHED_INTERVAL: Duration = Duration::from_secs(300);
 /// Estimated bytes one tab's last known rows may hold; a larger list is not kept, and
 /// Local Changes then shows that tab's files only after its own read.
 pub(crate) const PREVIEW_BYTES: usize = 1024 * 1024;
@@ -355,6 +359,16 @@ impl Controller {
         }
     }
 
+    /// Tab `id`'s refs changed outside Shovel, as a fetch from another tool changes them: a
+    /// counts-only tab rereads Git's last fetch time now rather than at its watched fallback.
+    pub fn refs_changed(&mut self, id: u64) {
+        if let Some(observation) = self.observations.get_mut(&id)
+            && matches!(observation.read, Read::Fetch)
+        {
+            observation.due = Some(Instant::now());
+        }
+    }
+
     pub fn reset(&mut self) {
         self.observations.clear();
         self.previews.clear();
@@ -475,17 +489,17 @@ impl Workspace {
                             (Read::Marker(Status::Changed), Some(count)) if count > 0 => Read::Count(Some(count)),
                             (read, _) => read,
                         };
-                        markers.observations.insert(
-                            scan.id,
-                            Observation {
-                                read,
-                                due: if marked(tab) || retry {
-                                    Some(now + INTERVAL)
-                                } else {
-                                    counted(tab).then_some(now + FETCH_INTERVAL)
-                                },
-                            },
-                        );
+                        let os_watched = tab.view.watch.as_ref().is_some_and(repository_watch::Watch::available);
+                        let due = if retry {
+                            Some(INTERVAL)
+                        } else if os_watched && (marked(tab) || counted(tab)) {
+                            Some(WATCHED_INTERVAL)
+                        } else if marked(tab) {
+                            Some(INTERVAL)
+                        } else {
+                            counted(tab).then_some(FETCH_INTERVAL)
+                        };
+                        markers.observations.insert(scan.id, Observation { read, due: due.map(|after| now + after) });
                     }
                     markers.scan = None;
                 }
