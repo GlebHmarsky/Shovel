@@ -8,6 +8,69 @@ const COUNT_ARROW: f32 = 10.;
 const COUNT_GAP: f32 = 4.;
 /// The ahead/behind counts hide when the name would keep less room than this.
 const COUNTS_TITLE_ROOM: f32 = 48.;
+/// A tab not shown keeps this much room at its right end for its spinner or badge, mirroring
+/// the marker dot on the left; narrower tabs show neither.
+const INDICATOR_ROOM: f32 = 19.;
+const INDICATOR_MIN_WIDTH: f32 = 40.;
+/// The badge's disc.
+const BADGE_RADIUS: f32 = 5.5;
+
+/// What a tab not shown says about its repository's own commands, at its right end.
+enum Indicator {
+    /// A user command waits or runs there: a spinner, and the action and Git's progress.
+    Working(String),
+    /// One ended there while another tab was shown: a check or a cross until the tab is opened.
+    Finished { failed: bool, text: String },
+}
+
+/// Tab `tab`'s indicator. A spinner appears only once its command has gone on
+/// [`header_status::HOUSEKEEPING_DELAY`], so a quick one never flashes it.
+fn tab_indicator(
+    operations: &crate::operations::Controller,
+    markers: &tab_markers::Controller,
+    tab: &Tab,
+    records: &[shovel_core::scheduler::Record],
+    ctx: &egui::Context,
+) -> Option<Indicator> {
+    #[cfg(test)]
+    let pinned = markers.pinned_work.get(&tab.id).cloned();
+    #[cfg(not(test))]
+    let pinned = None;
+    if let Some(work) = pinned.or_else(|| operations.tab_work(&tab.path, records)) {
+        let waited = (chrono::Utc::now() - work.started).to_std().unwrap_or_default();
+        let delay = std::time::Duration::from_secs_f64(header_status::HOUSEKEEPING_DELAY);
+        if waited >= delay {
+            return Some(Indicator::Working(work.text));
+        }
+        ctx.request_repaint_after(delay - waited);
+    }
+    let (outcome, left) = markers.outcome(tab.id)?;
+    if let Some(left) = left {
+        ctx.request_repaint_after(left);
+    }
+    Some(Indicator::Finished { failed: outcome.failed, text: outcome.text.clone() })
+}
+
+/// The spinner, or the badge: a green disc with a check, or a red one with a cross.
+fn paint_indicator(ui: &egui::Ui, painter: &egui::Painter, center: egui::Pos2, indicator: &Indicator, color: egui::Color32, strip: &workspace_style::Palette) {
+    match indicator {
+        Indicator::Working(_) => {
+            let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(header_status::SMALL_SPINNER));
+            header_status::paint_spinner(ui.ctx(), painter, rect, color);
+        }
+        Indicator::Finished { failed, .. } => {
+            // Fixed status colors, as file badges use; high contrast keeps its own two.
+            let (fill, glyph) = match (strip.high_contrast, failed) {
+                (true, _) => (strip.text, strip.tab_strip),
+                (false, true) => (workspace_style::Palette::change_status('D', true), strip.tab_strip),
+                (false, false) => (workspace_style::Palette::change_status('A', true), strip.tab_strip),
+            };
+            painter.circle_filled(center, BADGE_RADIUS, fill);
+            let icon = if *failed { workspace_style::icon::X } else { workspace_style::icon::CHECK };
+            workspace_style::paint_icon(ui, center, icon, 9., glyph);
+        }
+    }
+}
 
 impl Workspace {
     pub(super) fn show_repository_tabs(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags) {
@@ -19,6 +82,11 @@ impl Workspace {
         }
         // The strip is near-black in both themes, so its inactive tabs use the dark palette.
         let strip = if palette.high_contrast { palette } else { workspace_style::Palette::for_mode(true) };
+        // The shown tab's badge has been seen; its header shows its own commands.
+        if let Some(tab) = self.tabs.get(self.selected) {
+            self.tab_markers.seen(tab.id);
+        }
+        let records = self.scheduler.active_records();
         // The strip is exactly one tab tall. The selected tab is the workspace's own gray and
         // flows into it: no line or gap below.
         egui::Panel::top("repository-tabs")
@@ -114,6 +182,17 @@ impl Workspace {
                         if lead > 4. && width >= 64. {
                             title_rect.max.x = rect.right() - lead;
                         }
+                        let indicator = (!active && width >= INDICATOR_MIN_WIDTH)
+                            .then(|| tab_indicator(&self.operations, &self.tab_markers, tab, &records, &ctx))
+                            .flatten();
+                        // The indicator's room is kept on both sides where the name is centred,
+                        // so the name never moves when a spinner or badge comes or goes.
+                        if indicator.is_some() {
+                            title_rect.max.x = title_rect.max.x.min(rect.right() - INDICATOR_ROOM);
+                            if width >= 64. {
+                                title_rect.min.x = title_rect.min.x.max(rect.left() + INDICATOR_ROOM);
+                            }
+                        }
                         if show_counts {
                             let mut x = counts_left;
                             for (down, galley) in counts {
@@ -136,6 +215,13 @@ impl Workspace {
                         if let Some(color) = marker {
                             tab_markers::paint_marker(ui.painter(), dot_center, color, status);
                         }
+                        if let Some(indicator) = &indicator {
+                            let center = response.rect.right_center() - egui::vec2(10., 0.);
+                            paint_indicator(ui, &painter, center, indicator, color, &strip);
+                        }
+                        let indicator_text = indicator.map(|indicator| match indicator {
+                            Indicator::Working(text) | Indicator::Finished { text, .. } => text,
+                        });
                         // Dividers part neighbouring inactive tabs only; the selected tab needs none.
                         if index + 1 < count && !active && index + 1 != self.selected {
                             ui.painter().vline(
@@ -154,11 +240,8 @@ impl Workspace {
                             if name.reordered() {
                                 node.set_label(name.spoken());
                             }
-                            if spoken_counts.is_empty() {
-                                node.set_description(root.spoken());
-                            } else {
-                                node.set_description(format!("{}, {spoken_counts}", root.spoken()));
-                            }
+                            let description = [Some(root.spoken().to_owned()), (!spoken_counts.is_empty()).then(|| spoken_counts.clone()), indicator_text.clone()];
+                            node.set_description(description.into_iter().flatten().collect::<Vec<_>>().join(", "));
                         });
                         if response.drag_started() {
                             self.tab_drag =
@@ -223,6 +306,7 @@ impl Workspace {
                         // Path; with counts on the branch, ahead/behind and Git's last fetch; then a
                         // marked tab's local changes.
                         let mut tip = vec![root.visual().to_owned()];
+                        tip.extend(indicator_text);
                         if counts_on {
                             if let Some(branch) = &summary.branch {
                                 tip.push(strings::format("TabStatusBranch", &[branch]));
@@ -495,6 +579,86 @@ mod tests {
         }
         let (texts, _) = painted(&mut app);
         assert!(!texts.iter().any(|t| ["1", "2", "3"].contains(&t.as_str())), "{texts:?}");
+    }
+
+    /// A tab not shown spins while a command of its repository runs, but only once it has
+    /// gone on a quarter second, so a quick one never flashes; the shown tab never spins (its
+    /// header does). A badge takes the spinner's place after the command ends there and stays
+    /// until the tab is opened. Neither moves the name.
+    #[test]
+    fn background_tabs_spin_late_and_keep_a_badge_until_opened() {
+        use crate::operations::TabWork;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = workspace();
+        app.selected = 1;
+        let red = workspace_style::Palette::change_status('D', true);
+        // Spinner centres, badge discs and the first tab's name position and description.
+        let painted = |app: &mut Workspace| {
+            let output = crate::workspace_interaction_tests::released(frame(&ctx, app, vec![]));
+            let strip = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == egui::Color32::from_gray(16) && r.rect.width() == 900. => Some(r.rect),
+                    _ => None,
+                })
+                .expect("the tab strip");
+            let mut spinners = Vec::new();
+            let mut discs = Vec::new();
+            let mut alpha = None;
+            for shape in &output.shapes {
+                match &shape.shape {
+                    egui::Shape::Path(path) if path.points.len() == 16 && strip.contains(path.points[0]) => {
+                        spinners.push(egui::Rect::from_points(&path.points).center().x);
+                    }
+                    egui::Shape::Circle(circle) if strip.contains(circle.center) => discs.push((circle.center.x, circle.fill)),
+                    egui::Shape::Text(text) if text.galley.text() == "Alpha" => alpha = Some(text.pos.x),
+                    _ => {}
+                }
+            }
+            let tree = output.platform_output.accesskit_update.expect("accessibility is on");
+            let description = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == egui::Role::Tab && n.label() == Some("Alpha"))
+                .and_then(|(_, n)| n.description().map(str::to_owned))
+                .unwrap_or_default();
+            (spinners, discs, alpha.expect("Alpha's name"), description)
+        };
+        let (_, _, resting, _) = painted(&mut app);
+        let (alpha, bravo) = (app.tabs[0].id, app.tabs[1].id);
+        let work = |ago| TabWork { text: "Push: Writing objects: 60% (9/15)".into(), started: chrono::Utc::now() - chrono::Duration::milliseconds(ago) };
+        app.tab_markers.pinned_work.insert(alpha, work(0));
+        let (spinners, _, name, description) = painted(&mut app);
+        assert!(spinners.is_empty(), "a command that just started shows no spinner yet");
+        assert!(!description.contains("Push"), "{description}");
+        assert_eq!(name, resting);
+        app.tab_markers.pinned_work.insert(alpha, work(1000));
+        // The shown tab's own command spins in its header, not on its tab.
+        app.tab_markers.pinned_work.insert(bravo, work(1000));
+        let (spinners, discs, name, description) = painted(&mut app);
+        assert_eq!(spinners.len(), 1, "only the tab not shown spins");
+        assert!(spinners[0] > 250. && spinners[0] < 300., "at the first tab's right end: {spinners:?}");
+        assert!(discs.is_empty());
+        assert!(description.contains("Push: Writing objects: 60% (9/15)"), "{description}");
+        assert_eq!(name, resting, "the name does not move for the spinner");
+        // It ended: the badge takes the spinner's place, and stays until the tab is opened.
+        app.tab_markers.pinned_work.clear();
+        app.tab_markers.finished(alpha, true, "Push origin/main: Failed: rejected".into());
+        app.tab_markers.finished(alpha, false, "Fetch origin: Already up to date".into());
+        let (spinners, discs, name, description) = painted(&mut app);
+        assert!(spinners.is_empty());
+        assert_eq!(discs.len(), 1);
+        assert_eq!(discs[0].1, red, "a later success does not hide an unseen failure");
+        assert!((discs[0].0 - 290.).abs() < 0.5, "where the spinner was: {discs:?}");
+        assert!(description.contains("Failed: rejected"), "{description}");
+        assert_eq!(name, resting);
+        app.select_tab(0, &ctx);
+        painted(&mut app);
+        app.select_tab(1, &ctx);
+        let (_, discs, _, _) = painted(&mut app);
+        assert!(discs.is_empty(), "opening the tab cleared its badge");
     }
 
     /// A tab's menu copies the repository's full local path and has no Move items: tabs are

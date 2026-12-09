@@ -91,6 +91,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "repository-tab-marker-picker", size: WINDOW, build: repository_tab_marker_picker },
     Scene { name: "repository-tabs-hover", size: WINDOW, build: repository_tabs_hover },
     Scene { name: "repository-tabs-status", size: WINDOW, build: repository_tabs_status },
+    Scene { name: "repository-tabs-working", size: WINDOW, build: repository_tabs_working },
+    Scene { name: "repository-tabs-failed", size: WINDOW, build: repository_tabs_failed },
     Scene { name: "repository-tab-counts-menu", size: WINDOW, build: repository_tab_counts_menu },
     Scene { name: "header-idle", size: WINDOW, build: header_idle },
     Scene { name: "header-pull-progress", size: WINDOW, build: header_pull_progress },
@@ -327,6 +329,42 @@ fn repository_tabs_status(shot: &mut Shot) {
         shot.app.tab_markers.observe(id, tab_markers::Status::Changed);
     }
     shot.hover = Some("compass".into());
+}
+
+/// Work in tabs not shown: the first (green marker) spins for a Push still running, its
+/// tooltip open with Git's progress; the last has a green badge for a Push that ended there.
+/// The spinner is held still, as the header's is for pictures.
+fn repository_tabs_working(shot: &mut Shot) {
+    repository_tabs(shot);
+    shot.settle();
+    header_status::pin(Some((None, false)));
+    let (first, last) = (shot.app.tabs[0].id, shot.app.tabs[2].id);
+    let progress = header_status::parse_progress("Writing objects:  60% (9/15), 1.38 MiB | 1.37 MiB/s").unwrap().0;
+    let text = strings::format("TabActivity", &[&strings::text("Push"), &progress]);
+    let started = chrono::Utc::now() - chrono::Duration::seconds(3);
+    shot.app.tab_markers.pinned_work.insert(first, crate::operations::TabWork { text, started });
+    shot.app.tab_markers.finished(last, false, strings::format("TabActivity", &["Push origin/main", "Pushed 3 commits"]));
+    show_tooltips(shot);
+    shot.hover = Some("lighthouse".into());
+}
+
+/// A Push that failed in the last tab while another was shown: a red badge, its tooltip open.
+fn repository_tabs_failed(shot: &mut Shot) {
+    repository_tabs(shot);
+    shot.settle();
+    let last = shot.app.tabs[2].id;
+    let failed = strings::format("ActivityFailed", &["the remote has newer commits"]);
+    shot.app.tab_markers.finished(last, true, strings::format("TabActivity", &["Push origin/main", &failed]));
+    show_tooltips(shot);
+    shot.hover = Some("compass".into());
+}
+
+/// Tooltips show at once under the hovered point, as they do after a moment's rest.
+fn show_tooltips(shot: &mut Shot) {
+    shot.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
 }
 
 /// The first tab's context menu with counts on: "Show pull/push counts" is checked.

@@ -324,11 +324,13 @@ fn accepted_checkout_hook_finishes_with_no_tabs_and_reopening_observes_result() 
     );
 }
 
-/// A Push that ends while its tab is in the background updates that tab's ahead count at
-/// once (the tab strip reads it), and the tab comes back showing nothing left to push.
+/// A Push running in a tab not shown spins on that tab, with the action in its tooltip. When
+/// it ends there, the tab's ahead count updates at once (the tab strip reads it) and a green
+/// badge says it succeeded, all without opening the tab; opening it clears the badge and shows
+/// nothing left to push. A failed Push in the background leaves a red badge instead.
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn a_push_that_ends_in_a_background_tab_updates_its_counts_before_the_tab_returns() {
+fn a_push_that_ends_in_a_background_tab_spins_then_updates_its_counts_and_badge() {
     use shovel_core::divergence::State;
     let ahead = RepositoryFixture::from("workspace-three-ahead", |fixture, dir| {
         let remote = dir.join("remote.git");
@@ -344,7 +346,7 @@ fn a_push_that_ends_in_a_background_tab_updates_its_counts_before_the_tab_return
     let git_dir = ahead.root.join(".git");
     std::fs::write(
         git_dir.join("hooks/pre-push"),
-        "#!/bin/sh\n: > .git/push-entered\nwhile [ ! -f .git/push-release ]; do sleep 0.05; done\n",
+        "#!/bin/sh\n: > .git/push-entered\nwhile [ ! -f .git/push-release ]; do sleep 0.05; done\ntest ! -f .git/push-fail\n",
     )
     .unwrap();
     struct Release(PathBuf);
@@ -372,19 +374,65 @@ fn a_push_that_ends_in_a_background_tab_updates_its_counts_before_the_tab_return
         }
     };
     let counts = |app: &Workspace| app.tab_markers.summary(&app.tabs[0]).counts();
+    // The first tab's spoken description (path, then its work or badge) and the badge discs
+    // the strip painted, read from one released frame.
+    let (green, red) = (crate::workspace_style::Palette::change_status('A', true), crate::workspace_style::Palette::change_status('D', true));
+    let strip = |app: &mut Workspace| {
+        let output = crate::workspace_interaction_tests::released(frame(&ctx, app, vec![]));
+        let tree = output.platform_output.accesskit_update.expect("accessibility is on");
+        let description = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == egui::accesskit::Role::Tab)
+            .min_by(|(_, a), (_, b)| a.bounds().unwrap().x0.total_cmp(&b.bounds().unwrap().x0))
+            .and_then(|(_, node)| node.description().map(str::to_owned))
+            .unwrap_or_default();
+        let badges: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Circle(circle) if [green, red].contains(&circle.fill) => Some(circle.fill),
+                _ => None,
+            })
+            .collect();
+        (description, badges)
+    };
+    let watch = |app: &mut Workspace, ready: &dyn Fn(&Workspace, &str, &[egui::Color32]) -> bool| {
+        let start = std::time::Instant::now();
+        loop {
+            app.receive(&ctx);
+            let (description, badges) = strip(app);
+            if ready(app, &description, &badges) {
+                return (description, badges);
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "hang guard: {description} {badges:?}");
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let working = strings::text("Push");
     app.open(ahead.root.clone(), &ctx);
     run(&mut app, &|app| app.tabs[0].divergence.state() == State::Available { ahead: 3, behind: 0 });
     sidebar_click(&ctx, &mut app, &strings::text("Push"), egui::PointerButton::Primary);
     run(&mut app, &|_| git_dir.join("push-entered").exists());
     app.open(other.root.clone(), &ctx);
     assert_eq!(app.selected, 1);
+    // The push holds in its hook: the first tab spins, naming the Push.
+    let (_, badges) = watch(&mut app, &|_, description, _| description.contains(&working));
+    assert!(badges.is_empty());
+    assert!(app.tab_markers.outcome(app.tabs[0].id).is_none());
     drop(release);
     run(&mut app, &|app| !app.scheduler.has_accepted_work());
-    // The background tab compares again on its own; the tab strip reads its counts.
+    // The background tab compares again on its own; the tab strip reads its counts, and the
+    // tab shows that the push succeeded.
     run(&mut app, &|app| counts(app) == (0, 0) && !app.tabs[0].divergence.display().settling);
     assert_eq!(app.selected, 1);
+    let (description, badges) = watch(&mut app, &|_, _, badges| !badges.is_empty());
+    assert_eq!(badges, [green]);
+    let (outcome, lapses) = app.tab_markers.outcome(app.tabs[0].id).expect("a success badge");
+    assert!(!outcome.failed && lapses.is_some(), "a success badge lapses");
+    assert!(description.contains(&outcome.text), "{description}");
     // Back on the tab, its first frame already has nothing to push, and its History read
-    // keeps that.
+    // keeps that. Opening it clears the badge.
     app.select_tab(0, &ctx);
     let display = app.tabs[0].divergence.display();
     assert_eq!((display.ahead, display.behind), (None, None));
@@ -392,6 +440,30 @@ fn a_push_that_ends_in_a_background_tab_updates_its_counts_before_the_tab_return
     let display = app.tabs[0].divergence.display();
     assert_eq!((display.ahead, display.state), (None, State::Available { ahead: 0, behind: 0 }));
     assert!(!app.operations.busy(crate::operations::NetworkAction::Push, &ahead.root));
+    assert!(app.tab_markers.outcome(app.tabs[0].id).is_none());
+
+    // A push that fails while its tab is in the background leaves a red badge until opened.
+    for file in ["push-entered", "push-release"] {
+        std::fs::remove_file(git_dir.join(file)).unwrap();
+    }
+    std::fs::write(git_dir.join("push-fail"), b"").unwrap();
+    let release = Release(git_dir.join("push-release"));
+    ahead.command(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "four"]);
+    app.refresh(&ctx);
+    run(&mut app, &|app| app.tabs[0].divergence.state() == State::Available { ahead: 1, behind: 0 } && !app.tabs[0].loading);
+    sidebar_click(&ctx, &mut app, &strings::text("Push"), egui::PointerButton::Primary);
+    run(&mut app, &|_| git_dir.join("push-entered").exists());
+    app.select_tab(1, &ctx);
+    drop(release);
+    run(&mut app, &|app| !app.scheduler.has_accepted_work());
+    let (description, badges) = watch(&mut app, &|_, _, badges| !badges.is_empty());
+    assert_eq!(badges, [red]);
+    let (outcome, lapses) = app.tab_markers.outcome(app.tabs[0].id).expect("a failure badge");
+    assert!(outcome.failed && lapses.is_none(), "a failure badge stays until the tab is opened");
+    assert!(description.contains(&outcome.text), "{description}");
+    app.select_tab(0, &ctx);
+    let (_, badges) = strip(&mut app);
+    assert!(badges.is_empty() && app.tab_markers.outcome(app.tabs[0].id).is_none());
 }
 
 #[test]

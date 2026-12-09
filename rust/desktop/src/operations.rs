@@ -204,6 +204,24 @@ impl Event {
     }
 }
 
+/// A user command that ended, for the badge on its repository's tab when that tab is not shown.
+#[derive(Clone, Debug)]
+pub struct Finished {
+    pub path: PathBuf,
+    pub failed: bool,
+    /// What the tab's tooltip says: "Push origin/main: Pushed 3 commits", "Pull failed".
+    pub text: String,
+}
+
+/// A user command that waits or runs in a repository, for its tab's spinner.
+#[derive(Clone, Debug)]
+pub struct TabWork {
+    /// The tab's tooltip line: the action and Git's progress ("Push: Writing objects: 60% (9/15)").
+    pub text: String,
+    /// When it was requested: the spinner appears only once it has gone on a moment.
+    pub started: DateTime<Utc>,
+}
+
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 pub enum ActivityFilter {
     #[default]
@@ -318,6 +336,8 @@ pub struct Controller {
     removed_worktrees: Vec<PathBuf>,
     /// Where a Pull, Push or Sync ended since the workspace last asked.
     network_ended: Vec<PathBuf>,
+    /// User commands that ended since the workspace last asked, for tab badges.
+    finished: Vec<Finished>,
     /// Refused pushes whose failure window offers Force push (with lease)….
     force_offers: Vec<force_push::Offer>,
     /// The offer chosen in a failure window; the workspace starts its review.
@@ -363,6 +383,7 @@ impl Default for Controller {
             push_rejected: vec![],
             removed_worktrees: vec![],
             network_ended: vec![],
+            finished: vec![],
             force_offers: vec![],
             force_request: None,
             force_ready: None,
@@ -716,6 +737,11 @@ impl Controller {
         std::mem::take(&mut self.network_ended)
     }
 
+    /// User commands that ended since the last call, for the badges on tabs not shown.
+    pub fn take_finished(&mut self) -> Vec<Finished> {
+        std::mem::take(&mut self.finished)
+    }
+
     /// Stamps entries that just ended with their time and ending, then keeps the newest 128.
     fn trim_finished(&mut self) {
         let now = Utc::now();
@@ -724,7 +750,27 @@ impl Controller {
                 self.network_ended.push(run.path.clone());
             }
             run.ended = Some(now);
-            run.ending.get_or_insert(if run.show_failure { Ending::Failed } else { Ending::Succeeded });
+            let ending = *run.ending.get_or_insert(if run.show_failure { Ending::Failed } else { Ending::Succeeded });
+            // Commands the scheduler ran for the user; not tools, records or quick index edits,
+            // and not one that only closed its options or was cancelled.
+            if !run.background
+                && run.request != 0
+                && run.label != "ActionTitleClone"
+                && !crate::header_status::QUIET_LABELS.contains(&run.label)
+                && matches!(ending, Ending::Succeeded | Ending::Failed)
+            {
+                let failed = ending == Ending::Failed;
+                let title = run.title();
+                let text = match &run.result {
+                    Some(result) => strings::format("TabActivity", &[&title, result]),
+                    None => strings::format(if failed { "TabFailed" } else { "TabSucceeded" }, &[&title]),
+                };
+                self.finished.push(Finished { path: run.path.clone(), failed, text });
+            }
+        }
+        // Only a controller nobody asks (a test's) collects more than a frame's worth.
+        if self.finished.len() > 64 {
+            self.finished.drain(..self.finished.len() - 64);
         }
         while self.runs.len() > 128 {
             if let Some(index) = self.runs.iter().position(|run| run.done) {

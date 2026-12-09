@@ -748,6 +748,16 @@ impl Workspace {
                 }
             }
         }
+        // A command that ended in a tab not shown badges it until it is opened; the shown
+        // tab's header already said how it ended.
+        for finished in self.operations.take_finished() {
+            for (index, tab) in self.tabs.iter().enumerate() {
+                if index != self.selected && tab.matches_path(&finished.path) {
+                    self.tab_markers.finished(tab.id, finished.failed, finished.text.clone());
+                    ctx.request_repaint();
+                }
+            }
+        }
         let common: Vec<_> = self
             .tabs
             .iter()
