@@ -1427,7 +1427,7 @@ impl MenuIcon {
         Some(match key {
             "OpenRepository" => Self::glyph(icon::FOLDER_OPEN),
             "Commit" => Self::glyph(icon::CHECK),
-            "BranchToolbar" => Self::Icon(Icon::Branch),
+            "BranchToolbar" => Self::Icon(Icon::NewBranch),
             "Stashes" => Self::glyph(icon::STACK),
             "Fetch" => Self::Fetch,
             "Pull" => Self::Pull,
@@ -1767,10 +1767,13 @@ pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, glyph: char, size: f32, col
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Glyph(char),
-    /// The one branch icon: the toolbar Branch button, sidebar branch rows, the header, History
-    /// labels and anywhere else a branch is shown. A straight trunk between two commit rings,
-    /// and a third ring level with the top one whose line curves down and left into the trunk.
+    /// The one branch icon: sidebar branch rows, the header, History labels and anywhere else a
+    /// branch is shown. A straight trunk between two commit rings, and a third ring level with
+    /// the top one whose line curves down and left into the trunk.
     Branch,
+    /// Creating a branch (the toolbar Branch button and "New branch…" rows): a small plus left
+    /// of the [`Icon::Branch`] drawing, the pair centred in the box.
+    NewBranch,
     Submarine,
     /// A twig: a trunk rising from the bottom that forks to three commit rings.
     Worktree,
@@ -1847,16 +1850,25 @@ fn outline_distance(shape: Icon, p: egui::Pos2, snap: &dyn Fn(f32) -> f32) -> f3
     // A hollow commit ring, as Phosphor draws its git icons' nodes.
     const RING: f32 = 1.5;
     let ring = |(x, y): (f32, f32)| ((p - pos((x, y))).length() - RING).abs() - 0.5;
+    // The branch with its trunk at `x` (5 in the plain icon).
+    let branch = |x: f32| {
+        let (trunk, side) = (snap(x), snap(x + 6.));
+        let (top, bottom) = (snap(3.5), snap(12.5));
+        // The side line leaves its ring straight down, swings left and meets the trunk
+        // running down along it, like the curve of a hand-drawn branch.
+        let bend = cubic_points([(side, top + RING), (side, 8.25), (trunk, 7.25), (trunk, 10.75)]);
+        let trunk_line = lines(&[(trunk, top + RING), (trunk, bottom - RING)]);
+        let rings = ring((trunk, top)).min(ring((trunk, bottom))).min(ring((side, top)));
+        trunk_line.min(lines(&bend)).min(rings)
+    };
     match shape {
-        Icon::Branch => {
-            let (trunk, side) = (snap(5.), snap(11.));
-            let (top, bottom) = (snap(3.5), snap(12.5));
-            // The side line leaves its ring straight down, swings left and meets the trunk
-            // running down along it, like the curve of a hand-drawn branch.
-            let bend = cubic_points([(side, top + RING), (side, 8.25), (trunk, 7.25), (trunk, 10.75)]);
-            let trunk_line = lines(&[(trunk, top + RING), (trunk, bottom - RING)]);
-            let rings = ring((trunk, top)).min(ring((trunk, bottom))).min(ring((side, top)));
-            trunk_line.min(lines(&bend)).min(rings)
+        Icon::Branch => branch(5.),
+        Icon::NewBranch => {
+            // Plus and branch together span 0.25–15.75: a plus three units wide (four with its
+            // stroke), a gap of one and a half, then the branch moved right to make room.
+            let (x, y, arm) = (snap(2.25), snap(8.), 1.5);
+            let plus = lines(&[(x - arm, y), (x + arm, y)]).min(lines(&[(x, y - arm), (x, y + arm)]));
+            plus.min(branch(7.75))
         }
         Icon::Worktree => {
             let x = snap(8.);
@@ -2712,8 +2724,8 @@ mod icon_tests {
             ("Options caret".into(), Box::new(move |ui, color| paint_icon(ui, center, icon::CARET_DOWN, OPTIONS_CARET, color))),
         ];
         // Shovel's own icons at the History label, row and toolbar sizes.
-        for shape in [Icon::Branch, Icon::Submarine, Icon::Worktree] {
-            for size in [12., 14., 20.] {
+        for shape in [Icon::Branch, Icon::NewBranch, Icon::Submarine, Icon::Worktree] {
+            for size in [12., 14., MENU_ICON, 20.] {
                 icons.push((format!("{shape:?} at {size}"), Box::new(move |ui, color| shape.paint(ui, center, size, color))));
             }
         }
