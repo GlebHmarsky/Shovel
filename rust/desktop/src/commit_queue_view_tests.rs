@@ -10,6 +10,10 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     h.ctx.enable_accesskit();
     h.ctx.set_embed_viewports(true);
     h.editor.files_width = 900.;
+    // A fresh context forgets the panel's stored width; let it lay the list out again.
+    for _ in 0..3 {
+        h.render(vec![]).drop_without_applying_deltas();
+    }
     h.stage("one.txt");
     h.until(|e| !e.action_busy());
     // The subject counter counts down from 50 inside the field and below zero past it:
