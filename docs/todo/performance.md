@@ -12,9 +12,7 @@ Reference: Fork shows first history rows in about 0.4 s. Measure with `scripts/M
 
 ## Window drag
 
-- [ ] **P1** C01 **Dragging and resizing the window is smooth** (change list 2026-12-09, was task 20 of 2026-12-04). Now about 5 fps on the owner's computer. Known: the drag is Windows' own move loop, position is saved only on close, headless frames take about 7 ms. Suspects in order: swap-chain/GPU wait (AutoVsync, frame latency 2, HighPerformance adapter on a hybrid laptop), other native windows presenting each frame, AccessKit with a UI Automation client, status polling or timers during the move loop. Probe: `SHOVEL_FRAME_LOG` set to a folder, drag, read `shovel-frames-<pid>.log`; headless: `cargo test --locked -p shovel-desktop --features slow-tests frame_time_over -- --nocapture`.
-  Check: drag and resize keep up with the cursor on the owner's computer like other apps; root cause written here; a frame-time test guards it.
-  Effort: M · Needs: none (one owner drag with the frame log).
+- [ ] (owner) **P1** Confirm dragging is smooth in 0.91.3 (C01). Most likely cause, unconfirmed: every `Moved` step painted a full vsync-paced frame. Now a pure move skips paints (`window_move.rs`) and a resize presents without vsync. With `SHOVEL_FRAME_LOG` set, a move logs "0 paints … N skipped". Native child windows (Commit, File History) still repaint while dragged.
 
 ## Continuous History
 

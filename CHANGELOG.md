@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.91.3 - 2026-12-09
+
+- Dragging the Shovel window is smooth again: Shovel no longer redraws the window on every step of a drag, and resizing no longer waits for the display's refresh between steps.
+- Stage, Unstage, Commit and Discard no longer fail when another program, such as an editor or a shell prompt, holds the Git index for a moment: Shovel waits up to 3 seconds and tries again. If the index stays locked, Local Changes names the lock file instead of opening a failure window.
+- Right-clicking a repository tab offers "Copy repository path". Move left and Move right are gone; drag tabs to reorder them.
+- Pull's and Push's dropdowns offer "Buttons for this repository", so a repository switched to separate Pull and Push can go back to Sync.
+- The Branch button shows a small plus beside its icon and says "New branch" on hover, since it always creates a branch.
+
 ## Rust 0.91.2 - 2026-12-07
 
 - Reset File To and Save as no longer cut a file over 64 MiB short. Shovel used to write only the first 64 MiB of a large old version and report success; the file now goes straight from Git to disk, whatever its size.

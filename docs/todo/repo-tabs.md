@@ -2,9 +2,6 @@
 
 Change list of 2026-12-09 ([owner's list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5KCdL)). Batches and effort sizes: [batches.md](batches.md).
 
-- [ ] **P1** C08 **Tab menu: add Copy Repository Path, remove Move Left / Move Right.** Reordering stays drag-only.
-  Check: the copied text is the full local path; the menu no longer lists the move items; drag reorder still works.
-  Effort: S · Needs: none.
 - [ ] **P1** C09 **Network buttons never lie about running work.** While any push, pull or fetch runs, whatever started it (Local Changes included), Sync, Fetch, Pull and Push are greyed out. A finished command always refreshes its repository's ahead/behind counts, even after a tab switch mid-command (the Push button once kept "3" after a successful push).
   Check: tests: push from Local Changes disables Sync; push, switch tab, finish, return: counts are 0 without another click.
   Effort: M · Needs: C02.
