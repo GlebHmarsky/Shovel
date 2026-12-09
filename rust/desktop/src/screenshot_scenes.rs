@@ -76,12 +76,13 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-filter", size: WINDOW, build: local_changes_filter },
     Scene { name: "local-changes-search-open", size: WINDOW, build: local_changes_search_open },
     Scene { name: "local-changes-view-menu", size: WINDOW, build: local_changes_view_menu },
-    Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
+    Scene { name: "local-changes-long-description", size: WIDE, build: local_changes_long_description },
     Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
     Scene { name: "local-changes-description-one-character", size: WINDOW, build: local_changes_description_one_character },
     Scene { name: "local-changes-commit-disabled-chevron-hover", size: WINDOW, build: local_changes_commit_disabled_chevron_hover },
-    Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
-    Scene { name: "local-changes-message-focused", size: WINDOW, build: local_changes_message_focused },
+    Scene { name: "local-changes-message-empty", size: WIDE, build: local_changes_message_empty },
+    Scene { name: "local-changes-message", size: WIDE, build: local_changes_message },
+    Scene { name: "local-changes-message-focused", size: WIDE, build: local_changes_message_focused },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
     Scene { name: "local-changes-commit-menu", size: WINDOW, build: local_changes_commit_menu },
     Scene { name: "local-changes-stage-menu", size: WINDOW, build: local_changes_stage_menu },
@@ -1119,12 +1120,49 @@ fn local_changes_view_menu(shot: &mut Shot) {
     shot.keep(repo);
 }
 
-/// A description long enough to reach the cap and scroll.
+/// A description past the box's largest height (8 rows by default): it stops there and
+/// scrolls. A wide left column shows the 72-column guide, which the second line runs past.
 fn local_changes_long_description(shot: &mut Shot) {
     let repo = changes(shot);
-    let body = (1..=40).map(|n| format!("Line {n}: the beacon pulses twice, waits, then retries with backoff.")).collect::<Vec<_>>().join("
-");
-    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", &body);
+    let mut lines: Vec<_> = (1..=40).map(|n| format!("Line {n}: the beacon pulses twice, waits, then retries with backoff.")).collect();
+    lines[1].push_str(" Fog makes it slower.");
+    widen_column(shot);
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", &lines.join("\n"));
+    shot.settle();
+    shot.keep(repo);
+}
+
+/// A window wide enough that at 150 % too the left column fits the 72-column guide.
+const WIDE: egui::Vec2 = egui::vec2(1920., 1080.);
+
+/// Drags Local Changes' column splitter right by 260 points, making the left column wide
+/// enough for the description's 72-column guide.
+fn widen_column(shot: &mut Shot) {
+    let edge = shot
+        .find(|node| node.role() == egui::accesskit::Role::Splitter && node.label() == Some("Resize panel"))
+        .expect("the column splitter")
+        .center();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let to = edge + egui::vec2(260., 0.);
+    shot.paint(vec![egui::Event::PointerMoved(edge)]);
+    shot.paint(vec![button(edge, true)]);
+    for step in 1..=4 {
+        shot.paint(vec![egui::Event::PointerMoved(edge + (to - edge) * step as f32 / 4.)]);
+    }
+    shot.paint(vec![button(to, false)]);
+    shot.pointer_away();
+}
+
+/// An empty message box in a wide left column: the description is one row tall, with the
+/// 72-column guide.
+fn local_changes_message_empty(shot: &mut Shot) {
+    let repo = changes(shot);
+    widen_column(shot);
     shot.settle();
     shot.keep(repo);
 }
@@ -1132,12 +1170,12 @@ fn local_changes_long_description(shot: &mut Shot) {
 /// The smallest main window (and Commit window) Windows allows Shovel.
 const MINIMUM: egui::Vec2 = egui::vec2(900., 620.);
 
-/// A subject and a four-line description in the fixed-height message box.
+/// A subject and a three-line description: the box is three description rows tall.
 fn local_changes_message(shot: &mut Shot) {
     let repo = changes(shot);
+    widen_column(shot);
     let body = "The beacon pulses twice, then waits.
 A failed pulse retries with backoff.
-
 Fixes the fog test.";
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", body);
     shot.settle();

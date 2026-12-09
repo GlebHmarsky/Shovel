@@ -5,7 +5,7 @@ use super::*;
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_upstream() {
     let mut h = Harness::new();
-    // A wide left column.
+    // A left column wide enough for the description's 72-column guide.
     h.ctx = egui::Context::default();
     h.ctx.enable_accesskit();
     h.ctx.set_embed_viewports(true);
@@ -69,6 +69,13 @@ fn commit_message_fields_accept_pointer_input_and_ctrl_enter_commits_without_an_
     let description = bounds(egui::Role::MultilineTextInput);
     let amend = bounds(egui::Role::CheckBox);
     assert!(subject.y1 <= description.y0 && description.y1 <= amend.y0);
+    // The 72-column guide is drawn in the empty description only, not in the subject.
+    let guides = |top: f64, bottom: f64| out.shapes.iter().filter(|shape| matches!(&shape.shape,
+        egui::Shape::LineSegment { points, .. } if points[0].x == points[1].x
+            && f64::from(points[0].x) > subject.x0 + 300. && f64::from(points[0].x) < subject.x1 - 60.
+            && f64::from(points[0].y.max(shape.clip_rect.top())) >= top - 1.
+            && f64::from(points[1].y.min(shape.clip_rect.bottom())) <= bottom + 1.)).count();
+    assert_eq!((guides(subject.y0, subject.y1), guides(description.y0, description.y1)), (0, 1));
     let point = egui::pos2(
         (subject.x0 + 15.) as f32,
         ((subject.y0 + subject.y1) / 2.) as f32,

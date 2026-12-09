@@ -1,6 +1,7 @@
 //! The message block: subject and description joined in one box under the file lists,
-//! its fixed height and splitter, the Commit split button at its right, and the keys that
-//! move between fields.
+//! its height that follows the description up to the splitter's largest height, the
+//! 72-column guide, the Commit split button at its right, and the keys that move between
+//! fields.
 use super::*;
 use crate::workspace_interaction_tests::{Released, button};
 
@@ -67,13 +68,14 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
         let column = node(&out, egui::Role::Splitter, Some("Resize panel"));
         let recent = node(&out, egui::Role::Button, Some(&text("CommitRecentMessages")));
         let chevron = node(&out, egui::Role::Button, Some(&text("CommitMoreActions")));
-        // One box: the description sits flush under the subject, as wide and taller;
-        // the recent-messages button ends the subject's row at the box's right edge.
+        // One box: the description sits flush under the subject, as wide, and empty it is
+        // one row tall like the subject; the recent-messages button ends the subject's row
+        // at the box's right edge.
         assert!((subject.left() - description.left()).abs() < 1. && recent.left() >= subject.right(), "{at}");
         assert!((1. ..=5.).contains(&(description.right() - recent.right())), "{recent:?} {description:?} {at}");
         assert!(recent.top() >= subject.top() && recent.bottom() <= subject.bottom(), "{recent:?} {subject:?} {at}");
         assert!((0. ..=2.).contains(&(description.top() - subject.bottom())), "{subject:?} {description:?} {at}");
-        assert!(description.height() > 2. * subject.height(), "{subject:?} {description:?} {at}");
+        assert!((description.height() - subject.height()).abs() <= 1., "{subject:?} {description:?} {at}");
         // Placeholders inside the fields, and no labels anywhere else.
         for (placeholder, field) in [(text("CommitSubject"), subject), (text("CommitDescription"), description)] {
             let shown: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
@@ -113,41 +115,116 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
     }
 }
 
+/// A twentieth of a pixel: egui rounds widget rects to 1/32 point.
+const GRID: f32 = 0.05;
+
+/// The description as shown: the message box under the subject and its divider. Once the
+/// text scrolls, its text field runs past the box.
+fn shown_description(out: &Released) -> egui::Rect {
+    let subject = node(out, egui::Role::TextInput, None);
+    let field = node(out, egui::Role::MultilineTextInput, None);
+    let frame = out.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Rect(r) if (r.rect.left_top() - subject.left_top()).length() < 1. && (r.rect.right() - field.right()).abs() < 1. => {
+            Some(r.rect)
+        }
+        _ => None,
+    }).expect("the message box");
+    egui::Rect::from_x_y_ranges(field.x_range(), subject.bottom() + 1. ..=frame.bottom())
+}
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> [egui::Event; 2] {
+    [true, false].map(|pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers })
+}
+
+/// The description grows upwards one row per new row of text, wrapped ones included, in
+/// the very frame the row appears, while Amend and Commit stay put and the Staged list gives
+/// up the room; at the largest height (8 rows by default, less in a short column) it stops
+/// and the text scrolls. Deleting lines shrinks it back to one row.
 #[test]
-fn typing_fifty_lines_scrolls_inside_the_box_and_never_moves_the_lists() {
+fn the_description_grows_a_row_at_a_time_up_to_its_largest_height_and_shrinks_back() {
     let mut h = Harness::new();
     h.editor.inline = true;
-    let enter = |pressed| egui::Event::Key {
-        key: egui::Key::Enter, physical_key: Some(egui::Key::Enter), pressed, repeat: false, modifiers: egui::Modifiers::NONE,
-    };
-    // Local Changes at 150 %, and in a 900 × 620 main window.
-    for (size, zoom) in [(egui::vec2(1100., 680.), 1.5), (egui::vec2(700., 525.), 1.)] {
+    // A roomy Local Changes, the same at 150 %, and Local Changes in a 900 × 620 main window;
+    // at 150 % and in the main window the file lists' own minimum stops the box first.
+    let roomy = egui::vec2(1100., 900.);
+    for (size, zoom) in [(roomy, 1.), (roomy, 1.5), (egui::vec2(700., 525.), 1.)] {
+        let at = format!("at {size:?} and {zoom}");
         let ctx = context(zoom);
+        // Accessibility bounds, and so the sizes here, are in physical pixels.
+        let pixel = 1.;
         h.editor.draft = drafts::Text::default();
         inline(&mut h, &ctx, size, vec![]);
         let out = inline(&mut h, &ctx, size, vec![]);
-        let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
-        let field = node(&out, egui::Role::MultilineTextInput, None);
-        let height = h.editor.message_height;
-        let point = field.left_top() + egui::vec2(20., 8.);
+        let empty = shown_description(&out);
+        assert!((empty.height() - node(&out, egui::Role::MultilineTextInput, None).height()).abs() <= GRID, "{at}");
+        let commit = node(&out, egui::Role::Button, Some(&text("Commit")));
+        let splitter = |out: &Released, name: &str| node(out, egui::Role::Splitter, Some(&text(name)));
+        let (edge, lists) = (splitter(&out, "CommitResizeMessage"), splitter(&out, "CommitResizeLists"));
+        let point = empty.left_top() + egui::vec2(20., 8.);
         inline(&mut h, &ctx, size, vec![egui::Event::PointerMoved(point)]);
         for pressed in [true, false] {
             inline(&mut h, &ctx, size, vec![button(point, pressed)]);
         }
-        // Every frame of typing leaves the Staged list and the block where they were.
-        let at = format!("at {size:?} and {zoom}");
-        let typed = (0..50).map(|n| vec![egui::Event::Text(format!("line {n}")), enter(true), enter(false)]);
-        // The scroll that follows the last new line settles within two frames.
-        let mut last = None;
-        for events in typed.chain([vec![], vec![]]) {
-            let out = inline(&mut h, &ctx, size, events);
-            assert_eq!(node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists"))), staged, "{at}");
-            assert_eq!(h.editor.message_height, height, "{at}");
-            last = Some(out);
+        // Each frame as drawn, with no frame to settle in: the box fits its text's rows exactly
+        // until it reaches its largest height, which never changes; Commit and the box's
+        // bottom never move, and the splitter on its top edge moves with it, the lists above
+        // giving up the room.
+        // Returns the box's height, the text's rows and a row's height.
+        let largest = std::cell::Cell::new(None::<f32>);
+        let step = |h: &mut Harness, events: Vec<egui::Event>| -> (f32, usize, f32) {
+            let out = inline(h, &ctx, size, events);
+            let field = shown_description(&out);
+            assert_eq!(node(&out, egui::Role::Button, Some(&text("Commit"))), commit, "{at}");
+            assert!((field.bottom() - empty.bottom()).abs() <= GRID, "{} {} {at}", field.bottom(), empty.bottom());
+            let moved = splitter(&out, "CommitResizeMessage").top() - edge.top();
+            assert!((moved - (field.top() - empty.top())).abs() <= GRID, "{moved} {field:?} {at}");
+            assert!(splitter(&out, "CommitResizeLists").top() <= lists.top() + GRID, "{at}");
+            let (rows, row) = out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == h.editor.draft.description && !t.galley.rows.is_empty() => {
+                    Some((t.galley.rows.len(), t.galley.rows[0].rect().height()))
+                }
+                _ => None,
+            }).unwrap_or((1, empty.height() - 12.));
+            let fits = rows as f32 * row + 12.;
+            if (field.height() - fits).abs() <= pixel {
+                // Not scrolled: the text field is the box.
+                let whole = node(&out, egui::Role::MultilineTextInput, None);
+                let edges = [(whole.top() - field.top()).abs(), (whole.bottom() - field.bottom()).abs()];
+                assert!(edges.iter().all(|&edge| edge <= pixel / 4.), "{whole:?} {field:?} {at}");
+                assert!(largest.get().is_none_or(|largest| field.height() <= largest + pixel), "{at}");
+            } else {
+                assert!(field.height() < fits, "{rows} rows in {field:?} {at}");
+                let kept = largest.get().is_none_or(|largest| (field.height() - largest).abs() <= GRID);
+                assert!(kept, "{field:?} {:?} {at}", largest.get());
+                largest.set(Some(field.height()));
+            }
+            (field.height(), rows, row)
+        };
+        let typed = |line: String| {
+            let mut events = key(egui::Key::Enter, egui::Modifiers::NONE).to_vec();
+            events.push(egui::Event::Text(line));
+            events
+        };
+        let (one, ..) = step(&mut h, vec![egui::Event::Text("line 0".into())]);
+        assert!((one - empty.height()).abs() <= GRID, "{one} {empty:?} {at}");
+        // A second line grows the box by exactly one row; Commit moved by 0 (in `step`).
+        let (two, _, row) = step(&mut h, typed("line 1".into()));
+        assert!((two - one - row).abs() <= pixel, "{one} -> {two}, a row is {row} {at}");
+        // A line long enough to wrap adds its wrapped rows too.
+        let (wrapped, rows, _) = step(&mut h, typed("wrapped ".repeat(30)));
+        assert!(rows >= 4 && wrapped > two + row, "{rows} rows: {two} -> {wrapped} {at}");
+        for n in 3..12 {
+            step(&mut h, typed(format!("line {n}")));
         }
-        assert!(h.editor.draft.description.starts_with("line 0\nline 1\n") && h.editor.draft.description.ends_with("line 49\n"));
-        // The text scrolled inside the box, which shows the caret's row and nothing outside it.
-        let (top, bottom, clip) = last.unwrap().shapes.iter().find_map(|shape| match &shape.shape {
+        step(&mut h, vec![]);
+        let most = largest.get().expect("the box stopped growing");
+        if size == roomy && zoom == 1. {
+            assert!((most - (8. * row + 12.)).abs() <= pixel, "8 rows by default: {most}, a row is {row} {at}");
+        }
+        // Past it the text scrolled inside the box, which shows the caret's row and nothing outside it.
+        let out = inline(&mut h, &ctx, size, vec![]);
+        let field = shown_description(&out);
+        let (top, bottom, clip) = out.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Text(t) if t.galley.text().starts_with("line 0") => {
                 Some((t.pos.y, t.pos.y + t.galley.size().y, shape.clip_rect))
             }
@@ -155,29 +232,52 @@ fn typing_fifty_lines_scrolls_inside_the_box_and_never_moves_the_lists() {
         }).expect("description text");
         assert!(field.expand(0.5).contains_rect(clip), "{clip:?} outside {field:?} {at}");
         assert!((clip.top()..=clip.bottom() + 1.).contains(&bottom), "caret row {bottom} in {clip:?} {at}");
-        assert!(top < clip.top() - 100., "the text scrolled: {top} in {clip:?} {at}");
+        assert!(top < clip.top() - 3. * row, "the text scrolled: {top} in {clip:?} {at}");
+        // Deleting the lines one by one (Shift+Home, Backspace, Backspace) shrinks the box
+        // back, row by row, to one row.
+        let mut delete = key(egui::Key::Home, egui::Modifiers::SHIFT).to_vec();
+        delete.extend(key(egui::Key::Backspace, egui::Modifiers::NONE));
+        delete.extend(key(egui::Key::Backspace, egui::Modifiers::NONE));
+        let mut last = most;
+        while !h.editor.draft.description.is_empty() {
+            let (height, ..) = step(&mut h, delete.clone());
+            assert!(height <= last + GRID, "{last} -> {height} {at}");
+            last = height;
+        }
+        let (height, ..) = step(&mut h, vec![]);
+        assert!((height - empty.height()).abs() <= GRID, "{height} {empty:?} {at}");
     }
 }
 
+/// The splitter on the box's top edge sets the box's largest height: while dragged the box
+/// follows it, let go it fits its text again, a long description stops growing there, and a
+/// restart keeps it.
 #[test]
-fn dragging_the_block_edge_sets_its_height_and_a_restart_keeps_it() {
+fn dragging_the_block_edge_sets_its_largest_height_and_a_restart_keeps_it() {
     let mut h = Harness::new();
     let out = released(h.render(vec![]));
     let edge = node(&out, egui::Role::Splitter, Some(&text("CommitResizeMessage")));
     let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
     let (before, from) = (h.editor.message_height, edge.center());
-    // Up by 80 points: the block grows by as much and the lists give it the room.
+    // Up by 80 points: while dragged the block grows by as much and the lists give it the room.
     h.render(vec![egui::Event::PointerMoved(from)]).drop_without_applying_deltas();
     h.render(vec![button(from, true)]).drop_without_applying_deltas();
     for step in 1..=2 {
         h.render(vec![egui::Event::PointerMoved(from - egui::vec2(0., 40. * step as f32))]).drop_without_applying_deltas();
     }
-    h.render(vec![button(from - egui::vec2(0., 80.), false)]).drop_without_applying_deltas();
     let out = released(h.render(vec![]));
     let height = h.editor.message_height;
     assert!((height - before - 80.).abs() <= 1., "{before} -> {height}");
     assert!(node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists"))).top() < staged.top() - 30.);
-    // Saved in the settings file and drawn as high after a restart.
+    // Let go, the empty description is one row again; 40 lines stop at the dragged height.
+    h.render(vec![button(from - egui::vec2(0., 80.), false)]).drop_without_applying_deltas();
+    h.render(vec![]).drop_without_applying_deltas();
+    assert_eq!(h.editor.message_height, before);
+    let long = (1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    h.editor.draft.description = long.clone();
+    h.render(vec![]).drop_without_applying_deltas();
+    assert!((h.editor.message_height - height).abs() <= 0.5, "{height} -> {}", h.editor.message_height);
+    // Saved in the settings file and the same after a restart.
     let mut settings = shovel_core::settings::Settings::default();
     h.editor.save_layout(&mut settings);
     let mut store = shovel_core::settings::SettingsStore::new(h._temp.path().join("profile"));
@@ -187,6 +287,7 @@ fn dragging_the_block_edge_sets_its_height_and_a_restart_keeps_it() {
     let mut reopened = Editor::new(h.editor.path.clone(), h.editor.git.clone(), Scheduler::default(), h.editor.store.clone());
     reopened.restore_layout(&reloaded);
     h.editor = reopened;
+    h.editor.draft.description = long;
     for _ in 0..2 {
         h.render(vec![]).drop_without_applying_deltas();
     }
@@ -430,14 +531,28 @@ fn drawn_text(out: &Released, shown: &str) -> (egui::Pos2, f32, f32) {
     }).unwrap_or_else(|| panic!("{shown:?} is not drawn"))
 }
 
+/// The vertical lines drawn inside `field` that span most of its visible height, by x;
+/// the first 100 points, where the caret after one letter is, are left out.
+fn vertical_lines(out: &Released, field: egui::Rect) -> Vec<(f32, egui::Rangef)> {
+    out.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::LineSegment { points, .. } if points[0].x == points[1].x => {
+            let top = points[0].y.min(points[1].y).max(shape.clip_rect.top()).max(field.top());
+            let bottom = points[0].y.max(points[1].y).min(shape.clip_rect.bottom()).min(field.bottom());
+            ((field.left() + 100. ..=field.right() - 2.).contains(&points[0].x) && bottom - top > field.height() / 2.)
+                .then_some((points[0].x, egui::Rangef::new(top, bottom)))
+        }
+        _ => None,
+    }).collect()
+}
+
 /// The first letter typed into an empty field sits exactly where its placeholder was, in a
-/// row as high and a field as wide, at 100, 125 and 150 %; and no line divides the
-/// description (the old 72-column guide split it in two).
+/// row as high and a field as wide, and changes nothing else: neither field moves or grows,
+/// nor does the 72-column guide, drawn in the description only, at 100, 125 and 150 %.
 #[test]
-fn the_first_typed_letter_sits_where_the_placeholder_was() {
+fn the_first_typed_letter_sits_where_the_placeholder_was_and_the_guide_stays_at_column_72() {
     let mut h = Harness::new();
     h.editor.inline = true;
-    // A left column wide enough that a 72-column guide would land inside it.
+    // A left column wide enough for the 72-column guide.
     h.editor.files_width = 900.;
     let size = egui::vec2(1600., 680.);
     for zoom in [1., 1.25, 1.5] {
@@ -448,23 +563,19 @@ fn the_first_typed_letter_sits_where_the_placeholder_was() {
             h.editor.draft = drafts::Text::default();
             inline(&mut h, &ctx, size, vec![egui::Event::PointerGone]);
             let out = inline(&mut h, &ctx, size, vec![]);
-            let field = node(&out, role, None);
-            let description = node(&out, egui::Role::MultilineTextInput, None);
+            let font = egui::TextStyle::Monospace.resolve(&ctx.global_style());
+            let column = ctx.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')) * 72.;
+            let fields = (node(&out, egui::Role::TextInput, None), node(&out, egui::Role::MultilineTextInput, None));
+            let (subject, description) = fields;
+            let block = h.editor.message_height;
             assert!(description.width() > 600., "{description:?} {at}");
-            let dividers = out.shapes.iter().filter(|shape| match &shape.shape {
-                egui::Shape::LineSegment { points, .. } => {
-                    let (top, bottom) = (points[0].y.min(points[1].y), points[0].y.max(points[1].y));
-                    let visible = bottom.min(shape.clip_rect.bottom()).min(description.bottom())
-                        - top.max(shape.clip_rect.top()).max(description.top());
-                    points[0].x == points[1].x
-                        && (description.left() + 2. ..=description.right() - 2.).contains(&points[0].x)
-                        && visible > description.height() / 2.
-                }
-                _ => false,
-            }).count();
-            assert_eq!(dividers, 0, "a line divides the description {at}");
+            // One guide, in the description, 72 monospace columns from where its text starts.
             let hint = drawn_text(&out, &text(placeholder));
-            let point = field.left_top() + egui::vec2(20., field.height().min(16.) / 2.);
+            let guide = vertical_lines(&out, description);
+            assert!(vertical_lines(&out, subject).is_empty(), "no guide in the subject {at}");
+            let start = drawn_text(&out, &text("CommitDescription")).0.x;
+            assert!(guide.len() == 1 && (guide[0].0 - start - column).abs() <= 0.5 / zoom + 0.01, "{guide:?} from {start} {at}");
+            let point = fields_point(&out, role);
             inline(&mut h, &ctx, size, vec![egui::Event::PointerMoved(point)]);
             for pressed in [true, false] {
                 inline(&mut h, &ctx, size, vec![button(point, pressed)]);
@@ -472,13 +583,22 @@ fn the_first_typed_letter_sits_where_the_placeholder_was() {
             inline(&mut h, &ctx, size, vec![egui::Event::Text("W".into())]);
             let out = inline(&mut h, &ctx, size, vec![]);
             let typed = drawn_text(&out, "W");
-            assert_eq!(node(&out, role, None), field, "the field kept its place and width {at}");
+            let after = (node(&out, egui::Role::TextInput, None), node(&out, egui::Role::MultilineTextInput, None));
+            assert_eq!(after, fields, "both fields kept their place and size {at}");
+            assert_eq!(h.editor.message_height, block, "the box kept its height {at}");
+            assert_eq!(vertical_lines(&out, description), guide, "the guide stayed {at}");
             assert_eq!((typed.0, typed.1), (hint.0, hint.1), "the letter sits where the placeholder was {at}");
             if role == egui::Role::MultilineTextInput {
                 assert_eq!(typed.2, hint.2, "the text wraps at the same width {at}");
             }
         }
     }
+}
+
+/// A point inside the field with `role`, a little in from its top left.
+fn fields_point(out: &Released, role: egui::Role) -> egui::Pos2 {
+    let field = node(out, role, None);
+    field.left_top() + egui::vec2(20., field.height().min(16.) / 2.)
 }
 
 /// A disabled Commit split button is grey as a whole: its chevron shares the action's
