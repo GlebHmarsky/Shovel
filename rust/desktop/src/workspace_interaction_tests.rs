@@ -65,6 +65,7 @@ pub(super) fn workspace() -> Workspace {
         activity_open: false,
         activity_all: false,
         auto_fetch: Default::default(),
+        lfs: Default::default(),
         settings_dialog: None,
         updater: Default::default(),
         external_tools_opened: false,

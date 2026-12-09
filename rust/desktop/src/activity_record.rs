@@ -58,6 +58,17 @@ pub(crate) fn synced(incoming: u64, outgoing: u64) -> String {
     }
 }
 
+/// What a Git LFS prune freed, from the store's size before and after it: "Freed 1.2 GB,
+/// 40 objects" or "Nothing to prune".
+pub(crate) fn lfs_pruned(before: shovel_core::lfs_prune::Size, after: shovel_core::lfs_prune::Size) -> String {
+    let objects = before.files.saturating_sub(after.files);
+    if objects == 0 {
+        return text("ActivityLfsNothing");
+    }
+    let freed = crate::lfs_status::size(before.bytes.saturating_sub(after.bytes));
+    strings::plural("ActivityLfsFreed", objects, &[&freed, &objects.to_string()])
+}
+
 /// What a push did, from `git push --porcelain`: "Pushed 3 commits", "1 new branch",
 /// "Already up to date". `count` counts the commits of a range "old..new".
 pub(crate) fn pushed(output: &str, mut count: impl FnMut(&str) -> Option<u64>) -> Option<String> {

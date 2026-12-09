@@ -1925,6 +1925,19 @@ pub fn install_icon_font(ctx: &egui::Context) {
     ctx.set_fonts(definitions);
 }
 
+/// Warning orange (the commit subject counter, the pushed warning, the toolbar's LFS warning).
+/// High contrast has no status colors, so it takes the full text color there.
+pub fn warning_color(ui: &egui::Ui) -> Color32 {
+    let palette = Palette::current(ui);
+    if palette.high_contrast {
+        palette.text
+    } else if ui.visuals().dark_mode {
+        Color32::from_rgb(0xF5, 0xA6, 0x23)
+    } else {
+        Color32::from_rgb(0xB3, 0x5F, 0x00)
+    }
+}
+
 /// Paints an icon centred on `center`. Fonts load off the UI thread, so until the icon font
 /// is installed this draws nothing rather than a placeholder box.
 pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, glyph: char, size: f32, color: Color32) {

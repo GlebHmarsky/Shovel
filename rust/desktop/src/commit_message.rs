@@ -426,17 +426,9 @@ fn pushed_warning(ui: &mut egui::Ui) {
     response.on_hover_text(tip);
 }
 
-/// Warning orange: the subject counter past 50 and the pushed warning. High contrast has no
-/// status colors, so it takes the full text color there.
+/// Warning orange: the subject counter past 50 and the pushed warning.
 fn warning_color(ui: &egui::Ui) -> egui::Color32 {
-    let palette = crate::workspace_style::Palette::current(ui);
-    if palette.high_contrast {
-        palette.text
-    } else if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(0xF5, 0xA6, 0x23)
-    } else {
-        egui::Color32::from_rgb(0xB3, 0x5F, 0x00)
-    }
+    crate::workspace_style::warning_color(ui)
 }
 
 /// What the message box did in this pass.

@@ -340,6 +340,8 @@ pub struct Controller {
     network_ended: Vec<PathBuf>,
     /// User commands that ended since the workspace last asked, for tab badges.
     finished: Vec<Finished>,
+    /// Where a Git LFS prune ended since the workspace last asked: its store's status is stale.
+    lfs_pruned: Vec<PathBuf>,
     /// Refused pushes whose failure window offers Force push (with lease)….
     force_offers: Vec<force_push::Offer>,
     /// Offers for Local Changes runs not recorded yet, by scheduler request.
@@ -388,6 +390,7 @@ impl Default for Controller {
             removed_worktrees: vec![],
             network_ended: vec![],
             finished: vec![],
+            lfs_pruned: vec![],
             force_offers: vec![],
             owned_offers: vec![],
             force_request: None,
@@ -755,12 +758,31 @@ impl Controller {
         std::mem::take(&mut self.finished)
     }
 
+    /// Repositories where a Git LFS prune ended since the last call.
+    pub fn take_lfs_pruned(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.lfs_pruned)
+    }
+
+    /// The newest Activity entry's label and result line.
+    #[cfg(test)]
+    pub(crate) fn last_result(&self) -> Option<(&'static str, Option<&str>)> {
+        self.runs.last().map(|run| (run.label, run.result.as_deref()))
+    }
+
+    /// A Git LFS prune waits or runs in `path`.
+    pub fn lfs_pruning(&self, path: &Path) -> bool {
+        self.runs.iter().any(|run| !run.done && run.label == "RepositoryLfsPrune" && crate::Workspace::same_path(&run.path, path))
+    }
+
     /// Stamps entries that just ended with their time and ending, then keeps the newest 128.
     fn trim_finished(&mut self) {
         let now = Utc::now();
         for run in self.runs.iter_mut().filter(|run| run.done && run.ended.is_none()) {
             if !run.background && matches!(run.label, "Pull" | "Push" | "Sync" | "ForcePushRun" | "CommitAndPush") {
                 self.network_ended.push(run.path.clone());
+            }
+            if run.label == "RepositoryLfsPrune" {
+                self.lfs_pruned.push(run.path.clone());
             }
             run.ended = Some(now);
             let ending = *run.ending.get_or_insert(if run.show_failure { Ending::Failed } else { Ending::Succeeded });

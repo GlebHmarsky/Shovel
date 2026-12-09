@@ -29,6 +29,7 @@ pub(super) enum Item {
     LfsInstall,
     LfsFetch,
     LfsPull,
+    LfsPrune,
     LfsPattern(bool),
     Tool(&'static str),
 }
@@ -61,6 +62,7 @@ impl Item {
             Self::LfsInstall => "RepositoryLfsInstall",
             Self::LfsFetch => "RepositoryLfsFetch",
             Self::LfsPull => "RepositoryLfsPull",
+            Self::LfsPrune => "RepositoryLfsPrune",
             Self::LfsPattern(true) => "RepositoryLfsTrack",
             Self::LfsPattern(false) => "RepositoryLfsUntrack",
             Self::Tool("Explorer") => "RepositoryOpenExplorer",
@@ -83,7 +85,7 @@ impl Item {
             Self::Branch => MenuIcon::action("BranchToolbar"),
             Self::Tag => Some(MenuIcon::glyph(icon::TAG)),
             Self::Worktree => Some(MenuIcon::Icon(Icon::Worktree)),
-            Self::PruneWorktrees => Some(MenuIcon::glyph(icon::BROOM)),
+            Self::PruneWorktrees | Self::LfsPrune => Some(MenuIcon::glyph(icon::BROOM)),
             // The toolbar's Console and Open In buttons.
             Self::Tool("Explorer") => Some(MenuIcon::glyph(icon::ARROW_BEND_UP_RIGHT)),
             Self::Tool(_) => Some(MenuIcon::glyph(icon::TERMINAL_WINDOW)),
@@ -146,7 +148,7 @@ impl Workspace {
             || self.repository_dialog.is_some() || self.rebase_editor.is_some()
     }
 
-    fn repository_menu_unavailable(&self, item: Item) -> Option<&'static str> {
+    pub(super) fn repository_menu_unavailable(&self, item: Item) -> Option<&'static str> {
         let Some(tab) = self.tabs.get(self.selected) else {
             return Some("RepositorySelectFirst");
         };
@@ -205,6 +207,12 @@ impl Workspace {
                 Some(targets) if targets.is_empty() => return Some("WorktreePruneNothing"),
                 Some(_) => {}
             }
+        }
+        // The last background check found no local LFS objects: nothing to prune.
+        if matches!(item, Item::LfsPrune)
+            && self.settings.repository_lfs_check(&tab.path).is_some_and(|record| record.on_disk == 0)
+        {
+            return Some("LfsPruneNoObjects");
         }
         if matches!(item, Item::Network(_) | Item::LfsFetch | Item::LfsPull)
             && snapshot.remotes.is_empty()
@@ -289,6 +297,7 @@ impl Workspace {
                 Item::LfsInstall,
                 Item::LfsFetch,
                 Item::LfsPull,
+                Item::LfsPrune,
                 Item::LfsPattern(true),
                 Item::LfsPattern(false),
             ] {
@@ -397,6 +406,7 @@ impl Workspace {
                     Item::LfsInstall => Some(Action::LfsInstall),
                     Item::LfsFetch => Some(Action::LfsFetch),
                     Item::LfsPull => Some(Action::LfsPull),
+                    Item::LfsPrune => Some(Action::LfsPrune),
                     _ => None,
                 };
                 if let Some(action) = action

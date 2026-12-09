@@ -17,6 +17,8 @@ fn phase(title: &str) -> Option<(f32, f32)> {
         "resolving deltas" => (0.85, 0.95),
         "updating files" | "checking out files" => (0.95, 1.),
         "downloading lfs objects" | "uploading lfs objects" => (0., 1.),
+        // Git LFS prune, after its scan.
+        "deleting objects" => (0., 1.),
         _ => return None,
     })
 }
@@ -25,6 +27,15 @@ fn phase(title: &str) -> Option<(f32, f32)> {
 /// counts that phase. Lines that are not Git's own progress (remote messages, errors) are `None`.
 pub fn parse_progress(line: &str) -> Option<(String, Option<f32>)> {
     let line = line.trim();
+    // Git LFS prune's scan, "8 local objects, 2 retained": a step without a known end.
+    if let Some((local, retained)) = line.trim_end_matches(", done.").split_once(", ")
+        && local.split_once(' ').is_some_and(|(count, rest)| {
+            !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()) && rest.starts_with("local object")
+        })
+        && retained.ends_with(" retained")
+    {
+        return Some((line.to_owned(), None));
+    }
     let line = line.strip_prefix("remote:").map_or(line, str::trim_start);
     let (title, rest) = line.split_once(": ")?;
     let rest = rest.trim_start();

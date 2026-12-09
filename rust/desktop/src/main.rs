@@ -32,6 +32,7 @@ mod history_rows;
 mod history_view;
 mod image_diff;
 mod historical_files;
+mod lfs_status;
 mod management;
 mod numbers;
 mod operations;

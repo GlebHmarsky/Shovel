@@ -53,6 +53,8 @@ pub mod force_push;
 #[cfg(windows)]
 mod lfs;
 #[cfg(windows)]
+pub mod lfs_prune;
+#[cfg(windows)]
 mod line_staging;
 #[cfg(windows)]
 pub mod network;

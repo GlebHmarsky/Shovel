@@ -1,9 +1,11 @@
 //! Compatible settings with independent Rust storage. Unknown baseline fields
 //! are retained so importing settings cannot silently discard existing choices.
 mod avatars;
+mod lfs_checks;
 mod network_buttons;
 mod sidebar_sections;
 pub use avatars::{AvatarPreferences, AvatarProvider, avatar_website};
+pub use lfs_checks::{LFS_ALWAYS_SHOW, LfsCheckRecord, REPOSITORY_LFS_CHECKS};
 pub use network_buttons::REPOSITORY_NETWORK_BUTTONS;
 pub use sidebar_sections::SIDEBAR_SECTIONS;
 use crate::updates::{Channel, PRODUCT};
@@ -220,6 +222,7 @@ impl Settings {
         }
         self.normalize_sidebar_sections();
         self.normalize_repository_network_buttons();
+        self.normalize_lfs_checks();
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, SettingsError> {

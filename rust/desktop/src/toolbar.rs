@@ -237,11 +237,25 @@ impl Workspace {
                         // The header block: centered in the window and CONTEXT_MAX_WIDTH wide
                         // where that fits between the actions on either side. The update card's
                         // slot is kept even without an update, so an offer never moves the block.
+                        // The LFS bar sits between that slot and the block; without an offer it
+                        // takes the slot's room first, so the block moves only for the rest.
                         let left = ui.next_widget_position().x;
                         let trailing_id = ui.scope_id().with("toolbar-trailing");
                         let trailing = ui.ctx().data(|d| d.get_temp::<f32>(trailing_id)).unwrap_or(TRAILING_GUESS);
                         let right = ui.max_rect().right() - trailing;
-                        let update_slot = updater::UPDATE_CARD_WIDTH + 6.;
+                        let offer = self.updater.available_version(self.settings.channel());
+                        let lfs = self.tabs.get(self.selected).and_then(|tab| {
+                            let refusal = if self.operations.lfs_pruning(&tab.path) {
+                                Some("LfsPruneRunning")
+                            } else {
+                                self.repository_menu_unavailable(repository_menu::Item::LfsPrune)
+                            };
+                            lfs_status::bar(&self.settings, &tab.path, refusal)
+                        });
+                        let lfs_width = lfs.as_ref().map_or(0., |bar| lfs_status::width(ui, bar));
+                        let card = if offer.is_some() || lfs.is_none() { updater::UPDATE_CARD_WIDTH } else { 0. };
+                        let update_slot = (card + 6. + lfs_width + if lfs.is_some() { 4. } else { 0. })
+                            .max(updater::UPDATE_CARD_WIDTH + 6.);
                         let center = ui.max_rect().center().x;
                         let centered_room = 2. * (center - left - update_slot).min(right - center);
                         let context_width = centered_room
@@ -252,11 +266,23 @@ impl Workspace {
                             .min(right - context_width)
                             .max(left + update_slot);
                         ui.add_space((context_left - update_slot - left).max(0.));
-                        let offer = self.updater.available_version(self.settings.channel());
-                        let (update_rect, _) = ui.allocate_exact_size(
-                            egui::vec2(updater::UPDATE_CARD_WIDTH, workspace_style::TOOLBAR_HEIGHT),
+                        let (slot_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(update_slot - 6., workspace_style::TOOLBAR_HEIGHT),
                             egui::Sense::hover(),
                         );
+                        // Right-aligned against the block: [update card] [LFS bar] block.
+                        let lfs_rect = egui::Rect::from_min_max(
+                            egui::pos2(slot_rect.right() - lfs_width, slot_rect.top()),
+                            slot_rect.right_bottom(),
+                        );
+                        let update_rect = egui::Rect::from_min_size(
+                            egui::pos2(
+                                if lfs.is_some() { lfs_rect.left() - 4. - updater::UPDATE_CARD_WIDTH } else { slot_rect.left() },
+                                slot_rect.top(),
+                            ),
+                            egui::vec2(updater::UPDATE_CARD_WIDTH, workspace_style::TOOLBAR_HEIGHT),
+                        );
+                        let prune = lfs.as_ref().is_some_and(|bar| lfs_status::show(ui, lfs_rect, bar));
                         if offer.is_some() {
                             let mut slot = ui.new_child(
                                 egui::UiBuilder::new()
@@ -271,6 +297,9 @@ impl Workspace {
                             {
                                 self.updater.start_update(&ctx);
                             }
+                        }
+                        if prune {
+                            self.invoke_repository_item(repository_menu::Item::LfsPrune, &ctx);
                         }
                         ui.add_space(2.);
                         let context_response = egui::Frame::new()
