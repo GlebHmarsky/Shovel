@@ -44,7 +44,30 @@ impl Harness {
         }
         self.render(vec![press(false, at(to))]).drop_without_applying_deltas();
     }
-    fn lines_diff(&mut self, expected: &str) {
+    /// Clicks the gutter (line numbers) of the diff line `label`, which selects that whole line.
+    fn gutter(&mut self, label: &str) {
+        let row = self.bounds(label, false);
+        let at = egui::pos2(row.left() + 3., row.center().y);
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        self.render(vec![egui::Event::PointerMoved(at)]).drop_without_applying_deltas();
+        self.render(vec![press(true)]).drop_without_applying_deltas();
+        self.render(vec![press(false)]).drop_without_applying_deltas();
+    }
+    /// The index's patch against HEAD from its first hunk header, as `git diff --cached` prints it.
+    fn cached(&self) -> String {
+        let diff = self.git(&["diff", "--cached", "--", "lines.txt"]);
+        diff.find("@@").map_or(String::new(), |start| diff[start..].to_owned())
+    }
+    /// Waits for a settled diff of the shown file that has (or, with `!present`, lacks) a `kind` line `text`.
+    fn diff_line(&mut self, kind: shovel_core::diff::LineKind, text: &str, present: bool) {
+        let text = text.to_owned();
+        self.until(move |e| {
+            e.diff_current
+                && !e.busy
+                && !e.loading
+                && e.diff.as_ref().is_some_and(|diff| diff.lines.iter().any(|line| line.kind == kind && line.text == text) == present)
+        });
+    }    fn lines_diff(&mut self, expected: &str) {
         let expected = expected.to_owned();
         self.until(move |e| {
             e.diff_current
@@ -82,7 +105,7 @@ fn a_hovered_block_and_partly_picked_lines_stage_and_discard_exactly_those_lines
     h.click("Unstaged · Modified · lines.txt");
     h.lines_diff("delta two");
     h.pick("Line 5 added: delta two", 2, 5);
-    h.press(&text("LineStage"));
+    h.press(&text("LineStageOne"));
     // The diff updates as soon as Git finishes: "delta two" is no longer an unstaged change.
     h.until(|e| {
         !e.busy
@@ -98,7 +121,7 @@ fn a_hovered_block_and_partly_picked_lines_stage_and_discard_exactly_those_lines
     h.click("Unstaged · Modified · lines.txt");
     h.lines_diff("epsilon");
     h.pick("Line 6 added: epsilon", 1, 3);
-    h.press(&text("LineDiscard"));
+    h.press(&text("LineDiscardOne"));
     assert!(h.editor.line_discard.is_some());
     let out = h.render(vec![]);
     let names = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
@@ -114,7 +137,7 @@ fn a_hovered_block_and_partly_picked_lines_stage_and_discard_exactly_those_lines
     assert_eq!(fs::read_to_string(&file).unwrap(), changed, "Escape keeps the file");
 
     // The selection survives the review; Enter on its Discard removes only that line.
-    h.press(&text("LineDiscard"));
+    h.press(&text("LineDiscardOne"));
     let buttons = |h: &mut Harness| {
         let out = h.render(vec![]);
         let count = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
@@ -131,4 +154,51 @@ fn a_hovered_block_and_partly_picked_lines_stage_and_discard_exactly_those_lines
     // lines.txt left Unstaged: the next file there takes the focus, with its own diff.
     h.until(|e| e.diff_current);
     assert_eq!(h.editor.displayed_file, Some((Group::Unstaged, "one.txt".into())));
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_gutter_click_stages_and_unstages_one_removed_and_one_added_line() {
+    use shovel_core::diff::LineKind::Removed;
+    let mut h = Harness::new();
+    let file = h.editor.path.join("lines.txt");
+    fs::write(&file, "alpha\nbeta\ngamma\n").unwrap();
+    h.git(&["add", "lines.txt"]);
+    h.git(&["commit", "-m", "lines"]);
+    let changed = "alpha\nBETA\ngamma\n";
+    fs::write(&file, changed).unwrap();
+    h.refresh();
+    h.until(|e| !e.loading && e.current_context().is_some_and(|c| c.change(Group::Unstaged, "lines.txt").is_some()));
+    h.click("Unstaged · Modified · lines.txt");
+    h.lines_diff("BETA");
+
+    // The removed line alone: "beta" leaves the index, "BETA" is not added.
+    h.gutter("Line 2 removed: beta");
+    h.press(&text("LineStageOne"));
+    h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Staged, "lines.txt").is_some()));
+    assert_eq!(h.cached(), "@@ -1,3 +1,2 @@\n alpha\n-beta\n gamma");
+    assert_eq!(h.git(&["show", ":lines.txt"]), "alpha\ngamma");
+
+    // Then the added line alone: the index matches the worktree.
+    h.click("Unstaged · Modified · lines.txt");
+    h.diff_line(Removed, "beta", false);
+    h.gutter("Line 2 added: BETA");
+    h.press(&text("LineStageOne"));
+    h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Unstaged, "lines.txt").is_none()));
+    assert_eq!(h.cached(), "@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma");
+
+    // Unstaging the removed line alone puts "beta" back and keeps "BETA" staged.
+    h.click("Staged · Modified · lines.txt");
+    h.diff_line(Removed, "beta", true);
+    h.gutter("Line 2 removed: beta");
+    h.press(&text("LineUnstageOne"));
+    h.diff_line(Removed, "beta", false);
+    assert_eq!(h.cached(), "@@ -1,3 +1,4 @@\n alpha\n beta\n+BETA\n gamma");
+
+    // Unstaging the added line alone leaves nothing staged; the worktree never changed.
+    h.gutter("Line 3 added: BETA");
+    h.press(&text("LineUnstageOne"));
+    h.until(|e| !e.busy && e.current_context().is_some_and(|c| c.change(Group::Staged, "lines.txt").is_none()));
+    assert_eq!(h.cached(), "");
+    assert_eq!(fs::read_to_string(&file).unwrap(), changed);
 }

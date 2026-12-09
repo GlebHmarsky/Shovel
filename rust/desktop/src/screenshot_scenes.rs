@@ -63,6 +63,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-stashing", size: WINDOW, build: local_changes_stashing },
     Scene { name: "history-committing", size: WINDOW, build: history_committing },
     Scene { name: "local-changes-hunk-hover", size: WINDOW, build: local_changes_hunk_hover },
+    Scene { name: "local-changes-line-select", size: WINDOW, build: local_changes_line_select },
     Scene { name: "local-changes-line-pick", size: WINDOW, build: local_changes_line_pick },
     Scene { name: "commit-window", size: WINDOW, build: commit_window },
     Scene { name: "conflict", size: WINDOW, build: conflict },
@@ -908,10 +909,23 @@ fn send(delay: u32) {
     repo
 }
 
-/// The pointer on a block of changes: the block is outlined and offers Stage and Discard.
+/// The pointer on a block of changes: the solid block offers Stage and Discard.
 fn local_changes_hunk_hover(shot: &mut Shot) {
     let repo = hunk_diff(shot);
     shot.hover = Some("Line 8 added:".into());
+    shot.keep(repo);
+}
+
+/// A click on the numbers of one removed line inside a block: just that line is selected
+/// and offers Stage line and Discard line.
+fn local_changes_line_select(shot: &mut Shot) {
+    let repo = hunk_diff(shot);
+    let row = shot.find(|node| node.label().is_some_and(|label| label.starts_with("Line 7 removed:"))).expect("the diff line");
+    let at = egui::pos2(row.left() + 3., row.center().y);
+    let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    shot.paint(vec![egui::Event::PointerMoved(at)]);
+    shot.paint(vec![press(true)]);
+    shot.paint(vec![press(false)]);
     shot.keep(repo);
 }
 

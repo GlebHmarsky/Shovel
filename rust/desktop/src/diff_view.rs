@@ -238,6 +238,8 @@ struct Grid<'a> {
     left: f32,
     half: f32,
     gap: f32,
+    /// The monospace character width.
+    advance: f32,
 }
 impl Grid<'_> {
     fn row_at(&self, y: f32) -> usize {
@@ -250,6 +252,23 @@ impl Grid<'_> {
     /// The column under `x`: `None` in the unified layout.
     fn side_at(&self, x: f32) -> Option<bool> {
         self.pairs.map(|_| x >= self.left + self.half + self.gap / 2.)
+    }
+    /// The changed line whose gutter (its numbers and marker) is under `pos`: clicking there
+    /// selects that whole line for line staging.
+    fn gutter(&self, pos: egui::Pos2) -> Option<usize> {
+        if pos.y < self.row_top(self.first) || pos.y >= self.row_top(self.rows) {
+            return None;
+        }
+        let row = self.row_at(pos.y);
+        let side = self.side_at(pos.x);
+        if self.pairs.is_some_and(|pairs| pairs[row].shared) {
+            return None;
+        }
+        let i = line_at(self.pairs, row, side).filter(|i| changed_kind(self.lines[*i].kind))?;
+        let cell = if side == Some(true) { self.left + self.half + self.gap } else { self.left };
+        // `line_style` puts "old new ± " (unified) or "number ± " (one side) before the text.
+        let chars = if side.is_some() { self.digits + 3 } else { 2 * self.digits + 4 };
+        (pos.x >= cell && pos.x < cell + TEXT_INSET + chars as f32 * self.advance).then_some(i)
     }
     /// The character of `row`'s text on `side` nearest to `x`.
     fn point(&self, ui: &egui::Ui, row: usize, side: Option<bool>, x: f32) -> TextPoint {
@@ -447,16 +466,25 @@ impl View {
             return None;
         }
         let font = self.font_size.clamp(9., 24.);
-        let spacing = ui.spacing().item_spacing;
-        let height = font + 6.;
+        // Rows touch: consecutive changed lines read as one solid block with no seams.
+        let spacing = egui::vec2(ui.spacing().item_spacing.x, 0.);
+        // Whole physical pixels, so every row boundary falls on the same pixel edge.
+        let height = ((font + 6.) * ui.pixels_per_point()).round() / ui.pixels_per_point();
         let width = ui.available_width().max(250.);
         let digits = lines.iter().filter_map(|line| line.old.max(line.new)).max().unwrap_or(0).to_string().len().max(2);
+        let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&egui::FontId::monospace(font), '0'));
+        // Byte lengths: never shorter than the text, so every background reaches past the longest line.
+        let longest = lines.iter().map(|line| line.text.len()).max().unwrap_or(0);
         let half = if pairs.is_some() {
-            let chars = lines.iter().map(|line| line.text.len()).max().unwrap_or(0) + digits + 6;
-            let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&egui::FontId::monospace(font), '0'));
-            ((width - spacing.x) / 2.).max(chars as f32 * advance + 8.)
+            ((width - spacing.x) / 2.).max((longest + digits + 6) as f32 * advance + 8.)
         } else {
             0.
+        };
+        // Full-width rows share one width, so backgrounds stay whole when scrolled sideways.
+        let full = if pairs.is_some() {
+            width.max(2. * half + spacing.x)
+        } else {
+            width.max((longest + 2 * digits + 4) as f32 * advance + TEXT_INSET + 8.)
         };
         let rows = pairs.as_ref().map_or(lines.len(), Vec::len);
         // Line staging addresses `diff.lines`; the body starts at the first hunk.
@@ -496,6 +524,8 @@ impl View {
             scroll = scroll.vertical_scroll_offset(row as f32 * (height + spacing.y));
         }
         let paired = pairs.is_some();
+        // show_rows strides by the item spacing it finds here; it is restored after.
+        let row_spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, spacing.y);
         scroll.show_rows(ui, height, rows, |ui, range| {
             self.navigation.visible = range.clone();
             let clip = ui.clip_rect();
@@ -511,6 +541,7 @@ impl View {
                 left: ui.cursor().left(),
                 half,
                 gap: spacing.x,
+                advance,
             };
             // One surface under all rows takes the presses and drags that pick text.
             let surface = ui.interact(clip, ui.scope_id().with("diff-text"), egui::Sense::CLICK | egui::Sense::DRAG);
@@ -538,14 +569,14 @@ impl View {
                         let picked = picks
                             .filter(|text| side.is_none() || text.side == side)
                             .and_then(|text| text.columns(index, line.text.chars().count()));
-                        row(ui, line, side, font, width, digits, mark, picked);
+                        row(ui, line, side, font, height, width, digits, mark, picked);
                     };
                     let Some(pair) = pairs.as_ref().map(|pairs| &pairs[index]) else {
-                        line_row(ui, index, None, width);
+                        line_row(ui, index, None, full);
                         return;
                     };
                     if pair.shared {
-                        line_row(ui, pair.old.unwrap(), None, width);
+                        line_row(ui, pair.old.unwrap(), None, full);
                     } else {
                         for (side, line) in [(false, pair.old), (true, pair.new)] {
                             if let Some(i) = line {
@@ -558,7 +589,6 @@ impl View {
                 });
             }
             let Some(actions) = actions else { return };
-            let palette = crate::workspace_style::Palette::current(ui);
             let span = |rows: std::ops::Range<usize>| {
                 egui::Rect::from_x_y_ranges(clip.x_range(), grid.row_top(rows.start)..=grid.row_top(rows.end) - spacing.y)
             };
@@ -574,22 +604,18 @@ impl View {
                 if first <= last {
                     let place = span(first..last + 1);
                     taken = Some(first);
-                    command = command.or(block_buttons(ui, place, clip, height, actions, false));
+                    let count = self.selection.lines.len();
+                    command = command.or(block_buttons(ui, place, clip, height, actions, Some(count)));
                 }
             }
             if let Some(block) = hovered.map(|index| &blocks[index]) {
+                // No outline: the block's own solid background shows what its buttons take.
                 let place = span(block.rows.clone());
-                ui.painter().with_clip_rect(clip).rect_stroke(
-                    place,
-                    f32::from(crate::workspace_style::radius::SMALL),
-                    egui::Stroke::new(1., palette.accent),
-                    egui::StrokeKind::Inside,
-                );
                 // A block holding selected lines offers the selection's buttons instead.
                 let holds_selection = block.lines.iter().any(|line| self.selection.contains(line + offset));
                 if !holds_selection
                     && taken != Some(block.rows.start)
-                    && let Some(chosen) = block_buttons(ui, place, clip, height, actions, true)
+                    && let Some(chosen) = block_buttons(ui, place, clip, height, actions, None)
                 {
                     // The block becomes the selection, so the review and the result show it.
                     self.selection.select(block.lines.iter().map(|line| line + offset));
@@ -597,15 +623,17 @@ impl View {
                 }
             }
             if !self.selection.lines.is_empty() {
+                let count = self.selection.lines.len();
                 crate::context_menu::show_icons(&surface, |ui| {
                     use crate::workspace_style::MenuIcon;
                     for (choice, key) in actions.commands(false) {
+                        let label = command_label(key, Some(count));
                         // Discard is the destructive one and always comes last.
                         let item = if matches!(choice, LineCommand::Discard) {
                             crate::context_menu::separator(ui);
-                            crate::context_menu::icon_danger_item(ui, MenuIcon::item(key), text(key), None, actions.enabled)
+                            crate::context_menu::icon_danger_item(ui, MenuIcon::item(key), label, None, actions.enabled)
                         } else {
-                            crate::context_menu::icon_item(ui, MenuIcon::item(key), text(key), None, actions.enabled)
+                            crate::context_menu::icon_item(ui, MenuIcon::item(key), label, None, actions.enabled)
                         };
                         if item.clicked() {
                             command = Some(choice);
@@ -614,6 +642,7 @@ impl View {
                 });
             }
         });
+        ui.spacing_mut().item_spacing.y = row_spacing;
         let copy = ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Copy)));
         if copy
             && self.selection.armed
@@ -658,7 +687,37 @@ impl View {
         if pressed {
             selection.armed = surface.hovered();
         }
-        if pressed
+        // A changed line's gutter (its numbers and marker) picks that whole line: a click selects
+        // just it, Ctrl adds or removes it, Shift extends from the anchor over changed lines.
+        let gutter = focus
+            .filter(|_| surface.hovered() && !selection.dragging)
+            .and(ui.ctx().pointer_interact_pos())
+            .and_then(|pos| grid.gutter(pos))
+            .map(|i| i + offset);
+        if gutter.is_some() && !down {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if let Some(line) = gutter.filter(|_| pressed) {
+            selection.text = None;
+            selection.keyboard = false;
+            match selection.anchor {
+                _ if modifiers.command => {
+                    if !selection.lines.remove(&line) {
+                        selection.lines.insert(line);
+                    }
+                    selection.anchor = Some(line);
+                }
+                Some(anchor) if modifiers.shift => {
+                    let changed = |l: &usize| l.checked_sub(offset).and_then(|i| grid.lines.get(i)).is_some_and(|l| changed_kind(l.kind));
+                    selection.lines = (anchor.min(line)..=anchor.max(line)).filter(changed).collect();
+                }
+                _ => selection.select([line]),
+            }
+            selection.cursor = Some(line);
+            if let Some(focus) = focus {
+                ui.memory_mut(|memory| memory.request_focus(focus));
+            }
+        } else if pressed
             && surface.hovered()
             && let Some(pos) = ui.ctx().pointer_interact_pos()
         {
@@ -790,9 +849,23 @@ impl View {
         (true, command)
     }
 }
-/// The Stage / Unstage / Discard buttons in the top-right corner of `place` (a block or a
-/// selection), slightly inset and kept inside the visible part of the diff.
-fn block_buttons(ui: &mut egui::Ui, place: egui::Rect, clip: egui::Rect, height: f32, actions: LineActions, block: bool) -> Option<LineCommand> {
+/// What a command's button or menu item says: for `selected` lines "Stage line" or "Stage
+/// lines" by their count, for a hovered block (`None`) just "Stage".
+fn command_label(key: &str, selected: Option<usize>) -> String {
+    if selected == Some(1) { text(&format!("{key}One")) } else { text(key) }
+}
+/// The Stage / Unstage / Discard buttons in the top-right corner of `place`: a hovered block,
+/// or with `selected` the count of selected lines, slightly inset and kept inside the visible
+/// part of the diff.
+fn block_buttons(
+    ui: &mut egui::Ui,
+    place: egui::Rect,
+    clip: egui::Rect,
+    height: f32,
+    actions: LineActions,
+    selected: Option<usize>,
+) -> Option<LineCommand> {
+    let block = selected.is_none();
     let top = place.top().max(clip.top()) + 3.;
     if top + height > clip.bottom() || top >= place.bottom() {
         return None;
@@ -810,7 +883,7 @@ fn block_buttons(ui: &mut egui::Ui, place: egui::Rect, clip: egui::Rect, height:
     let commands = actions.commands(block).collect::<Vec<_>>();
     // Right to left: the last is laid out first so the primary command reads first.
     for (command, key) in commands.into_iter().rev() {
-        let label = RichText::new(text(key)).size(crate::workspace_style::type_scale::SMALL);
+        let label = RichText::new(command_label(key, selected)).size(crate::workspace_style::type_scale::SMALL);
         let label = if command == LineCommand::Discard && !palette.high_contrast { label.color(palette.diff_removed_text) } else { label };
         // Sensing drags too keeps a press on the button from starting a text pick underneath.
         let button = egui::Button::new(label)
@@ -994,14 +1067,16 @@ fn file_icon(ui: &mut egui::Ui, palette: &crate::workspace_style::Palette) {
     crate::workspace_style::paint_icon(ui, rect.center(), crate::workspace_style::icon::FILE, 16., palette.muted);
 }
 
-/// One painted line. `picked` is the range of its text's characters picked with the mouse
-/// and whether the pick runs past its end.
+/// One painted line, `height` tall: its background fills the whole row box, so consecutive
+/// changed lines join into one solid block. `picked` is the range of its text's characters
+/// picked with the mouse and whether the pick runs past its end.
 #[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut egui::Ui,
     line: &Line,
     side: Option<bool>,
     font: f32,
+    height: f32,
     width: f32,
     digits: usize,
     mark: Option<Mark>,
@@ -1021,7 +1096,7 @@ fn row(
     let galley = ui.painter().layout_no_wrap(label, egui::FontId::monospace(font), color);
     let width = if side.is_none() { width.max(galley.size().x + 8.) } else { width };
     // The diff's surface takes presses and drags; the line cursor's holder takes keyboard focus.
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, font + 6.), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     match mark {
         Some(mark) => {
             response.widget_info(|| {
@@ -1112,7 +1187,8 @@ pub(super) fn settings_preview(ui: &mut egui::Ui, paired: bool, font: f32) {
             egui::ScrollArea::horizontal()
                 .id_salt("settings-diff-sample")
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(4., 1.);
+                    // Rows touch, as in a real diff.
+                    ui.spacing_mut().item_spacing = egui::vec2(4., 0.);
                     let cell = |ui: &mut egui::Ui, line: &Line, side, width| {
                         let (label, color, fill) = line_style(ui, line, side, 1);
                         let label = RichText::new(label).monospace().size(font).color(color);
