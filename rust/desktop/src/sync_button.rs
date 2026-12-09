@@ -409,7 +409,7 @@ impl Controller {
                 // What the button does; its color and spoken state say where things stand.
                 None => text("SyncTip"),
             };
-            // Running (Sync, or a Pull or Push it stands for): greyed with its spinner, and
+            // Running (Sync, or any transfer here, which it stands for): greyed with its spinner, and
             // its menu too, until the run ends, fails or stops for the user.
             let running = state == SyncState::Running;
             let enabled = available && !running && publish.is_none_or(|s| !s.remotes.is_empty());
@@ -596,8 +596,9 @@ impl Controller {
         let before = forms.clone();
         let mut submitted = false;
         let mut close = false;
-        // A Sync, Pull or Push already waiting or running here would refuse this one.
+        // Any transfer already waiting or running here would refuse this one.
         let busy = self.busy(NetworkAction::Sync, &snapshot.worktree);
+        let busy_tip = busy.then(|| self.busy_tip(NetworkAction::Sync, &snapshot.worktree, scheduler));
         let ready = git.is_some() && !busy;
         let (_, dismissed) = workspace_style::show_dialog(
             ctx,
@@ -629,10 +630,9 @@ impl Controller {
                     } else {
                         ui.add_enabled(false, egui::Button::new(label).min_size(size))
                     };
-                    let primary = if busy {
-                        primary.on_disabled_hover_text(NetworkAction::Sync.running_tip())
-                    } else {
-                        primary
+                    let primary = match &busy_tip {
+                        Some(tip) => primary.on_disabled_hover_text(tip),
+                        None => primary,
                     };
                     let cancel = ui.add(egui::Button::new(text("CancelOperation")).min_size(size));
                     (primary, cancel)

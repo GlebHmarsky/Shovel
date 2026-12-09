@@ -624,13 +624,8 @@ impl Workspace {
             self.operations.record_owned(path, activity);
         }
         let mut changed = self.operations.poll(ctx);
-        for path in self.operations.take_network_ended() {
-            for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
-                if tab.matches_path(&path) {
-                    tab.divergence.settle();
-                }
-            }
-        }
+        // Automatic fetch brings its own counts for tabs not shown (`tab_markers::record_fetch`).
+        let mut fetched = vec![];
         // Before the refreshes below, which would reread a removed worktree's folder.
         for path in self.operations.take_removed_worktrees() {
             self.forget_worktree(&path, ctx);
@@ -659,6 +654,7 @@ impl Workspace {
         ) {
             if result.succeeded {
                 changed.push(result.path.clone());
+                fetched.push(result.path.clone());
                 // Inactive tabs show these until their own comparison runs again.
                 for tab in self.tabs.iter().filter(|tab| Self::same_path(&tab.path, &result.path)) {
                     self.tab_markers.record_fetch(tab.id, result.counts.clone(), result.fetched_at);
@@ -744,6 +740,14 @@ impl Workspace {
                 );
             }
         }
+        // After Local Changes recorded its runs: a Commit and Push that ended this frame counts.
+        for path in self.operations.take_network_ended() {
+            for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
+                if tab.matches_path(&path) {
+                    tab.divergence.settle();
+                }
+            }
+        }
         let common: Vec<_> = self
             .tabs
             .iter()
@@ -775,17 +779,30 @@ impl Workspace {
             view.poll(ctx, &self.scheduler);
         }
         self.own_runs_ended(&changed, ctx);
+        let mut compared = vec![];
         for path in changed {
             if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
                 self.tab_markers.invalidate(self.tabs[index].id);
                 if index == self.selected {
                     self.refresh_at(index, ctx);
                 } else {
-                    self.tabs[index].refresh_again = true;
-                    self.tabs[index].view.stale = true;
-                    self.tabs[index].divergence.mark_stale();
-                    self.tabs[index].remotes.invalidate();
-                    self.tabs[index].sidebar.invalidate();
+                    let tab = &mut self.tabs[index];
+                    tab.refresh_again = true;
+                    tab.view.stale = true;
+                    tab.divergence.mark_stale();
+                    tab.remotes.invalidate();
+                    tab.sidebar.invalidate();
+                    // History waits until the tab is shown; its counts, which the tab strip
+                    // shows, are compared again now (the shown tab's come with its read).
+                    if !compared.contains(&tab.id)
+                        && !fetched.iter().any(|fetched| tab.matches_path(fetched))
+                        && !self.closing
+                        && let (Some(git), Some(snapshot)) = (&self.git, tab.observed_snapshot())
+                    {
+                        let worktree = snapshot.worktree.clone();
+                        tab.divergence.refresh(git.clone(), worktree, ctx, &self.read_workers);
+                        compared.push(tab.id);
+                    }
                 }
             } else if let Some(owner) = self
                 .retained_tabs

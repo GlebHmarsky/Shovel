@@ -742,6 +742,74 @@ fn a_failure_explained_inline_ends_failed_without_the_failure_window() {
     assert_eq!(endings, [(false, Some(Ending::Failed)), (true, Some(Ending::Failed))]);
 }
 
+/// A Commit and Push from Local Changes greys Fetch, Pull, Push and Sync in its repository until
+/// it ends, though its commit is already pushed (nothing left to push); none shows a spinner of
+/// its own, and the greyed buttons name what they wait for.
+#[test]
+fn a_push_from_local_changes_greys_every_network_button_until_it_ends() {
+    use shovel_core::settings::{NETWORK_BUTTONS, SEPARATE_BUTTONS, SYNC_BUTTON};
+    let (_temporary, git, snapshot) = fixture_from("operations-upstream", |git, path| {
+        command(git, path, &["push", "--set-upstream", "origin", "main"]);
+    });
+    let path = snapshot.worktree.clone();
+    let scheduler = Scheduler::default();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut controller = Controller::default();
+    // Each toolbar button's (label, greyed), with the Sync button or with Pull and Push.
+    let toolbar = |controller: &mut Controller, buttons: &str| {
+        let mut settings = Settings::default();
+        settings.set(NETWORK_BUTTONS, serde_json::json!(buttons));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 400.))),
+                ..Default::default()
+            },
+            |ui| {
+                ui.horizontal(|ui| {
+                    controller.toolbar(ui, &mut settings, Some(&path), Some(&snapshot), Some(&git), &scheduler);
+                });
+            },
+        );
+        let nodes = output.platform_output.accesskit_update.take().unwrap().nodes;
+        output.drop_without_applying_deltas();
+        ["Fetch", "Pull", "Push", "Sync"]
+            .into_iter()
+            .filter_map(|label| {
+                let (_, node) = nodes.iter().find(|(_, node)| node.label() == Some(label) && node.role() == egui::Role::Button)?;
+                Some((label, node.is_disabled()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let activity = |done| crate::commit::OwnedActivity {
+        request: 7,
+        label: "CommitAndPush",
+        status: String::new(),
+        output: String::new(),
+        done,
+        failed: false,
+        reopen_commit: None,
+        inline: false,
+    };
+    let idle = [("Fetch", false), ("Pull", false), ("Push", false)];
+    assert_eq!(toolbar(&mut controller, SEPARATE_BUTTONS), idle);
+    assert_eq!(toolbar(&mut controller, SYNC_BUTTON), [("Fetch", false), ("Sync", false)]);
+    controller.record_owned(path.clone(), activity(false));
+    assert_eq!(toolbar(&mut controller, SEPARATE_BUTTONS), [("Fetch", true), ("Pull", true), ("Push", true)]);
+    assert_eq!(toolbar(&mut controller, SYNC_BUTTON), [("Fetch", true), ("Sync", true)]);
+    for action in [NetworkAction::Fetch, NetworkAction::Pull, NetworkAction::Push, NetworkAction::Sync] {
+        assert!(controller.busy(action, &path) && !controller.running(action, &path), "{action:?}");
+        let tip = strings::format("NetworkBusyFor", &[&text("CommitAndPush")]);
+        assert_eq!(controller.busy_tip(action, &path, &scheduler), tip);
+    }
+    assert!(!controller.busy(NetworkAction::Sync, Path::new("elsewhere")));
+    // A menu or shortcut cannot start one either.
+    assert!(controller.submit_default(Kind::Pull, &snapshot, git.clone(), &scheduler, &ctx).is_none());
+    controller.record_owned(path.clone(), activity(true));
+    assert_eq!(toolbar(&mut controller, SEPARATE_BUTTONS), idle);
+    assert_eq!(toolbar(&mut controller, SYNC_BUTTON), [("Fetch", false), ("Sync", false)]);
+}
+
 #[test]
 fn completed_activity_eviction_preserves_every_refresh_and_every_active_request() {
     let mut controller = Controller::default();
@@ -936,9 +1004,11 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
     let mut ops = Controller::default();
     let pull = Options::load(&Settings::default(), &snapshot, Kind::Pull);
     let pull = ops.submit(pull, &snapshot, git.clone(), &scheduler, &ctx).unwrap();
+    // The toolbar's Fetch is greyed while the Pull waits; the sidebar's Fetch of one remote queues.
     let mut fetch = Options::load(&Settings::default(), &snapshot, Kind::Fetch);
     fetch.all_remotes = true;
-    let fetch = ops.submit(fetch, &snapshot, git, &scheduler, &ctx).unwrap();
+    assert!(ops.submit(fetch, &snapshot, git.clone(), &scheduler, &ctx).is_none());
+    let fetch = ops.fetch_remote("origin", &snapshot, git, &scheduler, &ctx).unwrap();
     let (automatic, _) = scheduler.submit(
         snapshot.identity.fingerprint.clone(),
         common,
@@ -980,8 +1050,8 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
     };
     render(&mut ops, vec![]);
     let all = rows(&render(&mut ops, vec![]));
-    let fetching_all = format!("{} {}", text("Fetch"), text("HeaderAllRemotes"));
-    for shown in [text("RustAutomaticFetch"), "Pull 'origin/main'".into(), fetching_all.clone()] {
+    let fetching = strings::format("ActivityEntryTitle", &[&text("Fetch"), "origin"]);
+    for shown in [text("RustAutomaticFetch"), "Pull 'origin/main'".into(), fetching.clone()] {
         assert!(all.iter().any(|row| row.contains(&shown)), "{shown} in {all:?}");
     }
     // Background shows the waiting automatic fetch first; removing it leaves user work queued.
@@ -1023,7 +1093,8 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
     let stash = text("ActionTitleStashCreate");
     assert_eq!(header.waiting, Some(strings::format("HeaderWaitingFor", &["Pull", &stash])));
     assert_eq!(ops.busy_tip(NetworkAction::Pull, &snapshot.worktree, &scheduler), strings::format("WaitingForTip", &[&stash]));
-    assert_eq!(ops.busy_tip(NetworkAction::Push, &snapshot.worktree, &scheduler), NetworkAction::Push.running_tip());
+    // Push is greyed by the Pull, and says so.
+    assert_eq!(ops.busy_tip(NetworkAction::Push, &snapshot.worktree, &scheduler), strings::format("NetworkBusyFor", &["Pull"]));
     ops.filter = ActivityFilter::All;
     let tree = render(&mut ops, vec![]);
     let waiting = strings::format("ActivityWaitingFor", &[&stash]);

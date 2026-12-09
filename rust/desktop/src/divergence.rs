@@ -8,6 +8,7 @@ use shovel_core::{
 };
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -37,7 +38,17 @@ impl Default for Display {
     }
 }
 type Comparison = (State, HashSet<String>);
-struct Event(u64, Result<Comparison, String>);
+/// A comparison's result; from [`Counter::refresh`], also the refs it read for itself.
+struct Event(u64, Result<Comparison, String>, Option<Refs>);
+/// What a comparison read without a History snapshot compared, so a later History read of
+/// the same refs keeps it instead of comparing again.
+struct Refs {
+    owner: String,
+    fingerprint: String,
+    branch: Option<String>,
+    target: Option<shovel_core::network::Target>,
+    upstream: String,
+}
 pub struct Counter {
     state: State,
     generation: u64,
@@ -153,7 +164,45 @@ impl Counter {
             let result = git
                 .divergence_with_incoming(&snapshot, &cancel)
                 .map_err(crate::error_text);
-            let _ = sender.send(Event(generation, result));
+            let _ = sender.send(Event(generation, result, None));
+            ctx.request_repaint();
+        });
+    }
+    /// Compares again now, without a History read: a worker reads the repository's refs, then
+    /// counts as [`Self::start`] does. A command of Shovel's ended here, so the counts the
+    /// toolbar and the tab strip show are out of date, also on a tab that is not shown.
+    pub fn refresh(
+        &mut self,
+        git: Arc<Git>,
+        worktree: PathBuf,
+        ctx: &egui::Context,
+        workers: &crate::read_workers::Workers,
+    ) {
+        self.invalidate();
+        self.busy = true;
+        self.cancel = Cancellation::default();
+        let cancel = self.cancel.clone();
+        let sender = self.sender.clone();
+        let generation = self.generation;
+        let ctx = ctx.clone();
+        let lease = workers.start(cancel.clone());
+        thread::spawn(move || {
+            let _lease = lease;
+            let (result, refs) = match git.inspect(&worktree, &cancel) {
+                Ok(snapshot) => {
+                    let refs = Refs {
+                        owner: snapshot.identity.fingerprint.clone(),
+                        fingerprint: snapshot.fingerprint.clone(),
+                        branch: snapshot.branch.clone(),
+                        target: snapshot.upstream_target.clone(),
+                        upstream: snapshot.upstream.clone().unwrap_or_default(),
+                    };
+                    let result = git.divergence_with_incoming(&snapshot, &cancel).map_err(crate::error_text);
+                    (result, Some(refs))
+                }
+                Err(error) => (Err(crate::error_text(error)), None),
+            };
+            let _ = sender.send(Event(generation, result, refs));
             ctx.request_repaint();
         });
     }
@@ -164,12 +213,25 @@ impl Counter {
     /// Applies finished reads; true when one produced a fresh comparison.
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
         let mut fresh = false;
-        while let Ok(Event(generation, result)) = self.receiver.try_recv() {
+        while let Ok(Event(generation, result, refs)) = self.receiver.try_recv() {
             if generation != self.generation {
                 continue;
             }
             self.busy = false;
+            // Another repository now answers at this path: its counts are not this tab's.
+            if refs.as_ref().is_some_and(|refs| !self.owner.is_empty() && refs.owner != self.owner) {
+                self.stale = true;
+                continue;
+            }
             self.settling = None;
+            if let Some(refs) = refs.filter(|_| result.is_ok()) {
+                // A History read of these same refs keeps this comparison (`start`).
+                self.fingerprint = refs.fingerprint;
+                self.branch = refs.branch;
+                self.target = refs.target;
+                self.upstream = refs.upstream;
+                self.owner = refs.owner;
+            }
             match result {
                 Ok((state, incoming)) => {
                     fresh = true;
@@ -520,6 +582,7 @@ mod tests {
                     },
                     HashSet::new(),
                 )),
+                None,
             ))
             .unwrap();
         value.poll(&ctx);
@@ -537,6 +600,7 @@ mod tests {
                     },
                     HashSet::from(["obsolete".into()]),
                 )),
+                None,
             ))
             .unwrap();
         value.poll(&ctx);
@@ -553,6 +617,7 @@ mod tests {
                     },
                     HashSet::from(["ahead".into()]),
                 )),
+                None,
             ))
             .unwrap();
         value.poll(&ctx);
@@ -560,7 +625,7 @@ mod tests {
         assert!(value.is_incoming("ahead"));
         value
             .sender
-            .send(Event(1, Err("fixture failure".into())))
+            .send(Event(1, Err("fixture failure".into()), None))
             .unwrap();
         value.poll(&ctx);
         assert_eq!(value.display().ahead.as_deref(), Some("3"));
@@ -569,7 +634,7 @@ mod tests {
         assert!(value.display().help.contains("fixture failure"));
         value
             .sender
-            .send(Event(1, Ok((State::NoUpstream, HashSet::new()))))
+            .send(Event(1, Ok((State::NoUpstream, HashSet::new())), None))
             .unwrap();
         value.poll(&ctx);
         assert!(value.display().ahead.is_none());

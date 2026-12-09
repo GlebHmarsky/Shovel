@@ -324,6 +324,76 @@ fn accepted_checkout_hook_finishes_with_no_tabs_and_reopening_observes_result() 
     );
 }
 
+/// A Push that ends while its tab is in the background updates that tab's ahead count at
+/// once (the tab strip reads it), and the tab comes back showing nothing left to push.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_push_that_ends_in_a_background_tab_updates_its_counts_before_the_tab_returns() {
+    use shovel_core::divergence::State;
+    let ahead = RepositoryFixture::from("workspace-three-ahead", |fixture, dir| {
+        let remote = dir.join("remote.git");
+        fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()]);
+        fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        fixture.command(&["fetch", "origin"]);
+        fixture.command(&["branch", "--set-upstream-to=origin/main"]);
+        for message in ["one", "two", "three"] {
+            fixture.command(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", message]);
+        }
+    });
+    let other = RepositoryFixture::new();
+    let git_dir = ahead.root.join(".git");
+    std::fs::write(
+        git_dir.join("hooks/pre-push"),
+        "#!/bin/sh\n: > .git/push-entered\nwhile [ ! -f .git/push-release ]; do sleep 0.05; done\n",
+    )
+    .unwrap();
+    struct Release(PathBuf);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.0, b"");
+        }
+    }
+    let release = Release(git_dir.join("push-release"));
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = ahead.workspace();
+    app.operations.set_authentication_helper(crate::test_askpass());
+    // Frames, as the app runs them: the toolbar, the tab strip and the watchers.
+    let run = |app: &mut Workspace, ready: &dyn Fn(&Workspace) -> bool| {
+        let start = std::time::Instant::now();
+        loop {
+            app.receive(&ctx);
+            frame(&ctx, app, vec![]).drop_without_applying_deltas();
+            if ready(app) {
+                return;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "hang guard");
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let counts = |app: &Workspace| app.tab_markers.summary(&app.tabs[0]).counts();
+    app.open(ahead.root.clone(), &ctx);
+    run(&mut app, &|app| app.tabs[0].divergence.state() == State::Available { ahead: 3, behind: 0 });
+    sidebar_click(&ctx, &mut app, &strings::text("Push"), egui::PointerButton::Primary);
+    run(&mut app, &|_| git_dir.join("push-entered").exists());
+    app.open(other.root.clone(), &ctx);
+    assert_eq!(app.selected, 1);
+    drop(release);
+    run(&mut app, &|app| !app.scheduler.has_accepted_work());
+    // The background tab compares again on its own; the tab strip reads its counts.
+    run(&mut app, &|app| counts(app) == (0, 0) && !app.tabs[0].divergence.display().settling);
+    assert_eq!(app.selected, 1);
+    // Back on the tab, its first frame already has nothing to push, and its History read
+    // keeps that.
+    app.select_tab(0, &ctx);
+    let display = app.tabs[0].divergence.display();
+    assert_eq!((display.ahead, display.behind), (None, None));
+    run(&mut app, &|app| !app.tabs[0].loading && !app.tabs[0].refresh_again && !app.tabs[0].view.stale);
+    let display = app.tabs[0].divergence.display();
+    assert_eq!((display.ahead, display.state), (None, State::Available { ahead: 0, behind: 0 }));
+    assert!(!app.operations.busy(crate::operations::NetworkAction::Push, &ahead.root));
+}
+
 #[test]
 fn idle_retirement_never_evicts_initializing_owner_and_keeps_recent_three() {
     let mut app = workspace();
