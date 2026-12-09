@@ -460,6 +460,12 @@ fn spoken_label(ui: &egui::Ui, name: &str) -> egui::Id {
     id
 }
 
+/// A field's placeholder in the field's own font: egui draws a hint in the body font
+/// otherwise, a taller row than the monospace text, so the first typed letter jumped up.
+fn placeholder(key: &str, font: &egui::FontId) -> egui::RichText {
+    egui::RichText::new(text(key)).font(font.clone())
+}
+
 /// Puts the caret of the text field `id` at character `index`.
 fn place_caret(ctx: &egui::Context, id: egui::Id, index: usize) {
     let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
@@ -602,6 +608,8 @@ fn description_field(
     height: f32,
 ) -> (egui::text_edit::TextEditOutput, egui::Rect) {
     let label = spoken_label(ui, &text("CommitDescription"));
+    // The scroll bar floats over the text (egui's `ScrollStyle::floating`, which allocates
+    // no width), so one appearing for a long description never narrows or moves the text.
     let scroll = egui::ScrollArea::vertical()
         .id_salt("commit_description")
         .auto_shrink([false, false])
@@ -614,24 +622,13 @@ fn description_field(
                 .id(id)
                 .desired_rows(1)
                 .min_size(egui::vec2(0., height))
-                .font(font.clone())
-                .hint_text(text("CommitDescription"))
+                .hint_text(placeholder("CommitDescription", &font))
+                .font(font)
                 .frame(egui::Frame::NONE.inner_margin(FIELD_MARGIN))
                 .desired_width(f32::INFINITY)
                 .show(ui)
         });
-    // The 72-column guide of the description: Git's body wrap width, in the field's
-    // monospace font. Text may run past it.
     let output = scroll.inner;
-    let clip = scroll.inner_rect.shrink2(egui::vec2(0., 1.));
-    let guide = output.galley_pos.x
-        + ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')) * MESSAGE_COLUMN as f32;
-    if clip.x_range().contains(guide) && clip.is_positive() {
-        let border = crate::workspace_style::Palette::current(ui).border;
-        ui.painter()
-            .with_clip_rect(clip)
-            .vline(guide, clip.y_range(), egui::Stroke::new(1., border));
-    }
     output.response.response.clone().labelled_by(label);
     (output, scroll.inner_rect)
 }
@@ -667,8 +664,8 @@ fn subject_field(
     let room = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - SUBJECT_TRAILING, full.bottom()));
     let edit = egui::TextEdit::singleline(value)
         .id(id)
+        .hint_text(placeholder("CommitSubject", &font))
         .font(font)
-        .hint_text(text("CommitSubject"))
         .desired_width(f32::INFINITY)
         .frame(egui::Frame::NONE.inner_margin(egui::Margin {
             left: FIELD_MARGIN.x as i8,

@@ -410,6 +410,140 @@ fn typing_part_of_a_changed_file_suggests_it_tab_inserts_and_escape_closes() {
     assert_eq!(h.editor.draft.subject, "Fix two.txt and ne");
     assert_eq!(h.editor.draft.description, "Body");
 }
+
+/// A context with Shovel's fonts and Dark theme, so the body font of egui's placeholders
+/// and the fields' monospace font differ as they do in the app.
+fn themed(zoom: f32) -> egui::Context {
+    let ctx = context(zoom);
+    crate::workspace_style::install_windows_font(&ctx);
+    crate::workspace_style::apply(&ctx, false);
+    ctx
+}
+
+/// Where the drawn text `shown` starts, its first row's height, and the width it wraps at.
+fn drawn_text(out: &Released, shown: &str) -> (egui::Pos2, f32, f32) {
+    out.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.text() == shown => {
+            Some((t.pos, t.galley.rows[0].rect().height(), t.galley.job.wrap.max_width))
+        }
+        _ => None,
+    }).unwrap_or_else(|| panic!("{shown:?} is not drawn"))
+}
+
+/// The first letter typed into an empty field sits exactly where its placeholder was, in a
+/// row as high and a field as wide, at 100, 125 and 150 %; and no line divides the
+/// description (the old 72-column guide split it in two).
+#[test]
+fn the_first_typed_letter_sits_where_the_placeholder_was() {
+    let mut h = Harness::new();
+    h.editor.inline = true;
+    // A left column wide enough that a 72-column guide would land inside it.
+    h.editor.files_width = 900.;
+    let size = egui::vec2(1600., 680.);
+    for zoom in [1., 1.25, 1.5] {
+        let ctx = themed(zoom);
+        assert_eq!(ctx.global_style().spacing.scroll.allocated_width(), 0., "the scroll bar floats over the text");
+        for (role, placeholder) in [(egui::Role::TextInput, "CommitSubject"), (egui::Role::MultilineTextInput, "CommitDescription")] {
+            let at = format!("{placeholder} at {zoom}");
+            h.editor.draft = drafts::Text::default();
+            inline(&mut h, &ctx, size, vec![egui::Event::PointerGone]);
+            let out = inline(&mut h, &ctx, size, vec![]);
+            let field = node(&out, role, None);
+            let description = node(&out, egui::Role::MultilineTextInput, None);
+            assert!(description.width() > 600., "{description:?} {at}");
+            let dividers = out.shapes.iter().filter(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, .. } => {
+                    let (top, bottom) = (points[0].y.min(points[1].y), points[0].y.max(points[1].y));
+                    let visible = bottom.min(shape.clip_rect.bottom()).min(description.bottom())
+                        - top.max(shape.clip_rect.top()).max(description.top());
+                    points[0].x == points[1].x
+                        && (description.left() + 2. ..=description.right() - 2.).contains(&points[0].x)
+                        && visible > description.height() / 2.
+                }
+                _ => false,
+            }).count();
+            assert_eq!(dividers, 0, "a line divides the description {at}");
+            let hint = drawn_text(&out, &text(placeholder));
+            let point = field.left_top() + egui::vec2(20., field.height().min(16.) / 2.);
+            inline(&mut h, &ctx, size, vec![egui::Event::PointerMoved(point)]);
+            for pressed in [true, false] {
+                inline(&mut h, &ctx, size, vec![button(point, pressed)]);
+            }
+            inline(&mut h, &ctx, size, vec![egui::Event::Text("W".into())]);
+            let out = inline(&mut h, &ctx, size, vec![]);
+            let typed = drawn_text(&out, "W");
+            assert_eq!(node(&out, role, None), field, "the field kept its place and width {at}");
+            assert_eq!((typed.0, typed.1), (hint.0, hint.1), "the letter sits where the placeholder was {at}");
+            if role == egui::Role::MultilineTextInput {
+                assert_eq!(typed.2, hint.2, "the text wraps at the same width {at}");
+            }
+        }
+    }
+}
+
+/// A disabled Commit split button is grey as a whole: its chevron shares the action's
+/// faded body, border and divider and its grey label colour; hovering the chevron lights
+/// that end only, and a click still opens its menu.
+#[test]
+fn a_disabled_commit_button_is_grey_as_a_whole_and_its_chevron_still_opens_the_menu() {
+    let mut h = Harness::new();
+    h.editor.inline = true;
+    let size = egui::vec2(1100., 680.);
+    let ctx = themed(1.);
+    h.editor.draft = drafts::Text::default();
+    inline(&mut h, &ctx, size, vec![]);
+    let out = inline(&mut h, &ctx, size, vec![]);
+    let commit = node(&out, egui::Role::Button, Some(&text("Commit")));
+    let chevron = node(&out, egui::Role::Button, Some(&text("CommitMoreActions")));
+    let whole = commit.union(chevron);
+    // What is painted inside `part` alone, by kind and colour; the body spans both parts.
+    let paint = |out: &Released, part: egui::Rect| -> Vec<(char, egui::Color32)> {
+        out.shapes.iter().filter_map(|shape| {
+            let bounds = shape.shape.visual_bounding_rect();
+            if !bounds.is_positive() || !part.expand(0.5).contains_rect(bounds) {
+                return None;
+            }
+            match &shape.shape {
+                egui::Shape::Rect(r) => Some(('r', r.fill)),
+                egui::Shape::Text(t) => Some(('t', t.override_text_color.unwrap_or(t.fallback_color))),
+                _ => None,
+            }
+        }).collect()
+    };
+    let style = ctx.global_style();
+    let faded = |color: egui::Color32| style.visuals.disable(color);
+    let inactive = style.visuals.widgets.inactive;
+    let body: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Rect(r) if (r.rect.min - whole.min).length() < 1. && (r.rect.max - whole.max).length() < 1. => {
+            Some((r.fill, r.stroke.color))
+        }
+        _ => None,
+    }).collect();
+    assert!(body.iter().any(|&(fill, _)| fill == faded(inactive.weak_bg_fill)), "faded body fill: {body:?}");
+    assert!(body.iter().any(|&(_, stroke)| stroke == faded(inactive.bg_stroke.color)), "faded border: {body:?}");
+    let grey = crate::workspace_style::Palette::current_in(&ctx).disabled;
+    let action = paint(&out, commit);
+    assert_eq!(action, [('t', grey)], "the action part: only its grey label");
+    let rest = paint(&out, chevron);
+    assert!(rest.contains(&('t', grey)) && !rest.iter().any(|&(kind, _)| kind == 'r'), "the chevron at rest: {rest:?}");
+    let divider: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::LineSegment { points, stroke } if points[0].x == points[1].x && (points[0].x - chevron.left()).abs() <= 1.
+            && whole.y_range().contains(points[0].y) => Some(stroke.color),
+        _ => None,
+    }).collect();
+    assert_eq!(divider, [faded(crate::workspace_style::Palette::current_in(&ctx).border)], "the divider is as grey as the border");
+    // Hovering the chevron lights it alone.
+    inline(&mut h, &ctx, size, vec![egui::Event::PointerMoved(chevron.center())]);
+    let out = inline(&mut h, &ctx, size, vec![]);
+    assert_eq!(paint(&out, commit), action, "hovering the chevron left the action as it was");
+    let hovered = paint(&out, chevron);
+    assert!(hovered.iter().any(|&(kind, _)| kind == 'r') && hovered != rest, "the chevron lights up: {hovered:?}");
+    for pressed in [true, false] {
+        inline(&mut h, &ctx, size, vec![button(chevron.center(), pressed)]);
+    }
+    let out = inline(&mut h, &ctx, size, vec![]);
+    assert!(buttons(&out).contains(&text("CommitAndPush")), "the chevron opened its menu: {:?}", buttons(&out));
+}
 /// Draws until spell check has a result for both fields; the underlined words, in order.
 fn misspelled(h: &mut Harness) -> Vec<(String, egui::Rect)> {
     let started = Instant::now();

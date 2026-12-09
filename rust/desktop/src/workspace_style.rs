@@ -1451,7 +1451,8 @@ pub const SPLIT_CHEVRON: f32 = 18.;
 /// vertical divider, is a chevron that opens `menu` as a dropdown
 /// ([`crate::context_menu::dropdown`], with the menus' icon column). The action, `label`,
 /// can be disabled while the chevron stays usable, so the menu's choices are always
-/// reachable with the mouse alone. `size` is the least size of the whole body; each part has
+/// reachable with the mouse alone; the whole button then looks disabled until its chevron
+/// is hovered, focused or open. `size` is the least size of the whole body; each part has
 /// its own hover, pressed state and keyboard focus. Focus on either part strengthens the body's
 /// own border ([`Palette::button_focus_border`]) and shades the focused part as pressed.
 /// Returns the action's response.
@@ -1484,33 +1485,42 @@ pub fn split_button(
 
     let p = Palette::current(ui);
     let painter = ui.painter();
+    // With its action disabled the whole button reads as disabled, faded as a disabled egui
+    // button is: one grey body, border and divider, the caret as grey as the label. Only the
+    // part in use (the chevron) lights up over it.
+    let mut body = painter.clone();
+    if !enabled && ui.is_enabled() {
+        body.multiply_opacity(ui.visuals().disabled_alpha());
+    }
     let round = radius::SMALL;
     let left = egui::CornerRadius { nw: round, sw: round, ne: 0, se: 0 };
     let right = egui::CornerRadius { nw: 0, sw: 0, ne: round, se: round };
     let widgets = &ui.visuals().widgets;
     let rest = if ui.is_enabled() { widgets.inactive } else { widgets.noninteractive };
-    painter.rect_filled(rect, round, rest.weak_bg_fill);
+    body.rect_filled(rect, round, rest.weak_bg_fill);
     // A part shows its own state as egui's buttons do (a focused one as pressed), so the
     // focused part stands out inside the one border.
+    let used = |part: &egui::Response, held: bool| {
+        part.enabled() && (held || part.hovered() || part.has_focus() || part.is_pointer_button_down_on())
+    };
     for (part, part_rect, corners, held) in [(&action, action_rect, left, false), (&chevron, chevron_rect, right, open)] {
-        if part.enabled() && (held || part.hovered() || part.has_focus() || part.is_pointer_button_down_on()) {
+        if used(part, held) {
             let state = if held { &widgets.active } else { ui.style().interact(part) };
             painter.rect_filled(part_rect, corners, state.weak_bg_fill);
         }
     }
-    let border = if action.has_focus() || chevron.has_focus() {
-        p.button_focus_border(None, ui.visuals().dark_mode)
+    if action.has_focus() || chevron.has_focus() {
+        painter.rect_stroke(rect, round, p.button_focus_border(None, ui.visuals().dark_mode), egui::StrokeKind::Inside);
     } else {
-        rest.bg_stroke
-    };
-    painter.rect_stroke(rect, round, border, egui::StrokeKind::Inside);
+        body.rect_stroke(rect, round, rest.bg_stroke, egui::StrokeKind::Inside);
+    }
     let divider = painter.round_to_pixel_center(chevron_rect.left());
-    painter.vline(divider, chevron_rect.y_range().shrink(4.), Stroke::new(1., p.border));
-    let color = |part: &egui::Response| {
-        if part.enabled() { ui.style().interact(part).text_color() } else { p.disabled }
+    body.vline(divider, chevron_rect.y_range().shrink(4.), Stroke::new(1., p.border));
+    let color = |part: &egui::Response, held: bool| {
+        if part.enabled() && (enabled || used(part, held)) { ui.style().interact(part).text_color() } else { p.disabled }
     };
-    painter.galley_with_override_text_color(action_rect.center() - galley.size() / 2., galley, color(&action));
-    paint_icon(ui, chevron_rect.center(), icon::CARET_DOWN, OPTIONS_CARET, color(&chevron));
+    painter.galley_with_override_text_color(action_rect.center() - galley.size() / 2., galley, color(&action, false));
+    paint_icon(ui, chevron_rect.center(), icon::CARET_DOWN, OPTIONS_CARET, color(&chevron, open));
     chevron.on_hover_text(menu_label);
     action
 }

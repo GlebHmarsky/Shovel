@@ -78,6 +78,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-view-menu", size: WINDOW, build: local_changes_view_menu },
     Scene { name: "local-changes-long-description", size: WINDOW, build: local_changes_long_description },
     Scene { name: "local-changes-long-subject", size: WINDOW, build: local_changes_long_subject },
+    Scene { name: "local-changes-description-one-character", size: WINDOW, build: local_changes_description_one_character },
+    Scene { name: "local-changes-commit-disabled-chevron-hover", size: WINDOW, build: local_changes_commit_disabled_chevron_hover },
     Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
     Scene { name: "local-changes-message-focused", size: WINDOW, build: local_changes_message_focused },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
@@ -1140,6 +1142,27 @@ Fixes the fog test.";
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse with backoff", body);
     shot.settle();
     shot.keep(repo);
+}
+
+/// An empty box after one letter typed in the description: the letter sits where the
+/// placeholder did.
+fn local_changes_description_one_character(shot: &mut Shot) {
+    let repo = changes(shot);
+    let description = shot
+        .find(|node| node.role() == egui::accesskit::Role::MultilineTextInput)
+        .expect("the description field");
+    shot.click_at(description.left_top() + egui::vec2(20., 10.), egui::PointerButton::Primary);
+    shot.type_text("W");
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// Nothing to commit: the whole Commit split button is greyed, and the pointer over its
+/// chevron, which still opens its menu, lights that end only.
+fn local_changes_commit_disabled_chevron_hover(shot: &mut Shot) {
+    local_changes_empty(shot);
+    shot.hover = Some(crate::strings::text("CommitMoreActions"));
 }
 
 /// The same message with the caret in its subject: the box keeps its grey border.
