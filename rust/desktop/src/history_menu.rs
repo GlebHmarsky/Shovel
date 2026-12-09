@@ -170,7 +170,7 @@ impl HistoryMenu {
         let attached = snapshot.head.is_some() && snapshot.branch.is_some();
         let other = snapshot.head.as_ref() != Some(&reference.hash);
         let remotes = writable && !snapshot.remotes.is_empty();
-        // Pull, Push and Sync wait while the same action (or a Sync) waits or runs here.
+        // Pull, Push and Sync wait while any transfer waits or runs here.
         let network = crate::operations::NetworkBusy::read(ui.ctx());
         let idle = |action| !network.busy(action, &snapshot.worktree);
         use crate::operations::NetworkAction;

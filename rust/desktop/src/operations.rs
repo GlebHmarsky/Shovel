@@ -85,15 +85,14 @@ pub enum NetworkAction {
     Sync,
 }
 impl NetworkAction {
-    /// Activity labels whose waiting or running entry makes this action busy. Sync
-    /// pulls and pushes, so a Sync makes Pull and Push busy; the Sync button stands
-    /// for all three, so any of them makes it busy.
-    fn blocking(self) -> &'static [&'static str] {
+    /// Activity labels of this action itself: one that waits or runs shows the button's
+    /// spinner. Any other transfer in the repository only greys it (see [`NetworkBusy`]).
+    fn own(self) -> &'static [&'static str] {
         match self {
             Self::Fetch => &["Fetch"],
-            Self::Pull => &["Pull", "Sync"],
-            Self::Push => &["Push", "ForcePushRun", "Sync"],
-            Self::Sync => &["Sync", "Pull", "Push", "ForcePushRun"],
+            Self::Pull => &["Pull"],
+            Self::Push => &["Push", "ForcePushRun"],
+            Self::Sync => &["Sync"],
         }
     }
     /// Why a busy button, menu item or dialog button does nothing: a text key.
@@ -119,12 +118,14 @@ impl From<Kind> for NetworkAction {
     }
 }
 
-/// The user's waiting and running network actions, from cached Activity entries. The
-/// toolbar, menus and dialogs grey an action that is busy; [`Controller::reserve_run`]
-/// refuses it from any other path. Automatic fetch is not a user action and never counts.
+/// The user's waiting and running transfers (Fetch, Pull, Push, Sync, Commit and Push, tag
+/// and remote branch pushes), from cached Activity entries. While any of them waits or runs
+/// in a repository, its toolbar Fetch, Pull, Push and Sync, their menus and dialogs are
+/// greyed, whatever started it; [`Controller::reserve_run`] refuses them from any other path.
+/// Automatic fetch is not a user action and never counts: a user action queues behind it.
 #[derive(Clone, Debug, Default)]
 pub struct NetworkBusy {
-    /// Each run's worktree, Activity label and, for a Fetch of one known remote, that remote.
+    /// Each transfer's worktree, Activity label and, for a Fetch of one known remote, that remote.
     runs: Vec<(PathBuf, &'static str, Option<String>)>,
     /// Fetch all open repositories keeps Fetch busy everywhere until every repository is done.
     fetch_all: bool,
@@ -133,10 +134,16 @@ impl NetworkBusy {
     fn id() -> egui::Id {
         egui::Id::unique("shovel-network-busy")
     }
+    /// Greyed: a transfer waits or runs in `path`.
     pub fn busy(&self, action: NetworkAction, path: &Path) -> bool {
         (action == NetworkAction::Fetch && self.fetch_all)
+            || self.runs.iter().any(|(run, _, _)| crate::Workspace::same_path(run, path))
+    }
+    /// The action itself waits or runs in `path` (its button shows a spinner).
+    pub fn running(&self, action: NetworkAction, path: &Path) -> bool {
+        (action == NetworkAction::Fetch && self.fetch_all)
             || self.runs.iter().any(|(run, label, _)| {
-                action.blocking().contains(label) && crate::Workspace::same_path(run, path)
+                action.own().contains(label) && crate::Workspace::same_path(run, path)
             })
     }
     /// A sidebar Fetch of `remote`: busy only while a Fetch of that remote, of all
@@ -211,6 +218,9 @@ struct Run {
     request: u64,
     path: PathBuf,
     label: &'static str,
+    /// It talks to a remote (Fetch, Pull, Push, Sync, Commit and Push, a tag push): while it
+    /// waits or runs, the repository's network buttons are greyed ([`NetworkBusy`]).
+    network: bool,
     /// The remote, branch or commit the run acts on, named in the header and Activity.
     target: Option<String>,
     status: String,
@@ -234,6 +244,8 @@ impl Run {
             request,
             path,
             label,
+            // Labels that only ever name a transfer; requests reserved here set it by kind.
+            network: matches!(label, "Fetch" | "Pull" | "Push" | "Sync" | "ForcePushRun" | "CommitAndPush"),
             target: None,
             status: String::new(),
             output: String::new(),
@@ -430,7 +442,7 @@ impl Controller {
             runs: self
                 .runs
                 .iter()
-                .filter(|run| !run.done && !run.background)
+                .filter(|run| !run.done && !run.background && run.network)
                 .map(|run| {
                     let remote = (run.label == "Fetch")
                         .then(|| run.target.clone())
@@ -444,6 +456,9 @@ impl Controller {
     }
     pub fn busy(&self, action: NetworkAction, path: &Path) -> bool {
         self.network_busy().busy(action, path)
+    }
+    pub fn running(&self, action: NetworkAction, path: &Path) -> bool {
+        self.network_busy().running(action, path)
     }
     /// Publishes [`Self::network_busy`] for views drawn later in the frame.
     fn publish_busy(&self, ctx: &egui::Context) {
@@ -695,7 +710,7 @@ impl Controller {
         std::mem::take(&mut self.removed_worktrees)
     }
 
-    /// Repositories where a Pull, Push or Sync ended since the last call: their counts
+    /// Repositories where a Pull, Push, Sync or Commit and Push ended since the last call: their counts
     /// are out of date until the next comparison.
     pub fn take_network_ended(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.network_ended)
@@ -705,7 +720,7 @@ impl Controller {
     fn trim_finished(&mut self) {
         let now = Utc::now();
         for run in self.runs.iter_mut().filter(|run| run.done && run.ended.is_none()) {
-            if !run.background && matches!(run.label, "Pull" | "Push" | "Sync" | "ForcePushRun") {
+            if !run.background && matches!(run.label, "Pull" | "Push" | "Sync" | "ForcePushRun" | "CommitAndPush") {
                 self.network_ended.push(run.path.clone());
             }
             run.ended = Some(now);

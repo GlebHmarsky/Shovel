@@ -285,7 +285,10 @@ fn initializing_removal_and_failure_are_scoped_and_never_start_native_git() {
     assert!(ops.pending.is_empty());
     assert_eq!(ops.runs[0].status, text("QueuedRequestCancelled"));
     ops.defer_network(Kind::Push, &a.worktree, &settings, &scheduler, &ctx);
+    // A Pull waits out the Push (its button is greyed); New branch queues behind it.
     ops.defer_network(Kind::Pull, &a.worktree, &settings, &scheduler, &ctx);
+    assert_eq!(ops.runs.len(), 2);
+    ops.defer_new_branch(&a.worktree, &settings, &scheduler, &ctx);
     ops.defer_network(Kind::Push, &b.worktree, &settings, &scheduler, &ctx);
     ops.resolve_initialization(
         &a.worktree,
