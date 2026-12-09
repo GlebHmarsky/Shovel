@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.91.5 - 2026-12-09
+
+- Amend works as in Fork: ticking it fills in the last commit's message, the button reads "Amend Last Commit", and Staged shows everything the amended commit will contain; Unstage there takes a file out of it. Unticking brings your draft back.
+- Amending a commit that is already pushed shows a warning beside the button instead of asking in a dialog.
+- Confirm dialogs (cherry-pick, reset, delete, drop stash, force push and the rest) start on their action, so Enter continues and Escape cancels; danger actions stay red. Holding Enter from the menu that opened a dialog no longer answers it.
+- Changed lines in a diff form one solid block, removed lines flowing straight into added ones, with no gaps or outlines.
+- Click a changed line's numbers to stage, unstage or discard just that line; Ctrl+click and Shift+click pick more.
+- Local Changes on a tab with a changes dot opens at once with its last known files and count, then updates them in place. The "Local Changes (n)" count no longer disappears when you switch tabs.
+
 ## Rust 0.91.4 - 2026-12-09
 
 - History's commit details are larger and laid out like Fork: author picture, bold name, email and full date; the committer beside them when it differs (for example after a rebase); the SHA; and parent links that jump to the parent and show its subject, author and date on hover. The details tabs are now Commit and Changes, and new profiles start with a taller details pane.

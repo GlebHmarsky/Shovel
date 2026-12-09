@@ -10,7 +10,7 @@ Source: the owner's [change list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5K
 | --- | --- | --- | --- |
 | 1 (shipped) | 0.91.3 | C02 index lock (L) · C01 window drag (M) · C08 tab menu (S) · C12 + C13 toolbar (S+S, one agent) | C02 unblocks C09, C10, C11, C17; the rest are independent |
 | 2 (shipped) | 0.91.4 | C04 commit box (L) · C03 commit details (L) · C14 focus ring (M) · C09 network buttons and counts (M) | C04 unblocks the commit-area chain; C09 needs C02 |
-| 3 | 0.91.5 | C06 amend (L) · C15 default button (M) · C16 diff blocks and line staging (L) · C11 instant Local Changes (M) | Each needs only batch 1 or 2 |
+| 3 (shipped) | 0.91.5 | C06 amend (L) · C15 default button (M) · C16 diff blocks and line staging (L) · C11 instant Local Changes (M) | Each needs only batch 1 or 2 |
 | 4 | 0.91.6 | C05 recent messages then C07 split buttons (M+M, one agent) · C10 background tabs (L) | C05 and C07 share the commit area with C06; C10 needs C09 |
 
 ## Minor batch

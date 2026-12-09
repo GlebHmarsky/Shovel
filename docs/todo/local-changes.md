@@ -1,10 +1,7 @@
 # Local Changes
 
-Change list of 2026-12-09 ([owner's list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5KCdL)). Batches and effort sizes: [batches.md](batches.md). C06 → C05 → C07 share the commit area files, so they run one after another.
+Change list of 2026-12-09 ([owner's list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5KCdL)). Batches and effort sizes: [batches.md](batches.md). C05 → C07 share the commit area files, so they run one after another.
 
-- [ ] **P1** C06 **Amend as in Fork.** Ticking Amend fills subject and description from the last commit; the button reads "Amend Last Commit"; a pushed commit shows an inline warning "Amending commit that has already been pushed" left of the button (no dialog). Staged shows the whole resulting commit (last commit's files merged with newly staged ones). Unticking restores the draft and normal Staged view.
-  Check: tests for prefill, pushed warning, merged Staged list and draft restore; screenshot.
-  Effort: L · Needs: C04. Related: audit A09.
 - [ ] **P1** C05 **Recent messages show only real commits.** Turn off the "not committed" drafts history with a hardcoded `false` constant (code stays). List only commits made in this repository by the current `user.email`. Add "Show from all repositories" in the dropdown, read from Shovel's own small log of commits made through Shovel (message, repo, date); never scan other repositories' history.
   Check: tests: typed drafts never listed; other authors' commits never listed; a commit in repo A appears in repo B only with the box ticked; no Git process runs for other repositories.
   Effort: M · Needs: C04 (menu icon). Parked follow-up: [settings.md](settings.md) C18.
@@ -12,4 +9,4 @@ Change list of 2026-12-09 ([owner's list](https://claude.ai/artifact/YSV155XMQJT
   Check: every action reachable with the mouse alone; tests for both Commit variants, including a rejected push; screenshots.
   Effort: M · Needs: C04, C09.
 
-Shipped: C04 (0.91.4). Note: the "click selects everything" bug could not be reproduced headlessly; the old blue outline and resizing box were the likely cause and are gone.
+Shipped: C04 (0.91.4), C06 (0.91.5). C06 readings: the amend confirmation dialog is gone (the pushed warning is the hint); a merge is shown against its first parent; Unstage on an amend row returns that file to the parent's version. Note: the "click selects everything" bug could not be reproduced headlessly; the old blue outline and resizing box were the likely cause and are gone.
