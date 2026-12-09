@@ -295,8 +295,7 @@ impl Dialogs {
                         workspace_style::dialog_footer(ui, |ui| {
                             let delete = crate::commit::danger_button::show(ui, true, text("RemoteBranchDeleteConfirm"));
                             let cancel = ui.button(text("Cancel"));
-                            // A destructive review starts on Cancel: Enter never deletes unprompted.
-                            workspace_style::dialog_initial_focus(ui, "delete-branch", &[&cancel]);
+                            workspace_style::dialog_confirm_focus(ui, "delete-branch", &delete, &cancel);
                             close |= cancel.clicked();
                             if delete.clicked() {
                                 deletion = Some((
@@ -374,8 +373,7 @@ impl Dialogs {
                                 );
                                 let remove = ui.add_enabled(remote.is_some(), remove);
                                 let cancel = ui.button(text("Cancel"));
-                                // Removal starts on Cancel: Enter never removes unprompted.
-                                workspace_style::dialog_initial_focus(ui, "confirm", &[&cancel]);
+                                workspace_style::dialog_confirm_focus(ui, "confirm", &remove, &cancel);
                                 if cancel.clicked() {
                                     *confirm = false;
                                 }

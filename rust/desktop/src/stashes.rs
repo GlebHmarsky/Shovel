@@ -561,7 +561,7 @@ impl View {
                             crate::workspace_style::dialog_footer(ui, |ui| {
                                 let remove = ui.button(text("RustConfirmStashDrop"));
                                 let cancel = ui.button(text("ActionCancel"));
-                                crate::workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+                                crate::workspace_style::dialog_confirm_focus(ui, (), &remove, &cancel);
                                 (remove.clicked(), cancel.clicked())
                             })
                         },
@@ -1194,15 +1194,15 @@ mod tests {
             assert!(labels.contains(value), "missing reviewed target {value}");
         }
         assert!(!h.scheduler.has_accepted_work());
-        // The review starts on Cancel, so Enter keeps the stash.
+        // The review starts on its Drop; Escape keeps the stash.
         let order = ["WindowClose", "RustConfirmStashDrop", "ActionCancel"].map(text);
         let mut render = |e| h.render(e);
         crate::dialog_keyboard_tests::assert_keyboard_path(
             &mut render,
-            &order[2],
+            &order[1],
             &order.each_ref().map(String::as_str),
         );
-        crate::dialog_keyboard_tests::tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+        crate::dialog_keyboard_tests::tap(&mut render, egui::Key::Escape, egui::Modifiers::NONE);
         drop(render);
         assert!(h.view.confirm.is_none() && !h.scheduler.has_accepted_work());
         assert!(

@@ -361,8 +361,7 @@ impl Editor {
                     crate::workspace_style::dialog_footer(ui, |ui| {
                         let confirmed = ui.button(text("CommitAmendReview"));
                         let canceled = ui.button(text("ActionCancel"));
-                        // Amend rewrites history: Enter cancels until the user moves focus.
-                        crate::workspace_style::dialog_initial_focus(ui, (), &[&canceled]);
+                        crate::workspace_style::dialog_confirm_focus(ui, (), &confirmed, &canceled);
                         (confirmed.clicked(), canceled.clicked())
                     })
                 },

@@ -1,5 +1,5 @@
 //! Tag, worktree and submodule management from the sidebar. Menus read cached state only;
-//! the destructive reviews name their exact targets and start on Cancel, and the
+//! the destructive reviews name their exact targets and start on their action, and the
 //! accepted action is revalidated by Git on a worker.
 use super::*;
 use crate::{repository_menu::Item, strings::text};
@@ -383,8 +383,8 @@ impl Review {
         workspace_style::dialog_footer(ui, |ui| {
             let confirm = ui.add_enabled(request.is_some(), egui::Button::new(label));
             let cancel = ui.button(text("ActionCancel"));
-            // Destructive reviews start on Cancel so Enter never confirms them unprompted.
-            workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+            // A review still reading starts on Cancel and moves to its action when ready.
+            workspace_style::dialog_confirm_focus(ui, (), &confirm, &cancel);
             (request.filter(|_| confirm.clicked()), cancel.clicked())
         })
     }

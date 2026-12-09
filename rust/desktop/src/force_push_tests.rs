@@ -32,7 +32,7 @@ fn click(tree: accesskit::TreeId, node: accesskit::NodeId) -> Vec<egui::Event> {
 
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn a_refused_push_offers_a_reviewed_lease_that_only_its_button_confirms() {
+fn a_refused_push_offers_a_reviewed_lease_that_enter_confirms_and_escape_cancels() {
     let (temp, git, _) = fixture_from("sync-tracked", |git, path| {
         command(git, path, &["push", "--set-upstream", "origin", "main"]);
     });
@@ -88,7 +88,7 @@ fn a_refused_push_offers_a_reviewed_lease_that_only_its_button_confirms() {
     assert_eq!(review.preview.expected, theirs);
     assert_eq!(review.preview.target.commit.as_deref(), Some(mine.as_str()));
 
-    // The confirmation names the target and both sides, and starts on Cancel.
+    // The confirmation names the target and both sides.
     let render = |controller: &mut Controller, settings: &mut Settings, events| {
         ctx.run_ui(egui::RawInput { screen_rect: screen, events, ..Default::default() }, |ui| {
             controller.options_dialog(ui.ctx(), settings, Some(&git), &scheduler);
@@ -106,23 +106,23 @@ fn a_refused_push_offers_a_reviewed_lease_that_only_its_button_confirms() {
     ] {
         assert!(texts.contains(&expected), "missing {expected}: {texts:?}");
     }
+    // The review starts on Force push; Escape closes it without forcing.
     let runs = controller.runs.len();
-    for key in [egui::Key::Enter, egui::Key::Escape] {
-        controller.force_review = Some(review.clone());
-        let mut frame = |events| render(&mut controller, &mut settings, events);
-        assert_eq!(focused(&mut frame).map(|c| c.name), Some(text("CancelOperation")));
-        tap(&mut frame, key, egui::Modifiers::NONE);
-        drop(frame);
-        assert!(controller.force_review.is_none(), "{key:?} closes the review");
-        assert_eq!(controller.runs.len(), runs, "{key:?} never forces");
-    }
+    controller.force_review = Some(review.clone());
+    let mut frame = |events| render(&mut controller, &mut settings, events);
+    assert_eq!(focused(&mut frame).map(|c| c.name), Some(text("ForcePushButton")));
+    tap(&mut frame, egui::Key::Escape, egui::Modifiers::NONE);
+    drop(frame);
+    assert!(controller.force_review.is_none(), "Escape closes the review");
+    assert_eq!(controller.runs.len(), runs, "Escape never forces");
     assert_eq!(remote_tip(), theirs);
 
-    // Only Force push forces, leasing the reviewed remote commit.
+    // Enter forces, leasing the reviewed remote commit.
     controller.force_review = Some(review);
-    render(&mut controller, &mut settings, vec![]).drop_without_applying_deltas();
-    let (_, button, tree) = read(render(&mut controller, &mut settings, vec![]), &text("ForcePushButton"));
-    render(&mut controller, &mut settings, click(tree, button.unwrap())).drop_without_applying_deltas();
+    let mut frame = |events| render(&mut controller, &mut settings, events);
+    assert_eq!(focused(&mut frame).map(|c| c.name), Some(text("ForcePushButton")));
+    tap(&mut frame, egui::Key::Enter, egui::Modifiers::NONE);
+    drop(frame);
     assert!(controller.force_review.is_none());
     let run = controller.runs.last().unwrap();
     assert_eq!(run.title(), strings::format("ActivityLabelTarget", &[&text("ForcePushRun"), "origin/main"]));

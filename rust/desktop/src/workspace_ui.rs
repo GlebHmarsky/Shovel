@@ -90,7 +90,8 @@ impl eframe::App for Workspace {
                     workspace_style::dialog_footer(ui, |ui| {
                         let exit = ui.button(strings::text("RustExitWithoutSaving"));
                         let stay = ui.button(strings::text("RustStayOpen"));
-                        workspace_style::dialog_initial_focus(ui, (), &[&stay]);
+                        // The user asked to exit: Enter exits, Escape stays.
+                        workspace_style::dialog_confirm_focus(ui, (), &exit, &stay);
                         (exit.clicked(), stay.clicked())
                     })
                 }

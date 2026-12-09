@@ -29,7 +29,7 @@ fn snapshot(remotes: &[&str]) -> Snapshot {
 }
 
 #[test]
-fn reviews_name_their_targets_start_on_cancel_and_cancel_runs_nothing() {
+fn reviews_name_their_targets_start_on_their_action_and_cancel_runs_nothing() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = workspace();
@@ -41,10 +41,9 @@ fn reviews_name_their_targets_start_on_cancel_and_cancel_runs_nothing() {
     app.repository_dialog = Some(repository_menu::Dialog::review(repository, review));
     let order = [close.clone(), text("TagDeleteAlsoRemote"), text("TagDeleteConfirm"), cancel.clone()];
     let mut render = |events| frame(&ctx, &mut app, events);
-    assert_keyboard_path(&mut render, &cancel, &order.each_ref().map(String::as_str));
-    // Tab from Cancel wraps to the close button, then the remote choice.
-    tap(&mut render, Key::Tab, Modifiers::NONE);
-    tap(&mut render, Key::Tab, Modifiers::NONE);
+    assert_keyboard_path(&mut render, &order[2], &order.each_ref().map(String::as_str));
+    // Shift+Tab from the action reaches the remote choice.
+    tap(&mut render, Key::Tab, Modifiers::SHIFT);
     assert_eq!(focused(&mut render).unwrap().name, order[1]);
     tap(&mut render, Key::Space, Modifiers::NONE);
     drop(render);
@@ -74,9 +73,8 @@ fn reviews_name_their_targets_start_on_cancel_and_cancel_runs_nothing() {
     app.repository_dialog = Some(repository_menu::Dialog::review(snapshot(&[]), review));
     let order = [close, text("WorktreeRemoveForce"), text("WorktreeRemoveConfirm"), cancel.clone()];
     let mut render = |events| frame(&ctx, &mut app, events);
-    assert_keyboard_path(&mut render, &cancel, &order.each_ref().map(String::as_str));
-    tap(&mut render, Key::Tab, Modifiers::NONE);
-    tap(&mut render, Key::Tab, Modifiers::NONE);
+    assert_keyboard_path(&mut render, &order[2], &order.each_ref().map(String::as_str));
+    tap(&mut render, Key::Tab, Modifiers::SHIFT);
     tap(&mut render, Key::Space, Modifiers::NONE);
     drop(render);
     let shown = labels(&ctx, &mut app);
@@ -189,7 +187,7 @@ fn sidebar_tags_push_one_tag_and_delete_locally_or_also_on_the_remote() {
     );
     {
         let mut render = |events| frame(&ctx, &mut app, events);
-        assert_eq!(focused(&mut render).unwrap().name, text("ActionCancel"));
+        assert_eq!(focused(&mut render).unwrap().name, text("TagDeleteConfirm"));
     }
     sidebar_click(&ctx, &mut app, &text("TagDeleteAlsoRemote"), PointerButton::Primary);
     sidebar_click(&ctx, &mut app, &strings::format("TagDeleteEverywhere", &["mirror"]), PointerButton::Primary);

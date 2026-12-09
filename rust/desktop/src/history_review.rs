@@ -73,15 +73,9 @@ fn centered_review(
     if close { Decision::Close } else { decision }
 }
 
-/// Which footer button takes initial focus; `Body` leaves it to the review.
-#[derive(Clone, Copy, PartialEq)]
-enum Initial {
-    Primary,
-    Cancel,
-    Body,
-}
-
-fn footer(ui: &mut egui::Ui, title: &str, prepared: Option<Action>, initial: Initial) -> Decision {
+/// The action and Cancel. The action takes focus, so Enter continues and Escape cancels;
+/// a review whose read ends later starts on Cancel and moves to the action when it can run.
+fn footer(ui: &mut egui::Ui, title: &str, prepared: Option<Action>) -> Decision {
     workspace_style::dialog_footer(ui, |ui| {
         let size = egui::vec2(94., 29.);
         let submit = ui.add_enabled(
@@ -89,15 +83,7 @@ fn footer(ui: &mut egui::Ui, title: &str, prepared: Option<Action>, initial: Ini
             egui::Button::new(title).min_size(size).truncate(),
         );
         let cancel = ui.add(egui::Button::new(text("CancelOperation")).min_size(size));
-        match initial {
-            // The action when its review data is ready as the dialog opens; a read that
-            // ends later leaves focus on Cancel instead of moving it.
-            Initial::Primary => {
-                workspace_style::dialog_initial_focus(ui, "primary", &[&submit, &cancel]);
-            }
-            Initial::Cancel => workspace_style::dialog_initial_focus(ui, "cancel", &[&cancel]),
-            Initial::Body => {}
-        }
+        workspace_style::dialog_confirm_focus(ui, "review", &submit, &cancel);
         let submit = submit.clicked();
         if cancel.clicked() {
             Decision::Close
@@ -201,16 +187,11 @@ impl ResetReview {
                         } else {
                             color
                         };
-                        let radio = ui.radio_value(
+                        ui.radio_value(
                             &mut self.mode,
                             mode,
                             RichText::new(text(label)).strong().color(color),
                         );
-                        // Start on the selected mode: Enter only selects it,
-                        // the reset itself needs its own button.
-                        if self.mode == mode {
-                            workspace_style::dialog_initial_focus(ui, "mode", &[&radio]);
-                        }
                         ui.indent(label, |ui| {
                             ui.weak(text(description));
                         });
@@ -235,7 +216,6 @@ impl ResetReview {
                         target: self.target.hash.clone(),
                         mode: self.mode,
                     }),
-                    Initial::Body,
                 )
             },
         )
@@ -403,7 +383,6 @@ impl CherryPick {
                     commit: self.commit,
                     append_origin: self.commit && self.append_origin,
                 }),
-                Initial::Primary,
             )
         })
     }
@@ -510,7 +489,7 @@ impl UndoLast {
                         }
                     }
                 });
-                footer(ui, &text("HistoryUndoSubmit"), target, Initial::Cancel)
+                footer(ui, &text("HistoryUndoSubmit"), target)
             },
         )
     }

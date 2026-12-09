@@ -529,11 +529,11 @@ fn typed_text_survives_cancelled_navigation_failed_stage_and_exit_confirmation()
     h.edit("resolved by editor\n");
     h.click("Unstaged · Modified · other.txt");
     assert!(h.editor.leave.is_some());
-    // The prompt starts on Cancel, so Enter keeps the typed text.
+    // The prompt starts on Discard; Escape keeps the typed text.
     let order = ["WindowClose", "RustDiscardConflictText", "ActionCancel"].map(text);
     let mut render = |e| h.render(e);
-    assert_keyboard_path(&mut render, &order[2], &order.each_ref().map(String::as_str));
-    tap(&mut render, Key::Enter, Modifiers::NONE);
+    assert_keyboard_path(&mut render, &order[1], &order.each_ref().map(String::as_str));
+    tap(&mut render, Key::Escape, Modifiers::NONE);
     drop(render);
     assert!(h.editor.leave.is_none() && h.editor.unsaved_conflict());
     assert_eq!(h.editor.focused.as_ref().unwrap().path, "conflict.txt");
