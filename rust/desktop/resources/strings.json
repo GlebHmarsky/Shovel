@@ -31,6 +31,8 @@
   "NetworkPullRunning": "Pull is already running",
   "NetworkPushRunning": "Push is already running",
   "NetworkSyncRunning": "Sync is already running",
+  "NetworkBusyFor": "Available when {0} ends",
+  "NetworkBusyOther": "Available when the running transfer in this repository ends",
   "Publish": "Publish",
   "SyncPullOnly": "Pull only",
   "SyncPushOnly": "Push only",

@@ -386,11 +386,14 @@ impl Controller {
                     Kind::Push => self.divergence.ahead.as_deref().map(|n| (n, "AheadCount")),
                     Kind::Fetch => None,
                 };
-                // While its action waits or runs the button is greyed with a spinner, and
-                // ignores clicks; automatic fetch is not the user's and leaves Fetch alone.
+                // While any transfer waits or runs here (a Commit and Push from Local Changes
+                // too) the button is greyed and ignores clicks; its own action also shows a
+                // spinner. Automatic fetch is not the user's and leaves the buttons alone.
                 let busy = path.is_some_and(|path| self.busy(kind.into(), path));
-                let button = if busy {
+                let button = if path.is_some_and(|path| self.running(kind.into(), path)) {
                     super::sync_button::busy_action(ui, kind.key(), count)
+                } else if busy {
+                    crate::workspace_style::action_with_count(ui, kind.key(), false, count)
                 } else {
                     crate::workspace_style::action_with_count(ui, kind.key(), available, count)
                 };
@@ -587,6 +590,7 @@ impl Controller {
         let primary_key = if options.publish { "Publish" } else { kind.key() };
         let title = strings::format("RustNetworkOptions", &[&text(primary_key)]);
         let busy = self.busy(kind.into(), &snapshot.worktree);
+        let busy_tip = busy.then(|| self.busy_tip(kind.into(), &snapshot.worktree, scheduler));
         let (_, dismissed) = crate::workspace_style::show_dialog(
             ctx, egui::Id::unique("network-options"), &title, 442., true, true, |ui| {
             use crate::workspace_style::Palette;
@@ -636,7 +640,7 @@ impl Controller {
                 ui.add_space(
                     ui.available_width() - button_size.x * 2. - ui.spacing().item_spacing.x,
                 );
-                // The same action already waiting or running: this one would be refused.
+                // Any transfer already waiting or running here: this one would be refused.
                 let ready = git.is_some() && !busy;
                 let primary = if ready {
                     let (fill, foreground) = palette.accent_control(ui.visuals().dark_mode);
@@ -646,10 +650,9 @@ impl Controller {
                 } else {
                     ui.add_enabled(false, egui::Button::new(RichText::new(text(primary_key)).strong()).min_size(button_size))
                 };
-                let primary = if busy {
-                    primary.on_disabled_hover_text(NetworkAction::from(kind).running_tip())
-                } else {
-                    primary
+                let primary = match &busy_tip {
+                    Some(tip) => primary.on_disabled_hover_text(tip),
+                    None => primary,
                 };
                 let cancel =
                     ui.add(egui::Button::new(text("CancelOperation")).min_size(button_size));

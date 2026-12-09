@@ -162,11 +162,14 @@ impl Workspace {
         if self.git.is_none() {
             return Some("GitErrorMissingGit");
         }
-        // The menu row and its shortcut wait while the same action waits or runs.
+        // The menu row and its shortcut wait while any transfer waits or runs here.
         if let Item::Network(kind) = item {
             let action = operations::NetworkAction::from(kind);
-            if self.operations.busy(action, &tab.path) {
+            if self.operations.running(action, &tab.path) {
                 return Some(action.running_key());
+            }
+            if self.operations.busy(action, &tab.path) {
+                return Some("NetworkBusyOther");
             }
         }
         let Some(snapshot) = tab.history.as_ref().map(|history| &history.snapshot) else {

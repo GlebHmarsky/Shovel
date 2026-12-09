@@ -39,20 +39,21 @@ impl Controller {
         }
     }
 
-    /// The tooltip of a busy network button: what its request waits for ("Waiting for: Create
-    /// stash"), or that it already runs.
+    /// The tooltip of a busy network button: what its own request waits for ("Waiting for:
+    /// Create stash"), that it already runs, or the other transfer it waits out ("Available
+    /// when Commit and Push ends").
     pub fn busy_tip(&self, action: NetworkAction, path: &Path, scheduler: &Scheduler) -> String {
-        let records = scheduler.active_records();
-        self.runs
-            .iter()
-            .filter(|run| {
-                !run.done
-                    && !run.background
-                    && action.blocking().contains(&run.label)
-                    && crate::Workspace::same_path(&run.path, path)
-            })
-            .find_map(|run| self.blocker(run, &records))
-            .map_or_else(|| action.running_tip(), |blocker| strings::format("WaitingForTip", &[&blocker]))
+        let mut transfers = self.runs.iter().filter(|run| {
+            !run.done && !run.background && run.network && crate::Workspace::same_path(&run.path, path)
+        });
+        match transfers.clone().find(|run| action.own().contains(&run.label)) {
+            Some(run) => self
+                .blocker(run, &scheduler.active_records())
+                .map_or_else(|| action.running_tip(), |blocker| strings::format("WaitingForTip", &[&blocker])),
+            None => transfers
+                .next()
+                .map_or_else(|| action.running_tip(), |run| strings::format("NetworkBusyFor", &[&action_name(run.label)])),
+        }
     }
 
     /// The header's second line while a user request in `path` waits behind another: "Pull:

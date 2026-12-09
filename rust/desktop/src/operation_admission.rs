@@ -45,6 +45,10 @@ impl RequestKind {
             _ => None,
         }
     }
+    /// It talks to a remote; the dialogs that only collect options do not.
+    fn transfers(self) -> bool {
+        !matches!(self, Self::Options(_) | Self::NewBranch | Self::SyncOptions)
+    }
     fn lane(self) -> Lane {
         match self {
             Self::Network(Kind::Fetch)
@@ -103,6 +107,7 @@ impl Controller {
         }
         self.runs.push(Run {
             status: text("OperationWaiting"),
+            network: action.transfers(),
             ..Run::new(sequence, request, path.to_path_buf(), action.label(), false)
         });
         self.trim_finished();

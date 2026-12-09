@@ -234,8 +234,8 @@ fn every_chevron_opens_a_dropdown_and_sync_options_open_from_it_while_sync_runs_
     let runs = |controller: &Controller| controller.runs.iter().map(|run| (run.label, run.done)).collect::<Vec<_>>();
     assert_eq!(runs(&controller), [("Sync", false)]);
 
-    // While it waits, Sync and its menu are greyed and ignore clicks; Pull and Push wait too,
-    // Fetch does not. A failure brings them all back.
+    // While it waits, Sync and its menu are greyed and ignore clicks; Fetch, Pull and Push wait
+    // too, as for any transfer here. A failure brings them all back.
     let enabled = |controller: &mut Controller, settings: &mut Settings| {
         let output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen()), ..Default::default() }, |ui| {
             ui.horizontal(|ui| {
@@ -250,12 +250,12 @@ fn every_chevron_opens_a_dropdown_and_sync_options_open_from_it_while_sync_runs_
         output.drop_without_applying_deltas();
         found
     };
-    assert_eq!(enabled(&mut controller, &mut settings), [Some(true), None, None, Some(false), Some(false)]);
+    assert_eq!(enabled(&mut controller, &mut settings), [Some(false), None, None, Some(false), Some(false)]);
     assert_eq!(controller.sync_state(Some(path.as_path()), Some(&snapshot)), SyncState::Running);
     click(&mut controller, &mut settings, "Sync");
     assert_eq!(runs(&controller), [("Sync", false)], "a busy Sync ignores the click");
     settings.set(NETWORK_BUTTONS, serde_json::json!(SEPARATE_BUTTONS));
-    assert_eq!(enabled(&mut controller, &mut settings), [Some(true), Some(false), Some(false), None, None]);
+    assert_eq!(enabled(&mut controller, &mut settings), [Some(false), Some(false), Some(false), None, None]);
     controller.network_clicked(Kind::Pull, &path, Some(&snapshot), &settings, &git, &scheduler, &ctx);
     assert_eq!(runs(&controller), [("Sync", false)], "Pull from any other path is refused too");
     let sequence = controller.runs[0].sequence;
