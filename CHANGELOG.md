@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.92.1 - 2026-12-09
+
+- The commit description is one full-width field again, with no line at column 72, and the first letter you type sits exactly where the placeholder was, in both the subject and the description.
+- A Commit, Stage or Unstage button that can't run greys out as a whole. Its arrow still opens the menu and lights up on its own when you point at it.
+
 ## Rust 0.92.0 - 2026-12-09
 
 - Repository › Git LFS › Prune LFS objects frees old local Git LFS copies through the repository's queue, never beside a pull or checkout, with progress in the header and the space freed in Activity.
