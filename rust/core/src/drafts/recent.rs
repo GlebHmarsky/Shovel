@@ -1,28 +1,67 @@
-//! Recent commit messages for the subject field's list: the user's own commits, read
-//! from `git log`, and messages typed but never committed (a failed commit, text the
-//! user replaced or cleared), kept next to the drafts. Only message text and a time are
-//! stored: never Git output, credentials or diffs.
+//! Recent commit messages for the subject field's list: the user's own commits in this
+//! repository, read from `git log`; messages of commits that failed, kept next to the
+//! drafts; and, when asked, commits made through Shovel in other repositories, from
+//! Shovel's own log (`commit_log`). Only message text and a time are stored: never Git
+//! output, credentials or diffs.
 use super::{Error, Store, Text, acquire, retry, validate, validate_text};
 use crate::{
+    case::path_key,
     git::{self, Git},
     identity::Identity,
     process::{self, Cancellation, Lifetime},
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Read, path::Path};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 /// How many messages each source keeps, and the list shows.
 pub const KEEP: usize = 20;
 /// The stored list's size limit: 20 full drafts fit.
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
+/// Whether text the user typed and then cleared or replaced is kept and listed as "Not
+/// committed". Off: accidental typing filled the list with single letters and abandoned
+/// text. The code stays for a later Settings option; a failed commit's message is kept
+/// either way.
+pub const TYPED_HISTORY: bool = false;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub text: Text,
     /// Seconds since 1970: the commit time, or when the message was kept.
     pub time: i64,
-    /// From the user's commits; otherwise typed but not committed.
-    pub committed: bool,
+    pub origin: Origin,
+}
+
+/// Where a listed message comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// One of the user's commits in this repository, from `git log`.
+    Commit,
+    /// A commit made through Shovel in the repository at this worktree path, from
+    /// Shovel's own log.
+    Repository(PathBuf),
+    /// A commit that failed or never ran.
+    Failed,
+    /// Text the user cleared or replaced; listed only with [`TYPED_HISTORY`].
+    Typed,
+}
+
+/// Why a message is kept as not committed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// A commit failed or never ran: always kept.
+    Failed,
+    /// Text the user cleared or replaced: kept only with [`TYPED_HISTORY`].
+    Typed,
+}
+impl Kept {
+    pub fn recorded(self) -> bool {
+        self == Self::Failed || TYPED_HISTORY
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,6 +77,16 @@ struct Entry {
     subject: String,
     description: String,
     time: i64,
+    /// A failed commit's message; entries without it were typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
+}
+
+/// Seconds since 1970, now.
+pub(super) fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 impl Store {
@@ -45,29 +94,32 @@ impl Store {
         self.directory.join(format!("{key}.recent.json"))
     }
 
-    /// The messages kept for this worktree, newest first.
+    /// The messages kept for this worktree and listed, newest first: failed commits', and
+    /// typed ones only with [`TYPED_HISTORY`].
     pub fn uncommitted(&self, identity: &Identity, cancel: &Cancellation) -> Result<Vec<Message>, Error> {
-        retry(cancel, || {
+        let mut messages = retry(cancel, || {
             validate(identity, cancel)?;
             let key = Self::key(identity);
             read(&self.recent_path(&key), &key)
-        })
+        })?;
+        messages.retain(|message| message.origin == Origin::Failed || TYPED_HISTORY);
+        Ok(messages)
     }
 
     /// Keeps `text` as the newest uncommitted message: an equal one moves to the top, and
-    /// only the newest [`KEEP`] stay. Empty text is not kept.
-    pub fn remember(&self, identity: &Identity, text: &Text, cancel: &Cancellation) -> Result<(), Error> {
+    /// only the newest [`KEEP`] stay. Empty text, and typed text without
+    /// [`TYPED_HISTORY`], is not kept.
+    pub fn remember(&self, identity: &Identity, text: &Text, kept: Kept, cancel: &Cancellation) -> Result<(), Error> {
         let text = Text {
             subject: text.subject.trim().to_owned(),
             description: text.description.trim_end().to_owned(),
         };
-        if text.is_empty() {
+        if text.is_empty() || !kept.recorded() {
             return Ok(());
         }
         validate_text(&text)?;
-        let time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() as i64);
+        let time = now();
+        let origin = if kept == Kept::Failed { Origin::Failed } else { Origin::Typed };
         retry(cancel, || {
             validate(identity, cancel)?;
             let key = Self::key(identity);
@@ -76,7 +128,7 @@ impl Store {
             let destination = self.recent_path(&key);
             let mut messages = read(&destination, &key)?;
             messages.retain(|message| message.text != text);
-            messages.insert(0, Message { text: text.clone(), time, committed: false });
+            messages.insert(0, Message { text: text.clone(), time, origin: origin.clone() });
             messages.truncate(KEEP);
             let bytes = loop {
                 let document = Document {
@@ -88,6 +140,7 @@ impl Store {
                             subject: m.text.subject.clone(),
                             description: m.text.description.clone(),
                             time: m.time,
+                            failed: m.origin == Origin::Failed,
                         })
                         .collect(),
                 };
@@ -103,6 +156,7 @@ impl Store {
     }
 }
 
+/// Every kept message, listed or not.
 fn read(path: &Path, key: &str) -> Result<Vec<Message>, Error> {
     let file = match fs::OpenOptions::new().read(true).open(path) {
         Ok(file) => file,
@@ -126,9 +180,49 @@ fn read(path: &Path, key: &str) -> Result<Vec<Message>, Error> {
     for entry in document.messages.into_iter().take(KEEP) {
         let text = Text { subject: entry.subject, description: entry.description };
         validate_text(&text)?;
-        messages.push(Message { text, time: entry.time, committed: false });
+        let origin = if entry.failed { Origin::Failed } else { Origin::Typed };
+        messages.push(Message { text, time: entry.time, origin });
     }
     Ok(messages)
+}
+
+/// The recent-messages list for the worktree at `root`, newest first and each message
+/// once: the user's own commits there and the commits that failed in it; with
+/// `all_repositories` also the commits made through Shovel in other repositories, read
+/// from Shovel's own log, so no Git runs for them. True beside the list when a source
+/// could not be read; the others are still listed.
+pub fn list(
+    git: &Git,
+    root: &Path,
+    store: &Store,
+    identity: Option<&Identity>,
+    all_repositories: bool,
+    cancel: &Cancellation,
+) -> (Vec<Message>, bool) {
+    let commits = own_commits(git, root, cancel);
+    let kept = identity.map_or(Ok(Vec::new()), |identity| store.uncommitted(identity, cancel));
+    let here = path_key(root);
+    let logged = if all_repositories {
+        store.logged_commits(cancel).map(|logged| {
+            logged
+                .into_iter()
+                .filter(|m| !matches!(&m.origin, Origin::Repository(path) if path_key(path) == here))
+                .collect()
+        })
+    } else {
+        Ok(Vec::new())
+    };
+    let failed = commits.is_err() || kept.is_err() || logged.is_err();
+    // A message committed here is listed as that commit, not as failed or from elsewhere.
+    let mut seen = std::collections::HashSet::new();
+    let mut messages: Vec<Message> = [commits.unwrap_or_default(), kept.unwrap_or_default(), logged.unwrap_or_default()]
+        .into_iter()
+        .flatten()
+        .filter(|m| seen.insert(m.text.clone()))
+        .collect();
+    messages.sort_by_key(|message| std::cmp::Reverse(message.time));
+    messages.truncate(KEEP);
+    (messages, failed)
 }
 
 /// The newest [`KEEP`] commits on any local or remote-tracking branch whose author email
@@ -182,7 +276,7 @@ fn parse_commit(record: &str) -> Option<Message> {
         subject: subject.trim().to_owned(),
         description: description.trim_start_matches('\n').trim_end().to_owned(),
     };
-    (!text.subject.is_empty()).then_some(Message { text, time, committed: true })
+    (!text.subject.is_empty()).then_some(Message { text, time, origin: Origin::Commit })
 }
 
 #[cfg(test)]
@@ -195,5 +289,70 @@ mod tests {
         assert_eq!(parsed.text.subject, "Fix the beacon");
         assert_eq!(parsed.text.description, "It pulses twice.\nThen waits.");
         assert!(parse_commit("").is_none());
+    }
+
+    /// Typed drafts and other people's commits are never listed; a failed commit's message
+    /// is; another repository's commits made through Shovel only with `all_repositories`,
+    /// and reading them starts no Git process.
+    #[test]
+    fn the_list_holds_own_commits_and_failed_ones_and_other_repositories_only_when_asked() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repository");
+        let config = temp.path().join("isolated.gitconfig");
+        fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let run = |directory: &Path, args: &[&str], input: &str| {
+            let mut request = git.request(directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
+            request.input = input.as_bytes().to_vec();
+            let result = process::run(&request, &Cancellation::default(), None).unwrap();
+            assert!(result.success(), "{result:?}");
+        };
+        run(temp.path(), &["init", "--quiet", "--initial-branch=main", root.to_str().unwrap()], "");
+        let commit = |mark: u32, author: &str, subject: &str| {
+            let from = if mark > 1 { format!("from :{}\n", mark - 1) } else { String::new() };
+            let time = 1_600_000_000 + mark;
+            format!(
+                "commit refs/heads/main\nmark :{mark}\nauthor {author} {time} +0000\ncommitter {author} {time} +0000\ndata {}\n{subject}\n{from}",
+                subject.len() + 1
+            )
+        };
+        let stream = commit(1, "Fixture <fixture@example.invalid>", "Own subject")
+            + &commit(2, "Other <other@example.invalid>", "Not mine")
+            + "done\n";
+        run(&root, &["fast-import", "--quiet", "--done"], &stream);
+
+        let cancel = Cancellation::default();
+        let store = Store { directory: temp.path().join("CommitDrafts") };
+        let identity = crate::identity::read(&root).unwrap();
+        // A list kept by an older Shovel: its typed entry stays hidden.
+        let key = Store::key(&identity);
+        let typed = Entry { subject: "Old typed".into(), description: String::new(), time: 1, failed: false };
+        let document = Document { schema_version: 1, key: key.clone(), messages: vec![typed] };
+        fs::create_dir_all(&store.directory).unwrap();
+        fs::write(store.recent_path(&key), serde_json::to_vec(&document).unwrap()).unwrap();
+        let text = |subject: &str| Text { subject: subject.into(), description: String::new() };
+        store.remember(&identity, &text("a"), Kept::Typed, &cancel).unwrap();
+        store.remember(&identity, &text("Failed attempt"), Kept::Failed, &cancel).unwrap();
+        // Shovel's log: a commit in another repository (gone since), and this one's own.
+        store.log_commit(&temp.path().join("gone"), &text("Bump the submodule"), &cancel).unwrap();
+        store.log_commit(&root, &text("Own subject"), &cancel).unwrap();
+
+        let subjects = |all: bool| {
+            let before = process::started_on_this_thread();
+            let (messages, failed) = list(&git, &root, &store, Some(&identity), all, &cancel);
+            assert!(!failed);
+            let subjects: Vec<_> = messages.iter().map(|m| (m.text.subject.clone(), m.origin.clone())).collect();
+            (subjects, process::started_on_this_thread() - before)
+        };
+        let (narrow, narrow_processes) = subjects(false);
+        assert_eq!(narrow, [("Failed attempt".to_owned(), Origin::Failed), ("Own subject".to_owned(), Origin::Commit)]);
+        let (wide, wide_processes) = subjects(true);
+        assert!(wide.contains(&("Bump the submodule".to_owned(), Origin::Repository(temp.path().join("gone")))), "{wide:?}");
+        assert!(wide.contains(&("Own subject".to_owned(), Origin::Commit)), "{wide:?}");
+        assert_eq!(wide.len(), 3, "{wide:?}");
+        assert!(narrow_processes > 0);
+        assert_eq!(wide_processes, narrow_processes, "the other repositories cost no Git process");
     }
 }

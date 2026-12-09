@@ -27,6 +27,8 @@ pub const SYNC_MIGRATION: &str = "SyncButtonMigration";
 /// How Local Changes lays out its file panes: one of [`COMMIT_FILE_VIEWS`], the first by default.
 pub const COMMIT_FILE_VIEW: &str = "CommitFileView";
 pub const COMMIT_FILE_VIEWS: [&str; 3] = ["List", "Tree", "Combined"];
+/// The recent-messages list's "Show from all repositories" checkbox; off by default.
+pub const COMMIT_RECENT_ALL_REPOSITORIES: &str = "CommitRecentAllRepositories";
 /// Automatic fetch interval for new profiles, in seconds.
 pub const AUTO_FETCH_DEFAULT_SECONDS: u64 = 300;
 /// Bumped when the default cadence changes. Revision 2 moved the untouched 60 s default to
@@ -75,6 +77,9 @@ impl Settings {
     }
     pub fn commit_file_view(&self) -> &str {
         self.get(COMMIT_FILE_VIEW).and_then(Value::as_str).unwrap_or(COMMIT_FILE_VIEWS[0])
+    }
+    pub fn commit_recent_all_repositories(&self) -> bool {
+        self.get(COMMIT_RECENT_ALL_REPOSITORIES).and_then(Value::as_bool) == Some(true)
     }
     pub fn repositories(&self) -> Vec<PathBuf> {
         self.get("RepositoryPaths")

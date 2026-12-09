@@ -1089,7 +1089,8 @@ fn local_changes_message_focused(shot: &mut Shot) {
 }
 
 /// The subject's recent-messages list: Ada's own commits (the configured `user.email`) on
-/// every branch, newest first, under a typed message the user cleared, which is kept.
+/// every branch, newest first, and "Show from all repositories" below them. The typed
+/// message the user cleared is not kept.
 fn local_changes_recent_messages(shot: &mut Shot) {
     let repo = changes(shot);
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "");

@@ -334,6 +334,61 @@ fn recent_messages_list_own_commits_and_a_failed_message_and_one_undo_restores_t
     assert_eq!(h.editor.draft, drafts::Text { subject: "Work in progress".into(), description: "Half done".into() });
 }
 
+/// Typed text, cleared or replaced, is never kept or listed; a commit made through Shovel
+/// in repository A is listed in B only with "Show from all repositories" ticked, and the
+/// choice is saved.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn recent_messages_skip_typed_text_and_show_other_repositories_only_when_ticked() {
+    let mut h = Harness::new();
+    // Repository A, committing through Shovel with the same profile.
+    let mut a = Harness::new();
+    a.editor.store = h.editor.store.clone();
+    a.stage("one.txt");
+    a.until(|e| !e.busy && e.context.as_ref().is_some_and(|c| !c.group(Group::Staged).is_empty()));
+    a.submit_commit("Bump the beacon");
+    a.until(|e| !e.busy && e.read_workers.idle());
+    assert_eq!(a.git(&["log", "-1", "--format=%s"]), "Bump the beacon");
+
+    // In B: a letter typed and cleared, and text a chosen message replaced.
+    focus_subject(&mut h);
+    h.render(vec![egui::Event::Text("x".into())]).drop_without_applying_deltas();
+    tap(&mut h, egui::Key::Backspace, egui::Modifiers::NONE);
+    assert!(h.editor.draft.is_empty());
+    h.editor.draft = drafts::Text { subject: "Half typed".into(), description: String::new() };
+    h.editor.edited();
+    h.click(&text("CommitRecentMessages"));
+    h.until(|e| e.read_workers.idle());
+    h.click("base");
+    assert_eq!(h.editor.draft.subject, "base");
+    h.until(|e| e.read_workers.idle());
+    let key = drafts::Store::key(h.editor.identity.as_ref().unwrap());
+    assert!(!h.editor.store.directory.join(format!("{key}.recent.json")).exists(), "typed text is not kept");
+
+    let listed = |h: &mut Harness| {
+        h.until(|e| e.read_workers.idle());
+        buttons(&released(h.render(vec![])))
+    };
+    h.click(&text("CommitRecentMessages"));
+    let rows = listed(&mut h);
+    assert!(rows.contains(&"base".to_owned()), "{rows:?}");
+    assert!(!rows.iter().any(|row| ["x", "Half typed", "Bump the beacon"].contains(&row.as_str())), "{rows:?}");
+    tick(&mut h, &text("CommitRecentAllRepositories"));
+    let rows = listed(&mut h);
+    assert!(rows.contains(&"Bump the beacon".to_owned()) && rows.contains(&"base".to_owned()), "{rows:?}");
+    assert_eq!(h.editor.take_recent_scope_change(), Some(true));
+    assert_eq!(h.editor.take_recent_scope_change(), None);
+    tick(&mut h, &text("CommitRecentAllRepositories"));
+    assert!(!listed(&mut h).contains(&"Bump the beacon".to_owned()));
+    assert_eq!(h.editor.take_recent_scope_change(), Some(false));
+    // The workspace saves the choice; a reopened Local Changes starts with it.
+    let mut settings = shovel_core::settings::Settings::default();
+    settings.set(shovel_core::settings::COMMIT_RECENT_ALL_REPOSITORIES, serde_json::json!(true));
+    let mut reopened = Editor::new(h.editor.path.clone(), h.editor.git.clone(), Scheduler::default(), h.editor.store.clone());
+    reopened.apply_preferences(&settings);
+    assert!(reopened.recent_all_repositories.0);
+}
+
 #[test]
 fn typing_part_of_a_changed_file_suggests_it_tab_inserts_and_escape_closes() {
     let mut h = Harness::new();
