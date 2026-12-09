@@ -10,10 +10,6 @@ Reference: Fork shows first history rows in about 0.4 s. Measure with `scripts/M
 - [ ] **P2** (owner, later) Compare the LFS stash timing with a pre-0.83.1 build, built from its tag in a throwaway folder and never installed. The owner wants this done later in a planned way, not ad hoc.
 - [ ] (owner: real repository) **P2** Test on the owner's real asset repository (read-only, with the owner's agreement).
 
-## Window drag
-
-- [ ] (owner) **P1** Confirm dragging is smooth in 0.91.3 (C01). Most likely cause, unconfirmed: every `Moved` step painted a full vsync-paced frame. Now a pure move skips paints (`window_move.rs`) and a resize presents without vsync. With `SHOVEL_FRAME_LOG` set, a move logs "0 paints … N skipped". Native child windows (Commit, File History) still repaint while dragged.
-
 ## Continuous History
 
 Shipped 0.70.0; jump-ahead reads and whole-hash lanes in 0.73.0. A jump far past the stream reads up to 256 rows ahead (`git log --skip`) when that beats the stream: about 0.5 s instead of 9 s to the end of a 1M-commit repository with a commit-graph file; without one, Git walks everything first, so a jump to the middle gains little.

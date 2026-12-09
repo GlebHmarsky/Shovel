@@ -29,7 +29,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [features.md](features.md) | Bugs and missing pieces in existing features | P2: localization readiness |
 | [platform.md](platform.md) | High contrast, DPI, screen readers, Windows 10, keyboard | P2: high contrast, mixed DPI, screen readers |
 | [testing.md](testing.md) | Test speed and suite size | — |
-| [performance.md](performance.md) | Window drag, startup and history speed, Continuous History, tab memory | P1 (owner): confirm smooth drag |
+| [performance.md](performance.md) | Startup and history speed, idle cost, Continuous History, tab memory | P2: opening speed |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
 | [batch-2026-12/](batch-2026-12/README.md) | The last open task of the owner's 2026-12-04 requests | P1: 17 follow-ups |
 | [optimistic-ui.md](optimistic-ui.md) | Instant display for stash, branches, tags and Commit: design and owner decisions | P1: A, queue hand-off |

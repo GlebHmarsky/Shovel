@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.92.2 - 2026-12-09
+
+- The commit description starts one row tall and grows with each line you type, wrapped lines included, up to about 8 rows or the height you drag its top edge to, then scrolls. Deleting text shrinks it again.
+- The faint guide at column 72 of the commit description is back.
+- Shovel no longer uses CPU, GPU or Git while it sits idle. A text caret stops blinking after a few seconds without typing, as in other Windows apps, and tab markers update from the repository's own change notifications instead of running Git every 15 seconds.
+
 ## Rust 0.92.1 - 2026-12-09
 
 - The commit description is one full-width field again, with no line at column 72, and the first letter you type sits exactly where the placeholder was, in both the subject and the description.
