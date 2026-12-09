@@ -170,14 +170,7 @@ fn disclosure(ui: &mut egui::Ui, open: &mut bool, label: &str) -> egui::Response
         crate::workspace_style::icon::CARET_RIGHT
     };
     crate::workspace_style::paint_icon(ui, egui::pos2(rect.left() + 9., rect.center().y), caret, 12., color);
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect,
-            f32::from(crate::workspace_style::radius::SMALL),
-            egui::Stroke::new(1.5, palette.focus),
-            egui::StrokeKind::Inside,
-        );
-    }
+    crate::workspace_style::button_focus(ui, &response, None);
     painter.galley(
         egui::pos2(rect.left() + 20., rect.center().y - galley.size().y / 2.),
         galley,

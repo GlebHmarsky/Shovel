@@ -10,15 +10,9 @@ pub(super) fn offer_card(ui: &mut egui::Ui, version: Option<&semver::Version>) -
         return false;
     };
     let palette = crate::workspace_style::Palette::current(ui);
-    ui.add_sized(
-        [UPDATE_CARD_WIDTH, 34.],
-        egui::Button::new(
-            egui::RichText::new(text("UpdateShovel"))
-                .strong()
-                .color(palette.selection_text),
-        )
-        .fill(palette.active_selection),
-    )
+    let button = egui::Button::new(egui::RichText::new(text("UpdateShovel")).strong().color(palette.selection_text))
+        .min_size(egui::vec2(UPDATE_CARD_WIDTH, 34.));
+    crate::workspace_style::filled_button(ui, true, button, palette.active_selection)
     .on_hover_text(format("RustUpdateActionHelp", &[&version.to_string()]))
     .clicked()
 }

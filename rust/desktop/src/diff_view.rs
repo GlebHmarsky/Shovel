@@ -815,7 +815,6 @@ fn block_buttons(ui: &mut egui::Ui, place: egui::Rect, clip: egui::Rect, height:
         // Sensing drags too keeps a press on the button from starting a text pick underneath.
         let button = egui::Button::new(label)
             .fill(palette.raised)
-            .stroke(egui::Stroke::new(1., palette.border))
             .sense(egui::Sense::click_and_drag());
         let response = buttons.add_enabled(actions.enabled, button);
         if block {
