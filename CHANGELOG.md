@@ -1,5 +1,14 @@
 # Changelog
 
+## Rust 0.91.4 - 2026-12-09
+
+- History's commit details are larger and laid out like Fork: author picture, bold name, email and full date; the committer beside them when it differs (for example after a rebase); the SHA; and parent links that jump to the parent and show its subject, author and date on hover. The details tabs are now Commit and Changes, and new profiles start with a taller details pane.
+- The commit message box in Local Changes has a fixed height: drag its top edge to resize it (remembered), and long descriptions scroll inside it instead of pushing the file lists. Clicking into it no longer draws a blue outline around the box.
+- Commit has a chevron menu with Commit and Commit and Push.
+- Focused buttons no longer show a blue outline: their own border turns stronger in the button's colour (vivid red on Discard, a stronger accent on primary actions, strong gray on others). High contrast shows focus with a thicker border.
+- While a push, pull or fetch runs in a repository, whatever started it (Local Changes' Commit and Push included), Sync, Fetch, Pull and Push are greyed out, and their tooltip says what they wait for.
+- When a command ends in a tab you are not viewing, that tab's ahead/behind counts update straight away, so the tab strip and the Push and Pull counts are right when you come back.
+
 ## Rust 0.91.3 - 2026-12-09
 
 - Dragging the Shovel window is smooth again: Shovel no longer redraws the window on every step of a drag, and resizing no longer waits for the display's refresh between steps.

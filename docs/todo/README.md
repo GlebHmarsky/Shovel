@@ -12,13 +12,13 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 
 | File | Covers | Top item |
 | --- | --- | --- |
-| [batches.md](batches.md) | Order of the 2026-12-09 change list (C01–C19): patch batches, then Minor | Batch 2: C04, C03, C14, C09 |
+| [batches.md](batches.md) | Order of the 2026-12-09 change list (C01–C19): patch batches, then Minor | Batch 3: C06, C15, C16, C11 |
 | [git-core.md](git-core.md) | Git process queue and index locking | — |
-| [local-changes.md](local-changes.md) | Commit box, Amend, recent messages, Stage/Commit buttons | P1: C04 fixed commit box |
-| [history.md](history.md) | Commit details pane | P1: C03 Fork-style details |
-| [repo-tabs.md](repo-tabs.md) | Tab menu, background tab progress, instant Local Changes | P1: C09 network buttons and counts |
+| [local-changes.md](local-changes.md) | Commit box, Amend, recent messages, Stage/Commit buttons | P1: C06 Amend |
+| [history.md](history.md) | Commit details pane | — |
+| [repo-tabs.md](repo-tabs.md) | Tab menu, background tab progress, instant Local Changes | P1: C11 instant Local Changes |
 | [toolbar.md](toolbar.md) | Sync/Pull/Push mode menu, Branch button | — |
-| [dialogs-style.md](dialogs-style.md) | Focus style, default buttons in confirm dialogs | P1: C14 focus in button colour |
+| [dialogs-style.md](dialogs-style.md) | Focus style, default buttons in confirm dialogs | P1: C15 Enter continues |
 | [diff.md](diff.md) | Diff rendering and line staging | P1: C16 solid blocks |
 | [lfs.md](lfs.md) | LFS Prune (Minor update) | P2: C17 |
 | [settings.md](settings.md) | Parked until the owner's Settings discussion | (owner) C18, C19 |
