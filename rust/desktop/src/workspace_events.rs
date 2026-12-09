@@ -728,6 +728,12 @@ impl Workspace {
             for activity in editor.take_activity() {
                 self.operations.record_owned(editor.path.clone(), activity);
             }
+            // Commit and Sync made its commit: the toolbar's Sync follows, with its options.
+            if let Some(snapshot) = editor.take_sync_request()
+                && let Some(git) = &self.git
+            {
+                self.operations.sync_or_publish(&self.settings, &snapshot, git, &self.scheduler, ctx);
+            }
             let failure = editor.failed_operation.take();
             if (failure.is_some() || was_busy && !owned_work && !editor.busy)
                 && let Some(status) = &editor.status

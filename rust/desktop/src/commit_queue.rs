@@ -10,10 +10,20 @@ pub(super) struct WorkingResult {
     submitted: Option<(String, drafts::Text)>,
     push: Option<PushReport>,
 }
+/// What a Commit does once the commit is made: nothing, push it to the branch's upstream
+/// (`target`), or hand the repository to the toolbar's Sync ([`Editor::take_sync_request`]).
+#[derive(Clone)]
+pub(super) enum After {
+    Nothing,
+    Push(Target),
+    Sync,
+}
 struct PushReport {
     status: String,
     output: String,
     failed: bool,
+    /// The remote refused the push for having commits the branch lacks.
+    rejected: bool,
 }
 impl PushReport {
     fn after_commit(
@@ -31,6 +41,7 @@ impl PushReport {
                 status: text("CommitSucceededUnknownTip"),
                 output: String::new(),
                 failed: true,
+                rejected: false,
             };
         };
         if completed.updated.is_err() {
@@ -40,19 +51,32 @@ impl PushReport {
             .and_then(|auth| git.push_created_commit(context, commit, target, Some(&auth)));
         // A native pre-push hook can change the index or worktree.
         completed.updated = git.refresh_working_copy(&context.repository, &Cancellation::default());
-        Self::from_result(commit, pushed)
+        Self::from_result(commit, pushed, &target.branch)
     }
     fn failed(commit: &str, reason: &str) -> Self {
         Self {
             status: strings::format("CommitCreatedPushFailed", &[commit, reason]),
             output: String::new(),
             failed: true,
+            rejected: false,
         }
     }
     fn from_result(
         commit: &str,
         result: Result<shovel_core::network::Completed, shovel_core::operation::Error>,
+        branch: &str,
     ) -> Self {
+        // Refused for new remote commits: the failure window explains it, as for Push.
+        if let Ok(pushed) = &result
+            && shovel_core::force_push::rejected_for_new_commits(&pushed.output, branch)
+        {
+            return Self {
+                status: strings::format("CommitCreatedPushRejected", &[commit]),
+                output: pushed.output.clone(),
+                failed: true,
+                rejected: true,
+            };
+        }
         let pushed = match result {
             Ok(result) => result,
             Err(error) => {
@@ -76,6 +100,7 @@ impl PushReport {
                 status: strings::format("CommitCreatedPushed", &[commit]),
                 output: String::new(),
                 failed: !pushed.succeeded() || reason.is_some(),
+                rejected: false,
             }
         } else {
             Self::failed(
@@ -125,6 +150,8 @@ struct Entry {
     dirty: bool,
     /// A Commit drawn at once (not Amend): its message, which comes back if it never runs.
     instant: Option<drafts::Text>,
+    /// Commit and Sync: once the commit is made, the repository goes to Sync.
+    sync: bool,
 }
 #[derive(Default)]
 pub(super) struct Queue {
@@ -145,7 +172,7 @@ impl Queue {
     fn has_commit(&self) -> bool {
         self.entries
             .values()
-            .any(|e| !e.activity.done && matches!(e.activity.label, "Commit" | "CommitAndPush"))
+            .any(|e| !e.activity.done && matches!(e.activity.label, "Commit" | "CommitAndPush" | "CommitAndSync"))
     }
 }
 
@@ -284,7 +311,7 @@ impl Editor {
             .queue
             .entries
             .values()
-            .find(|e| !e.activity.done && matches!(e.activity.label, "Commit" | "CommitAndPush"))?
+            .find(|e| !e.activity.done && matches!(e.activity.label, "Commit" | "CommitAndPush" | "CommitAndSync"))?
             .activity
             .request;
         let records = self.scheduler.active_records();
@@ -343,16 +370,21 @@ impl Editor {
             return;
         };
         let submitted = matches!(action, Action::Commit { .. }).then(|| self.draft.clone());
-        self.submit_captured(action, context, submitted, None, ctx);
+        self.submit_captured(action, context, submitted, After::Nothing, ctx);
     }
     pub(super) fn submit_captured(
         &mut self,
         action: Action,
         context: Arc<Context>,
         submitted: Option<drafts::Text>,
-        push: Option<Target>,
+        after: After,
         ctx: &egui::Context,
     ) {
+        let (push, sync) = match after {
+            After::Nothing => (None, false),
+            After::Push(target) => (Some(target), false),
+            After::Sync => (None, true),
+        };
         if !self.working_ready() {
             self.status = Some(text("CommitWaitForRead"));
             return;
@@ -408,6 +440,7 @@ impl Editor {
             Action::Stage(_) => "CommitPhaseStage",
             Action::Unstage(_) | Action::AmendUnstage { .. } => "CommitPhaseUnstage",
             Action::Commit { .. } if push.is_some() => "CommitAndPush",
+            Action::Commit { .. } if sync => "CommitAndSync",
             Action::Commit { .. } => "Commit",
             Action::Hunks { preview, .. } if preview.staged() => "CommitPhaseUnstage",
             Action::Hunks { .. } => "CommitPhaseStage",
@@ -435,6 +468,7 @@ impl Editor {
                 stage: matches!(action, Action::Stage(_)),
                 dirty: true,
                 instant: instant.clone(),
+                sync: sync && committing,
             },
         );
         match &action {
@@ -507,7 +541,8 @@ impl Editor {
             {
                 let _ = tx.send(Event::WorkingPushing(id));
                 ctx.request_repaint();
-                Some(PushReport::after_commit(
+                let offers = authentication.clone();
+                let report = PushReport::after_commit(
                     &git,
                     &context,
                     completed,
@@ -522,7 +557,14 @@ impl Editor {
                                 &ctx,
                             )
                     },
-                ))
+                );
+                // Its failure window then offers what a refused Push offers.
+                if report.rejected
+                    && let (Some(offers), Some(branch)) = (offers, context.repository.branch.clone())
+                {
+                    offers.offer_force_push(request, context.repository.clone(), branch, target);
+                }
+                Some(report)
             } else {
                 None
             };
@@ -571,7 +613,7 @@ impl Editor {
     pub(super) fn working_started(&mut self, id: u64) {
         if let Some(entry) = self.queue.entries.get_mut(&id) {
             entry.activity.status = text(
-                if matches!(entry.activity.label, "Commit" | "CommitAndPush") {
+                if matches!(entry.activity.label, "Commit" | "CommitAndPush" | "CommitAndSync") {
                     "CommitRunning"
                 } else {
                     entry.activity.label
@@ -632,6 +674,7 @@ impl Editor {
         let instant = self.queue.entries.get(&id).and_then(|entry| entry.instant.clone());
         // The commit Git created, when it did (`Some(None)`: it reported no hash).
         let created = result.as_ref().ok().filter(|r| r.succeeded()).map(|r| r.commit.clone());
+        let sync = created.is_some() && self.queue.entries.get(&id).is_some_and(|entry| entry.sync);
         let push_failed = push.as_ref().is_some_and(|report| report.failed);
         if let Some(entry) = self.queue.entries.get_mut(&id) {
             entry.activity.failed = push.as_ref().is_some_and(|p| p.failed)
@@ -717,8 +760,17 @@ impl Editor {
                 self.operation_output = shovel_core::network::redact(&output);
             }
         }
+        // Commit and Sync: the commit is made; the repository as it left it goes to Sync.
+        if sync {
+            self.sync_request = self.verified.as_ref().or(self.context.as_ref()).map(|c| c.repository.clone());
+        }
         self.finish_optimistic(settled, applied, ctx);
         self.finish_working(id, output);
+    }
+    /// The repository a Commit and Sync just committed in, taken once: the workspace runs
+    /// the toolbar's Sync there, with its saved options (`Controller::sync_or_publish`).
+    pub fn take_sync_request(&mut self) -> Option<shovel_core::git::Snapshot> {
+        self.sync_request.take()
     }
     pub(super) fn working_removed(&mut self, id: u64, outcome: Outcome, ctx: &egui::Context) {
         self.amend_unstaging.remove(&id);

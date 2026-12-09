@@ -508,7 +508,27 @@ fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whol
     let step = removed.top() - hunk.top();
     assert!((17. ..=18. + 6.).contains(&step), "rows are {step} px apart instead of one row height");
 
-    // Shift replaces each staging button and operates on the whole group.
+    // Each staging button's chevron offers the whole group to the mouse alone.
+    h.click("Unstaged · Modified · one.txt");
+    h.click(&text("CommitStageMenu"));
+    h.click(&text("CommitStageAll"));
+    h.until(|editor| editor.working_ready() && !editor.busy);
+    assert_eq!(
+        h.editor
+            .context
+            .as_ref()
+            .unwrap()
+            .group(Group::Staged)
+            .len(),
+        2
+    );
+    h.click(&text("CommitUnstageMenu"));
+    h.click(&text("CommitUnstageAll"));
+    h.until(|editor| editor.working_ready() && !editor.busy);
+    let context = h.editor.context.as_ref().unwrap();
+    assert!(context.group(Group::Staged).is_empty());
+    assert_eq!(context.group(Group::Unstaged).len(), 2);
+    // Shift stays a shortcut: it turns each staging button into its whole-group action.
     h.click("Unstaged · Modified · one.txt");
     let normal = h.point(&text("CommitStage"));
     h.modifiers = egui::Modifiers::SHIFT;
@@ -525,22 +545,6 @@ fn text_diff_and_whole_file_stage_work_during_status_scans_and_shift_stages_whol
             .iter()
             .all(|(_, node)| !matches!(node.label(), Some("Stage" | "Unstage" | "Refresh")))
     );
-    h.click(&text("CommitStageAll"));
-    h.until(|editor| editor.working_ready() && !editor.busy);
-    assert_eq!(
-        h.editor
-            .context
-            .as_ref()
-            .unwrap()
-            .group(Group::Staged)
-            .len(),
-        2
-    );
-    h.click(&text("CommitUnstageAll"));
-    h.until(|editor| editor.working_ready() && !editor.busy);
-    let context = h.editor.context.as_ref().unwrap();
-    assert!(context.group(Group::Staged).is_empty());
-    assert_eq!(context.group(Group::Unstaged).len(), 2);
     h.modifiers = egui::Modifiers::NONE;
 
     // Whole-file Stage remains available during an ordinary status refresh.

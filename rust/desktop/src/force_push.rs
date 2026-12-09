@@ -140,6 +140,23 @@ impl Controller {
         }
     }
 
+    /// An offer for the run Local Changes owns as `request`. A run not recorded yet (its
+    /// worker can finish before the editor publishes its Activity entry) takes it when it is.
+    pub(super) fn record_owned_force_offer(&mut self, request: u64, mut offer: Offer) {
+        match self.runs.iter().find(|run| run.request == request) {
+            Some(run) => {
+                offer.sequence = run.sequence;
+                self.record_force_offer(offer);
+            }
+            None => {
+                self.owned_offers.push((request, offer));
+                if self.owned_offers.len() > 16 {
+                    self.owned_offers.remove(0);
+                }
+            }
+        }
+    }
+
     /// From the failure window: the workspace starts the review once it can.
     pub(super) fn request_force_review(&mut self, sequence: u64) {
         if let Some(index) = self.force_offers.iter().position(|offer| offer.sequence == sequence) {

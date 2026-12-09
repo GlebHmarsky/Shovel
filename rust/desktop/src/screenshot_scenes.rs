@@ -82,6 +82,9 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-message-focused", size: WINDOW, build: local_changes_message_focused },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
     Scene { name: "local-changes-commit-menu", size: WINDOW, build: local_changes_commit_menu },
+    Scene { name: "local-changes-stage-menu", size: WINDOW, build: local_changes_stage_menu },
+    Scene { name: "local-changes-unstage-menu", size: WINDOW, build: local_changes_unstage_menu },
+    Scene { name: "focus-commit-chevron", size: WINDOW, build: focus_commit_chevron },
     Scene { name: "local-changes-amend-pushed", size: WINDOW, build: local_changes_amend_pushed },
     Scene { name: "local-changes-suggestions", size: WINDOW, build: local_changes_suggestions },
     Scene { name: "local-changes-spelling", size: WINDOW, build: local_changes_spelling },
@@ -768,7 +771,11 @@ fn changes(shot: &mut Shot) -> Repo {
 
 /// [`changes`] in the workspace (`inline`) or in the separate Commit window.
 fn changes_opened(shot: &mut Shot, inline: bool) -> Repo {
-    let repo = Repo::project();
+    changes_from(shot, Repo::project(), inline)
+}
+
+/// [`changes`] in `repo`.
+fn changes_from(shot: &mut Shot, repo: Repo, inline: bool) -> Repo {
     repo.write("README.md", "# Lighthouse\n\nA tiny signal tower for small harbours.\n");
     repo.git(&["add", "README.md"]);
     repo.git(&["rm", "--quiet", "RELEASING.md"]);
@@ -1120,8 +1127,41 @@ fn local_changes_recent_messages(shot: &mut Shot) {
 
 /// The Commit button's chevron menu: Commit, and Commit and Push.
 fn local_changes_commit_menu(shot: &mut Shot) {
+    // Tracking `origin`, so Commit and Push and Commit and Sync are available.
+    let repo = changes_from(shot, Repo::tracked(), true);
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "");
+    shot.settle();
+    shot.click(&crate::strings::text("CommitMoreActions"));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// The Stage split button's chevron menu open: Stage All.
+fn local_changes_stage_menu(shot: &mut Shot) {
+    let repo = changes(shot);
+    shot.click(&crate::strings::text("CommitStageMenu"));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// The Unstage split button's chevron menu open: Unstage All.
+fn local_changes_unstage_menu(shot: &mut Shot) {
+    let repo = changes(shot);
+    shot.click(&crate::strings::text("CommitUnstageMenu"));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// Keyboard focus on the Commit split button's chevron: its own end's border strengthens.
+fn focus_commit_chevron(shot: &mut Shot) {
     let repo = changes(shot);
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "");
+    shot.settle();
+    // A second click closes the menu it opened; the chevron keeps the focus it took.
+    shot.click(&crate::strings::text("CommitMoreActions"));
     shot.settle();
     shot.click(&crate::strings::text("CommitMoreActions"));
     shot.settle();

@@ -69,6 +69,8 @@ pub struct Editor {
     preview_since: Option<Instant>,
     pub failed_commit: bool,
     pub failed_operation: Option<&'static str>,
+    /// Commit and Sync committed here: the workspace runs Sync (`take_sync_request`).
+    sync_request: Option<shovel_core::git::Snapshot>,
     pub status: Option<String>,
     pub output: String,
     pub busy: bool,
@@ -229,6 +231,7 @@ impl Editor {
             preview_since: None,
             failed_commit: false,
             failed_operation: None,
+            sync_request: None,
             status: None,
             output: String::new(),
             busy: false,

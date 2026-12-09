@@ -180,6 +180,8 @@ enum Event {
     WorktreeRemoved(PathBuf),
     /// A push the remote refused for having new commits: its failure offers the force review.
     ForceOffer(Box<force_push::Offer>),
+    /// The same for a run Local Changes owns, known by its scheduler request.
+    OwnedForceOffer(u64, Box<force_push::Offer>),
     /// The force push review read after a fresh fetch, ready to confirm.
     ForcePreview(Box<force_push::Review>),
     OptionsReady(u64, Box<ReadyOptions>),
@@ -320,6 +322,8 @@ pub struct Controller {
     network_ended: Vec<PathBuf>,
     /// Refused pushes whose failure window offers Force push (with lease)….
     force_offers: Vec<force_push::Offer>,
+    /// Offers for Local Changes runs not recorded yet, by scheduler request.
+    owned_offers: Vec<(u64, force_push::Offer)>,
     /// The offer chosen in a failure window; the workspace starts its review.
     force_request: Option<force_push::Offer>,
     /// A force push review that arrived, waiting until no other dialog is open.
@@ -364,6 +368,7 @@ impl Default for Controller {
             removed_worktrees: vec![],
             network_ended: vec![],
             force_offers: vec![],
+            owned_offers: vec![],
             force_request: None,
             force_ready: None,
             force_review: None,
@@ -414,6 +419,13 @@ impl ExternalAuthentication {
         };
         authentication::Session::start(&helper, handler)
             .map_err(|_| shovel_core::operation::Error::Code("ActionAskPassMissing"))
+    }
+    /// Worker, after Commit and Push (`request`) whose push the remote refused for having new
+    /// commits: its failure window offers Force push (with lease)…, as a refused Push does.
+    pub(crate) fn offer_force_push(&self, request: u64, snapshot: Snapshot, source: String, destination: Target) {
+        let target = PushTarget { source, commit: None, destination };
+        let offer = force_push::Offer { sequence: 0, snapshot, target };
+        let _ = self.sender.send(Event::OwnedForceOffer(request, Box::new(offer)));
     }
 }
 impl Controller {
@@ -657,6 +669,7 @@ impl Controller {
                 Event::SyncRejected(path, rejected) => self.record_push_rejected(path, rejected),
                 Event::WorktreeRemoved(path) => self.removed_worktrees.push(path),
                 Event::ForceOffer(offer) => self.record_force_offer(*offer),
+                Event::OwnedForceOffer(request, offer) => self.record_owned_force_offer(request, *offer),
                 Event::ForcePreview(review) => self.force_ready = Some(*review),
                 Event::Target(id, target) => {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
@@ -775,6 +788,10 @@ impl Controller {
                 ending,
                 ..Run::new(sequence, activity.request, path, activity.label, false)
             });
+            if let Some(index) = self.owned_offers.iter().position(|(request, _)| *request == activity.request) {
+                let (request, offer) = self.owned_offers.remove(index);
+                self.record_owned_force_offer(request, offer);
+            }
         }
         self.trim_finished();
     }

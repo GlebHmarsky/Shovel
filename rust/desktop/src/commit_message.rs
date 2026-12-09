@@ -11,7 +11,7 @@ mod spelling;
 pub(super) struct CommitReview {
     context: Arc<Context>,
     draft: drafts::Text,
-    push: Option<Target>,
+    after: queue::After,
 }
 const SUBJECT_RECOMMENDED: usize = 50;
 const MESSAGE_COLUMN: usize = 72;
@@ -100,17 +100,30 @@ impl Editor {
             None
         }
     }
+    /// Why the Commit chevron's `then` cannot run now: Commit's own reasons, and for Sync
+    /// another transfer in this repository, which would refuse it.
+    fn then_reason(&self, then: Then, ctx: &egui::Context) -> Option<&'static str> {
+        self.commit_reason(then != Then::Nothing).or_else(|| {
+            let worktree = &self.context.as_ref()?.repository.worktree;
+            (then == Then::Sync
+                && crate::operations::NetworkBusy::read(ctx).busy(crate::operations::NetworkAction::Sync, worktree))
+            .then_some("NetworkBusyOther")
+        })
+    }
     pub(super) fn request_commit(&mut self, push: bool, ctx: &egui::Context) {
-        if self.has_prompt() || self.file_menu.is_some() || self.commit_reason(push).is_some() {
+        self.request_commit_then(if push { Then::Push } else { Then::Nothing }, ctx);
+    }
+    pub(super) fn request_commit_then(&mut self, then: Then, ctx: &egui::Context) {
+        if self.has_prompt() || self.file_menu.is_some() || self.then_reason(then, ctx).is_some() {
             return;
         }
         let review = CommitReview {
             context: self.context.clone().unwrap(),
             draft: self.draft.clone(),
-            push: if push {
-                self.push_target().cloned()
-            } else {
-                None
+            after: match then {
+                Then::Nothing => queue::After::Nothing,
+                Then::Push => self.push_target().cloned().map_or(queue::After::Nothing, queue::After::Push),
+                Then::Sync => queue::After::Sync,
             },
         };
         // Amend runs without a review, as in Fork: the button names it, and a pushed last
@@ -131,7 +144,7 @@ impl Editor {
             message: review.draft.message(),
             amend,
         };
-        self.submit_captured(action, review.context, Some(review.draft), review.push, ctx);
+        self.submit_captured(action, review.context, Some(review.draft), review.after, ctx);
     }
     /// The message block at the bottom of the left column, as tall as the splitter above
     /// it says: the subject and description in one box, then Amend and the Commit button.
@@ -293,52 +306,27 @@ impl Editor {
             let push = ui.input(|input| input.modifiers.shift);
             let label = commit_label(amend, push);
             let reason = self.commit_reason(push);
-            let height = footer_height(ui);
-            let (button, chevron) = ui
-                .scope(|ui| {
-                    // One split button: the chevron touches the action, behind a thin divider.
-                    ui.spacing_mut().item_spacing.x = 0.;
-                    let round = crate::workspace_style::radius::SMALL;
-                    let chevron = ui.add(
-                        egui::Button::new("")
-                            .min_size(egui::vec2(COMMIT_CHEVRON, height))
-                            .corner_radius(egui::CornerRadius { nw: 0, sw: 0, ne: round, se: round }),
-                    );
-                    let button = ui.add_enabled(
-                        reason.is_none(),
-                        egui::Button::new(text(label))
-                            .min_size(egui::vec2(0., height))
-                            .corner_radius(egui::CornerRadius { nw: round, sw: round, ne: 0, se: 0 }),
-                    );
-                    (button, chevron)
-                })
-                .inner;
-            let palette = crate::workspace_style::Palette::current(ui);
-            ui.painter().vline(
-                chevron.rect.left(),
-                chevron.rect.y_range().shrink(4.),
-                egui::Stroke::new(1., palette.border),
-            );
-            let color = if ui.is_enabled() { palette.text } else { palette.disabled };
-            crate::workspace_style::paint_icon(ui, chevron.rect.center(), crate::workspace_style::icon::CARET_DOWN, 12., color);
-            let options = text("CommitMoreActions");
-            chevron.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &options));
-            let chevron = chevron.on_hover_text(options);
             let mut chosen = None;
-            crate::context_menu::dropdown(&chevron, |ui| {
-                crate::context_menu::with_icons(ui, |ui| {
-                    for (key, push) in [(commit_label(amend, false), false), (commit_label(amend, true), true)] {
-                        let reason = self.commit_reason(push);
+            let button = crate::workspace_style::split_button(
+                ui,
+                &text(label),
+                reason.is_none(),
+                egui::vec2(0., footer_height(ui)),
+                &text("CommitMoreActions"),
+                |ui| {
+                    for &then in Then::choices(amend) {
+                        let key = then.label(amend);
+                        let reason = self.then_reason(then, ui.ctx());
                         let icon = crate::workspace_style::MenuIcon::item(key);
                         let item = crate::context_menu::icon_item(ui, icon, text(key), None, reason.is_none());
                         if item.on_disabled_hover_text(text(reason.unwrap_or(key))).clicked() {
-                            chosen = Some(push);
+                            chosen = Some(then);
                         }
                     }
-                })
-            });
-            if let Some(push) = chosen {
-                self.request_commit(push, ctx);
+                },
+            );
+            if let Some(then) = chosen {
+                self.request_commit_then(then, ctx);
             }
             // With Shift held the push target is written beside the button.
             let button = if push {
@@ -371,8 +359,29 @@ impl Editor {
     }
 }
 
-/// The chevron part of the Commit split button.
-const COMMIT_CHEVRON: f32 = 18.;
+/// What follows a commit: nothing (the Commit button), a plain push of the branch to its
+/// upstream, or the toolbar's Sync (fetch, pull, push) with its saved options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Then {
+    Nothing,
+    Push,
+    Sync,
+}
+
+impl Then {
+    /// The Commit chevron's choices. Amend offers no Sync: Sync's pull would rebase the
+    /// amended commit onto the pushed one it replaces, duplicating it or conflicting with it.
+    fn choices(amend: bool) -> &'static [Self] {
+        if amend { &[Self::Push] } else { &[Self::Push, Self::Sync] }
+    }
+
+    fn label(self, amend: bool) -> &'static str {
+        match self {
+            Self::Sync => "CommitAndSync",
+            _ => commit_label(amend, self == Self::Push),
+        }
+    }
+}
 
 /// The Commit button's and its menu's label: with Amend ticked it names the commit it replaces.
 fn commit_label(amend: bool, push: bool) -> &'static str {
