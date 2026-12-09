@@ -336,6 +336,16 @@ pub(super) fn buttons_context_menu(
     .flatten()
 }
 
+/// "Buttons for this repository" as a submenu of a chevron dropdown (Sync, Pull and Push),
+/// so a repository that chose Pull and Push can always go back to Sync.
+pub(super) fn repository_buttons_submenu(ui: &mut egui::Ui, settings: &Settings, path: &Path) -> Option<Option<bool>> {
+    let mut chosen = None;
+    crate::context_menu::submenu(ui, text("NetworkButtonsRepository"), true, |ui| {
+        chosen = repository_buttons(ui, settings, path);
+    });
+    chosen
+}
+
 #[derive(Clone)]
 enum MenuChoice {
     Pull,
@@ -430,7 +440,7 @@ impl Controller {
             let force = super::force_push::diverged_target(snapshot, &self.divergence.state);
             ui.add_enabled_ui(available && !running, |ui| {
                 workspace_style::options_menu(ui, text("SyncMenu"), |ui| {
-                    use crate::{context_menu::{icon_danger_item, icon_item, separator, submenu}, workspace_style::MenuIcon};
+                    use crate::{context_menu::{icon_danger_item, icon_item, separator}, workspace_style::MenuIcon};
                     for (key, entry) in [
                         ("SyncPullOnly", MenuChoice::Pull),
                         ("SyncPushOnly", MenuChoice::Push),
@@ -442,11 +452,7 @@ impl Controller {
                     }
                     if let Some(path) = path {
                         separator(ui);
-                        submenu(ui, text("NetworkButtonsRepository"), true, |ui| {
-                            if let Some(chosen) = repository_buttons(ui, settings, path) {
-                                buttons = Some(chosen);
-                            }
-                        });
+                        buttons = buttons.or(repository_buttons_submenu(ui, settings, path));
                     }
                     // Replacing remote commits is the destructive choice: last, in red.
                     separator(ui);

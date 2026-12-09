@@ -38,6 +38,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "sync-buttons-menu", size: WINDOW, build: sync_buttons_menu },
     Scene { name: "sync-buttons-override", size: WINDOW, build: sync_buttons_override },
     Scene { name: "sync-buttons-context-menu", size: WINDOW, build: sync_buttons_context_menu },
+    Scene { name: "sync-buttons-pull-menu", size: WINDOW, build: sync_buttons_pull_menu },
     Scene { name: "rebase-editor", size: WINDOW, build: rebase_editor },
     Scene { name: "fetch-menu", size: WINDOW, build: fetch_menu },
     Scene { name: "branch-menu", size: WINDOW, build: branch_menu },
@@ -580,6 +581,13 @@ fn sync_buttons_override(shot: &mut Shot) {
 fn sync_buttons_context_menu(shot: &mut Shot) {
     sync_buttons_override(shot);
     shot.right_click("Pull");
+}
+
+/// Then Pull's chevron → Buttons for this repository: the way back to Sync.
+fn sync_buttons_pull_menu(shot: &mut Shot) {
+    sync_buttons_override(shot);
+    shot.click(&strings::format("NetworkMenu", &[&strings::text("Pull")]));
+    shot.click(&strings::text("NetworkButtonsRepository"));
 }
 
 /// The interactive rebase of the four commits on `feature/dashboard`, as History's
