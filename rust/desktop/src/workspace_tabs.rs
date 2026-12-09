@@ -55,7 +55,8 @@ pub(super) enum TabAction {
     Refresh(u64),
     Close(u64),
     CloseOthers(u64),
-    Move(u64, isize),
+    /// Put the repository's full local path on the clipboard. Reordering is drag-only.
+    CopyPath(u64),
     Marker(u64, Option<tab_markers::Color>),
     /// Show or hide the tab's ↓behind ↑ahead counts.
     Counts(u64, bool),
@@ -262,17 +263,10 @@ impl Workspace {
                     self.close_tabs(|tab| tab != id, ctx);
                 }
             }
-            TabAction::Move(id, delta) => {
-                let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
-                    return;
-                };
-                let target =
-                    (index as isize + delta).clamp(0, self.tabs.len() as isize - 1) as usize;
-                let active = self.tabs[self.selected].id;
-                let owner = self.tabs.remove(index);
-                self.tabs.insert(target, owner);
-                self.selected = self.tabs.iter().position(|t| t.id == active).unwrap();
-                self.remember_tabs();
+            TabAction::CopyPath(id) => {
+                if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
+                    ctx.copy_text(tab.path.to_string_lossy().into_owned());
+                }
             }
         }
     }

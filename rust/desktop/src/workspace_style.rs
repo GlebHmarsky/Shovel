@@ -1467,7 +1467,7 @@ impl MenuIcon {
             "HistoryFastForwardTo" => Self::glyph(icon::FAST_FORWARD),
             "HistoryCompareWorktree" | "FileExternalDiff" => Self::glyph(icon::GIT_DIFF),
             "HistoryExportPatch" | "FilePatchMenu" => Self::glyph(icon::EXPORT),
-            "HistoryCopySha" | "HistoryCopyInfo" | "HistoryCopyBranchName" | "FileMenuCopy" | "FileMenuCopyFull" => {
+            "HistoryCopySha" | "HistoryCopyInfo" | "HistoryCopyBranchName" | "FileMenuCopy" | "FileMenuCopyFull" | "TabCopyPath" => {
                 Self::glyph(icon::COPY)
             }
             "HistoryRenameBranch" => Self::glyph(icon::PENCIL_SIMPLE),
@@ -1486,8 +1486,6 @@ impl MenuIcon {
             "RefreshRepository" => Self::glyph(icon::ARROW_CLOCKWISE),
             "RepositoryOpenExplorer" | "FileMenuExplorer" => Self::glyph(icon::ARROW_BEND_UP_RIGHT),
             "RepositoryOpenConsole" => Self::glyph(icon::TERMINAL_WINDOW),
-            "MoveLeft" => Self::glyph(icon::ARROW_LEFT),
-            "MoveRight" => Self::glyph(icon::ARROW_RIGHT),
             "CloseTab" => Self::glyph(icon::X),
             // Destructive: deleting, removing, dropping or discarding.
             "BranchManageTitleDeleteBranch"
@@ -1665,7 +1663,6 @@ pub mod icon {
     pub const ARROW_CLOCKWISE: char = '\u{e036}';
     pub const ARROW_COUNTER_CLOCKWISE: char = '\u{e038}';
     pub const ARROW_DOWN: char = '\u{e03e}';
-    pub const ARROW_LEFT: char = '\u{e058}';
     pub const ARROW_RIGHT: char = '\u{e06c}';
     pub const ARROW_SQUARE_OUT: char = '\u{e5de}';
     pub const ARROW_UP: char = '\u{e08e}';
@@ -1725,8 +1722,8 @@ pub mod icon {
     ];
     /// The glyphs only menus use, at [`super::MENU_ICON`].
     #[cfg(test)]
-    pub const MENU: [char; 30] = [
-        ARROW_CIRCLE_UP, ARROW_CLOCKWISE, ARROW_COUNTER_CLOCKWISE, ARROW_LEFT, ARROW_SQUARE_OUT, BROOM, CHERRIES, CIRCLE_HALF,
+    pub const MENU: [char; 29] = [
+        ARROW_CIRCLE_UP, ARROW_CLOCKWISE, ARROW_COUNTER_CLOCKWISE, ARROW_SQUARE_OUT, BROOM, CHERRIES, CIRCLE_HALF,
         CLOCK_COUNTER_CLOCKWISE, CLOUD_ARROW_DOWN, CROSSHAIR, EXPORT, EYE_SLASH, FAST_FORWARD, FILE_TEXT, FOLDER_PLUS,
         FUNNEL, GEAR, GIT_DIFF, GIT_MERGE, KEYBOARD, LINK, LINK_BREAK, MOON,
         PENCIL_SIMPLE, PLUS, PULSE, STACK_PLUS, SUN, TRASH,

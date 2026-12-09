@@ -417,11 +417,9 @@ fn middle_close_and_keyboard_selection_preserve_tab_owner_and_saved_order() {
     )
     .drop_without_applying_deltas();
     assert_eq!(app.tabs[app.selected].id, 1);
-    app.tab_action(workspace_tabs::TabAction::Move(1, 1), &ctx);
-    assert_eq!(app.tabs[app.selected].id, 1);
     assert_eq!(
         app.settings.repositories(),
-        ["Charlie", "Alpha"].map(PathBuf::from)
+        ["Alpha", "Charlie"].map(PathBuf::from)
     );
     app.tab_action(workspace_tabs::TabAction::CloseOthers(1), &ctx);
     assert_eq!(app.tabs.len(), 1);

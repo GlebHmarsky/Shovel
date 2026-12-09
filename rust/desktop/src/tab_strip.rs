@@ -191,10 +191,7 @@ impl Workspace {
                                     ("RepositoryOpenConsole", TabAction::OpenTool(tab.id, "Bash"), true,
                                         keys(Modifiers::CTRL | Modifiers::ALT, Key::T)),
                                 ],
-                                vec![
-                                    ("MoveLeft", TabAction::Move(tab.id, -1), index > 0, None),
-                                    ("MoveRight", TabAction::Move(tab.id, 1), index + 1 < count, None),
-                                ],
+                                vec![("TabCopyPath", TabAction::CopyPath(tab.id), true, None)],
                             ];
                             for (n, group) in groups.into_iter().enumerate() {
                                 if n > 0 {
@@ -498,5 +495,41 @@ mod tests {
         }
         let (texts, _) = painted(&mut app);
         assert!(!texts.iter().any(|t| ["1", "2", "3"].contains(&t.as_str())), "{texts:?}");
+    }
+
+    /// A tab's menu copies the repository's full local path and has no Move items: tabs are
+    /// reordered by dragging only.
+    #[test]
+    fn tab_menu_copies_the_full_repository_path_and_has_no_move_items() {
+        use crate::workspace_interaction_tests::{accessibility, button, sidebar_click, sidebar_point};
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = workspace();
+        let path = PathBuf::from(r"C:\Users\Someone\Source Code\Bravo");
+        app.tabs[1].path = path.clone();
+        let labels = |app: &mut Workspace| -> Vec<String> {
+            accessibility(&ctx, app, vec![]).nodes.iter().filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
+        };
+        sidebar_click(&ctx, &mut app, "Bravo", egui::PointerButton::Secondary);
+        let copy = strings::text("TabCopyPath");
+        assert_eq!(copy, "Copy repository path");
+        let menu = labels(&mut app);
+        assert!(menu.contains(&copy), "the tab menu offers {copy}: {menu:?}");
+        assert!(menu.contains(&strings::text("CloseTab")), "{menu:?}");
+        assert!(!menu.iter().any(|l| l.starts_with("Move ")), "no Move items, tabs reorder by dragging: {menu:?}");
+        let (point, disabled) = sidebar_point(&ctx, &mut app, &copy).unwrap();
+        assert!(!disabled);
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(point)]).drop_without_applying_deltas();
+        let mut copied = Vec::new();
+        for pressed in [true, false] {
+            let mut output = frame(&ctx, &mut app, vec![button(point, pressed)]);
+            copied.extend(std::mem::take(&mut output.platform_output.commands).into_iter().filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            }));
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(copied, [path.to_string_lossy().into_owned()]);
+        assert!(!labels(&mut app).contains(&copy), "choosing the item closes the menu");
     }
 }
