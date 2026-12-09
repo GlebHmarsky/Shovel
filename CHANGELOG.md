@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.92.3 - 2026-12-09
+
+- Commit message hints offer changed files by name only, without folders or extension: `Source/Game/PlayerController.cpp` is suggested as `PlayerController`, and `Foo.cpp` with `Foo.h` as one `Foo`.
+- Ctrl+Space opens the commit message hints at the caret, in the subject or the description, even before two letters are typed.
+
 ## Rust 0.92.2 - 2026-12-09
 
 - The commit description starts one row tall and grows with each line you type, wrapped lines included, up to about 8 rows or the height you drag its top edge to, then scrolls. Deleting text shrinks it again.
