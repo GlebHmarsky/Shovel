@@ -19,7 +19,7 @@ Source: the owner's [change list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5K
 
 | Batch | Release | Items | Why |
 | --- | --- | --- | --- |
-| 5 | 0.92.0 | C17 LFS Prune (XL) | Needs the queue (C02) and background progress (C10) |
+| 5 (shipped) | 0.92.0 | C17 LFS Prune (XL) | Needs the queue (C02) and background progress (C10) |
 
 ## Parked
 

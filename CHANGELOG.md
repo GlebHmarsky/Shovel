@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.92.0 - 2026-12-09
+
+- Repository › Git LFS › Prune LFS objects frees old local Git LFS copies through the repository's queue, never beside a pull or checkout, with progress in the header and the space freed in Activity.
+- When old LFS copies take at least 30% more space than a repository needs, a small toolbar bar shows the cache size with a one-click Prune. Shovel checks about once a day in the background and never prunes by itself.
+- New Settings › Git option "Always show LFS status" keeps the LFS sizes in the toolbar.
+
 ## Rust 0.91.6 - 2026-12-09
 
 - Stage, Unstage and Commit are split buttons: their chevrons offer Stage All, Unstage All, Commit and Push, and the new Commit and Sync (commit, then fetch, pull with rebase and push), so nothing depends on holding Shift.

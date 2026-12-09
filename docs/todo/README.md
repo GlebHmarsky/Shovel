@@ -12,7 +12,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 
 | File | Covers | Top item |
 | --- | --- | --- |
-| [batches.md](batches.md) | Order of the 2026-12-09 change list (C01–C19): patch batches, then Minor | Batch 5 (Minor): C17 LFS Prune |
+| [batches.md](batches.md) | Order of the 2026-12-09 change list (C01–C19): patch batches, then Minor | All shipped; C18, C19 parked |
 | [git-core.md](git-core.md) | Git process queue and index locking | — |
 | [local-changes.md](local-changes.md) | Commit box, Amend, recent messages, Stage/Commit buttons | — |
 | [history.md](history.md) | Commit details pane | — |
@@ -20,7 +20,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [toolbar.md](toolbar.md) | Sync/Pull/Push mode menu, Branch button | — |
 | [dialogs-style.md](dialogs-style.md) | Focus style, default buttons in confirm dialogs | — |
 | [diff.md](diff.md) | Diff rendering and line staging | — |
-| [lfs.md](lfs.md) | LFS Prune (Minor update) | P2: C17 |
+| [lfs.md](lfs.md) | LFS Prune (Minor update) | — |
 | [settings.md](settings.md) | Parked until the owner's Settings discussion | (owner) C18, C19 |
 | [cleanup.md](cleanup.md) | Internal "Rust" naming, old builds on disk | P1 (owner): remove old Codex worktrees |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | — |
