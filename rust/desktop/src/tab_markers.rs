@@ -1,6 +1,11 @@
 //! Opt-in worktree markers and opt-in ahead/behind counts per repository tab. Only tabs with
 //! a marker color are scanned for local changes; tabs with counts on only read Git's last
 //! fetch time. The tab strip only consumes published status.
+//!
+//! Each scan that lists rows (the shown tab's, and a marked tab's whenever its identity is
+//! known) keeps them as that tab's last known Local Changes, so switching to it draws its
+//! files and count in the first frame while Local Changes reads them again. These rows are
+//! display only: every action waits for the editor's own read.
 use super::*;
 use egui::Color32;
 use shovel_core::divergence::State;
@@ -17,6 +22,9 @@ const COUNTS_KEY: &str = "RepositoryTabCounts";
 const INTERVAL: Duration = Duration::from_secs(15);
 /// How often a tab with counts on and no marker rereads Git's last fetch time.
 const FETCH_INTERVAL: Duration = Duration::from_secs(60);
+/// Estimated bytes one tab's last known rows may hold; a larger list is not kept, and
+/// Local Changes then shows that tab's files only after its own read.
+pub(crate) const PREVIEW_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Color {
@@ -154,12 +162,47 @@ struct ScanResult {
     fetched: Option<Option<SystemTime>>,
 }
 
+/// A tab's last listed rows.
+struct Preview {
+    rows: Arc<[shovel_core::working::Change]>,
+    /// Read while the tab was shown, and not invalidated since.
+    verified: bool,
+    bytes: usize,
+}
+
+/// Estimated inline and heap bytes of `rows`.
+fn estimated_bytes(rows: &[shovel_core::working::Change]) -> usize {
+    rows.iter()
+        .map(|row| {
+            std::mem::size_of::<shovel_core::working::Change>()
+                + row.path.len()
+                + row.original.as_ref().map_or(0, String::len)
+                + row.submodule.len()
+                + row.head_object.len()
+                + row.index_object.len()
+                + row.head_mode.len()
+                + row.index_mode.len()
+                + row.worktree_mode.len()
+        })
+        .sum()
+}
+
+/// Keeps `rows` as tab `id`'s last known rows, or none when they are too large to keep.
+fn keep_preview(previews: &mut HashMap<u64, Preview>, id: u64, rows: Arc<[shovel_core::working::Change]>, verified: bool) {
+    let bytes = estimated_bytes(&rows);
+    if bytes > PREVIEW_BYTES {
+        previews.remove(&id);
+    } else {
+        previews.insert(id, Preview { rows, verified, bytes });
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Controller {
     observations: HashMap<u64, Observation>,
     scan: Option<Scan>,
-    preview: Option<(u64, Arc<[shovel_core::working::Change]>)>,
-    preview_verified: bool,
+    /// Each tab's last known Local Changes rows, at most [`PREVIEW_BYTES`] apiece.
+    previews: HashMap<u64, Preview>,
     /// Counts from the last automatic fetch, until the tab's own comparison runs again.
     fetch_counts: HashMap<u64, crate::auto_fetch::Counts>,
     /// When Git last fetched in each tab's worktree, by Shovel or any other tool.
@@ -215,22 +258,26 @@ impl Controller {
         }
     }
     pub fn preview_rows(&self, tab: &Tab) -> Option<Arc<[shovel_core::working::Change]>> {
-        self.preview
-            .as_ref()
-            .filter(|(id, _)| *id == tab.id && !tab.view.identity_blocked)
-            .map(|(_, rows)| rows.clone())
+        self.previews
+            .get(&tab.id)
+            .filter(|_| !tab.view.identity_blocked)
+            .map(|preview| preview.rows.clone())
     }
     pub fn verified_conflicts(&self, tab: &Tab) -> Option<bool> {
-        if !self.preview_verified || tab.view.identity_blocked {
+        if tab.view.identity_blocked {
             return None;
         }
-        self.preview
-            .as_ref()
-            .filter(|(id, _)| *id == tab.id)
-            .map(|(_, rows)| {
-                rows.iter()
+        self.previews
+            .get(&tab.id)
+            .filter(|preview| preview.verified)
+            .map(|preview| {
+                preview.rows.iter()
                     .any(|row| row.group == shovel_core::working::Group::Conflicted)
             })
+    }
+    /// Estimated bytes tab `id`'s last known rows hold, counted in the tab memory budget.
+    pub fn preview_bytes(&self, id: u64) -> usize {
+        self.previews.get(&id).map_or(0, |preview| preview.bytes)
     }
     pub fn status(&self, tab: &Tab) -> Status {
         if tab.view.identity_blocked {
@@ -259,8 +306,8 @@ impl Controller {
     }
 
     pub fn invalidate(&mut self, id: u64) {
-        if self.preview.as_ref().is_some_and(|(owner, _)| *owner == id) {
-            self.preview_verified = false;
+        if let Some(preview) = self.previews.get_mut(&id) {
+            preview.verified = false;
         }
         if let Some(read) = self.observations.get_mut(&id) {
             read.due = Some(Instant::now());
@@ -274,8 +321,7 @@ impl Controller {
 
     pub fn reset(&mut self) {
         self.observations.clear();
-        self.preview = None;
-        self.preview_verified = false;
+        self.previews.clear();
         if let Some(scan) = &self.scan {
             scan.cancel.cancel();
         }
@@ -283,10 +329,7 @@ impl Controller {
 
     pub fn forget(&mut self, id: u64) {
         self.observations.remove(&id);
-        if self.preview.as_ref().is_some_and(|(owner, _)| *owner == id) {
-            self.preview = None;
-            self.preview_verified = false;
-        }
+        self.previews.remove(&id);
         self.invalidate(id);
     }
 }
@@ -371,29 +414,30 @@ impl Workspace {
                         if let Some(fetched) = result.fetched {
                             markers.fetched.insert(tab.id, fetched);
                         }
-                        if let Some(rows) = result.rows
-                            && Some(tab.id) == active
-                        {
-                            for editor in &mut self.editors {
-                                if tab.owns_editor(editor) {
-                                    editor.seed_preview(rows.clone());
+                        if let Some(rows) = result.rows {
+                            let shown = Some(tab.id) == active;
+                            if shown {
+                                for editor in &mut self.editors {
+                                    if tab.owns_editor(editor) {
+                                        editor.seed_preview(rows.clone());
+                                    }
                                 }
                             }
-                            markers.preview = Some((tab.id, rows));
-                            markers.preview_verified = true;
+                            keep_preview(&mut markers.previews, tab.id, rows, shown);
                         }
                         let retry = matches!(result.read, Read::Count(None) | Read::Marker(Status::Unavailable));
-                        let read = if retry {
-                            markers
-                                .observations
-                                .get(&scan.id)
-                                .and_then(|old| match old.read {
-                                    Read::Count(Some(count)) => Some(Read::Count(Some(count))),
-                                    _ => None,
-                                })
-                                .unwrap_or(result.read)
-                        } else {
-                            result.read
+                        let last = markers.observations.get(&scan.id).and_then(|old| match old.read {
+                            Read::Count(Some(count)) => Some(count),
+                            _ => None,
+                        });
+                        // The last count stays while a read cannot replace it: it failed, read
+                        // only the fetch time, or found changes without listing them.
+                        let read = match (result.read, last) {
+                            (Read::Count(None) | Read::Marker(Status::Unavailable) | Read::Fetch, Some(count)) => {
+                                Read::Count(Some(count))
+                            }
+                            (Read::Marker(Status::Changed), Some(count)) if count > 0 => Read::Count(Some(count)),
+                            (read, _) => read,
                         };
                         markers.observations.insert(
                             scan.id,
@@ -459,13 +503,8 @@ impl Workspace {
         let cancel = Cancellation::default();
         let count = Some(tab.id) == active;
         let marker = marked(tab);
-        if count
-            && markers
-                .preview
-                .as_ref()
-                .is_some_and(|(owner, _)| *owner == tab.id)
-        {
-            markers.preview_verified = false;
+        if count && let Some(preview) = markers.previews.get_mut(&tab.id) {
+            preview.verified = false;
         }
         markers.scan = Some(Scan {
             id: tab.id,
@@ -485,7 +524,8 @@ impl Workspace {
         thread::spawn(move || {
             let _lease = lease;
             let fetched = git_directory.map(|directory| crate::auto_fetch::last_fetch(&directory));
-            let mut result = match expected.as_deref().filter(|_| count) {
+            // A marked tab lists its rows too, so switching to it shows them at once.
+            let mut result = match expected.as_deref().filter(|_| count || marker) {
                 None if !marker && !count => ScanResult { read: Read::Fetch, rows: None, fetched: None },
                 Some(expected) => {
                     let rows = git.local_change_rows(&path, expected, &cancel).ok();
@@ -549,6 +589,55 @@ mod tests {
                 let on = label == strings::text(ringed);
                 assert_eq!(toggled, Some(on.into()), "{label}");
             }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn switching_to_a_marked_tab_shows_its_last_known_files_at_once_and_updates_them_in_place() {
+        use crate::history_view::tests::{painted, wait};
+        let first = Fixture::new();
+        let second = Fixture::new();
+        let ctx = egui::Context::default();
+        let mut app = first.app(&ctx);
+        app.settings.set("CommitInWorkspace", serde_json::json!(true));
+        app.draft_store = Some(shovel_core::drafts::Store { directory: first._temp.path().join("drafts") });
+        let id = app.tabs[0].id;
+        app.set_tab_marker(id, Some(Color::Red), &ctx);
+        app.open(second.root.clone(), &ctx);
+        wait(&mut app, &ctx);
+        // A background marker scan lists the rows that light the dot, and keeps them.
+        std::fs::write(first.root.join("dirty.txt"), "changed\n").unwrap();
+        app.tab_markers.invalidate(id);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while app.tab_markers.scan.is_some()
+            || app.tab_markers.count(&app.tabs[0]) != Some(1)
+            || app.tab_markers.preview_rows(&app.tabs[0]).is_none()
+        {
+            assert!(Instant::now() < deadline, "the marked tab was not scanned");
+            app.receive(&ctx);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.selected, 1);
+        // Changed after that scan: the first frame shows the last known rows, the read adds it.
+        std::fs::write(first.root.join("added.txt"), "added\n").unwrap();
+        app.select_tab(0, &ctx);
+        app.open_commit();
+        let shows = |texts: &[(String, egui::Pos2)], text: &str| texts.iter().any(|(painted, _)| painted.contains(text));
+        let texts = painted(&mut app, &ctx);
+        assert!(app.editors[0].context.is_none(), "the first frame must not wait for a read");
+        assert!(shows(&texts, "dirty.txt"), "{texts:?}");
+        assert!(shows(&texts, "Local Changes (1)"), "{texts:?}");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let texts = painted(&mut app, &ctx);
+            assert!(shows(&texts, "dirty.txt"), "the file list blanked: {texts:?}");
+            if shows(&texts, "added.txt") && app.editors[0].current_context().is_some() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "Local Changes did not read the new file");
+            app.receive(&ctx);
+            thread::sleep(Duration::from_millis(5));
         }
     }
 

@@ -102,6 +102,13 @@ impl Editor {
             let Some(mut rows) = self.file_view.rows.take() else { return };
             let mut picked = Picked::default();
             let snapshot = self.context.is_some() || self.preview_rows.is_some();
+            // Last known rows stay drawn until the first read replaces them in place; they dim
+            // only once that read has lasted, so a quick read never flashes.
+            let unconfirmed = crate::recovery_ui::checking_waited(
+                &mut self.preview_since,
+                self.context.is_none() && self.preview_rows.is_some(),
+                &ctx,
+            );
             let count = rows.panes.len();
             let lists = (region.height() - count as f32 * HEADER_HEIGHT).max(0.);
             let mut first = if count == 2 { unstaged_height(lists, self.unstaged_share) } else { lists };
@@ -115,6 +122,9 @@ impl Editor {
                 let height = if index == 0 { first } else { lists - first };
                 let list = egui::Rect::from_min_size(header.left_bottom(), egui::vec2(region.width(), height));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                    if unconfirmed {
+                        ui.multiply_opacity(crate::comparison::STALE_OPACITY);
+                    }
                     self.pane_rows(ui, rows_scope, (&rows, model), (height, snapshot), &mut picked);
                 });
                 top = list.bottom();
