@@ -13,7 +13,7 @@ Source: the owner's [change list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5K
 | 3 (shipped) | 0.91.5 | C06 amend (L) · C15 default button (M) · C16 diff blocks and line staging (L) · C11 instant Local Changes (M) | Each needs only batch 1 or 2 |
 | 4 (shipped) | 0.91.6 | C05 recent messages then C07 split buttons (M+M, one agent) · C10 background tabs (L) | C05 and C07 share the commit area with C06; C10 needs C09 |
 
-0.91.4 built but its publish step failed once (no tag, no release); 0.91.5 carries all of it, so 0.91.4 stays unpublished. Running builds are not cancelled: there is no authenticated `gh` here, and a cancel mid-publish could leave a half-published version; GitHub keeps only the newest queued run.
+0.91.4 and 0.91.6 were never published: each was still building when the next version was pushed, and publishing refuses a commit that is no longer master's tip. The next version carries their changes. Since 0.92.1 such a superseded run skips publishing instead of failing ([../releases.md](../releases.md)). Running builds are not cancelled from here: there is no authenticated `gh`, and GitHub keeps only the newest queued run.
 
 ## Minor batch
 

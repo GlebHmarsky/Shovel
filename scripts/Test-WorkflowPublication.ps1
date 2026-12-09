@@ -8,12 +8,14 @@ $artifact = @{id=123; expired=$false; name="Shovel-Windows-$commit-900-1"; workf
 $run = @{id=900; head_sha=$commit; head_branch='master'; event='push'; path='.github/workflows/rust-windows.yml';
     repository=@{full_name=$repository}; head_repository=@{full_name=$repository}}
 $listed = @()
+$master = $commit
 function gh {
     if ($args -contains '--paginate') { return $listed }
     switch -Exact ($args[1]) {
         "repos/$repository/releases/71" { return (@{draft=$true;tag_name=$Plan.Tag;target_commitish=$commit;body=$draftBody} | ConvertTo-Json) }
         "repos/$repository/actions/artifacts/123" { return ($artifact | ConvertTo-Json) }
         "repos/$repository/actions/runs/900" { return ($run | ConvertTo-Json) }
+        "repos/$repository/commits/master" { return $master }
         default { throw 'Unexpected GitHub fixture request.' }
     }
 }
@@ -29,6 +31,9 @@ try {
         @(Get-Content -LiteralPath $env:GITHUB_OUTPUT) -join ','
     }
     if ((Invoke-Selection) -cne 'publish=true') { throw 'New version was skipped.' }
+    $master = 'e'*40
+    if ((Invoke-Selection) -cne 'publish=false') { throw 'A build superseded by a newer master commit tried to publish.' }
+    $master = $commit
     $listed = @("$($Plan.Tag)`tfalse`t71")
     if ((Invoke-Selection) -cne 'publish=true') { throw 'Public original-source retry was skipped.' }
     $env:GITHUB_SHA = 'c'*40

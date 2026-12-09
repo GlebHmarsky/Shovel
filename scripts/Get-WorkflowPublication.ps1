@@ -34,5 +34,15 @@ if ($existing.Count) {
             "run=$($run.id)" >> $env:GITHUB_OUTPUT
         }
     }
+} else {
+    # Publishing pushes this commit to master atomically, which fails once master has moved on.
+    # A newer master commit has its own run, so this superseded one ends without publishing.
+    $master = gh api "repos/$repository/commits/master" --jq '.sha'
+    if ($LASTEXITCODE -or !$master) { throw 'Cannot read the current master commit.' }
+    if ($master -cne $env:GITHUB_SHA) {
+        Write-Host "Superseded: master is now $master. Its own run publishes; this build remains available as an artifact."
+        'publish=false' >> $env:GITHUB_OUTPUT
+        return
+    }
 }
 'publish=true' >> $env:GITHUB_OUTPUT
