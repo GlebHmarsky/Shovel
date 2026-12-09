@@ -64,6 +64,9 @@ pub enum Action {
     LfsInstall,
     LfsFetch,
     LfsPull,
+    /// `git lfs prune`: deletes local Git LFS objects that Git LFS considers safe to delete,
+    /// under the user's own `lfs.prune*` settings.
+    LfsPrune,
     LfsPattern {
         pattern: String,
         track: bool,
@@ -80,7 +83,8 @@ pub enum Bisect {
 
 impl Action {
     pub fn needs_authentication(&self) -> bool {
-        matches!(self, Self::LfsFetch | Self::LfsPull)
+        // Prune asks the remote first when `lfs.pruneverifyremotealways` is set.
+        matches!(self, Self::LfsFetch | Self::LfsPull | Self::LfsPrune)
     }
 }
 
@@ -390,6 +394,7 @@ impl Git {
             Action::LfsInstall => ["lfs", "install", "--local"].map(OsString::from).to_vec(),
             Action::LfsFetch => ["lfs", "fetch"].map(OsString::from).to_vec(),
             Action::LfsPull => ["lfs", "pull"].map(OsString::from).to_vec(),
+            Action::LfsPrune => ["lfs", "prune"].map(OsString::from).to_vec(),
             Action::LfsPattern { pattern, track } => {
                 if pattern.is_empty()
                     || pattern.starts_with('-')

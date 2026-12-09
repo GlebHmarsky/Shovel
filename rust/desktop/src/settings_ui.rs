@@ -24,6 +24,7 @@ pub const KEYS: &[&str] = &[
     "AutoFetchIntervalSeconds",
     "AutoFetchCadenceRevision",
     shovel_core::settings::NETWORK_BUTTONS,
+    shovel_core::settings::LFS_ALWAYS_SHOW,
     "RiderExecutable",
     "CodeExecutable",
     "BashExecutable",
@@ -567,6 +568,8 @@ fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
     use shovel_core::settings::{NETWORK_BUTTONS, SEPARATE_BUTTONS, SYNC_BUTTON};
     values.set(NETWORK_BUTTONS, json!(if sync { SYNC_BUTTON } else { SEPARATE_BUTTONS }));
     note(ui, "SettingsNetworkHelp");
+    ui.add_space(8.);
+    boolean(ui, values, shovel_core::settings::LFS_ALWAYS_SHOW, "SettingsLfsAlwaysShow");
 }
 
 fn merge_tool(values: &Settings) -> ToolSettings {

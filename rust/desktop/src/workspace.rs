@@ -97,6 +97,8 @@ pub(crate) struct Workspace {
     pub(crate) activity_open: bool,
     pub(crate) activity_all: bool,
     pub(crate) auto_fetch: auto_fetch::Controller,
+    /// The rare Git LFS store checks behind the toolbar's LFS bar.
+    pub(crate) lfs: lfs_status::Controller,
     pub(crate) settings_dialog: Option<settings_ui::Dialog>,
     pub(crate) updater: updater::Controller,
     pub(crate) external_tools_opened: bool,
@@ -219,6 +221,7 @@ impl Workspace {
             activity_open: false,
             activity_all: false,
             auto_fetch: Default::default(),
+            lfs: Default::default(),
             settings_dialog: None,
             updater: Default::default(),
             external_tools_opened: false,

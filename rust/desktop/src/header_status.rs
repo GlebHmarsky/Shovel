@@ -208,7 +208,7 @@ pub fn bar(label: &str) -> Bar {
             Bar::Delayed
         }
         "Pull" | "Push" | "Sync" | "ForcePushRun" | "ActionTitleClone" | "RepositoryLfsFetch"
-        | "RepositoryLfsPull" => Bar::Shown,
+        | "RepositoryLfsPull" | "RepositoryLfsPrune" => Bar::Shown,
         _ => Bar::Hidden,
     }
 }

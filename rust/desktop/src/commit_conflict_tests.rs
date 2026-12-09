@@ -660,6 +660,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
         activity_open: false,
         activity_all: false,
         auto_fetch: Default::default(),
+        lfs: Default::default(),
         settings_dialog: None,
         updater: Default::default(),
         external_tools_opened: false,

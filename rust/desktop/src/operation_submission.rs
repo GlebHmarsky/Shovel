@@ -548,6 +548,8 @@ impl Controller {
                 let reviewed = handed.unwrap_or_else(|| captured.clone());
                 // The repository as this job read it before it ran, for the next queued request.
                 let mut before = None;
+                // Activity's result line, when the action reports more than Git's output.
+                let mut news = None;
                 let result = (|| {
                     progress(shovel_core::branches::Stage::Validating);
                     let result = if let LocalAction::Recovery(action) = &action {
@@ -582,12 +584,29 @@ impl Controller {
                         let auth = start_authentication()?;
                         git.execute_submodule_change(&prepared, change, Some(&auth), Some(progress))
                     } else if let LocalAction::Repository(action) = &action {
+                        use shovel_core::{lfs_prune, repository_actions::Action};
                         let auth = action.needs_authentication().then(start_authentication).transpose()?;
-                        // LFS transfers report counts and bytes for the header's bar.
-                        let output = action.needs_authentication().then(|| board.observe(key.clone(), &ctx, None));
+                        let prune = matches!(action, Action::LfsPrune);
+                        // LFS transfers report counts and bytes for the header's bar. Prune writes
+                        // its progress to standard output, read the same way.
+                        let output = action.needs_authentication().then(|| {
+                            let observed = board.observe(key.clone(), &ctx, None);
+                            if prune {
+                                Arc::new(move |_, bytes: &[u8]| observed(true, bytes)) as shovel_core::process::OutputCallback
+                            } else {
+                                observed
+                            }
+                        });
+                        // Space freed: the store's size before and after, from its listing alone.
+                        let store = lfs_prune::store(&captured.common_directory);
+                        let size = || lfs_prune::store_size(&store, &Cancellation::default());
+                        let stored = prune.then(size);
                         git.execute_repository_action_handed_off(&reviewed, action, auth.as_ref(), Some(progress), output)
                             .map(|(completed, read)| {
                                 before = read;
+                                if let Some(stored) = stored.filter(|_| completed.succeeded()) {
+                                    news = Some(crate::activity_record::lfs_pruned(stored, size()));
+                                }
                                 completed
                             })
                     } else {
@@ -663,7 +682,7 @@ impl Controller {
                     }
                     _ => Outcome::Failed,
                 };
-                let _ = sender.send(Event::completed(sequence, result, None));
+                let _ = sender.send(Event::completed(sequence, result, news));
                 ctx.request_repaint();
                 outcome
             },

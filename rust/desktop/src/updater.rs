@@ -113,6 +113,11 @@ impl Controller {
     pub fn needs_tool_confirmation(&self, tools_opened: bool) -> bool {
         tools_opened && !self.tools_confirmed
     }
+    /// An offer as a verified check would leave it, for screenshot scenes.
+    #[cfg(test)]
+    pub(crate) fn set_offer(&mut self, offer: crate::update_check::Offer) {
+        self.offer = Some(offer);
+    }
     pub fn available_version(&self, channel: Channel) -> Option<&semver::Version> {
         self.offer
             .as_ref()

@@ -99,6 +99,11 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "header-housekeeping", size: WINDOW, build: header_housekeeping },
     Scene { name: "sync-running-busy", size: WINDOW, build: sync_running_busy },
     Scene { name: "header-narrow", size: egui::vec2(900., 620.), build: header_narrow },
+    Scene { name: "lfs-bar", size: WINDOW, build: lfs_bar },
+    Scene { name: "lfs-bar-update", size: WINDOW, build: lfs_bar_update },
+    Scene { name: "lfs-bar-always", size: WINDOW, build: lfs_bar_always },
+    Scene { name: "lfs-bar-narrow", size: egui::vec2(900., 620.), build: lfs_bar_update },
+    Scene { name: "menu-lfs", size: WINDOW, build: menu_lfs },
     Scene { name: "sidebar-branch-creating", size: WINDOW, build: sidebar_branch_creating },
     Scene { name: "sidebar-stash-pushing", size: WINDOW, build: sidebar_stash_pushing },
     Scene { name: "focus-discard", size: WINDOW, build: focus_discard },
@@ -1394,6 +1399,44 @@ fn activity_push_progress(shot: &mut Shot) {
     header_status::pin(Some((Some(busy), false)));
     shot.click(&strings::text("ActivityMenu"));
     shot.pointer_away();
+}
+
+/// The toolbar's LFS bar from a check with these sizes; no real check runs in the scenes.
+fn lfs_scene(shot: &mut Shot, on_disk_gib: u64, reclaimable_gib: u64) {
+    shot.app.lfs.grace = std::time::Duration::from_secs(3600);
+    let repo = Repo::tracked();
+    let root = repo.root.clone();
+    open(shot, repo);
+    let record = shovel_core::settings::LfsCheckRecord {
+        checked: chrono::Utc::now().timestamp(),
+        on_disk: on_disk_gib << 30,
+        reclaimable: reclaimable_gib << 30,
+        objects: 1840,
+    };
+    shot.app.settings.set_repository_lfs_check(&root, record);
+    shot.settle();
+}
+/// 130 GB on disk with 100 GB needed: past 30 %, so it warns.
+fn lfs_bar(shot: &mut Shot) {
+    lfs_scene(shot, 130, 30);
+}
+/// The bar with the update card: the update first, then LFS, then the header block.
+fn lfs_bar_update(shot: &mut Shot) {
+    shot.app.updater.set_offer(crate::update_check::tests::published_offer(
+        include_bytes!("../../core/tests/fixtures/beta-0.50.14.json"),
+        include_bytes!("../../core/tests/fixtures/beta-0.50.14.json.sig"),
+    ));
+    lfs_scene(shot, 130, 30);
+}
+/// Repository → Git LFS, with Prune LFS objects.
+fn menu_lfs(shot: &mut Shot) {
+    lfs_scene(shot, 130, 30);
+    menu(shot, "RepositoryMenu", "RepositoryGitLfs");
+}
+/// "Always show LFS status" below the 30 % rule: the stats without the warning icon.
+fn lfs_bar_always(shot: &mut Shot) {
+    shot.app.settings.set(shovel_core::settings::LFS_ALWAYS_SHOW, serde_json::json!(true));
+    lfs_scene(shot, 12, 1);
 }
 
 /// The header block at rest: project name over the branch with its icon.

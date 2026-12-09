@@ -662,6 +662,28 @@ impl Workspace {
             }
             self.operations.record_background(result);
         }
+        for path in self.operations.take_lfs_pruned() {
+            self.lfs.due_now(path);
+        }
+        {
+            // The selected repository first, then the other open ones.
+            let order = std::iter::once(self.selected).chain((0..self.tabs.len()).filter(|i| *i != self.selected));
+            let repositories: Vec<_> = order
+                .filter_map(|index| self.tabs.get(index))
+                .filter(|tab| !tab.view.identity_blocked)
+                .filter_map(|tab| Some((tab.path.as_path(), &tab.history.as_ref()?.snapshot)))
+                .collect();
+            self.preferences_dirty |= self.lfs.tick(
+                ctx,
+                self.initialized && !self.closing && !self.pending_exit,
+                repositories,
+                &mut self.settings,
+                self.git.as_ref(),
+                &self.read_workers,
+                &self.scheduler,
+                chrono::Utc::now().timestamp(),
+            );
+        }
         for tab in self.tabs.iter_mut().chain(self.retained_tabs.iter_mut()) {
             if tab.divergence.poll(ctx) {
                 self.tab_markers.compared(tab.id);
