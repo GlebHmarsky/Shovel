@@ -23,17 +23,18 @@ const BLOCK_PADDING: i8 = 16;
 const FIELD_MARGIN: egui::Vec2 = egui::vec2(8., 6.);
 /// Space between the message box and the Commit button row.
 const FOOTER_GAP: f32 = 14.;
-/// Without a saved height, the description shows this many rows.
-const DEFAULT_DESCRIPTION_ROWS: f32 = 5.;
+/// Without a saved maximum, the description grows to this many rows before it scrolls.
+const DEFAULT_DESCRIPTION_ROWS: usize = 8;
 /// The splitter above the message block reaches this far above and below its top edge.
 const SPLITTER_REACH: (f32, f32) = (3., 6.);
-/// The saved message block height is kept within these bounds when it is read back.
+/// The saved largest message block height is kept within these bounds when it is read back.
 pub(super) const MESSAGE_HEIGHT_LIMITS: (f32, f32) = (60., 4000.);
 
-/// The message block's fixed vertical layout in a left column: the block's height comes
-/// from the splitter above it (saved), never from its text, so typing, a restored draft
-/// or a new width never moves the file lists. The description takes what the subject,
-/// the footer and the padding leave, and scrolls.
+/// The message block's vertical layout in a left column. The block is as tall as its
+/// description's rows need, one row when empty, up to the largest height the splitter above
+/// it sets (saved); past that the description scrolls. It grows upwards: the Commit row
+/// stays at the column's bottom and the file lists above give it the room. While the
+/// splitter is dragged, the block follows the pointer to show that largest height.
 struct BlockLayout {
     /// The block's height, padding included.
     height: f32,
@@ -42,18 +43,39 @@ struct BlockLayout {
 }
 
 impl BlockLayout {
-    fn new(ui: &egui::Ui, area: f32, margins: f32, saved: Option<f32>) -> Self {
-        let row = ui.text_style_height(&egui::TextStyle::Monospace);
-        let line = field_height(ui, row);
-        // A one-line description under the subject, the divider, and the footer.
-        let minimum = margins + 2. * line + 1. + FOOTER_GAP + footer_height(ui);
+    /// `rows` measures text as the description lays it out ([`description_text_height`]);
+    /// `text` is the description's own height from it.
+    fn new(ui: &egui::Ui, area: f32, margins: f32, saved: Option<f32>, rows: impl Fn(&str) -> f32, text: f32) -> Self {
+        let line = field_height(ui, ui.text_style_height(&egui::TextStyle::Monospace));
+        // The subject, the divider and the footer: everything but the description.
+        let fixed = margins + line + 1. + FOOTER_GAP + footer_height(ui);
+        let description = |text: f32| (text + 2. * FIELD_MARGIN.y).max(line);
+        let minimum = fixed + line;
         // The file lists keep their headers and a few rows; a tiny column gives the block all.
         let maximum = (area - file_list::FILE_LISTS_MINIMUM).max(minimum);
-        let wanted = saved.unwrap_or(minimum + (DEFAULT_DESCRIPTION_ROWS - 1.) * row);
+        let default = fixed + description(rows(&"\n".repeat(DEFAULT_DESCRIPTION_ROWS - 1)));
+        let cap = saved.unwrap_or(default).clamp(minimum, maximum);
+        let wanted = fixed + description(text);
+        // Rounded up to whole pixels, so the description is never a fraction of a pixel
+        // shorter than its text, which would scroll it by that fraction.
         let pixels = ui.ctx().pixels_per_point();
-        let height = (wanted.clamp(minimum, maximum).min(area) * pixels).round() / pixels;
+        let height = ((wanted.clamp(minimum, cap) * pixels).ceil() / pixels).min(maximum).min(area);
         Self { height, range: (minimum, maximum) }
     }
+}
+
+/// The height of the description's text laid out as its field lays it out at `wrap`
+/// points wide: every row, wrapped ones and an empty last line included. The block is sized
+/// from it before the field is drawn.
+fn description_text_height(ui: &egui::Ui, text: &str, font: &egui::FontId, wrap: f32) -> f32 {
+    let line = ui.fonts_mut(|fonts| fonts.row_height(font)) + ui.spacing().extra_text_line_spacing;
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER, wrap);
+    job.keep_trailing_whitespace = true;
+    for section in &mut job.sections {
+        section.format.line_height = Some(line);
+    }
+    // Like the field, never less than one row.
+    ui.fonts_mut(|fonts| fonts.layout_job(job)).size().y.max(line)
 }
 
 /// The Commit button row's height: a button's.
@@ -146,8 +168,9 @@ impl Editor {
         };
         self.submit_captured(action, review.context, Some(review.draft), review.after, ctx);
     }
-    /// The message block at the bottom of the left column, as tall as the splitter above
-    /// it says: the subject and description in one box, then Amend and the Commit button.
+    /// The message block at the bottom of the left column, as tall as its description needs
+    /// up to the height the splitter above it sets (see [`BlockLayout`]): the subject and
+    /// description in one box, then Amend and the Commit button.
     pub(super) fn show_message_panel(&mut self, ui: &mut egui::Ui, commit_shortcut: Option<bool>) {
         let ctx = ui.ctx().clone();
         let panel_id = if self.inline {
@@ -161,7 +184,12 @@ impl Editor {
         // The frame's margins and the separator line the panel reserves above itself.
         let margins = frame.total_margin().sum().y
             + ui.visuals().widgets.noninteractive.bg_stroke.width.round();
-        let mut layout = BlockLayout::new(ui, column.height(), margins, self.message_area);
+        // The description wraps at the block's inner width less the field's own margins.
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let wrap = column.width() - frame.total_margin().sum().x - 2. * FIELD_MARGIN.x;
+        let measure = |ui: &egui::Ui, text: &str| description_text_height(ui, text, &font, wrap);
+        let rows = measure(ui, &self.draft.description);
+        let mut layout = BlockLayout::new(ui, column.height(), margins, self.message_area, |text| measure(ui, text), rows);
         layout.height = self.message_splitter(ui, column, &layout, ui.scope_id().with((panel_id, "splitter")));
         let panel = egui::Panel::bottom(panel_id).resizable(false).frame(frame).exact_size(layout.height);
         let message = panel.show(ui, |ui| {
@@ -217,11 +245,18 @@ impl Editor {
             );
         });
         self.message_height = message.response.rect.height();
+        // Typing, a paste or a chosen message gave the description more or fewer rows after
+        // this pass sized the block for the old text: this pass is drawn again at the new
+        // size before anything is shown, so the box never shows a frame too short or tall.
+        if measure(ui, &self.draft.description) != rows {
+            ctx.request_discard("commit description rows");
+        }
     }
 
     /// The splitter on the message block's top edge, between the Staged list and the box:
-    /// dragging it sets the block's height (saved with the layout), within `layout.range`.
-    /// Registered before the block and the lists, so the box's fields stay on top of it.
+    /// dragging it sets the block's largest height (saved with the layout), within
+    /// `layout.range`; meanwhile the block is drawn that tall. Registered before the block
+    /// and the lists, so the box's fields stay on top of it.
     fn message_splitter(&mut self, ui: &egui::Ui, column: egui::Rect, layout: &BlockLayout, id: egui::Id) -> f32 {
         let top = column.bottom() - layout.height;
         let strip = egui::Rect::from_x_y_ranges(column.x_range(), top - SPLITTER_REACH.0..=top + SPLITTER_REACH.1);
@@ -477,7 +512,8 @@ fn place_caret(ctx: &egui::Context, id: egui::Id, index: usize) {
 }
 
 /// The subject and the description as one box ending at `bottom`: a thin divider between
-/// them, their placeholders inside. The description fills the rest of the box and scrolls.
+/// them, their placeholders inside. The description fills the rest of the box, which the
+/// block sized to its rows, and scrolls past its largest height.
 /// Enter in the subject moves to the description, Backspace at the very start of the
 /// description back to the end of the subject, and a multi-line paste into the subject
 /// keeps its first line there and puts the rest in the description.
@@ -598,8 +634,9 @@ fn split_paste(ui: &egui::Ui) -> Option<String> {
     })
 }
 
-/// The description: exactly `height` high whatever its text, which scrolls inside it. The
-/// whole area is the text field, so a click under the last line focuses it too.
+/// The description: exactly `height` high (the block sized it to its rows, up to its
+/// largest height), its text scrolling inside past that. The whole area is the text field,
+/// so a click under the last line focuses it too.
 fn description_field(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -608,6 +645,9 @@ fn description_field(
     height: f32,
 ) -> (egui::text_edit::TextEditOutput, egui::Rect) {
     let label = spoken_label(ui, &text("CommitDescription"));
+    // The guide goes under the text, which may run past it.
+    let guide = ui.painter().add(egui::Shape::Noop);
+    let column = ui.fonts_mut(|fonts| fonts.glyph_width(&font, 'M')) * MESSAGE_COLUMN as f32;
     // The scroll bar floats over the text (egui's `ScrollStyle::floating`, which allocates
     // no width), so one appearing for a long description never narrows or moves the text.
     let scroll = egui::ScrollArea::vertical()
@@ -628,6 +668,16 @@ fn description_field(
                 .desired_width(f32::INFINITY)
                 .show(ui)
         });
+    // The 72-column guide: Git's body wrap width in the field's monospace font, a faint line
+    // the height of the field. It is measured from the field's edge, not from the text, so
+    // the placeholder, typing and a growing box never move it; a narrow column hides it.
+    let clip = scroll.inner_rect.shrink2(egui::vec2(0., 1.));
+    let x = ui.painter().round_to_pixel_center(scroll.inner_rect.left() + FIELD_MARGIN.x + column);
+    if clip.x_range().contains(x) && clip.is_positive() {
+        let color = crate::workspace_style::Palette::current(ui).border;
+        let line = egui::Shape::vline(x, clip.y_range(), egui::Stroke::new(1., color));
+        ui.painter().with_clip_rect(clip).set(guide, line);
+    }
     let output = scroll.inner;
     output.response.response.clone().labelled_by(label);
     (output, scroll.inner_rect)
