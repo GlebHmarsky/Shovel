@@ -70,7 +70,7 @@ impl Editor {
         }
         self.draft_copying = true;
         let dialog = crate::file_picker::draft_copy();
-        let draft = self.draft.clone();
+        let draft = self.own_draft().clone();
         let owner = self
             .identity
             .clone()
@@ -101,7 +101,8 @@ impl Editor {
         };
         self.draft_saving = true;
         let sequence = self.draft_sequence;
-        let draft = self.draft.clone();
+        // Amend's message is not the user's draft: their own text stays saved meanwhile.
+        let draft = self.own_draft().clone();
         let expected = self.revision.clone();
         let store = self.store.clone();
         let directory = store.directory.clone();
@@ -155,7 +156,7 @@ impl Editor {
                 match result {
                     Ok(snapshot) => {
                         if retry && self.draft_dirty {
-                            if snapshot.text == self.draft {
+                            if snapshot.text == *self.own_draft() {
                                 self.draft_dirty = false;
                             } else if snapshot.revision != self.revision
                                 || !self.draft_revision_known
@@ -172,7 +173,7 @@ impl Editor {
                         self.draft_revision_known = true;
                         self.revision = snapshot.revision;
                         if self.draft_sequence == 0 {
-                            self.draft = snapshot.text;
+                            *self.amend_draft.as_mut().unwrap_or(&mut self.draft) = snapshot.text;
                         }
                         self.draft_error = (snapshot.has_recovery
                             && (!retry || !self.draft_dirty))

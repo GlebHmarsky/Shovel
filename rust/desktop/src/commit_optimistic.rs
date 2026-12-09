@@ -4,7 +4,8 @@
 //! changes: the read Git produced stays in `verified` while any request is pending, every
 //! request is validated against that real state (provisional rows are resolved against it on
 //! the worker), and once the last request ends the drawn snapshot is the real one again. A
-//! failed request drops its change, so its rows come back with its error.
+//! failed request drops its change, so its rows come back with its error. While Amend shows
+//! the whole amended commit (`commit_amend`), its Staged rows lie under the pending changes.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -190,16 +191,19 @@ impl Editor {
             .iter()
             .any(|pending| matches!(pending.kind, Kind::Stage | Kind::Unstage) && pending.touches(path))
     }
-    /// Draws the real snapshot with every pending change on top, or the real one alone.
+    /// Draws the real snapshot with Amend's rows and every pending change on top, or the real
+    /// one alone.
     pub(super) fn redisplay(&mut self, ctx: &egui::Context) {
         let Some(real) = self.verified.clone() else {
             return;
         };
-        if self.optimistic.is_empty() {
+        let amended = self.amend_layer(&real);
+        if self.optimistic.is_empty() && amended.is_none() {
             self.verified = None;
             self.show_context(real, ctx);
         } else {
-            self.show_context(Arc::new(overlay(&real, &self.optimistic)), ctx);
+            let base = amended.as_ref().unwrap_or(&real);
+            self.show_context(Arc::new(overlay(base, &self.optimistic)), ctx);
         }
     }
 }

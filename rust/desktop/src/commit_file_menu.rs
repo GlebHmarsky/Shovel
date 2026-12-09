@@ -195,6 +195,11 @@ impl Editor {
             "CommitWaitForRead"
         });
         let staged = menu.entry.group == Group::Staged;
+        // Amend's staged rows can be unstaged, opened and inspected; the rest needs the
+        // ordinary Staged list (they compare with the last commit's parent, not HEAD).
+        let amend_rows = staged && self.amend_shown().is_some();
+        let changes = enabled && !amend_rows;
+        let change_reason = if enabled && amend_rows { text("CommitAmendStagedOnly") } else { reason.clone() };
         let can_stage = |entry: &Change| {
             if staged {
                 entry.group == Group::Staged
@@ -280,10 +285,10 @@ impl Editor {
             {
                 action = Some(13);
             }
-            if keyed(ui, "FileExternalDiff", None, enabled && single && supported)
+            if keyed(ui, "FileExternalDiff", None, changes && single && supported)
                 .on_hover_text(text("FileDiffToolHelp"))
-                .on_disabled_hover_text(if !enabled {
-                    reason.clone()
+                .on_disabled_hover_text(if !changes {
+                    change_reason.clone()
                 } else if !single {
                     text("FileMenuSingle")
                 } else {
@@ -325,10 +330,10 @@ impl Editor {
                 action = Some(3);
             }
             separator(ui);
-            if keyed(ui, "FilePatchMenu", None, enabled && supported)
+            if keyed(ui, "FilePatchMenu", None, changes && supported)
                 .on_hover_text(text("FilePatchHelp"))
-                .on_disabled_hover_text(if !enabled {
-                    reason.clone()
+                .on_disabled_hover_text(if !changes {
+                    change_reason.clone()
                 } else {
                     text("FileActionUnsupported")
                 })
@@ -400,15 +405,15 @@ impl Editor {
                 MenuIcon::item("FileStashLabel"),
                 strings::format("FileStashLabel", &[&menu.selected.entries.len().to_string()]),
                 None,
-                enabled
+                changes
                     && supported
                     && menu.selected.context.repository.head.is_some()
                     && menu.selected.context.repository.operations.is_empty(),
             )
-            .on_disabled_hover_text(if enabled {
+            .on_disabled_hover_text(if changes {
                 text(stash_reason)
             } else {
-                reason.clone()
+                change_reason.clone()
             })
             .clicked()
             {
@@ -419,12 +424,12 @@ impl Editor {
                 MenuIcon::item("FileDiscardMenu"),
                 text("FileDiscardMenu"),
                 Some(&discard_keys),
-                enabled && supported,
+                changes && supported,
             )
-            .on_disabled_hover_text(if enabled {
+            .on_disabled_hover_text(if changes {
                 text("FileActionUnsupported")
             } else {
-                reason.clone()
+                change_reason.clone()
             })
             .clicked()
             {
@@ -812,7 +817,11 @@ impl Editor {
             ctx.clone(),
             ctx.clone(),
         );
-        let context = selection.context;
+        // Amend draws its own Staged rows over the real snapshot; file actions run on the real one.
+        let context = match self.real_context() {
+            Some(real) if self.amend_shown().is_some() => real.clone(),
+            _ => selection.context,
+        };
         let entries = selection.entries;
         let shown = (action == FileAction::Discard).then(|| entries.clone());
         let (request, accepted) = self.scheduler.reserve(
@@ -999,7 +1008,6 @@ impl Editor {
             || self.leave.is_some()
             || self.file_menu.is_some()
             || self.file_confirmation.is_some()
-            || self.confirm_amend.is_some()
             || self.files_focus.is_none()
             || ctx.memory(|m| m.focused()) != self.files_focus
         {
@@ -1082,7 +1090,7 @@ impl Editor {
             // Rows a stash push takes are neither discarded nor staged meanwhile.
             Shortcut::Discard | Shortcut::Stage(_) if self.stash_holding() => {}
             Shortcut::Open => self.begin_shell(selection, false, ctx),
-            Shortcut::Discard if files::supported(&selection.entries) => {
+            Shortcut::Discard if files::supported(&selection.entries) && !(staged && self.amend_shown().is_some()) => {
                 self.file_confirmation = Some(Confirmation::new(selection, FileAction::Discard));
             }
             Shortcut::Discard => {}

@@ -162,7 +162,8 @@ fn adopt_owned(
 ) -> (Arc<Context>, Action) {
     let entries = match &action {
         Action::Stage(entries) | Action::Unstage(entries) => entries.as_slice(),
-        Action::Commit { .. } => &[],
+        // Amend's rows are not status rows; Git checks HEAD and the index for them.
+        Action::Commit { .. } | Action::AmendUnstage { .. } => &[],
         Action::Hunks { .. } | Action::Lines { .. } => return (captured.clone(), action),
     };
     let held = |context: &Context, entry: &Change| {
@@ -216,6 +217,14 @@ fn action_key(action: &Action, id: u64) -> String {
             });
             // The display moves a row once it is accepted, so a repeat is a new request: stage,
             // unstage and stage again must all run, not fold into the first waiting one.
+            digest.update(id.to_le_bytes());
+            for entry in entries {
+                digest.update(entry.path.len().to_le_bytes());
+                digest.update(entry.path.as_bytes());
+            }
+        }
+        Action::AmendUnstage { entries, .. } => {
+            digest.update(b"amend-unstage");
             digest.update(id.to_le_bytes());
             for entry in entries {
                 digest.update(entry.path.len().to_le_bytes());
@@ -348,9 +357,18 @@ impl Editor {
             self.status = Some(text("CommitWaitForRead"));
             return;
         }
-        // Requests are validated against the real snapshot, never the optimistic display.
+        let action = self.amend_action(action);
+        // Requests are validated against the real snapshot, never the optimistic display (nor
+        // Amend's rows, drawn the same way).
         let context = match (&self.verified, &self.context) {
             (Some(real), Some(shown)) if Arc::ptr_eq(&context, shown) => real.clone(),
+            (Some(real), _)
+                if self.amend_shown().is_some()
+                    && context.index_stamp == real.index_stamp
+                    && context.repository.head == real.repository.head =>
+            {
+                real.clone()
+            }
             _ => context,
         };
         let provisional = match &action {
@@ -388,7 +406,7 @@ impl Editor {
         }
         let label = match &action {
             Action::Stage(_) => "CommitPhaseStage",
-            Action::Unstage(_) => "CommitPhaseUnstage",
+            Action::Unstage(_) | Action::AmendUnstage { .. } => "CommitPhaseUnstage",
             Action::Commit { .. } if push.is_some() => "CommitAndPush",
             Action::Commit { .. } => "Commit",
             Action::Hunks { preview, .. } if preview.staged() => "CommitPhaseUnstage",
@@ -422,6 +440,10 @@ impl Editor {
         match &action {
             Action::Stage(entries) => self.begin_optimistic(optimistic::Owner::Queue(id), optimistic::Kind::Stage, entries.clone(), ctx),
             Action::Unstage(entries) => self.begin_optimistic(optimistic::Owner::Queue(id), optimistic::Kind::Unstage, entries.clone(), ctx),
+            Action::AmendUnstage { entries, .. } => {
+                self.amend_unstaging.insert(id);
+                self.begin_optimistic(optimistic::Owner::Queue(id), optimistic::Kind::Unstage, entries.clone(), ctx);
+            }
             Action::Commit { message, .. } if instant.is_some() => self.begin_commit(id, message, &context, ctx),
             _ => {}
         }
@@ -596,7 +618,16 @@ impl Editor {
             push,
         } = completed;
         self.refresh_history = true;
-        let settled = self.settle_optimistic(optimistic::Owner::Queue(id));
+        // Amend's Unstage keeps its rows moved until Amend's view of the new index arrives.
+        let holding = self.amend_unstaging.remove(&id)
+            && self.amend
+            && result.as_ref().is_ok_and(|r| r.succeeded());
+        let settled = if holding {
+            self.amend_holding.insert(id);
+            false
+        } else {
+            self.settle_optimistic(optimistic::Owner::Queue(id))
+        };
         let mut applied = false;
         let instant = self.queue.entries.get(&id).and_then(|entry| entry.instant.clone());
         // The commit Git created, when it did (`Some(None)`: it reported no hash).
@@ -641,10 +672,12 @@ impl Editor {
                     });
                     if let Some((_, submitted)) = submitted {
                         self.failed_commit = false;
-                        if self.draft == submitted {
+                        if self.draft == submitted && self.amend {
+                            // The amend used the shown message; the user's own draft comes back.
+                            self.set_amend(false, ctx);
+                        } else if self.draft == submitted {
                             self.draft = drafts::Text::default();
                             self.edited();
-                            self.amend = false;
                         }
                     }
                 } else {
@@ -685,6 +718,7 @@ impl Editor {
         self.finish_working(id, output);
     }
     pub(super) fn working_removed(&mut self, id: u64, outcome: Outcome, ctx: &egui::Context) {
+        self.amend_unstaging.remove(&id);
         self.end_optimistic(optimistic::Owner::Queue(id), ctx);
         // A commit that never ran gives its message back, or keeps it among the recent ones.
         if let Some(draft) = self

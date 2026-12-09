@@ -58,3 +58,8 @@ pub(crate) fn open_file_history(editor: &mut Editor, group: Group, path: &str) -
 pub(crate) fn file_confirmation_open(editor: &Editor) -> bool {
     editor.file_confirmation.is_some()
 }
+
+/// Amend's view has been read and the last commit is pushed.
+pub(crate) fn amend_pushed(editor: &Editor) -> bool {
+    editor.amend_pushed()
+}
