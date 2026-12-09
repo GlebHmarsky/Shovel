@@ -7,6 +7,7 @@ mod avatar_provider;
 mod avatars;
 mod branches;
 mod caption;
+mod caret;
 mod commit;
 mod commit_summary;
 mod comparison;
@@ -202,3 +203,5 @@ mod screenshot_scenes;
 mod accessibility_audit_tests;
 #[cfg(test)]
 mod windows10_tests;
+#[cfg(test)]
+mod idle_tests;

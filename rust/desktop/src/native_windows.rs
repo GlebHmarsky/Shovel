@@ -57,6 +57,11 @@ pub fn show(
     mut contents: impl FnMut(&mut egui::Ui, egui::ViewportClass),
 ) {
     let owner = crate::caption::root();
+    // Typing in this window keeps carets blinking, as typing in the main one does.
+    let mut contents = move |ui: &mut egui::Ui, class| {
+        crate::caret::settle(ui, false);
+        contents(ui, class);
+    };
     if owner.is_null() || ctx.embed_viewports() {
         ctx.show_viewport_immediate(id, builder, contents);
         return;

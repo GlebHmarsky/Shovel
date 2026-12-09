@@ -105,8 +105,10 @@ impl Controller {
         now: i64,
     ) -> bool {
         let mut changed = false;
+        let mut finished = false;
         while let Ok((path, result)) = self.receiver.try_recv() {
             self.running = None;
+            finished = true;
             let record = match result {
                 Ok(Some(check)) => LfsCheckRecord {
                     checked: now,
@@ -134,8 +136,13 @@ impl Controller {
         }
         // An idle window still notices a day passing.
         ctx.request_repaint_after(RETRY);
-        // Candidates are looked over about once a second, or at once when one is due.
-        if self.due.is_empty() && self.scanned.is_some_and(|at| at.elapsed() < SCAN) {
+        // Candidates are looked over about once a second, or at once when one is due. After
+        // a check ends, the next repository's starts a second later even if nothing else
+        // repaints meanwhile; otherwise nothing repaints for this.
+        if let Some(waited) = self.scanned.map(|at| at.elapsed()).filter(|waited| self.due.is_empty() && *waited < SCAN) {
+            if finished {
+                ctx.request_repaint_after(SCAN - waited);
+            }
             return changed;
         }
         self.scanned = Some(Instant::now());

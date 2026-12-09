@@ -20,8 +20,6 @@ use std::{
 
 /// How long typing pauses before a field is checked.
 const DEBOUNCE: Duration = Duration::from_millis(250);
-/// How often the fields look for a result while a check runs.
-const POLL: Duration = Duration::from_millis(40);
 /// Suggestions listed for a word.
 const SUGGESTIONS: usize = 5;
 /// Words the worker remembers the verdict of.
@@ -42,6 +40,12 @@ type Factory = Arc<dyn Fn() -> Option<Box<dyn Checker>> + Send + Sync>;
 
 /// A field of one message box.
 type Key = (egui::Id, suggest::Field);
+
+/// The window a field is in, repainted when its check is done: nothing polls for results.
+type Wake = (egui::Context, egui::ViewportId);
+
+/// A field's text to check, and whom to wake with the result.
+type Request = (Key, String, Wake);
 
 /// A misspelled word: its characters in the text, the word and its suggestions.
 #[derive(Clone, Debug)]
@@ -68,7 +72,7 @@ struct Target {
 
 #[derive(Default)]
 struct State {
-    sender: Option<mpsc::Sender<(Key, String)>>,
+    sender: Option<mpsc::Sender<Request>>,
     /// No English spell checker: nothing is checked.
     unavailable: bool,
     fields: HashMap<Key, Slot>,
@@ -219,7 +223,7 @@ fn check(checker: &mut dyn Checker, cache: &mut HashMap<String, Option<Vec<Strin
 }
 
 /// The worker: opens the checker, then checks the newest text of each field it is sent.
-fn work(factory: Factory, shared: Weak<Mutex<State>>, requests: mpsc::Receiver<(Key, String)>) {
+fn work(factory: Factory, shared: Weak<Mutex<State>>, requests: mpsc::Receiver<Request>) {
     let Some(mut checker) = factory() else {
         if let Some(shared) = shared.upgrade() {
             shared.lock().unwrap().unavailable = true;
@@ -229,10 +233,10 @@ fn work(factory: Factory, shared: Weak<Mutex<State>>, requests: mpsc::Receiver<(
     let mut cache = HashMap::new();
     while let Ok(first) = requests.recv() {
         let mut newest = HashMap::new();
-        for (key, text) in std::iter::once(first).chain(requests.try_iter()) {
-            newest.insert(key, text);
+        for (key, text, wake) in std::iter::once(first).chain(requests.try_iter()) {
+            newest.insert(key, (text, wake));
         }
-        for (key, text) in newest {
+        for (key, (text, (ctx, viewport))) in newest {
             let current = |shared: &Mutex<State>| {
                 shared.lock().unwrap().fields.get(&key).and_then(|slot| slot.sent.as_ref()) == Some(&text)
             };
@@ -247,13 +251,15 @@ fn work(factory: Factory, shared: Weak<Mutex<State>>, requests: mpsc::Receiver<(
             let mut state = shared.lock().unwrap();
             if let Some(slot) = state.fields.get_mut(&key).filter(|slot| slot.sent.as_ref() == Some(&text)) {
                 slot.checked = Some((text, misses));
+                drop(state);
+                ctx.request_repaint_of(viewport);
             }
         }
     }
 }
 
 impl State {
-    fn send(&mut self, speller: &Speller, key: Key, text: String) {
+    fn send(&mut self, speller: &Speller, key: Key, text: String, wake: Wake) {
         if self.sender.is_none() {
             let (sender, requests) = mpsc::channel();
             let (factory, shared) = (speller.factory.clone(), Arc::downgrade(&speller.shared));
@@ -266,7 +272,7 @@ impl State {
             }
             self.sender = Some(sender);
         }
-        if self.sender.as_ref().is_some_and(|sender| sender.send((key, text)).is_err()) {
+        if self.sender.as_ref().is_some_and(|sender| sender.send((key, text, wake)).is_err()) {
             self.unavailable = true;
         }
     }
@@ -380,15 +386,12 @@ impl Editor {
                 } else {
                     ctx.request_repaint_after(DEBOUNCE - waited);
                 }
-            } else if slot.checked.as_ref().is_none_or(|(checked, _)| checked != typed) && !typed.is_empty() {
-                ctx.request_repaint_after(POLL);
             }
             let misses = slot.checked.as_ref().filter(|(checked, _)| checked == typed).map(|(_, misses)| misses.clone());
             state.complete &= misses.is_some();
             let misses = misses.unwrap_or_default();
             if send {
-                state.send(&speller, key, typed.clone());
-                ctx.request_repaint_after(POLL);
+                state.send(&speller, key, typed.clone(), (ctx.clone(), ctx.viewport_id()));
             }
             // The words still flagged, where they are on screen.
             let mut flagged = Vec::new();

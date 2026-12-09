@@ -136,6 +136,7 @@ impl eframe::App for Workspace {
         if system_changed || focused {
             theme(&ctx, &self.settings);
         }
+        caret::settle(ui, system_changed);
         if !shortcuts_blocked && !self.tabs.is_empty() {
             if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::W)) {
                 self.close_tab(self.tabs[self.selected].id, &ctx);

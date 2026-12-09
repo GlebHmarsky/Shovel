@@ -319,6 +319,7 @@ impl super::Workspace {
                 }
             }
             if changes.history() || fallback {
+                self.tab_markers.refs_changed(tab.id);
                 tab.discard_initial_history();
                 tab.view.stale = true;
                 tab.view.external_history_change = true;
