@@ -6,7 +6,8 @@
 //! and the root window's move, size and paint messages. While Windows runs its modal
 //! move or size loop, eframe paints on `WM_PAINT` after each position change, so a paint's
 //! wall time (update, tessellation, drawing and the wait for a swap-chain image) is what
-//! limits how often the window follows the mouse. Records go over a channel to one writer
+//! limits how often the window follows the mouse. `window_move` skips those paints during a
+//! pure move; the log shows them as `paint skipped`. Records go over a channel to one writer
 //! thread, which formats them, writes the file and adds a summary line after every drag.
 use eframe::{
     egui,
@@ -94,6 +95,8 @@ struct Frame {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Message {
     Paint,
+    /// A WM_PAINT that `window_move` skipped because the window was only moving.
+    SkippedPaint,
     EnterSizeMove,
     ExitSizeMove,
     Moving,
@@ -206,9 +209,12 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _
         Message::ExitSizeMove => IN_SIZE_MOVE.set(false),
         _ => {}
     }
+    let skipped = crate::window_move::skipped_paints();
     let began = Instant::now();
     let result = unsafe { DefSubclassProc(hwnd, msg, w, l) };
     let took = began.elapsed();
+    let message =
+        if message == Message::Paint && crate::window_move::skipped_paints() != skipped { Message::SkippedPaint } else { message };
     if matches!(message, Message::Other(_)) && took < SLOW_MESSAGE {
         return result;
     }
@@ -348,6 +354,7 @@ struct Gesture {
     steps: usize,
     positions: usize,
     automation: usize,
+    skipped: usize,
     slow: Vec<Duration>,
     paints: Vec<Duration>,
     ui: Vec<Duration>,
@@ -400,6 +407,7 @@ impl Log {
     fn message(&mut self, at: Duration, message: Message, rect: Option<[i32; 4]>, took: Duration) {
         let name = match message {
             Message::Paint => "paint",
+            Message::SkippedPaint => "paint skipped",
             Message::EnterSizeMove => "enter-size-move",
             Message::ExitSizeMove => "exit-size-move",
             Message::Moving => "moving",
@@ -428,6 +436,7 @@ impl Log {
         } else if let Some(gesture) = &mut self.gesture {
             match message {
                 Message::Paint => gesture.paints.push(took),
+                Message::SkippedPaint => gesture.skipped += 1,
                 Message::Moving => gesture.steps += 1,
                 Message::Sizing => {
                     gesture.steps += 1;
@@ -448,11 +457,12 @@ impl Gesture {
         let rate = |count: usize| if seconds > 0. { count as f64 / seconds } else { 0. };
         let (paints, frames) = (self.paints.len(), self.ui.len());
         format!(
-            "## {} took {seconds:.2} s: {} mouse steps, {} position changes, {paints} paints ({:.1}/s), {frames} frames ({:.1}/s); paint {}; ui {}; logic {}; {} UI Automation requests; {} other slow messages ({:.0} ms)",
+            "## {} took {seconds:.2} s: {} mouse steps, {} position changes, {paints} paints ({:.1}/s), {} skipped, {frames} frames ({:.1}/s); paint {}; ui {}; logic {}; {} UI Automation requests; {} other slow messages ({:.0} ms)",
             if self.resized { "resize" } else { "move" },
             self.steps,
             self.positions,
             rate(paints),
+            self.skipped,
             rate(frames),
             spread(&mut self.paints),
             spread(&mut self.ui),
@@ -565,6 +575,7 @@ mod tests {
             message(1204, Message::Position, Some([20, 10, 1200, 800]), 0),
             frame(1205, 170),
             message(1205, Message::Paint, None, 190),
+            message(1250, Message::SkippedPaint, None, 0),
             message(1300, Message::Other(0x113), None, 30),
             message(1400, Message::ExitSizeMove, None, 0),
         ] {
@@ -580,8 +591,9 @@ mod tests {
         );
         assert!(log.contains("    1204.0 pos  20,10 1200x800  took 0.0"), "{log}");
         assert!(log.contains("    1300.0 message 0x0113  took 30.0"), "{log}");
+        assert!(log.contains("    1250.0 paint skipped\r\n"), "{log}");
         assert!(
-            log.contains("## move took 0.40 s: 2 mouse steps, 2 position changes, 2 paints (5.0/s), 2 frames (5.0/s); paint median 200.0 ms, p95 200.0 ms, max 200.0 ms; ui median 180.0 ms, p95 180.0 ms, max 180.0 ms; logic median 1.0 ms, p95 1.0 ms, max 1.0 ms; 0 UI Automation requests; 1 other slow messages (30 ms)"),
+            log.contains("## move took 0.40 s: 2 mouse steps, 2 position changes, 2 paints (5.0/s), 1 skipped, 2 frames (5.0/s); paint median 200.0 ms, p95 200.0 ms, max 200.0 ms; ui median 180.0 ms, p95 180.0 ms, max 180.0 ms; logic median 1.0 ms, p95 1.0 ms, max 1.0 ms; 0 UI Automation requests; 1 other slow messages (30 ms)"),
             "{log}"
         );
     }

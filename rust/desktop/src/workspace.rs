@@ -140,6 +140,7 @@ impl Workspace {
         mut startup: workspace_startup::Startup,
     ) -> Self {
         caption::install(context);
+        window_move::install(caption::root(), &context.egui_ctx);
         let (sender, receiver) = mpsc::channel();
         let ctx = context.egui_ctx.clone();
         // The saved look even for frames before Git is known; never the default theme.
