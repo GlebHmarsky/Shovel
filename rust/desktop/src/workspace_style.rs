@@ -652,6 +652,14 @@ pub fn show_dialog<T>(
     contents: impl FnOnce(&mut egui::Ui) -> T,
 ) -> (T, bool) {
     modal_focus(ctx, true);
+    // egui clicks a focused button on every Enter press. A confirmation starts on its
+    // action, so only a fresh press answers it: an Enter held since the dialog opened
+    // (from the menu or row that opened it) repeats without confirming.
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            !matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: true, .. })
+        });
+    });
     let width = (ctx.content_rect().width() - 44.)
         .min(preferred_width)
         .max(1.);
@@ -905,7 +913,7 @@ pub fn filled_button(ui: &mut egui::Ui, enabled: bool, button: egui::Button<'_>,
 
 /// Inside `show_dialog`: focuses the first enabled candidate once when the
 /// dialog opens, and again whenever `key` changes (a dialog that swaps forms).
-/// List the safe default first; never a destructive action.
+/// For forms and notices; a confirmation uses `dialog_confirm_focus`.
 pub fn dialog_initial_focus(ui: &egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, candidates: &[&egui::Response]) {
     if ui.is_sizing_pass() {
         return;
@@ -926,6 +934,45 @@ pub fn dialog_initial_focus(ui: &egui::Ui, key: impl std::hash::Hash + std::fmt:
         focus.given = Some(key);
         ctx.data_mut(|data| data.insert_temp(focus_id, focus));
     }
+}
+
+/// Inside a confirmation's footer: Enter continues and Escape cancels. The action that
+/// continues (`confirm`, danger-styled or not) takes focus when the dialog opens, and
+/// again whenever `key` changes. While `confirm` is disabled (a review still reading, or
+/// one that cannot run) Cancel holds focus; when it becomes enabled focus moves to it,
+/// unless the user has put focus on another control in the meantime.
+pub fn dialog_confirm_focus(
+    ui: &egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    confirm: &egui::Response,
+    cancel: &egui::Response,
+) {
+    if ui.is_sizing_pass() {
+        return;
+    }
+    let ctx = ui.ctx();
+    let Some(focus_id) = ctx.data(|data| data.get_temp::<egui::Id>(current_dialog_key())) else {
+        return;
+    };
+    let key = egui::Id::unique(key);
+    let (target, given, other) = if confirm.enabled() {
+        (confirm, key.with("confirm"), key.with("cancel"))
+    } else {
+        (cancel, key.with("cancel"), key.with("confirm"))
+    };
+    let mut focus = ctx
+        .data(|data| data.get_temp::<DialogFocus>(focus_id))
+        .unwrap_or_default();
+    if focus.given == Some(given) {
+        return;
+    }
+    // Between the two answers focus follows the action; a control the user chose keeps it.
+    let chosen = ctx.memory(|memory| memory.focused()).filter(|id| *id != confirm.id && *id != cancel.id);
+    if focus.given != Some(other) || chosen.is_none() {
+        target.request_focus();
+    }
+    focus.given = Some(given);
+    ctx.data_mut(|data| data.insert_temp(focus_id, focus));
 }
 
 /// The footer row: right-aligned buttons laid out left to right, so Tab and

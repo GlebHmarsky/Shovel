@@ -223,7 +223,7 @@ impl Editor {
                     let dismiss = ui.button(text("ActionCancel"));
                     // The review starts on its red Discard, so a fresh plain Enter discards (the
                     // window drops held and Ctrl+Enter presses); stale lines move focus to Cancel.
-                    crate::workspace_style::dialog_initial_focus(ui, ("discard-lines", enabled), &[&primary, &dismiss]);
+                    crate::workspace_style::dialog_confirm_focus(ui, "discard-lines", &primary, &dismiss);
                     accept = primary.clicked();
                     cancel = dismiss.clicked();
                 });

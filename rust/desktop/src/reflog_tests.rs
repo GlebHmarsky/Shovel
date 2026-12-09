@@ -158,7 +158,7 @@ fn entry(index: usize, hash: char, message: &str, subject: &str, reachable: bool
 }
 
 #[test]
-fn menu_opens_the_window_whose_rows_are_named_and_whose_reviews_start_safely() {
+fn menu_opens_the_window_whose_rows_are_named_and_whose_reviews_start_on_their_answer() {
     let git = Arc::new(crate::history_view::tests::discovered_git());
     // Repository > Reflog… opens one window for the selected repository.
     let ctx = egui::Context::default();
@@ -216,7 +216,8 @@ fn menu_opens_the_window_whose_rows_are_named_and_whose_reviews_start_safely() {
     drop(render);
     assert!(h.view.create.is_none() && h.view.open, "Escape closes the form, not the window");
 
-    // Check out (detached) changes HEAD, so its review starts on Cancel and Enter cancels.
+    // Check out (detached) cannot read this repository-less page, so its review starts
+    // on Cancel; Escape cancels.
     h.click(&text("ReflogCheckout"));
     assert!(h.view.confirming());
     // The review opens once its read is in or after `REVIEW_OPEN_DELAY`, so wait for it.
@@ -227,7 +228,7 @@ fn menu_opens_the_window_whose_rows_are_named_and_whose_reviews_start_safely() {
     }
     let mut render = |events| h.render(events);
     assert_eq!(focused(&mut render).unwrap().name, text("ActionCancel"));
-    tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+    tap(&mut render, egui::Key::Escape, egui::Modifiers::NONE);
     drop(render);
     assert!(!h.view.confirming() && !h.scheduler.has_accepted_work());
 }
@@ -278,7 +279,7 @@ fn a_commit_lost_by_reset_is_recovered_by_a_new_branch_and_checked_out_detached(
     let recovered = h.view.page.as_ref().unwrap().entries.iter().find(|e| e.commit.hash == lost.commit.hash);
     assert!(recovered.unwrap().reachable, "the new branch reaches the commit");
 
-    // The detached checkout review is the History one, starting on Cancel.
+    // The detached checkout review is the History one, starting on its action.
     assert_eq!(h.view.entry().unwrap().commit.hash, lost.commit.hash, "the selection survives the refresh");
     h.click(&text("ReflogCheckout"));
     let confirm = text("HistoryMenuCheckoutCommit");
@@ -288,8 +289,8 @@ fn a_commit_lost_by_reset_is_recovered_by_a_new_branch_and_checked_out_detached(
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut render = |events| h.render(events);
-    assert_eq!(focused(&mut render).unwrap().name, text("ActionCancel"));
-    tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(focused(&mut render).unwrap().name, confirm);
+    tap(&mut render, egui::Key::Escape, egui::Modifiers::NONE);
     drop(render);
     assert!(!h.view.confirming() && !h.scheduler.has_accepted_work());
     h.click(&text("ReflogCheckout"));

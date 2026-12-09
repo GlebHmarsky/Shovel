@@ -465,7 +465,7 @@ fn cache_discards_late_generation_and_preserves_values_on_read_failure() {
 }
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-fn keyboard_reaches_removal_through_its_review_and_enter_there_cancels() {
+fn keyboard_reaches_removal_through_its_review_and_its_cancel_returns() {
     use crate::dialog_keyboard_tests::{assert_keyboard_path, focused, tap};
     use egui::{Key, Modifiers};
     let f = Fixture::new();
@@ -494,8 +494,9 @@ fn keyboard_reaches_removal_through_its_review_and_enter_there_cancels() {
     }
     assert_eq!(focused(&mut render).unwrap().name, remove);
     tap(&mut render, Key::Enter, Modifiers::NONE);
-    // The review starts on Cancel, so a second Enter cannot remove the remote.
-    assert_keyboard_path(&mut render, &cancel, &[&close, &remove, &cancel]);
+    // The review starts on its Remove; its Cancel returns to the remote.
+    assert_keyboard_path(&mut render, &remove, &[&close, &remove, &cancel]);
+    tap(&mut render, Key::Tab, Modifiers::NONE);
     tap(&mut render, Key::Enter, Modifiers::NONE);
     assert_eq!(focused(&mut render).unwrap().name, name);
     tap(&mut render, Key::Escape, Modifiers::NONE);

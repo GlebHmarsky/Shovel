@@ -2,8 +2,8 @@
 //! offers it from its failure window, or the Sync menu offers it for a diverged
 //! branch. Either starts a review job that fetches the remote, then a confirmation
 //! listing the remote commits that would be removed and the local ones replacing
-//! them. It starts on Cancel; only its Force push button submits, leasing the exact
-//! remote commit shown. Sync never forces on its own.
+//! them. It starts on Force push, leasing the exact remote commit shown; Escape or
+//! Cancel closes it. Sync never forces on its own.
 use super::operation_submission::Work;
 use super::*;
 use crate::workspace_style::{self, Palette};
@@ -204,8 +204,8 @@ impl Controller {
         Some(ticket.0)
     }
 
-    /// The destructive confirmation. It starts on Cancel, so Enter never forces
-    /// unprompted; Escape and the close button dismiss it.
+    /// The destructive confirmation. It starts on its action, so Enter forces;
+    /// Escape, Cancel and the close button dismiss it.
     pub(super) fn force_push_dialog(&mut self, ctx: &egui::Context, git: Option<&Arc<Git>>, scheduler: &Scheduler) {
         let Some(review) = self.force_review.take() else {
             return;
@@ -248,8 +248,7 @@ impl Controller {
                     let size = egui::vec2(94., 29.);
                     let primary = ui.add_enabled(git.is_some(), egui::Button::new(text("ForcePushButton")).min_size(size));
                     let dismiss = ui.add(egui::Button::new(text("CancelOperation")).min_size(size));
-                    // Enter never forces unprompted: the review starts on Cancel.
-                    workspace_style::dialog_initial_focus(ui, "force-push", &[&dismiss]);
+                    workspace_style::dialog_confirm_focus(ui, "force-push", &primary, &dismiss);
                     confirm = primary.clicked();
                     cancel = dismiss.clicked();
                 });

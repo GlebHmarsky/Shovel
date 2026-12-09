@@ -604,8 +604,7 @@ impl Actions {
                     workspace_style::dialog_footer(ui, |ui| {
                         let accept = ui.button(text("HistoricalRestoreButton"));
                         let cancel = ui.button(text("ActionCancel"));
-                        // Restoring overwrites the working file: start on Cancel.
-                        workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+                        workspace_style::dialog_confirm_focus(ui, (), &accept, &cancel);
                         (accept.clicked(), cancel.clicked())
                     })
                 },

@@ -202,7 +202,7 @@ impl Editor {
                     crate::workspace_style::dialog_footer(ui, |ui| {
                         let discard = ui.button(text("RustDiscardConflictText"));
                         let cancel = ui.button(text("ActionCancel"));
-                        crate::workspace_style::dialog_initial_focus(ui, (), &[&cancel]);
+                        crate::workspace_style::dialog_confirm_focus(ui, (), &discard, &cancel);
                         if discard.clicked() {
                             answer = Some(true);
                         }

@@ -167,7 +167,7 @@ pub(crate) fn assert_keyboard_path(
 }
 
 #[test]
-fn workspace_notices_start_on_their_safe_answer() {
+fn workspace_notices_start_on_ok_and_the_exit_review_on_exit() {
     use crate::workspace_interaction_tests::{frame, workspace};
     use crate::strings::text;
     let ctx = egui::Context::default();
@@ -185,12 +185,13 @@ fn workspace_notices_start_on_their_safe_answer() {
     drop(render);
     assert!(app.tool_error.is_none() && app.settings_dialog.is_none());
 
-    // A failed settings save on exit: Stay open, not Exit, answers Enter.
+    // A failed settings save on exit: the exit the user asked for answers Enter,
+    // Escape stays open.
     app.confirm_exit_without_save = true;
     let order = [close, text("RustExitWithoutSaving"), text("RustStayOpen")];
     let mut render = |events| frame(&ctx, &mut app, events);
-    assert_keyboard_path(&mut render, &order[2], &order.each_ref().map(String::as_str));
-    tap(&mut render, Key::Enter, Modifiers::NONE);
+    assert_keyboard_path(&mut render, &order[1], &order.each_ref().map(String::as_str));
+    tap(&mut render, Key::Escape, Modifiers::NONE);
     drop(render);
     assert!(!app.confirm_exit_without_save && !app.closing && !app.exit_ready);
 }
@@ -212,4 +213,142 @@ fn workspace_dialogs_return_focus_to_their_owner() {
     assert_eq!(focused(&mut render), Some(owner), "Escape returns focus to the owner");
     drop(render);
     assert!(app.tool_error.is_none());
+}
+
+#[test]
+fn a_confirmation_starts_on_its_action_and_escape_cancels() {
+    use crate::workspace_style::{dialog_confirm_focus, dialog_footer, show_dialog};
+    use std::cell::Cell;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let (ready, option, answer) = (Cell::new(true), Cell::new(false), Cell::new(None::<&str>));
+    let mut render = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.))),
+                events,
+                ..Default::default()
+            },
+            |_ui| {
+                if answer.get().is_some() {
+                    return;
+                }
+                let id = egui::Id::unique("confirm-fixture");
+                let (_, dismissed) = show_dialog(&ctx, id, "Fixture", 400., true, true, |ui| {
+                    let mut value = option.get();
+                    ui.checkbox(&mut value, "Option");
+                    option.set(value);
+                    dialog_footer(ui, |ui| {
+                        let confirm = ui.add_enabled(ready.get(), egui::Button::new("Continue"));
+                        let cancel = ui.button("Cancel");
+                        dialog_confirm_focus(ui, "fixture", &confirm, &cancel);
+                        if confirm.clicked() {
+                            answer.set(Some("Continue"));
+                        } else if cancel.clicked() {
+                            answer.set(Some("Cancel"));
+                        }
+                    });
+                });
+                if dismissed {
+                    answer.set(Some("Escape"));
+                }
+            },
+        )
+    };
+    let name = |render: &mut dyn FnMut(Vec<Event>) -> egui::FullOutput| {
+        focused(&mut |events| render(events)).map(|control| control.name)
+    };
+
+    // A fresh Enter continues. One held down from before the dialog opened (the press
+    // that opened it) only repeats, and a repeat never answers.
+    let enter = |pressed| vec![Event::Key { key: Key::Enter, physical_key: Some(Key::Enter), pressed, repeat: false, modifiers: Modifiers::NONE }];
+    answer.set(Some("not open yet"));
+    render(enter(true)).drop_without_applying_deltas();
+    answer.set(None);
+    assert_eq!(name(&mut render).as_deref(), Some("Continue"));
+    render(enter(true)).drop_without_applying_deltas();
+    assert_eq!(answer.get(), None);
+    render(enter(false)).drop_without_applying_deltas();
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    assert_eq!(answer.replace(None), Some("Continue"));
+
+    // A review still reading starts on Cancel and moves to its action when it can run.
+    ready.set(false);
+    assert_eq!(name(&mut render).as_deref(), Some("Cancel"));
+    ready.set(true);
+    assert_eq!(name(&mut render).as_deref(), Some("Continue"));
+    tap(&mut render, Key::Escape, Modifiers::NONE);
+    assert_eq!(answer.replace(None), Some("Escape"));
+
+    // A control the user chose meanwhile keeps focus.
+    ready.set(false);
+    assert_eq!(name(&mut render).as_deref(), Some("Cancel"));
+    tap(&mut render, Key::Tab, Modifiers::SHIFT);
+    ready.set(true);
+    assert_eq!(name(&mut render).as_deref(), Some("Option"));
+    tap(&mut render, Key::Escape, Modifiers::NONE);
+    assert_eq!(answer.get(), Some("Escape"));
+}
+
+/// Every confirmation gives initial focus through `dialog_confirm_focus`, so Enter continues
+/// and Escape cancels; `branches::tests::confirm_reviews_start_on_their_action_and_escape_cancels`
+/// and each dialog's own keyboard test check them running. A dialog that starts on a
+/// Cancel-like answer instead must be listed here with its reason.
+#[test]
+fn confirmations_start_on_their_action_through_one_helper() {
+    // Each file showing confirmations, and its `dialog_confirm_focus` calls.
+    let confirmations = [
+        ("branches.rs", 1),         // stash drops, abort/skip, merge, rebase, delete branch, checkout
+        ("commit_conflict.rs", 1),  // leave the conflict resolver
+        ("commit_diff.rs", 1),      // discard lines
+        ("commit_file_menu.rs", 2), // ignore, discard files
+        ("force_push.rs", 1),       // force push
+        ("historical_files.rs", 1), // restore a file from history
+        ("history_review.rs", 1),   // cherry-pick, undo last commit, reset
+        ("management.rs", 1),       // delete tag, remove or prune worktrees, remove or deinit submodule
+        ("rebase_editor.rs", 1),    // drop every commit
+        ("remotes.rs", 2),          // delete remote branch, remove remote
+        ("stashes.rs", 1),          // drop from the stash inspector
+        ("workspace_ui.rs", 1),     // exit without saving settings
+    ];
+    // Not confirmations, so they start on a Cancel-like answer on purpose.
+    let others = [
+        ("activity_view.rs", "&[&decline]"),  // an SSH host or credential question from Git
+        ("remotes.rs", "&[&cancel]"),         // Manage Remotes with no remote to edit
+        ("repository_menu.rs", "&[&cancel]"), // a running bisect: four steps, no single action
+        ("updater.rs", "&[&close]"),          // an update offer
+    ];
+    let answers = ["&[&cancel", "&[&dismiss", "&[&canceled", "&[&decline", "&[&stay", "&[&close"];
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut found, mut starting_on_answers) = (Vec::new(), Vec::new());
+    for entry in std::fs::read_dir(&source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "workspace_style.rs" {
+            continue;
+        }
+        let code = std::fs::read_to_string(&path).unwrap();
+        // Inline test modules come last.
+        let code = code.split("mod tests {").next().unwrap();
+        let calls = code.matches("dialog_confirm_focus(").count();
+        if calls > 0 {
+            found.push((name.clone(), calls));
+        }
+        for call in code.split("dialog_initial_focus(").skip(1) {
+            let candidates = call.split_once("&[").map_or(String::new(), |(_, rest)| {
+                format!("&[{}", &rest[..=rest.find(']').unwrap()])
+            });
+            if answers.iter().any(|answer| candidates.starts_with(answer)) {
+                starting_on_answers.push((name.clone(), candidates));
+            }
+        }
+    }
+    found.sort();
+    starting_on_answers.sort();
+    let mut expected: Vec<_> = confirmations.iter().map(|(file, calls)| (file.to_string(), *calls)).collect();
+    expected.sort();
+    assert_eq!(found, expected, "confirmations through dialog_confirm_focus");
+    let mut expected: Vec<_> = others.iter().map(|(file, calls)| (file.to_string(), calls.to_string())).collect();
+    expected.sort();
+    assert_eq!(starting_on_answers, expected, "dialogs starting on a Cancel-like answer");
 }

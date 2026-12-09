@@ -71,8 +71,6 @@ struct Review {
     started: bool,
     can_retry: bool,
     status: String,
-    /// The review starts on Cancel, as the Reflog's checkouts do.
-    cancel_first: bool,
 }
 impl Review {
     fn new(target: Checkout) -> Self {
@@ -83,7 +81,6 @@ impl Review {
             context: None,
             receiver: None,
             cancel: Cancellation::default(),
-            cancel_first: false,
             started: false,
             can_retry: false,
             status: text("CheckoutReading"),
@@ -184,12 +181,11 @@ impl Drop for Review {
         self.cancel.cancel();
     }
 }
-/// The control a branch form starts on. Reviews of destructive or history
-/// rewriting work start on Cancel, so Enter never confirms them unprompted.
+/// The control a branch form starts on: a form's first field, or a review's action
+/// (`dialog_confirm_focus`), so Enter continues and Escape cancels.
 enum InitialFocus {
     Control(egui::Response),
     Primary,
-    Cancel,
 }
 
 enum Form {
@@ -321,14 +317,6 @@ impl Dialogs {
     pub fn checkout_commit(&mut self, snapshot: &Snapshot, commit: Commit) {
         let mut review = Review::new(Checkout::Detached(commit.hash.clone()));
         review.commit = Some(Box::new(commit));
-        self.set(snapshot, Form::Checkout(review));
-    }
-    /// A detached checkout of a reflog entry, often a lost commit: it moves HEAD
-    /// away from any branch, so the review starts on Cancel.
-    pub fn checkout_commit_from_reflog(&mut self, snapshot: &Snapshot, commit: Commit) {
-        let mut review = Review::new(Checkout::Detached(commit.hash.clone()));
-        review.commit = Some(Box::new(commit));
-        review.cancel_first = true;
         self.set(snapshot, Form::Checkout(review));
     }
     pub fn confirm_stash_drop(
@@ -605,7 +593,7 @@ impl Dialogs {
                             (
                                 text(title),
                                 Some(Submission::History(action.clone())),
-                                InitialFocus::Cancel,
+                                InitialFocus::Primary,
                             )
                         }
                         Form::Rename { branch, name } => {
@@ -636,7 +624,7 @@ impl Dialogs {
                                 Some(Submission::Stash(shovel_core::stashes::Action::Drop(
                                     target.clone(),
                                 ))),
-                                InitialFocus::Cancel,
+                                InitialFocus::Primary,
                             )
                         }
                         Form::StashesDrop(targets) => {
@@ -658,7 +646,7 @@ impl Dialogs {
                                 Some(Submission::Stash(shovel_core::stashes::Action::DropMany(
                                     targets.clone(),
                                 ))),
-                                InitialFocus::Cancel,
+                                InitialFocus::Primary,
                             )
                         }
                         Form::Recovery(action) => {
@@ -694,11 +682,11 @@ impl Dialogs {
                                     text(submit),
                                     (*action != recovery::Action::Skip || state.can_skip())
                                         .then_some(Submission::Recovery(*action)),
-                                    InitialFocus::Cancel,
+                                    InitialFocus::Primary,
                                 )
                             } else {
                                 ui.label(text("RecoveryUnavailable"));
-                                (text(title), None, InitialFocus::Cancel)
+                                (text(title), None, InitialFocus::Primary)
                             }
                         }
                         Form::New {
@@ -867,7 +855,7 @@ impl Dialogs {
                                         action: Manage::Delete,
                                     })
                                 }),
-                                InitialFocus::Cancel,
+                                InitialFocus::Primary,
                             )
                         }
                         Form::Checkout(review) => {
@@ -881,11 +869,6 @@ impl Dialogs {
                             } else {
                                 ui.strong(review.target_text());
                             }
-                            let mut initial = if review.cancel_first {
-                                InitialFocus::Cancel
-                            } else {
-                                InitialFocus::Primary
-                            };
                             if review
                                 .context
                                 .as_ref()
@@ -897,11 +880,7 @@ impl Dialogs {
                                     (Changes::StashAndReapply, "CheckoutStash"),
                                     (Changes::DiscardTracked, "CheckoutDiscard"),
                                 ] {
-                                    let radio =
-                                        ui.radio_value(&mut review.changes, changes, text(label));
-                                    if review.changes == changes && !review.cancel_first {
-                                        initial = InitialFocus::Control(radio);
-                                    }
+                                    ui.radio_value(&mut review.changes, changes, text(label));
                                 }
                             }
                             let discard = review.changes == Changes::DiscardTracked
@@ -974,22 +953,22 @@ impl Dialogs {
                                     stash_message: text("CheckoutStashMessage"),
                                 })
                             });
-                            (text(confirmation), request, initial)
+                            (text(confirmation), request, InitialFocus::Primary)
                         }
                     }
                 });
                 crate::workspace_style::dialog_footer(ui, |ui| {
                     let confirm = ui.add_enabled(request.is_some(), egui::Button::new(label));
                     let cancel = ui.button(text("ActionCancel"));
-                    // Focus is given once per form: a scan that ends after the review
-                    // opened on Cancel leaves it there instead of moving it.
-                    let focus = crate::workspace_style::dialog_initial_focus;
+                    // Focus is given once per form. A review that cannot run yet starts on
+                    // Cancel and moves to its action once the action is enabled.
                     match initial {
                         InitialFocus::Control(control) => {
-                            focus(ui, form_kind, &[&control, &cancel]);
+                            crate::workspace_style::dialog_initial_focus(ui, form_kind, &[&control, &cancel]);
                         }
-                        InitialFocus::Primary => focus(ui, form_kind, &[&confirm, &cancel]),
-                        InitialFocus::Cancel => focus(ui, form_kind, &[&cancel]),
+                        InitialFocus::Primary => {
+                            crate::workspace_style::dialog_confirm_focus(ui, form_kind, &confirm, &cancel);
+                        }
                     }
                     (request.filter(|_| confirm.clicked()), cancel.clicked())
                 })
@@ -1419,12 +1398,12 @@ mod tests {
         let reading = (0..10).any(|_| frame(&mut h).0.contains(&text("CheckoutReading")));
         assert!(reading, "the checking line never appeared");
         // The scan ends: its choices appear below, the dialog keeps its top edge and focus
-        // stays on Cancel.
+        // moves from Cancel to the now enabled switch.
         drop(release);
         h.ready();
         let (labels, focus, top) = frame(&mut h);
         assert!(labels.contains(&text("CheckoutStash")), "{labels:?}");
-        assert_eq!(focus, Some(text("ActionCancel")));
+        assert_eq!(focus, Some(title.clone()));
         assert_eq!(top, Some(opened));
         h.ready();
         h.click(&text("CheckoutStash"));
@@ -1539,59 +1518,84 @@ mod tests {
             "kept\n"
         );
     }
+    /// Every confirmation these dialogs open starts on the action that continues, so
+    /// Enter continues; Escape cancels and runs nothing. One that cannot run starts on
+    /// Cancel; one still reading moves to its action when the read ends.
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
-    fn branch_and_history_reviews_start_on_a_safe_control_and_tab_in_reading_order() {
-        use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+    fn confirm_reviews_start_on_their_action_and_escape_cancels() {
+        use crate::dialog_keyboard_tests::{assert_keyboard_path, focused, tap};
         use egui::{Key, Modifiers};
-        let (temp, git, snapshot) = fixture();
-        let head = snapshot.head.clone().unwrap();
-        let commit = git
-            .history_commit(&snapshot, &head, &Cancellation::default())
-            .unwrap();
-        let target = snapshot
-            .references
-            .iter()
-            .find(|r| r.name == "refs/heads/target")
-            .unwrap();
+        let (temp, git, base) = fixture();
+        command(&git, temp.path(), &["commit", "--allow-empty", "-m", "second"]);
+        let snapshot = git.inspect(temp.path(), &Cancellation::default()).unwrap();
+        let commit = |hash: &str| git.history_commit(&snapshot, hash, &Cancellation::default()).unwrap();
+        let head = commit(snapshot.head.as_deref().unwrap());
+        let base_commit = commit(base.head.as_deref().unwrap());
+        let reference = |name: &str| snapshot.references.iter().find(|r| r.name == name).unwrap().clone();
+        let (target, main) = (reference("refs/heads/target"), reference("refs/heads/main"));
+        let stash = shovel_core::stashes::Target { hash: "f".repeat(40), selector: "stash@{0}".into(), list_stamp: None };
         let mut h = Harness::new(git.clone());
-        let (close, cancel) = (text("WindowClose"), text("ActionCancel"));
+        let (close, cancel, cancel_operation) = (text("WindowClose"), text("ActionCancel"), text("CancelOperation"));
+        let escape = |h: &mut Harness, action: &str, waits: bool| {
+            // A review that reads first opens, and enables its action, when the read ends.
+            let until = Instant::now() + Duration::from_secs(60);
+            loop {
+                let now = focused(&mut |e| h.render(e)).map(|c| c.name);
+                if now.as_deref() == Some(action) {
+                    break;
+                }
+                assert!(waits && Instant::now() < until, "{action}: focus starts on {now:?}");
+                thread::sleep(Duration::from_millis(20));
+            }
+            tap(&mut |e| h.render(e), Key::Escape, Modifiers::NONE);
+            assert!(!h.dialogs.is_open(), "Escape cancels {action}");
+        };
+
+        // Reset starts on Reset, whichever mode, after the modes in Tab order.
         let submit = strings::format("HistoryResetSubmit", &["main"]);
-
-        // Reset starts on its selected mode, so Enter only selects it.
-        h.dialogs.reset(&snapshot, commit);
+        h.dialogs.reset(&snapshot, base_commit.clone());
         let modes = ["HistoryResetSoft", "HistoryResetMixed", "HistoryResetHard"].map(text);
-        let order = [&close, &modes[0], &modes[1], &modes[2], &submit, &text("CancelOperation")];
-        assert_keyboard_path(&mut |e| h.render(e), &modes[1], &order.map(String::as_str));
-        tap(&mut |e| h.render(e), Key::Enter, Modifiers::NONE);
-        assert!(h.dialogs.is_open());
-        tap(&mut |e| h.render(e), Key::Escape, Modifiers::NONE);
-        assert!(!h.dialogs.is_open());
+        let order = [&close, &modes[0], &modes[1], &modes[2], &submit, &cancel_operation];
+        assert_keyboard_path(&mut |e| h.render(e), &submit, &order.map(String::as_str));
+        escape(&mut h, &submit, false);
 
-        // A new branch starts in its name field; its start point is named.
+        // A form starts in its first field instead.
         h.dialogs.create(&snapshot);
         let order = [&close, &text("ActionBranchNameLabel"), &text("ActionStart"), &text("ActionCheckout"), &cancel];
         assert_keyboard_path(&mut |e| h.render(e), order[1], &order.map(String::as_str));
-        tap(&mut |e| h.render(e), Key::Escape, Modifiers::NONE);
-        assert!(!h.dialogs.is_open());
+        escape(&mut h, order[1], false);
 
-        // Deleting and undoing start on Cancel: Enter cancels and runs nothing.
-        h.dialogs.confirm_delete(&snapshot, target);
+        h.dialogs.confirm_delete(&snapshot, &target);
         let order = [&close, &text("RustConfirmDeleteBranch"), &cancel];
-        assert_keyboard_path(&mut |e| h.render(e), &cancel, &order.map(String::as_str));
-        tap(&mut |e| h.render(e), Key::Enter, Modifiers::NONE);
-        assert!(!h.dialogs.is_open());
-        h.dialogs.set(
-            &snapshot,
-            Form::HistoryReview(crate::history_review::Review::UndoLast(Default::default())),
-        );
-        let cancel_operation = text("CancelOperation");
-        // The review opens once its read ends or after a few frames.
-        h.visible();
-        assert_keyboard_path(&mut |e| h.render(e), &cancel_operation, &[&close, &cancel_operation]);
-        tap(&mut |e| h.render(e), Key::Enter, Modifiers::NONE);
-        assert!(!h.dialogs.is_open());
-        assert!(h.scheduler.records().is_empty());
+        assert_keyboard_path(&mut |e| h.render(e), order[1], &order.map(String::as_str));
+        escape(&mut h, order[1], false);
+        // The current branch cannot be deleted: its review starts on Cancel.
+        h.dialogs.confirm_delete(&snapshot, &main);
+        escape(&mut h, &cancel, false);
+
+        h.dialogs.set(&snapshot, Form::HistoryReview(crate::history_review::Review::UndoLast(Default::default())));
+        escape(&mut h, &text("HistoryUndoSubmit"), true);
+        h.dialogs.confirm_cherry_pick(&snapshot, base_commit.clone(), 0);
+        escape(&mut h, &text("HistoryCherryPick"), true);
+        for (action, title) in [
+            (history_actions::Action::Merge { target: target.hash.clone(), fast_forward: false }, "HistoryMerge"),
+            (history_actions::Action::Merge { target: target.hash.clone(), fast_forward: true }, "HistoryFastForward"),
+            (history_actions::Action::Rebase { target: target.hash.clone() }, "HistoryRebase"),
+        ] {
+            h.dialogs.confirm_integration(&snapshot, action, base_commit.clone(), title);
+            escape(&mut h, &text(title), false);
+        }
+        h.dialogs.confirm_stash_drop(&snapshot, stash.clone(), "fixture stash");
+        escape(&mut h, &text("RustConfirmStashDrop"), false);
+        h.dialogs.confirm_stashes_drop(&snapshot, vec![stash.clone(), stash]);
+        escape(&mut h, &strings::plural("StashDropMany", 2, &["2"]), false);
+        h.dialogs.checkout(&snapshot, Checkout::Branch(target.clone()));
+        escape(&mut h, &text("ActionTitleSwitchBranch"), true);
+        h.dialogs.checkout_commit(&snapshot, head);
+        escape(&mut h, &text("HistoryMenuCheckoutCommit"), true);
+
+        assert!(h.scheduler.records().is_empty(), "Escape ran nothing");
         assert_eq!(command(&git, temp.path(), &["rev-parse", "target"]), target.hash);
     }
 }

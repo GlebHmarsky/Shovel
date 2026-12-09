@@ -561,7 +561,7 @@ impl View {
             }
             Some(Request::Checkout) => {
                 if let Some(commit) = self.entry().map(|entry| entry.commit.clone()) {
-                    self.dialogs.checkout_commit_from_reflog(&self.snapshot, commit);
+                    self.dialogs.checkout_commit(&self.snapshot, commit);
                 }
             }
             Some(Request::Copy) => {

@@ -575,7 +575,7 @@ impl Editor {
             true,
             true,
             |ui| {
-                let first = crate::workspace_style::dialog_body(ui, |ui| {
+                crate::workspace_style::dialog_body(ui, |ui| {
                     let wrap = |ui: &mut egui::Ui, line: String| {
                         ui.add(egui::Label::new(line).wrap());
                     };
@@ -585,12 +585,9 @@ impl Editor {
                     } else if form.loading.is_some() {
                         crate::workspace_style::dialog_pending_line(ui, text("FileIgnoreTargetsLoading"));
                     }
-                    let mut first = None;
                     for (index, target) in form.targets.iter().enumerate() {
-                        let radio = ui
-                            .radio_value(&mut form.choice, index, target_label(target))
+                        ui.radio_value(&mut form.choice, index, target_label(target))
                             .on_hover_text(target.file.to_string_lossy().replace('/', "\\"));
-                        first.get_or_insert(radio);
                     }
                     if let Some(target) = form.targets.get(form.choice) {
                         ui.add_space(4.);
@@ -618,18 +615,13 @@ impl Editor {
                     if !current {
                         ui.label(text("FileMenuStale"));
                     }
-                    first
                 });
                 let enabled = current && !busy && form.chosen().is_some();
                 crate::workspace_style::dialog_footer(ui, |ui| {
                     let primary = ui.add_enabled(enabled, egui::Button::new(text("FileIgnoreButton")));
                     let dismiss = ui.button(text("ActionCancel"));
-                    // The first rule file takes focus when the choices are read as the review
-                    // opens; choices that arrive later leave focus on Cancel.
-                    match &first {
-                        Some(radio) => crate::workspace_style::dialog_initial_focus(ui, "ignore", &[radio]),
-                        None => crate::workspace_style::dialog_initial_focus(ui, "ignore", &[&dismiss]),
-                    }
+                    // Choices that arrive later move focus from Cancel to Ignore.
+                    crate::workspace_style::dialog_confirm_focus(ui, "ignore", &primary, &dismiss);
                     accept = primary.clicked();
                     cancel = dismiss.clicked();
                 });
@@ -775,11 +767,7 @@ impl Editor {
                         Some(field) => {
                             crate::workspace_style::dialog_initial_focus(ui, "stash", &[field])
                         }
-                        None => crate::workspace_style::dialog_initial_focus(
-                            ui,
-                            ("discard", enabled),
-                            &[&primary, &dismiss],
-                        ),
+                        None => crate::workspace_style::dialog_confirm_focus(ui, "discard", &primary, &dismiss),
                     }
                     accept = primary.clicked();
                     cancel = dismiss.clicked();

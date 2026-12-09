@@ -538,7 +538,7 @@ impl Editor {
                 workspace_style::dialog_footer(ui, |ui| {
                     let drop = ui.add(egui::Button::new(text("RebaseDropAllConfirm")));
                     let cancel = ui.add(egui::Button::new(text("ActionCancel")));
-                    workspace_style::dialog_initial_focus(ui, "rebase-drop-all", &[&cancel]);
+                    workspace_style::dialog_confirm_focus(ui, "rebase-drop-all", &drop, &cancel);
                     (drop.clicked(), cancel.clicked())
                 })
             },
