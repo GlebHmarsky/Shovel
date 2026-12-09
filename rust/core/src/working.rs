@@ -175,6 +175,9 @@ pub enum Error {
     Sequence,
     #[error("ActionOtherInstance")]
     OtherInstance,
+    /// Another program held this index lock for longer than Shovel waits; nothing changed.
+    #[error("IndexLocked")]
+    IndexLocked(PathBuf),
     #[error("GitErrorInvalidOutput")]
     Invalid,
     #[error("GitErrorOutputLimit")]
@@ -1341,7 +1344,15 @@ impl Git {
             .environment
             .insert("GIT_EDITOR".into(), Some("false".into()));
         let validation_elapsed = started.elapsed();
-        let command = process::run(&request, &cancel, output)?;
+        // Every action here takes the index lock before it changes anything.
+        let command = crate::index_lock::run(&request, &cancel, output)?;
+        if let Some(lock) = crate::index_lock::refused(&command) {
+            return Err(Error::IndexLocked(if lock.as_os_str().is_empty() {
+                reviewed.git_directory.join("index.lock")
+            } else {
+                lock
+            }));
+        }
         let reconciling = Instant::now();
         let commit = if matches!(action, Action::Commit { .. }) {
             created_commit(&command)

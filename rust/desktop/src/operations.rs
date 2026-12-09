@@ -519,6 +519,7 @@ impl Controller {
                                 done: false,
                                 failed: false,
                                 reopen_commit: None,
+                                inline: false,
                             },
                         );
                     }
@@ -735,8 +736,14 @@ impl Controller {
     }
 
     pub fn record_owned(&mut self, path: PathBuf, activity: crate::commit::OwnedActivity) {
+        // A failure explained inline ends as failed without the failure window.
+        let window = activity.failed && !activity.inline;
+        let ending = (activity.done && activity.failed && activity.inline).then_some(Ending::Failed);
         if let Some(run) = self.runs.iter_mut().find(|r| r.request == activity.request) {
-            run.show_failure |= !run.done && activity.done && activity.failed;
+            run.show_failure |= !run.done && activity.done && window;
+            if !run.done {
+                run.ending = run.ending.or(ending);
+            }
             run.status = activity.status;
             run.output = crate::activity_output::bounded(activity.output);
             run.done = activity.done;
@@ -749,7 +756,8 @@ impl Controller {
                 output: crate::activity_output::bounded(activity.output),
                 done: activity.done,
                 reopen_commit: activity.reopen_commit,
-                show_failure: activity.done && activity.failed,
+                show_failure: activity.done && window,
+                ending,
                 ..Run::new(sequence, activity.request, path, activity.label, false)
             });
         }
@@ -956,9 +964,19 @@ pub(crate) fn authentication_error(failure: authentication::Failure) -> &'static
         authentication::Failure::PromptLimit => "RustAuthPromptLimit",
     }
 }
+/// The one-line text for `error`: its code's text, with the lock's path when another
+/// program held the index lock.
+pub(crate) fn error_status(error: &shovel_core::operation::Error) -> String {
+    match error {
+        shovel_core::operation::Error::Working(shovel_core::working::Error::IndexLocked(lock)) => {
+            strings::format("IndexLocked", &[&lock.to_string_lossy()])
+        }
+        _ => text(&error.code()),
+    }
+}
 pub(crate) fn error_log(error: &shovel_core::operation::Error) -> String {
     use shovel_core::{git, operation::Error};
-    let status = text(&error.code());
+    let status = error_status(error);
     match error {
         Error::Git(git::Error::Command { output, .. })
         | Error::Working(shovel_core::working::Error::Git(git::Error::Command {

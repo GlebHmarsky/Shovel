@@ -92,6 +92,12 @@ fn git_verb(arguments: &[OsString]) -> Option<&'static str> {
         "update-ref",
         "worktree",
     ];
+    let word = command_word(arguments)?;
+    VERBS.iter().copied().find(|item| *item == word)
+}
+
+/// Git's command in `arguments`, after the global options Shovel puts first.
+pub(crate) fn command_word(arguments: &[OsString]) -> Option<&str> {
     let mut args = arguments.iter();
     while let Some(arg) = args.next() {
         match arg.to_str()? {
@@ -99,7 +105,7 @@ fn git_verb(arguments: &[OsString]) -> Option<&'static str> {
                 args.next()?;
             }
             "--no-pager" | "--no-lazy-fetch" | "--no-optional-locks" | "--literal-pathspecs" => {}
-            verb => return VERBS.iter().copied().find(|item| *item == verb),
+            word => return Some(word),
         }
     }
     None
@@ -247,7 +253,13 @@ impl Transcript {
         request: &process::Request,
         observer: Option<process::OutputCallback>,
     ) -> Result<process::Result, Error> {
-        let result = process::run(request, &Cancellation::default(), observer)?;
+        // Another program's brief `index.lock` is waited out for a command that is safe to
+        // start again; only the last run is recorded.
+        let result = if crate::index_lock::restartable(&request.arguments) {
+            crate::index_lock::run(request, &Cancellation::default(), observer)?
+        } else {
+            process::run(request, &Cancellation::default(), observer)?
+        };
         let (output, stdout) = captured_parts(&result);
         let mut available = LIMIT.saturating_sub(self.output.len()).min(output.len());
         while !output.is_char_boundary(available) {

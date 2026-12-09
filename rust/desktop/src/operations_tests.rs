@@ -723,6 +723,26 @@ fn a_failure_requests_taskbar_attention_once_only_if_every_window_is_inactive() 
 }
 
 #[test]
+fn a_failure_explained_inline_ends_failed_without_the_failure_window() {
+    let mut controller = Controller::default();
+    let activity = |request, done, inline| crate::commit::OwnedActivity {
+        request,
+        label: "CommitPhaseStage",
+        status: "status".into(),
+        output: String::new(),
+        done,
+        failed: done,
+        reopen_commit: None,
+        inline,
+    };
+    controller.record_owned(PathBuf::from("repo"), activity(1, false, false));
+    controller.record_owned(PathBuf::from("repo"), activity(1, true, true));
+    controller.record_owned(PathBuf::from("repo"), activity(2, true, false));
+    let endings = controller.runs.iter().map(|run| (run.show_failure, run.ending)).collect::<Vec<_>>();
+    assert_eq!(endings, [(false, Some(Ending::Failed)), (true, Some(Ending::Failed))]);
+}
+
+#[test]
 fn completed_activity_eviction_preserves_every_refresh_and_every_active_request() {
     let mut controller = Controller::default();
     let ctx = egui::Context::default();
@@ -737,6 +757,7 @@ fn completed_activity_eviction_preserves_every_refresh_and_every_active_request(
                 done: false,
                 failed: false,
                 reopen_commit: None,
+                inline: false,
             },
         );
     }
@@ -992,6 +1013,7 @@ fn activity_names_queued_targets_and_removes_only_the_chosen_waiting_request() {
         done: false,
         failed: false,
         reopen_commit: None,
+        inline: false,
     });
     let header = crate::header_status::current(&ops, &Default::default(), &scheduler, Some(&snapshot.worktree)).unwrap();
     assert_eq!((header.title.as_str(), header.waiting.is_none(), header.waiting_in.is_some()), (text("ActionTitleStashCreate").as_str(), true, true));
