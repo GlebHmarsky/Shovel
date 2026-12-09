@@ -269,7 +269,7 @@ fn every_chevron_opens_a_dropdown_and_sync_options_open_from_it_while_sync_runs_
     let toolbar = ["Fetch", "Pull", "Push", "Sync"].map(|label| has(&found, label).is_some());
     assert_eq!(toolbar, [true, true, true, false]);
     for kind in [Kind::Pull, Kind::Push] {
-        dropdown(&mut controller, &mut settings, &network_menu(kind), &[text(kind.options_key())]);
+        dropdown(&mut controller, &mut settings, &network_menu(kind), &[text(kind.options_key()), text("NetworkButtonsRepository")]);
         close(&mut controller, &mut settings);
     }
     // Choosing Push options… opens the Push form.
@@ -339,6 +339,21 @@ fn a_repository_can_choose_its_own_network_buttons_from_a_right_click() {
         click(&mut settings, center(&found, &text("NetworkButtonsUseDefault")), egui::PointerButton::Primary);
     assert!(changed && settings.repository_sync_button(&path).is_none());
     assert_eq!(shown(&found), [false, false, true]);
+
+    // Pull's and Push's chevrons offer the same choice: separate buttons, then back to Sync.
+    for kind in [Kind::Pull, Kind::Push] {
+        settings.set_repository_sync_button(&path, Some(false));
+        let (mut found, _) = frame(&mut settings, &path, vec![]);
+        let menu = strings::format("NetworkMenu", &[&text(kind.key())]);
+        for label in [menu, text("NetworkButtonsRepository")] {
+            found = click(&mut settings, center(&found, &label), egui::PointerButton::Primary).0;
+        }
+        let (found, changed) =
+            click(&mut settings, center(&found, &text("NetworkButtonsUseSync")), egui::PointerButton::Primary);
+        assert!(changed, "{kind:?}");
+        assert_eq!(settings.repository_sync_button(&path), Some(true), "{kind:?}");
+        assert_eq!(shown(&found), [false, false, true], "{kind:?}");
+    }
 }
 
 fn sync(git: &Git, path: &Path) -> shovel_core::sync::Synced {

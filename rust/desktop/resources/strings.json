@@ -390,6 +390,7 @@
   "TagBadgeHelp": "Tag {0}.",
   "DetachedBadgeHelp": "Current detached HEAD.",
   "BranchToolbar": "Branch",
+  "BranchToolbarTip": "New branch",
   "BranchMenu": "Branch menu",
   "NoBranch": "No attached branch",
   "ActionTitleNewBranch": "New branch",

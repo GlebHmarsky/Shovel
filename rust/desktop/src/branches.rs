@@ -427,7 +427,10 @@ impl Dialogs {
         ui.add_enabled_ui(
             can_request && snapshot.is_none_or(|s| s.operations.is_empty()),
             |ui| {
-                if crate::workspace_style::action(ui, "BranchToolbar", can_request).clicked() {
+                // It always creates a branch: the plus on its icon and its tooltip say so.
+                let button = crate::workspace_style::action(ui, "BranchToolbar", can_request);
+                ui.ctx().accesskit_node_builder(button.id, |node| node.set_description(text("BranchToolbarTip")));
+                if button.on_hover_text(text("BranchToolbarTip")).clicked() {
                     if let Some(snapshot) = snapshot {
                         self.create(snapshot);
                     } else {

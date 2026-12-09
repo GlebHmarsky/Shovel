@@ -417,17 +417,24 @@ impl Controller {
                 }
                 let main_clicked = button.clicked() && !busy;
                 // The chevron's dropdown: Fetch all open repositories (Fetch only), then the
-                // options dialog. The main button runs at once with the saved options.
+                // options dialog, then (Pull and Push) the buttons for this repository as in
+                // the Sync menu. The main button runs at once with the saved options.
                 let (mut fetch_all, mut options) = (false, false);
                 ui.add_enabled_ui(available && !busy, |ui| {
                     let label = strings::format("NetworkMenu", &[&text(kind.key())]);
                     crate::workspace_style::options_menu(ui, label, |ui| {
-                        use crate::{context_menu::icon_item, workspace_style::MenuIcon};
+                        use crate::{context_menu::{icon_item, separator}, workspace_style::MenuIcon};
                         if kind == Kind::Fetch {
                             fetch_all = icon_item(ui, MenuIcon::item("FetchAllOpen"), text("FetchAllOpen"), None, true).clicked();
                         }
                         let key = kind.options_key();
                         options = icon_item(ui, MenuIcon::item(key), text(key), None, true).clicked();
+                        if kind != Kind::Fetch
+                            && let Some(path) = path
+                        {
+                            separator(ui);
+                            buttons = buttons.or(super::sync_button::repository_buttons_submenu(ui, settings, path));
+                        }
                     });
                 });
                 if let (Some(path), Some(git)) = (path, git) {
