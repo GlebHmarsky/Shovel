@@ -58,6 +58,7 @@ mod update_restart;
 mod update_transfer;
 mod native_windows;
 mod window_geometry;
+mod window_move;
 mod tab_markers;
 mod tab_memory;
 mod workspace_split;

@@ -19,7 +19,8 @@ impl eframe::App for Workspace {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive(ctx);
     }
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        window_move::present(frame);
         let activity_was_open = self.activity_open;
         let ctx = ui.ctx().clone();
         if !self.initialized && self.tabs.is_empty() {
