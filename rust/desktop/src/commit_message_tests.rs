@@ -1,5 +1,6 @@
 //! The message block: subject and description joined in one box under the file lists,
-//! its growth, the Commit button at its right, and the keys that move between fields.
+//! its fixed height and splitter, the Commit split button at its right, and the keys that
+//! move between fields.
 use super::*;
 use crate::workspace_interaction_tests::{Released, button};
 
@@ -47,10 +48,6 @@ fn context(zoom: f32) -> egui::Context {
     ctx
 }
 
-fn lines(count: usize) -> String {
-    (0..count).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n")
-}
-
 #[test]
 fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
     let mut h = Harness::new();
@@ -69,13 +66,14 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
         let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
         let column = node(&out, egui::Role::Splitter, Some("Resize panel"));
         let recent = node(&out, egui::Role::Button, Some(&text("CommitRecentMessages")));
-        // One box: the description sits flush under the subject, as wide and, empty, as tall;
+        let chevron = node(&out, egui::Role::Button, Some(&text("CommitMoreActions")));
+        // One box: the description sits flush under the subject, as wide and taller;
         // the recent-messages button ends the subject's row at the box's right edge.
         assert!((subject.left() - description.left()).abs() < 1. && recent.left() >= subject.right(), "{at}");
         assert!((1. ..=5.).contains(&(description.right() - recent.right())), "{recent:?} {description:?} {at}");
         assert!(recent.top() >= subject.top() && recent.bottom() <= subject.bottom(), "{recent:?} {subject:?} {at}");
         assert!((0. ..=2.).contains(&(description.top() - subject.bottom())), "{subject:?} {description:?} {at}");
-        assert!((description.height() - subject.height()).abs() <= 0.5, "{subject:?} {description:?} {at}");
+        assert!(description.height() > 2. * subject.height(), "{subject:?} {description:?} {at}");
         // Placeholders inside the fields, and no labels anywhere else.
         for (placeholder, field) in [(text("CommitSubject"), subject), (text("CommitDescription"), description)] {
             let shown: Vec<_> = out.shapes.iter().filter_map(|shape| match &shape.shape {
@@ -85,18 +83,19 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
             assert!(shown.len() == 1 && field.contains_rect(shown[0]), "{placeholder}: {shown:?} in {field:?} {at}");
         }
         // The block sits under the Staged list in the left column; the diff column splitter
-        // runs the full height. Commit is at the box's right edge, Amend at its left, and
+        // runs the full height. Commit and its chevron end at the box's right edge, Amend is at its left, and
         // nothing touches the column's borders: the block keeps 16 points of padding and
         // 14 between the box and the buttons.
         let top = size.y - h.editor.message_height;
         assert!(staged.bottom() <= top + 1. && subject.top() >= top + 14., "{staged:?} above {top}, {subject:?} {at}");
         assert!(column.bottom() >= size.y - 1., "{column:?} {at}");
         let edge = column.center().x;
-        assert!((14. ..=24.).contains(&(edge - commit.right())), "Commit ends at {} of {edge} {at}", commit.right());
-        assert!((commit.right() - description.right()).abs() <= 1. && amend.left() <= subject.left() + 1., "{at}");
+        assert!((14. ..=24.).contains(&(edge - chevron.right())), "Commit ends at {} of {edge} {at}", chevron.right());
+        assert!((chevron.right() - description.right()).abs() <= 1. && amend.left() <= subject.left() + 1., "{at}");
+        assert!((chevron.left() - commit.right()).abs() <= 0.5 && chevron.y_range() == commit.y_range(), "{commit:?} {chevron:?} {at}");
         assert!(subject.left() >= 14. && (14. ..=24.).contains(&(size.y - commit.bottom())), "{subject:?} {commit:?} {at}");
         assert!(commit.top() - description.bottom() >= 13., "{description:?} {commit:?} {at}");
-        let controls = [subject, recent, description, amend, commit, node(&out, egui::Role::Button, Some(&text("CommitStage")))];
+        let controls = [subject, recent, description, amend, commit, chevron, node(&out, egui::Role::Button, Some(&text("CommitStage")))];
         for (index, a) in controls.iter().enumerate() {
             assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(*a), "{a:?} clipped {at}");
             for b in &controls[index + 1..] {
@@ -115,88 +114,83 @@ fn the_message_box_joins_its_fields_under_the_lists_with_commit_at_the_right() {
 }
 
 #[test]
-fn the_description_starts_one_line_high_grows_per_line_to_ten_then_scrolls_and_shrinks_back() {
+fn typing_fifty_lines_scrolls_inside_the_box_and_never_moves_the_lists() {
     let mut h = Harness::new();
     h.editor.inline = true;
-    for (size, zoom) in [(egui::vec2(1100., 680.), 1.), (egui::vec2(1100., 680.), 1.5), (egui::vec2(700., 525.), 1.)] {
+    let enter = |pressed| egui::Event::Key {
+        key: egui::Key::Enter, physical_key: Some(egui::Key::Enter), pressed, repeat: false, modifiers: egui::Modifiers::NONE,
+    };
+    // Local Changes at 150 %, and in a 900 × 620 main window.
+    for (size, zoom) in [(egui::vec2(1100., 680.), 1.5), (egui::vec2(700., 525.), 1.)] {
         let ctx = context(zoom);
-        // One frame per draft, as a restored draft gets: the block is at its final height at
-        // once, stays there, and the lists end where it starts.
-        let show = |h: &mut Harness, description: String| {
-            h.editor.draft.description = description;
-            let out = inline(h, &ctx, size, vec![]);
-            let height = h.editor.message_height;
-            let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
-            assert!(staged.bottom() <= size.y - height + 1., "lists run under the box at {zoom}");
-            inline(h, &ctx, size, vec![]);
-            assert_eq!(h.editor.message_height, height, "the box grew over frames at {zoom}");
-            (height, staged.top(), out)
-        };
-        // The new context applies its zoom in its first frame.
+        h.editor.draft = drafts::Text::default();
         inline(&mut h, &ctx, size, vec![]);
-        let (minimum, lists, _) = show(&mut h, String::new());
-        assert_eq!(show(&mut h, lines(1)).0, minimum);
-        let row = show(&mut h, lines(2)).0 - minimum;
-        assert!(row > 10., "row {row}");
-        // The column has room for ten rows at 680 points, not at 525: there the lists keep
-        // their minimum and the box stops sooner.
-        let ten = show(&mut h, lines(10));
-        let cap = size.y - file_list::FILE_LISTS_MINIMUM;
-        if size.y > 600. {
-            assert!((ten.0 - minimum - 9. * row).abs() <= 1., "ten rows {} from {minimum} at {zoom}", ten.0);
-            assert!(ten.1 < lists - 4. * row, "the Staged list gave the box its room");
-        } else {
-            assert!(ten.0 <= cap + 0.5, "{} past {cap}", ten.0);
-        }
-        assert_eq!(show(&mut h, lines(11)).0, ten.0);
-        // One long line wraps at the box's width and grows it by its wrapped rows.
-        assert!(show(&mut h, "x".repeat(700)).0 >= (minimum + 2. * row - 0.5).min(cap), "wrapped at {zoom}");
-        // A long draft stops at the cap and scrolls.
-        let (capped, _, out) = show(&mut h, lines(200));
-        assert_eq!(capped, ten.0);
-        let description = |out: &Released| {
-            out.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(t) if t.galley.text().starts_with("line 0\n") => {
-                    Some((t.pos.y + t.galley.size().y, shape.clip_rect))
-                }
-                _ => None,
-            }).expect("description text")
-        };
-        let (bottom, clip) = description(&out);
-        assert!(bottom > clip.bottom() + 100., "the capped box scrolls");
-        // Typing at the end scrolls the caret into view without resizing anything.
+        let out = inline(&mut h, &ctx, size, vec![]);
+        let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
         let field = node(&out, egui::Role::MultilineTextInput, None);
+        let height = h.editor.message_height;
         let point = field.left_top() + egui::vec2(20., 8.);
         inline(&mut h, &ctx, size, vec![egui::Event::PointerMoved(point)]);
         for pressed in [true, false] {
             inline(&mut h, &ctx, size, vec![button(point, pressed)]);
         }
-        let end = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
-        inline(&mut h, &ctx, size, vec![egui::Event::Key {
-            key: egui::Key::End, physical_key: Some(egui::Key::End), pressed: true, repeat: false, modifiers: end,
-        }]);
-        inline(&mut h, &ctx, size, vec![egui::Event::Text("!".into())]);
-        let out = inline(&mut h, &ctx, size, vec![]);
-        assert!(h.editor.draft.description.ends_with("line 199!"));
-        assert_eq!(h.editor.message_height, capped);
-        let (bottom, clip) = description(&out);
-        assert!((clip.top()..=clip.bottom() + 1.).contains(&bottom), "caret row {bottom} in {clip:?}");
-        // Removing the text shrinks the box back to one line.
-        assert_eq!(show(&mut h, String::new()).0, minimum);
+        // Every frame of typing leaves the Staged list and the block where they were.
+        let at = format!("at {size:?} and {zoom}");
+        let typed = (0..50).map(|n| vec![egui::Event::Text(format!("line {n}")), enter(true), enter(false)]);
+        // The scroll that follows the last new line settles within two frames.
+        let mut last = None;
+        for events in typed.chain([vec![], vec![]]) {
+            let out = inline(&mut h, &ctx, size, events);
+            assert_eq!(node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists"))), staged, "{at}");
+            assert_eq!(h.editor.message_height, height, "{at}");
+            last = Some(out);
+        }
+        assert!(h.editor.draft.description.starts_with("line 0\nline 1\n") && h.editor.draft.description.ends_with("line 49\n"));
+        // The text scrolled inside the box, which shows the caret's row and nothing outside it.
+        let (top, bottom, clip) = last.unwrap().shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("line 0") => {
+                Some((t.pos.y, t.pos.y + t.galley.size().y, shape.clip_rect))
+            }
+            _ => None,
+        }).expect("description text");
+        assert!(field.expand(0.5).contains_rect(clip), "{clip:?} outside {field:?} {at}");
+        assert!((clip.top()..=clip.bottom() + 1.).contains(&bottom), "caret row {bottom} in {clip:?} {at}");
+        assert!(top < clip.top() - 100., "the text scrolled: {top} in {clip:?} {at}");
     }
-    // The separate Commit window, drawn by the same function, takes the height from its lists.
-    h.editor.inline = false;
-    let measure = |h: &mut Harness, description: &str| {
-        h.editor.draft.description = description.into();
-        let out = released(h.render(vec![]));
-        let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
-        (h.editor.message_height, staged.top())
-    };
-    let (short, files) = measure(&mut h, "");
-    let (tall, higher) = measure(&mut h, &lines(6));
-    assert!(tall > short + 50., "{short} → {tall}");
-    // The lists split the height they lose by their saved shares, half each.
-    assert!(((files - higher) - (tall - short) / 2.).abs() <= 1., "{files} → {higher}");
+}
+
+#[test]
+fn dragging_the_block_edge_sets_its_height_and_a_restart_keeps_it() {
+    let mut h = Harness::new();
+    let out = released(h.render(vec![]));
+    let edge = node(&out, egui::Role::Splitter, Some(&text("CommitResizeMessage")));
+    let staged = node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists")));
+    let (before, from) = (h.editor.message_height, edge.center());
+    // Up by 80 points: the block grows by as much and the lists give it the room.
+    h.render(vec![egui::Event::PointerMoved(from)]).drop_without_applying_deltas();
+    h.render(vec![button(from, true)]).drop_without_applying_deltas();
+    for step in 1..=2 {
+        h.render(vec![egui::Event::PointerMoved(from - egui::vec2(0., 40. * step as f32))]).drop_without_applying_deltas();
+    }
+    h.render(vec![button(from - egui::vec2(0., 80.), false)]).drop_without_applying_deltas();
+    let out = released(h.render(vec![]));
+    let height = h.editor.message_height;
+    assert!((height - before - 80.).abs() <= 1., "{before} -> {height}");
+    assert!(node(&out, egui::Role::Splitter, Some(&text("CommitResizeLists"))).top() < staged.top() - 30.);
+    // Saved in the settings file and drawn as high after a restart.
+    let mut settings = shovel_core::settings::Settings::default();
+    h.editor.save_layout(&mut settings);
+    let mut store = shovel_core::settings::SettingsStore::new(h._temp.path().join("profile"));
+    store.load().unwrap();
+    store.save(&settings).unwrap();
+    let reloaded = store.load().unwrap();
+    let mut reopened = Editor::new(h.editor.path.clone(), h.editor.git.clone(), Scheduler::default(), h.editor.store.clone());
+    reopened.restore_layout(&reloaded);
+    h.editor = reopened;
+    for _ in 0..2 {
+        h.render(vec![]).drop_without_applying_deltas();
+    }
+    assert!((h.editor.message_height - height).abs() <= 0.5, "{height} -> {}", h.editor.message_height);
 }
 
 #[test]
@@ -243,6 +237,36 @@ fn enter_backspace_and_a_pasted_message_move_between_subject_and_description() {
     assert!(out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t)
         if t.galley.text() == "35" && subject.contains_rect(t.visual_bounding_rect())
             && t.visual_bounding_rect().center().x > subject.center().x)), "35 in {subject:?}");
+}
+
+/// Where character `index` of the drawn text `shown` sits, a little inside its row.
+fn char_point(out: &Released, shown: &str, index: usize) -> egui::Pos2 {
+    out.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.text() == shown => {
+            let at = t.galley.pos_from_cursor(egui::text::CCursor::new(index));
+            Some(t.pos + at.left_center().to_vec2() + egui::vec2(1., 0.))
+        }
+        _ => None,
+    }).unwrap_or_else(|| panic!("{shown:?} is not drawn"))
+}
+
+#[test]
+fn a_click_inside_either_field_puts_the_caret_where_it_lands() {
+    let mut h = Harness::new();
+    h.editor.draft = drafts::Text { subject: "alpha beta gamma".into(), description: "first line\nsecond line".into() };
+    h.editor.edited();
+    for (shown, index) in [("alpha beta gamma", 6), ("first line\nsecond line", 18)] {
+        let out = released(h.render(vec![]));
+        let point = char_point(&out, shown, index);
+        h.render(vec![egui::Event::PointerMoved(point)]).drop_without_applying_deltas();
+        for pressed in [true, false] {
+            h.render(vec![button(point, pressed)]).drop_without_applying_deltas();
+        }
+        // Typed text goes in at the click, and nothing was selected to replace.
+        h.render(vec![egui::Event::Text("X".into())]).drop_without_applying_deltas();
+    }
+    assert_eq!(h.editor.draft.subject, "alpha Xbeta gamma");
+    assert_eq!(h.editor.draft.description, "first line\nsecond Xline");
 }
 
 /// The labels of the buttons drawn in `out`, top to bottom: popup rows are buttons named by their text.

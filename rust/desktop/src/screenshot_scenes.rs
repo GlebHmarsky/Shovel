@@ -76,6 +76,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-message", size: WINDOW, build: local_changes_message },
     Scene { name: "local-changes-message-focused", size: WINDOW, build: local_changes_message_focused },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
+    Scene { name: "local-changes-commit-menu", size: WINDOW, build: local_changes_commit_menu },
     Scene { name: "local-changes-suggestions", size: WINDOW, build: local_changes_suggestions },
     Scene { name: "local-changes-spelling", size: WINDOW, build: local_changes_spelling },
     Scene { name: "local-changes-minimum", size: MINIMUM, build: local_changes_minimum },
@@ -973,7 +974,7 @@ fn local_changes_long_description(shot: &mut Shot) {
 /// The smallest main window (and Commit window) Windows allows Shovel.
 const MINIMUM: egui::Vec2 = egui::vec2(900., 620.);
 
-/// A subject and a four-line description: the joined message box grows a line per line.
+/// A subject and a four-line description in the fixed-height message box.
 fn local_changes_message(shot: &mut Shot) {
     let repo = changes(shot);
     let body = "The beacon pulses twice, then waits.
@@ -985,7 +986,7 @@ Fixes the fog test.";
     shot.keep(repo);
 }
 
-/// The same message with the caret in its subject: the box's focus outline, Light included.
+/// The same message with the caret in its subject: the box keeps its grey border.
 fn local_changes_message_focused(shot: &mut Shot) {
     local_changes_message(shot);
     let subject = shot
@@ -1005,6 +1006,17 @@ fn local_changes_recent_messages(shot: &mut Shot) {
     shot.key(egui::Key::Delete, egui::Modifiers::NONE);
     shot.settle();
     shot.click(&crate::strings::text("CommitRecentMessages"));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// The Commit button's chevron menu: Commit, and Commit and Push.
+fn local_changes_commit_menu(shot: &mut Shot) {
+    let repo = changes(shot);
+    commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "");
+    shot.settle();
+    shot.click(&crate::strings::text("CommitMoreActions"));
     shot.settle();
     shot.pointer_away();
     shot.keep(repo);
