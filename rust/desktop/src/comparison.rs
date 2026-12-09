@@ -47,6 +47,8 @@ enum Event {
     Diff(u64, String, String, Result<FileDiff, working::Error>),
     /// A background read for the file list of generation `u64`.
     Prefetched(u64, String, FileDiff),
+    /// The parents of the commit named first that History had not listed.
+    Parents(String, Vec<Commit>),
 }
 
 /// Files whose diffs are read ahead when a commit's file list arrives. Each read costs two or
@@ -89,6 +91,11 @@ pub struct Pane {
     pub view: diff_view::View,
     /// The commit the Commit tab last showed; another one starts its message at the top.
     summary_commit: String,
+    /// The commit whose parents [`Self::parent_commits`] describes, for the parent links' cards.
+    parents_of: String,
+    parent_commits: Vec<Commit>,
+    /// A parent link clicked in the Commit tab, for History to select.
+    jump: Option<String>,
 }
 impl Pane {
     pub fn with_read_workers(mut self, workers: crate::read_workers::Workers) -> Self {
@@ -127,7 +134,22 @@ impl Pane {
             details_index: 0,
             view: Default::default(),
             summary_commit: String::new(),
+            parents_of: String::new(),
+            parent_commits: vec![],
+            jump: None,
         }
+    }
+    /// The parents of `commit` that History has listed, by `listed`; [`Self::load_files`]
+    /// reads the rest with the commit's files. Call before [`Self::select`].
+    pub(super) fn known_parents(&mut self, commit: &Commit, listed: impl Fn(&str) -> Option<Commit>) {
+        if self.parents_of != commit.hash {
+            self.parents_of.clone_from(&commit.hash);
+            self.parent_commits = commit.parents.iter().filter_map(|hash| listed(hash)).collect();
+        }
+    }
+    /// The parent whose link was clicked since the last call.
+    pub(super) fn take_jump(&mut self) -> Option<String> {
+        self.jump.take()
     }
     pub fn select(&mut self, commit: &Commit, ctx: &egui::Context) {
         if self.read_workers.stopping() {
@@ -301,6 +323,14 @@ impl Pane {
         };
         let parent = commit.parents.get(self.parent).cloned();
         let worktree = self.worktree.clone();
+        // Parents History has not listed (a filter, a stream still reading) are read after
+        // the files, for the parent links' cards.
+        let missing = if worktree.is_none() && self.parents_of == commit.hash {
+            let known = |hash: &String| self.parent_commits.iter().any(|known| known.hash == *hash);
+            commit.parents.iter().filter(|hash| !known(hash)).cloned().collect()
+        } else {
+            vec![]
+        };
         let (generation, cancel) = self.begin();
         self.prefetch.cancel();
         self.cache.clear();
@@ -320,6 +350,11 @@ impl Pane {
             };
             let _ = tx.send(Event::Files(generation, result));
             ctx.request_repaint();
+            if !missing.is_empty() && !cancel.is_cancelled() {
+                let parents = git.commits(&path, &missing, &cancel);
+                let _ = tx.send(Event::Parents(commit.hash, parents));
+                ctx.request_repaint();
+            }
         });
     }
     fn load_diff(&mut self, path: &str, ctx: &egui::Context) {
@@ -412,6 +447,13 @@ impl Pane {
                             self.displayed_file = path;
                         }
                         Err(error) => self.error = Some(error_text(error)),
+                    }
+                }
+                Event::Parents(hash, parents) if hash == self.parents_of => {
+                    for parent in parents {
+                        if !self.parent_commits.iter().any(|known| known.hash == parent.hash) {
+                            self.parent_commits.push(parent);
+                        }
                     }
                 }
                 Event::Prefetched(generation, path, diff) if generation == self.cache_generation => {
@@ -671,9 +713,8 @@ impl Pane {
     }
 
     fn show_summary(&mut self, ui: &mut egui::Ui, commit: &Commit) {
-        // The header stays put and a new commit's message starts at the top, so arrowing
-        // through History keeps the message in one place.
-        metadata_header(ui, commit, &self.path);
+        // The header's height never depends on the commit and a new commit starts at the
+        // top, so arrowing through History keeps the subject in one place.
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("commit_summary")
             .auto_shrink([false, false]);
@@ -681,9 +722,12 @@ impl Pane {
             self.summary_commit.clone_from(&commit.hash);
             scroll = scroll.vertical_scroll_offset(0.);
         }
-        scroll
-            .show(ui, |ui| {
-                message(ui, commit);
+        scroll.show(ui, |ui| {
+            summary_frame().show(ui, |ui| {
+                let known = if self.parents_of == commit.hash { &self.parent_commits[..] } else { &[] };
+                if let Some(parent) = summary(ui, commit, known, &self.path) {
+                    self.jump = Some(parent);
+                }
                 let Some(comparison) = self.comparison.clone() else {
                     return;
                 };
@@ -693,7 +737,7 @@ impl Pane {
                 if !fresh && !self.loading || comparison.entries.is_empty() {
                     return;
                 }
-                ui.separator();
+                divider(ui);
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.;
                     if !fresh {
@@ -723,6 +767,7 @@ impl Pane {
                     }
                 });
             });
+        });
     }
 
 }
@@ -731,13 +776,16 @@ impl Pane {
 /// repository (the startup preview, the first rows of an opened repository):
 /// the same tabs and layout as [`Pane::show_history`], with the commit's
 /// message but no files, which are read only once the rows are checked. The
-/// pane then fills in place. Returns whether a divider was moved.
+/// pane then fills in place. `parents` are those History lists; a clicked parent link
+/// goes to `jump`. Returns whether a divider was moved.
 pub(super) fn show_unverified(
     ui: &mut egui::Ui,
     commit: &Commit,
+    parents: &[Commit],
     worktree: &std::path::Path,
     details_index: &mut usize,
     settings: &mut Settings,
+    jump: &mut Option<String>,
 ) -> bool {
     ui.horizontal(|ui| {
         for (index, key) in [(0, "Commit"), (1, "ChangedFiles")] {
@@ -747,11 +795,16 @@ pub(super) fn show_unverified(
         }
     });
     if *details_index == 0 {
-        metadata_header(ui, commit, worktree);
         egui::ScrollArea::vertical()
             .id_salt("commit_summary")
             .auto_shrink([false, false])
-            .show(ui, |ui| message(ui, commit));
+            .show(ui, |ui| {
+                summary_frame().show(ui, |ui| {
+                    if let Some(parent) = summary(ui, commit, parents, worktree) {
+                        *jump = Some(parent);
+                    }
+                });
+            });
         return false;
     }
     ui.horizontal(|ui| {
@@ -785,6 +838,8 @@ pub(super) fn show_unverified(
 }
 
 const FILE_ROW_HEIGHT: f32 = 22.;
+/// The Commit tab's file rows: its larger text and more room around it.
+const SUMMARY_ROW_HEIGHT: f32 = 26.;
 
 #[derive(Clone, Copy)]
 enum RowKind {
@@ -803,8 +858,11 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
     } else {
         egui::Sense::hover()
     };
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), FILE_ROW_HEIGHT), sense);
+    let (height, size) = match kind {
+        RowKind::Diff { .. } => (FILE_ROW_HEIGHT, crate::workspace_style::type_scale::BODY),
+        RowKind::Summary { .. } => (SUMMARY_ROW_HEIGHT, crate::workspace_style::type_scale::DETAILS),
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), sense);
     let path = crate::path_text::PathText::new(ui.ctx(), &entry.path);
     let original = entry
         .original
@@ -840,7 +898,7 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
             egui::StrokeKind::Inside,
         );
     }
-    let font = egui::FontId::proportional(crate::workspace_style::type_scale::BODY);
+    let font = egui::FontId::proportional(size);
     // Clear of the selection block's rounded edge.
     let mut x = rect.left() + crate::workspace_style::SELECTION_INSET + 4.;
     if let RowKind::Summary { expanded } = kind {
@@ -855,6 +913,11 @@ fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &s
         let center = egui::pos2(x + crate::workspace_style::BADGE_SIZE / 2., rect.center().y);
         crate::workspace_style::status_badge(ui, center, entry.code, entry.code == 'U', ui.visuals().dark_mode);
         path_rect.min.x = x + crate::workspace_style::BADGE_SIZE + 4.;
+    }
+    if let RowKind::Summary { .. } = kind {
+        let ink = if highlighted { color } else { palette.muted };
+        crate::workspace_style::paint_icon(ui, egui::pos2(path_rect.min.x + 8., rect.center().y), crate::workspace_style::icon::FILE, 16., ink);
+        path_rect.min.x += 22.;
     }
     path_rect.max.x = (path_rect.max.x - 6.).max(path_rect.min.x);
     row_text(ui, path_rect, path.visual(), font, color);
@@ -871,77 +934,26 @@ fn error_text(error: working::Error) -> String {
     crate::operations::error_log(&error.into())
 }
 
-/// The Commit tab's author row is always this tall, whatever the commit.
-const HEADER_HEIGHT: f32 = 34.;
-const AVATAR_SIZE: f32 = 28.;
-/// The message's left inset: it lines up with the author name, clear of the avatar.
-const MESSAGE_INSET: f32 = AVATAR_SIZE + 10.;
-
-#[cfg(test)]
-pub(super) fn metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Path) {
-    metadata_header(ui, commit, worktree);
-    message(ui, commit);
+/// The Commit tab's inset from the pane's edges.
+fn summary_frame() -> egui::Frame {
+    let margin = crate::commit_summary::MARGIN;
+    egui::Frame::new().inner_margin(egui::Margin { left: margin, right: margin, top: margin / 2, bottom: margin })
 }
 
-/// The author row, then a thin separator. Its height never depends on the avatar, the name's
-/// length or anything else about the commit, so the message below always starts at one place.
-fn metadata_header(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Path) {
-    let palette = Palette::current(ui);
-    let (row, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), HEADER_HEIGHT),
-        egui::Sense::hover(),
-    );
-    let mut header = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(row)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    header.set_clip_rect(header.clip_rect().intersect(row));
-    let (avatar, response) =
-        header.allocate_exact_size(egui::vec2(AVATAR_SIZE, AVATAR_SIZE), egui::Sense::hover());
-    crate::history_row::paint_avatar(&header, avatar, commit, &palette, worktree);
-    // The name is shown; the hover adds the address, and the committer when someone else.
-    if !commit.email.is_empty() {
-        response.on_hover_text(&commit.email);
-    }
-    let gap = header.spacing().item_spacing.x;
-    header.add_space(MESSAGE_INSET - AVATAR_SIZE - gap);
-    let date = RichText::new(crate::dates::local(header.ctx(), &commit.committed)).color(palette.muted);
-    // A long name is truncated before the date is.
-    let date_width = egui::WidgetText::from(date.clone())
-        .into_galley(&header, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
-        .size()
-        .x;
-    let name_width = (header.available_width() - date_width - gap).max(0.);
-    header.scope(|ui| {
-        ui.set_max_width(name_width);
-        let name = ui.add(egui::Label::new(RichText::new(&commit.author).strong()).truncate());
-        if !commit.email.is_empty() {
-            name.on_hover_text(&commit.email);
-        }
-    });
-    let date = header.add(egui::Label::new(date).truncate());
-    if commit.committer != commit.author {
-        date.on_hover_text(strings::format("CommitCommittedBy", &[&commit.committer]));
-    }
+/// The Commit tab above its files: author, SHA and parents, a divider, then the message.
+/// Returns the parent whose link was clicked.
+pub(super) fn summary(ui: &mut egui::Ui, commit: &Commit, parents: &[Commit], worktree: &std::path::Path) -> Option<String> {
+    let jump = crate::commit_summary::header(ui, commit, parents, worktree);
+    divider(ui);
+    crate::commit_summary::message(ui, commit);
+    jump
+}
+
+/// A thin line across the Commit tab with room above and below it.
+fn divider(ui: &mut egui::Ui) {
+    ui.add_space(crate::commit_summary::ROW_GAP / 2.);
     ui.separator();
-}
-
-/// The commit message, inset from the pane's edge.
-fn message(ui: &mut egui::Ui, commit: &Commit) {
-    egui::Frame::new()
-        .inner_margin(egui::Margin { left: MESSAGE_INSET as i8, right: 8, top: 2, bottom: 4 })
-        .show(ui, |ui| {
-            let (subject, body) = commit
-                .message
-                .split_once('\n')
-                .unwrap_or((&commit.message, ""));
-            ui.add(egui::Label::new(RichText::new(subject).strong()).selectable(true));
-            let body = body.trim_start_matches(['\r', '\n']).trim_end();
-            if !body.is_empty() {
-                ui.add(egui::Label::new(body).selectable(true));
-            }
-        });
+    ui.add_space(crate::commit_summary::ROW_GAP / 2.);
 }
 
 fn inspector_metadata(ui: &mut egui::Ui, commit: &Commit, worktree: &std::path::Path) {
@@ -1031,7 +1043,9 @@ mod tests {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 300.))),
                     ..Default::default()
                 },
-                |ui| metadata(ui, commit, std::path::Path::new("repo")),
+                |ui| {
+                    summary(ui, commit, &[], std::path::Path::new("repo"));
+                },
             );
             let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if text.galley.text() == subject => Some(text.pos),
@@ -1050,7 +1064,13 @@ mod tests {
             "Merge branch 'feature/a-much-longer-name'",
         );
         assert_eq!(short, long);
-        assert!(short.x >= MESSAGE_INSET, "{short:?}");
+        // A rebased commit's committer block sits beside the author, on the same row.
+        let mut rebased = commit("Ada", "2026-11-05T12:00:00+02:00", "Rebased
+
+body");
+        rebased.committer = "Grace".into();
+        rebased.committed = "2026-11-06T09:30:00+01:00".parse().unwrap();
+        assert_eq!(subject_at(&rebased, "Rebased"), short);
     }
 
     /// Commit details target: an expanded file shows its diff within 150 ms. Git starts cost
@@ -1270,7 +1290,7 @@ mod tests {
         click(&mut pane, "Added · file.txt");
         assert!(pane.selected_file.is_none());
 
-        click(&mut pane, "Changed files");
+        click(&mut pane, &text("ChangedFiles"));
         click(&mut pane, "Added · file.txt");
         settle(&mut pane);
         assert_eq!(pane.details_index, 1);

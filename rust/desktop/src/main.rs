@@ -8,6 +8,7 @@ mod avatars;
 mod branches;
 mod caption;
 mod commit;
+mod commit_summary;
 mod comparison;
 mod context_menu;
 mod conflict;

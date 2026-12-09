@@ -92,6 +92,22 @@ impl Git {
             .find(|commit| commit.hash == hash)
     }
 
+    /// `hashes` as History lists them (a selected commit's parents, for the details pane),
+    /// in one read on a worker. Commits Git cannot list are left out.
+    pub fn commits(&self, root: &std::path::Path, hashes: &[String], cancel: &Cancellation) -> Vec<Commit> {
+        if hashes.is_empty() || !hashes.iter().all(|hash| oid(hash)) {
+            return vec![];
+        }
+        let mut args = vec!["log".into(), "--no-walk=unsorted".into()];
+        args.extend(log_options());
+        args.extend(hashes.iter().cloned());
+        args.push("--".into());
+        self.read(root, args, cancel, 1024 * 1024)
+            .ok()
+            .and_then(|result| parse_commits(&result.stdout, hashes.len()).ok())
+            .unwrap_or_default()
+    }
+
     pub fn prepare_undo_last_commit(
         &self,
         expected: &Snapshot,

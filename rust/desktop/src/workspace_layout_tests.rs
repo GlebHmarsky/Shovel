@@ -5,6 +5,8 @@ use crate::workspace_interaction_tests::{RepositoryFixture, accessibility, butto
 #[test]
 fn details_splitter_reserves_history_and_saves_drag_proportion() {
     let mut app = workspace();
+    // The pane starts 180 high, so its grip is at a known place.
+    app.settings.set("DetailsHeight", serde_json::json!(180.));
     let ctx = egui::Context::default();
     let send =
         |app: &mut Workspace, events| frame(&ctx, app, events).drop_without_applying_deltas();

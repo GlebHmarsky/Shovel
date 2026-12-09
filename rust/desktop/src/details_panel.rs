@@ -18,6 +18,8 @@ impl Workspace {
                 if modal_open {
                     ui.disable();
                 }
+                // A parent link clicked in the Commit tab; History selects it below.
+                let mut jump = None;
                 if let Some(tab) = self.tabs.get_mut(self.selected)
                     && let Some(commit) = tab.selected_commit()
                 {
@@ -27,9 +29,10 @@ impl Workspace {
                         let saved = self.settings.get("RustDetailsTab").and_then(|value| value.as_u64());
                         let mut index = tab.comparison.as_ref().map_or(saved.unwrap_or(0).min(1) as usize, |pane| pane.details_index);
                         let before = index;
+                        let parents = listed_parents(tab, &commit);
                         let resized = ui
                             .push_id(("details-viewport", tab.id), |ui| {
-                                comparison::show_unverified(ui, &commit, &tab.path, &mut index, &mut self.settings)
+                                comparison::show_unverified(ui, &commit, &parents, &tab.path, &mut index, &mut self.settings, &mut jump)
                             })
                             .inner;
                         self.preferences_dirty |= resized;
@@ -39,6 +42,9 @@ impl Workspace {
                             }
                             self.settings.set("RustDetailsTab", serde_json::json!(index));
                             self.preferences_dirty = true;
+                        }
+                        if let Some(parent) = jump {
+                            self.locate(parent, &ctx);
                         }
                         return;
                     }
@@ -56,6 +62,8 @@ impl Workspace {
                             .get("DiffFontSize")
                             .and_then(|v| v.as_f64())
                             .unwrap_or(12.) as f32;
+                        let rows = &tab.rows;
+                        pane.known_parents(&commit, |hash| rows.as_ref()?.commit(hash));
                         pane.select(&commit, &ctx);
                         let before = pane.details_index;
                         let changed = ui
@@ -69,6 +77,10 @@ impl Workspace {
                                 .set("RustDetailsTab", serde_json::json!(pane.details_index));
                             self.preferences_dirty = true;
                         }
+                        jump = pane.take_jump();
+                    }
+                    if let Some(parent) = jump {
+                        self.locate(parent, &ctx);
                     }
                 } else if !self.tabs.is_empty() {
                     workspace_style::empty_state(ui, &strings::text("SelectCommit"));
@@ -80,4 +92,10 @@ impl Workspace {
                 Divider::Details.handle(ui, details.response.rect, height, &mut self.settings);
         }
     }
+}
+
+/// The parents of `commit` that the tab's History lists, for the parent links' cards.
+fn listed_parents(tab: &Tab, commit: &shovel_core::git::Commit) -> Vec<shovel_core::git::Commit> {
+    let Some(rows) = &tab.rows else { return vec![] };
+    commit.parents.iter().filter_map(|hash| rows.commit(hash)).collect()
 }

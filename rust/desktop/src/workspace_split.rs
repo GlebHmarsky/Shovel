@@ -18,7 +18,8 @@ impl Divider {
     fn limits(&self, span: f32) -> (f32, f32, f32) {
         match self {
             Self::Sidebar => (210., 160., (span * 0.6).max(160.)),
-            Self::Details => (180., 80., (span - 300.).max(80.)),
+            // Room for the Commit tab's author, SHA, parents and subject.
+            Self::Details => (260., 80., (span - 300.).max(80.)),
             Self::HistoryFiles => (340., 160., (span - 210.).clamp(160., 3000.)),
         }
     }

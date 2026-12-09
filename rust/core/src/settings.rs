@@ -99,7 +99,7 @@ impl Settings {
             ("WindowWidth", 1200., 900., 3840.),
             ("WindowHeight", 800., 620., 2160.),
             ("SidebarWidth", 210., 160., f64::MAX),
-            ("DetailsHeight", 180., 80., 3000.),
+            ("DetailsHeight", 260., 80., 3000.),
             ("HistoryFilesWidth", 340., 160., 3000.),
         ] {
             let mut value = self

@@ -1638,8 +1638,12 @@ pub mod type_scale {
     pub const BODY: f32 = 13.;
     /// Secondary text: toolbar captions, repository tab names, ref labels, counts and notes.
     pub const SMALL: f32 = 11.;
-    /// Section headers: dialog, window and page titles.
+    /// Section headers: dialog, window and page titles; names in the commit details.
     pub const SECTION: f32 = 15.;
+    /// The commit details pane's text: values, the description and its changed files.
+    pub const DETAILS: f32 = 14.;
+    /// The commit subject at the top of the commit details.
+    pub const TITLE: f32 = 18.;
     /// Code where the UI shows it in monospace (hashes, file paths in badges).
     pub const MONOSPACE: f32 = 12.;
 }
@@ -2040,6 +2044,11 @@ fn read_windows_font(path: &std::path::Path) -> Option<egui::FontData> {
     file.take(MAX + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= MAX && bytes.get(..4) == Some(&[0, 1, 0, 0]))
         .then(|| egui::FontData::from_owned(bytes))
+}
+
+/// Segoe UI Bold at `size`, or the regular face where Windows lacks it.
+pub fn bold_font(ctx: &egui::Context, size: f32) -> egui::FontId {
+    avatar_bold_font(ctx, size).unwrap_or_else(|| egui::FontId::proportional(size))
 }
 
 pub fn avatar_bold_font(ctx: &egui::Context, size: f32) -> Option<egui::FontId> {
