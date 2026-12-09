@@ -164,6 +164,22 @@ pub(super) struct Controller {
     fetch_counts: HashMap<u64, crate::auto_fetch::Counts>,
     /// When Git last fetched in each tab's worktree, by Shovel or any other tool.
     fetched: HashMap<u64, Option<SystemTime>>,
+    /// How the last user command in each tab not shown ended, until the tab is opened.
+    outcomes: HashMap<u64, Outcome>,
+    /// Screenshots and tests: the work a tab shows, in place of the Activity runs'.
+    #[cfg(test)]
+    pub(crate) pinned_work: HashMap<u64, crate::operations::TabWork>,
+}
+
+/// A success badge lapses after this on a tab nobody opens; a failure stays until it is opened.
+const SUCCESS_SHOWN: Duration = Duration::from_secs(60);
+
+/// The badge a tab shows after a user command ended there while another tab was shown.
+pub(super) struct Outcome {
+    pub failed: bool,
+    /// The tooltip line: "Push origin/main: Pushed 3 commits".
+    pub text: String,
+    at: Instant,
 }
 
 /// What a tab shows beside its name and in its tooltip.
@@ -202,6 +218,26 @@ impl Controller {
     /// The tab's own comparison is newer than the automatic fetch's.
     pub fn compared(&mut self, id: u64) {
         self.fetch_counts.remove(&id);
+    }
+    /// A user command ended in tab `id` while it was not shown. A later success never hides
+    /// a failure the user has not seen.
+    pub fn finished(&mut self, id: u64, failed: bool, text: String) {
+        if failed || !self.outcomes.get(&id).is_some_and(|old| old.failed) {
+            self.outcomes.insert(id, Outcome { failed, text, at: Instant::now() });
+        }
+    }
+    /// Tab `id`'s badge, with how long a success badge has left.
+    pub fn outcome(&self, id: u64) -> Option<(&Outcome, Option<Duration>)> {
+        let outcome = self.outcomes.get(&id)?;
+        if outcome.failed {
+            return Some((outcome, None));
+        }
+        let left = SUCCESS_SHOWN.checked_sub(outcome.at.elapsed()).filter(|left| !left.is_zero())?;
+        Some((outcome, Some(left)))
+    }
+    /// The tab is shown: its badge has been seen.
+    pub fn seen(&mut self, id: u64) {
+        self.outcomes.remove(&id);
     }
     pub fn summary(&self, tab: &Tab) -> Summary {
         let fetched = self.fetched.get(&tab.id).copied();

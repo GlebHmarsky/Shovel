@@ -144,7 +144,28 @@ impl Controller {
         path: Option<&Path>,
         scheduler: &Scheduler,
     ) -> Option<crate::header_status::Activity> {
-        let records = scheduler.active_records();
+        self.user_activity(path, &scheduler.active_records(), true).map(|(activity, _)| activity)
+    }
+
+    /// The user command waiting or running in `path`, for the spinner on its tab when the tab
+    /// is not shown: what the header would show there. A Clone belongs to no tab.
+    pub fn tab_work(&self, path: &Path, records: &[shovel_core::scheduler::Record]) -> Option<TabWork> {
+        let (activity, started) = self.user_activity(Some(path), records, false)?;
+        let busy = crate::header_status::Busy::user(activity);
+        let text = match busy.context_line() {
+            context if context.is_empty() => busy.title,
+            context => strings::format("TabActivity", &[&busy.title, &context]),
+        };
+        Some(TabWork { text, started })
+    }
+
+    /// [`Self::header_activity`] from `records`, with when the shown run was requested.
+    fn user_activity(
+        &self,
+        path: Option<&Path>,
+        records: &[shovel_core::scheduler::Record],
+        clone: bool,
+    ) -> Option<(crate::header_status::Activity, DateTime<Utc>)> {
         let mut running = None;
         let mut waiting = Vec::new();
         for run in self.runs.iter().filter(|run| {
@@ -152,8 +173,11 @@ impl Controller {
                 && !run.dialog_open
                 && !run.background
                 && !crate::header_status::QUIET_LABELS.contains(&run.label)
-                && (run.label == "ActionTitleClone"
-                    || path.is_some_and(|path| crate::Workspace::same_path(&run.path, path)))
+                && if run.label == "ActionTitleClone" {
+                    clone
+                } else {
+                    path.is_some_and(|path| crate::Workspace::same_path(&run.path, path))
+                }
         }) {
             match records.iter().find(|record| record.id == run.request) {
                 Some(record) if record.running => {
@@ -176,7 +200,7 @@ impl Controller {
                     && records.iter().any(|record| record.id == run.request && !record.running)
             })
             .count();
-        Some(crate::header_status::Activity {
+        let activity = crate::header_status::Activity {
             request: shown.request,
             label: shown.label,
             target: shown.target.clone(),
@@ -188,7 +212,8 @@ impl Controller {
                 .get(&crate::header_status::Key::Run(shown.sequence))
                 .or_else(|| self.progress.get(&crate::header_status::Key::Request(shown.request)))
                 .unwrap_or_default(),
-        })
+        };
+        Some((activity, shown.started))
     }
 
     fn shown(&self, run: &Run, path: Option<&PathBuf>) -> bool {

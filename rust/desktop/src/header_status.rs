@@ -40,7 +40,7 @@ const BAR_INSET: f32 = 4.;
 /// One sweep of the sliding bar.
 const SWEEP_SECONDS: f64 = 1.6;
 const SPINNER: f32 = 13.;
-const SMALL_SPINNER: f32 = 9.;
+pub(crate) const SMALL_SPINNER: f32 = 9.;
 const GAP: f32 = 6.;
 
 /// What Git reported for one running operation, written by its worker.
@@ -632,12 +632,17 @@ fn spinner(ui: &mut egui::Ui, rect: egui::Rect, color: Color32) {
     if !ui.is_rect_visible(rect) {
         return;
     }
+    paint_spinner(ui.ctx(), ui.painter(), rect, color);
+}
+
+/// [`spinner`]'s drawing alone, which takes no room: the repository tabs draw it in theirs.
+pub(crate) fn paint_spinner(ctx: &egui::Context, painter: &egui::Painter, rect: egui::Rect, color: Color32) {
     let time = if still() {
         0.9
     } else {
         // It is animated.
-        ui.ctx().request_repaint();
-        ui.input(|input| input.time)
+        ctx.request_repaint();
+        ctx.input(|input| input.time)
     };
     let radius = rect.height() / 2. - 1.;
     let start = time * std::f64::consts::TAU;
@@ -649,7 +654,7 @@ fn spinner(ui: &mut egui::Ui, rect: egui::Rect, color: Color32) {
             rect.center() + radius * egui::vec2(cos as f32, sin as f32)
         })
         .collect();
-    ui.painter().add(egui::Shape::line(points, egui::Stroke::new((rect.height() / 6.).max(1.5), color)));
+    painter.add(egui::Shape::line(points, egui::Stroke::new((rect.height() / 6.).max(1.5), color)));
 }
 
 /// The project name, centred, with the housekeeping spinner to its right. The name's room

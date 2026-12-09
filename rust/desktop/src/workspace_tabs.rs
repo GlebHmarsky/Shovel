@@ -213,6 +213,7 @@ impl Workspace {
         for mut owner in closing {
             owner.view.reopen_commit_owner = None;
             self.tab_markers.forget(owner.id);
+            self.tab_markers.seen(owner.id);
             if let Some(snapshot) = owner.observed_snapshot() {
                 self.auto_fetch.forget(&snapshot.worktree);
             } else {
