@@ -99,11 +99,6 @@ fn store_bytes(root: &Path) -> u64 {
     shovel_core::lfs_prune::store_size(&root.join(".git/lfs/objects"), &Cancellation::default()).bytes
 }
 
-fn askpass() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.parent().unwrap().parent().unwrap().join("ShovelAskPass.exe")
-}
-
 /// The bar's Prune, or `None` while the bar is hidden; its second value is whether it is greyed.
 fn prune_button(ctx: &egui::Context, app: &mut Workspace) -> Option<bool> {
     let summary_prefix = text("LfsBarSummary");
@@ -128,13 +123,17 @@ fn check_estimates_prune_waits_behind_a_pull_and_the_check_is_rate_limited() {
         eprintln!("SKIPPED: git-lfs is not installed");
         return;
     };
+    // Prune starts the authentication helper (a user's prune may verify against the remote);
+    // without it the prune fails before Git LFS runs.
+    let askpass = crate::test_askpass();
+    assert!(askpass.is_file(), "build shovel-askpass before this test (Test-Slow.ps1 does)");
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = workspace();
     app.tabs.clear();
     app.git = Some(git.clone());
     app.settings.set("AutoFetchEnabled", serde_json::json!(false));
-    app.operations.set_authentication_helper(askpass());
+    app.operations.set_authentication_helper(askpass);
     app.lfs.grace = Duration::ZERO;
     app.open(root.clone(), &ctx);
     crate::history_view::tests::wait(&mut app, &ctx);
@@ -191,12 +190,13 @@ fn check_estimates_prune_waits_behind_a_pull_and_the_check_is_rate_limited() {
     // The pull ends; Prune runs and frees what the dry run said, to the byte.
     release.send(()).unwrap();
     until(&mut app, &ctx, |app| !app.scheduler.has_accepted_work() && !app.operations.lfs_pruning(&root));
-    let after = store_bytes(&root);
-    assert_eq!(before - after, record.reclaimable, "dry run against the real prune");
+    // Its Activity line first: a prune that failed says why instead of freeing nothing.
     let (label, result) = app.operations.last_result().unwrap();
     assert_eq!(label, "RepositoryLfsPrune");
     let freed = strings::plural("ActivityLfsFreed", 5, &[&size(record.reclaimable), "5"]);
     assert_eq!(result, Some(freed.as_str()));
+    let after = store_bytes(&root);
+    assert_eq!(before - after, record.reclaimable, "dry run against the real prune");
 
     // Checked again at once: nothing left to prune, so the bar goes away.
     until(&mut app, &ctx, |app| app.lfs.checks == 3 && !app.lfs.running());
