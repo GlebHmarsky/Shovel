@@ -408,3 +408,78 @@ fn misspelled_words_are_underlined_and_a_suggestion_or_add_to_dictionary_clears_
     h.until(|e| e.read_workers.idle());
     assert_eq!(h.editor.store.spelling_words(&Cancellation::default()).unwrap(), ["Mispeled"]);
 }
+
+/// Clicks the check box labelled `label`.
+fn tick(h: &mut Harness, label: &str) {
+    let out = released(h.render(vec![]));
+    let p = node(&out, egui::Role::CheckBox, Some(label)).center();
+    for pressed in [true, false] {
+        h.render(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }])
+            .drop_without_applying_deltas();
+    }
+}
+
+/// Amend, as in Fork: ticking it shows the last commit's message and "Amend Last Commit",
+/// Staged lists the whole amended commit (a file only in the last commit, a newly staged
+/// one, and one in both as a single change against the parent), a pushed last commit is
+/// named left of the button, Unstage takes a file out of the amended commit, and unticking
+/// gives back the draft and the ordinary list.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn amend_shows_the_whole_last_commit_and_unticking_restores_the_draft() {
+    let mut h = Harness::new();
+    let root = h.editor.path.clone();
+    fs::write(root.join("other.txt"), "last\n").unwrap();
+    h.git(&["add", "other.txt", "one.txt"]);
+    h.git(&["commit", "-m", "last subject\n\nlast body"]);
+    fs::write(root.join("one.txt"), "one again\n").unwrap();
+    h.git(&["add", "one.txt", "two.txt"]);
+    h.editor.refresh(&h.ctx);
+    h.until(|e| !e.loading && e.context.as_ref().is_some_and(|c| c.group(Group::Staged).len() == 2));
+    let own = drafts::Text { subject: "my draft".into(), description: "my notes".into() };
+    h.editor.draft = own.clone();
+    h.editor.edited();
+    let staged = |e: &Editor| {
+        let rows = e.context.as_ref().unwrap().group(Group::Staged);
+        rows.iter().map(|row| row.path.clone()).collect::<Vec<_>>()
+    };
+    let has = |out: &Released, role: egui::Role, label: &str| find(out, role, Some(label)).is_some();
+    // The hint is a label: screen readers get its text as the value.
+    let hint = |out: &Released, text: &str| {
+        let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        nodes.iter().find(|(_, n)| n.value() == Some(text) && n.bounds().is_some()).map(|(_, n)| rect(n))
+    };
+    let (amend, last, warning) = (text("CommitAmend"), text("CommitAmendLast"), text("CommitAmendPushed"));
+
+    tick(&mut h, &amend);
+    h.until(|e| e.amend_shown().is_some());
+    assert_eq!((h.editor.draft.subject.as_str(), h.editor.draft.description.as_str()), ("last subject", "last body"));
+    assert_eq!(staged(&h.editor), ["one.txt", "other.txt", "two.txt"]);
+    let one = h.editor.context.as_ref().unwrap().change(Group::Staged, "one.txt").unwrap().clone();
+    assert_eq!((one.head_object, one.index_object), (h.git(&["rev-parse", "HEAD~1:one.txt"]), h.git(&["rev-parse", ":one.txt"])));
+    let out = released(h.render(vec![]));
+    assert!(has(&out, egui::Role::Button, &last) && hint(&out, &warning).is_none());
+
+    // A remote-tracking branch holding the last commit: the hint appears left of the button.
+    h.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    h.editor.refresh(&h.ctx);
+    h.until(|e| e.amend_pushed());
+    let out = released(h.render(vec![]));
+    let (shown, button) = (hint(&out, &warning).expect("pushed hint"), node(&out, egui::Role::Button, Some(&last)));
+    assert!(shown.right() <= button.left() && shown.y_range().contains(button.center().y), "{shown:?} {button:?}");
+
+    // Unstage takes a file only in the last commit out of the amended commit; the worktree keeps it.
+    h.click("Staged · Modified · other.txt");
+    h.click(&text("CommitUnstage"));
+    h.until(|e| !e.busy && e.amend_shown().is_some_and(|view| view.entries.len() == 2) && e.optimistic.is_empty());
+    assert_eq!(staged(&h.editor), ["one.txt", "two.txt"]);
+    assert_eq!(h.git(&["rev-parse", ":other.txt"]), h.git(&["rev-parse", "HEAD~1:other.txt"]));
+    assert!(h.editor.context.as_ref().unwrap().change(Group::Unstaged, "other.txt").is_some());
+
+    tick(&mut h, &amend);
+    assert_eq!(h.editor.draft, own);
+    // Against HEAD, the index now undoes the last commit's other.txt.
+    assert_eq!(staged(&h.editor), ["one.txt", "other.txt", "two.txt"]);
+    let out = released(h.render(vec![]));
+    assert!(has(&out, egui::Role::Button, &text("Commit")) && hint(&out, &warning).is_none());
+}

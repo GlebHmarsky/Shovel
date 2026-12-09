@@ -660,7 +660,7 @@ impl Git {
         options: Options,
         cancel: &Cancellation,
     ) -> Result<FileDiff, Error> {
-        self.file_diff_inner(context, entry, options, true, cancel)
+        self.file_diff_inner(context, entry, options, true, None, cancel)
     }
 
     pub fn file_diff_preview(
@@ -669,7 +669,22 @@ impl Git {
         entry: &Change,
         cancel: &Cancellation,
     ) -> Result<FileDiff, Error> {
-        self.file_diff_inner(context, entry, Options::default(), false, cancel)
+        self.file_diff_inner(context, entry, Options::default(), false, None, cancel)
+    }
+    /// [`Self::file_diff_preview`] of a staged row compared with `base` instead of HEAD:
+    /// Amend's rows, which show the index against the last commit's parent
+    /// ([`crate::working::AmendView`]).
+    pub fn file_diff_preview_against(
+        &self,
+        context: &Context,
+        entry: &Change,
+        base: &str,
+        cancel: &Cancellation,
+    ) -> Result<FileDiff, Error> {
+        if entry.group != Group::Staged || !object_id(base) {
+            return Err(Error::Stale);
+        }
+        self.file_diff_inner(context, entry, Options::default(), false, Some(base), cancel)
     }
 
     fn file_diff_inner(
@@ -678,6 +693,7 @@ impl Git {
         entry: &Change,
         options: Options,
         prepare_hunks: bool,
+        base: Option<&str>,
         cancel: &Cancellation,
     ) -> Result<FileDiff, Error> {
         if !context.entries.contains(entry) {
@@ -779,7 +795,7 @@ impl Git {
                 args.push("--no-index".into());
             } else if staged {
                 args.push("--cached".into());
-                args.extend(context.repository.head.iter().map(OsString::from));
+                args.extend(base.or(context.repository.head.as_deref()).map(OsString::from));
             }
             if options.ignore_whitespace {
                 args.push("--ignore-all-space".into());
@@ -945,7 +961,7 @@ impl Git {
         Ok(diff)
     }
 }
-fn raw_changes(bytes: &[u8]) -> Result<Vec<Change>, Error> {
+pub(crate) fn raw_changes(bytes: &[u8]) -> Result<Vec<Change>, Error> {
     let text = std::str::from_utf8(bytes).map_err(|_| Error::Invalid)?;
     if !text.is_empty() && !text.ends_with('\0') {
         return Err(Error::Invalid);

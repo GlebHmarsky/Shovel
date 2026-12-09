@@ -1500,8 +1500,8 @@ impl MenuIcon {
             "ActionTitleFetch" | "FetchAllOpen" => "Fetch",
             "RepositoryPull" | "SyncPullOnly" => "Pull",
             // Pushing a tag or forcing a push is still a push.
-            "RepositoryPush" | "SyncPushOnly" | "TagPushTo" | "ForcePushOffer" | "CommitAndPush" => "Push",
-            "Commit" => "Commit",
+            "RepositoryPush" | "SyncPushOnly" | "TagPushTo" | "ForcePushOffer" | "CommitAndPush" | "CommitAmendAndPush" => "Push",
+            "Commit" | "CommitAmendLast" => "Commit",
             "Sync" | "Publish" => "Sync",
             "RepositoryNewBranch" | "BranchNewMenu" => "BranchToolbar",
             // A submodule or worktree opens as a repository tab.
@@ -1770,14 +1770,15 @@ pub mod icon {
     pub const TERMINAL_WINDOW: char = '\u{eae8}';
     pub const TRASH: char = '\u{e4a6}';
     pub const TREE_VIEW: char = '\u{ee48}';
+    pub const WARNING: char = '\u{e4e0}';
     pub const X: char = '\u{e4f6}';
 
     /// Every glyph above, for the font and rendering checks.
     #[cfg(test)]
-    pub const ALL: [char; 25] = [
+    pub const ALL: [char; 26] = [
         ARROW_BEND_UP_RIGHT, ARROW_DOWN, ARROW_RIGHT, ARROW_U_DOWN_LEFT, ARROW_UP, CARET_DOWN, CARET_RIGHT, CHECK, CLOUD, COPY, DOTS_SIX_VERTICAL,
         FILE, FOLDER, FOLDER_OPEN, LIST, LIST_CHECKS, MAGNIFYING_GLASS, MINUS, PROHIBIT,
-        SQUARE, STACK, TAG, TERMINAL_WINDOW, TREE_VIEW, X,
+        SQUARE, STACK, TAG, TERMINAL_WINDOW, TREE_VIEW, WARNING, X,
     ];
     /// The glyphs only menus use, at [`super::MENU_ICON`].
     #[cfg(test)]

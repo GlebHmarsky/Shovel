@@ -75,7 +75,6 @@ impl Editor {
             Leave::Menu(menu) => self.begin_file_menu(*menu),
             Leave::Close | Leave::Exit => {
                 self.leave = None;
-                self.confirm_amend = None;
                 self.file_confirmation = None;
                 self.refresh_pending = true;
                 self.suspend(ctx);

@@ -81,6 +81,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-message-focused", size: WINDOW, build: local_changes_message_focused },
     Scene { name: "local-changes-recent-messages", size: WINDOW, build: local_changes_recent_messages },
     Scene { name: "local-changes-commit-menu", size: WINDOW, build: local_changes_commit_menu },
+    Scene { name: "local-changes-amend-pushed", size: WINDOW, build: local_changes_amend_pushed },
     Scene { name: "local-changes-suggestions", size: WINDOW, build: local_changes_suggestions },
     Scene { name: "local-changes-spelling", size: WINDOW, build: local_changes_spelling },
     Scene { name: "local-changes-minimum", size: MINIMUM, build: local_changes_minimum },
@@ -1108,6 +1109,37 @@ fn local_changes_commit_menu(shot: &mut Shot) {
     commit::screenshot_hooks::set_message(&mut shot.app.editors[0], "Retry the beacon pulse", "");
     shot.settle();
     shot.click(&crate::strings::text("CommitMoreActions"));
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// Amend ticked on a pushed last commit: its message in the box, "Amend Last Commit" with
+/// the pushed warning left of it, and Staged showing the whole amended commit: a file only in
+/// the last commit (`src/beacon.rs`), a newly staged one (`README.md`) and `VERSION`, in both,
+/// selected with its diff against the last commit's parent.
+fn local_changes_amend_pushed(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    repo.commit(
+        ADA,
+        "Polish the beacon timing\n\nPulses twice, then waits.",
+        &[("src/beacon.rs", b"pub fn pulse() { retry() }\nfn retry() { wait(2) }\n"), ("VERSION", b"1.2.0\n")],
+    );
+    repo.git(&["push", "--quiet"]);
+    repo.write("VERSION", "1.2.1\n");
+    repo.write("README.md", "# Lighthouse\n\nA tiny signal tower for small harbours.\n");
+    repo.git(&["add", "VERSION", "README.md"]);
+    repo.write("src/config.rs", "pub struct Config;\npub const TIMEOUT: u32 = 45;\n");
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    repo.settle_index();
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.app.open_commit();
+    shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
+    shot.settle();
+    shot.click(&crate::strings::text("CommitAmend"));
+    shot.until("Amend's view", |app| commit::screenshot_hooks::amend_pushed(&app.editors[0]));
+    shot.settle();
+    shot.click("Staged · Modified · VERSION");
     shot.settle();
     shot.pointer_away();
     shot.keep(repo);

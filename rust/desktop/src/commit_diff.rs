@@ -36,6 +36,7 @@ impl Editor {
             self.diff_deferred = true;
             return;
         };
+        let base = self.diff_base(&entry);
         let generation = self.diff_generation;
         self.diff_cancel = Cancellation::default();
         let cancel = self.diff_cancel.clone();
@@ -48,7 +49,10 @@ impl Editor {
             #[cfg(test)]
             crate::history_cache::tests::wait_for_read(&context.repository.worktree);
             let git = git.as_ref().clone().with_foreground_reads(true);
-            let result = git.file_diff_preview(&context, &entry, &cancel);
+            let result = match &base {
+                Some(base) => git.file_diff_preview_against(&context, &entry, base, &cancel),
+                None => git.file_diff_preview(&context, &entry, &cancel),
+            };
             let _ = tx.send(Event::Diff(generation, result));
             ctx.request_repaint();
         });
@@ -142,8 +146,11 @@ impl Editor {
     }
     /// Line staging for the displayed diff: offered for a line-capable row, enabled while
     /// the diff is fresh for that row and no other change is queued, or briefly rechecked.
+    /// Not for Amend's staged rows, which compare with the last commit's parent.
     pub(super) fn line_actions(&self) -> Option<crate::diff_view::LineActions> {
-        let entry = self.focused.as_ref().filter(|entry| working::line_candidate(entry))?;
+        let entry = self.focused.as_ref().filter(|entry| {
+            working::line_candidate(entry) && (entry.group != Group::Staged || self.amend_shown().is_none())
+        })?;
         let staged = entry.group == Group::Staged;
         Some(crate::diff_view::LineActions {
             staged,
@@ -162,7 +169,7 @@ impl Editor {
         let (Some(context), Some(entry), Some(diff)) = (self.context.clone(), self.focused.clone(), self.diff.clone()) else {
             return;
         };
-        if lines.is_empty() || !target.accepts(&entry) {
+        if lines.is_empty() || !target.accepts(&entry) || self.line_actions().is_none() {
             return;
         }
         if !self.line_allowed() {

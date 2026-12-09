@@ -1,4 +1,4 @@
-//! The commit message: subject and description fields, Commit and Amend, and the amend review.
+//! The commit message: subject and description fields, Amend and the Commit button.
 use super::*;
 #[path = "commit_message_keys.rs"]
 mod keys;
@@ -113,11 +113,9 @@ impl Editor {
                 None
             },
         };
-        if self.amend {
-            self.confirm_amend = Some(review);
-        } else {
-            self.submit_commit(review, false, ctx);
-        }
+        // Amend runs without a review, as in Fork: the button names it, and a pushed last
+        // commit is pointed out beside it.
+        self.submit_commit(review, self.amend, ctx);
     }
     pub(super) fn request_primary_action(&mut self, push: bool, ctx: &egui::Context) {
         if self.recovery_kind().is_some() {
@@ -279,29 +277,21 @@ impl Editor {
         let allow_amend = self.context.as_ref().is_some_and(|c| {
             c.repository.head.is_some() && c.repository.operations.is_empty()
         });
+        let mut amend = self.amend;
         if ui
             .add_enabled(
-                allow_amend && self.working_ready(),
-                egui::Checkbox::new(&mut self.amend, text("CommitAmend")),
+                allow_amend && self.working_ready() && self.draft_loaded,
+                egui::Checkbox::new(&mut amend, text("CommitAmend")),
             )
+            .on_hover_text(text("CommitAmendHelp"))
             .changed()
-            && self.amend
-            && self.draft.is_empty()
-            && let Some(context) = &self.context
         {
-            let (subject, body) = context
-                .head_message
-                .split_once('\n')
-                .unwrap_or((&context.head_message, ""));
-            self.draft = drafts::Text {
-                subject: subject.into(),
-                description: body.trim_start_matches(['\r', '\n']).into(),
-            };
-            self.edited();
+            self.set_amend(amend, ctx);
         }
+        let amend = self.amend;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let push = ui.input(|input| input.modifiers.shift);
-            let label = if push { "CommitAndPush" } else { "Commit" };
+            let label = commit_label(amend, push);
             let reason = self.commit_reason(push);
             let height = footer_height(ui);
             let (button, chevron) = ui
@@ -337,7 +327,7 @@ impl Editor {
             let mut chosen = None;
             crate::context_menu::dropdown(&chevron, |ui| {
                 crate::context_menu::with_icons(ui, |ui| {
-                    for (key, push) in [("Commit", false), ("CommitAndPush", true)] {
+                    for (key, push) in [(commit_label(amend, false), false), (commit_label(amend, true), true)] {
                         let reason = self.commit_reason(push);
                         let icon = crate::workspace_style::MenuIcon::item(key);
                         let item = crate::context_menu::icon_item(ui, icon, text(key), None, reason.is_none());
@@ -351,7 +341,11 @@ impl Editor {
                 self.request_commit(push, ctx);
             }
             // With Shift held the push target is written beside the button.
-            let button = if push { button } else { button.on_hover_text(text("CommitReady")) };
+            let button = if push {
+                button
+            } else {
+                button.on_hover_text(text(if amend { "CommitAmendReady" } else { "CommitReady" }))
+            };
             // A pending Commit that waits behind another request names it, as Pull does.
             let tip = match reason {
                 Some("CommitRunning") => self
@@ -363,6 +357,9 @@ impl Editor {
             if button.on_disabled_hover_text(tip).clicked() {
                 self.request_commit(push, ctx);
             }
+            if amend && self.amend_pushed() {
+                pushed_warning(ui);
+            }
             if push {
                 let target = self
                     .push_target()
@@ -372,38 +369,66 @@ impl Editor {
             }
         });
     }
-    pub(super) fn show_amend_review(&mut self, ctx: &egui::Context) {
-        if let Some(review) = &self.confirm_amend {
-            let ((confirmed, canceled), dismissed) = crate::workspace_style::show_dialog(
-                ctx, egui::Id::unique("confirm_amend"), &text("CommitAmendReview"), 420., true, true, |ui| {
-                    crate::workspace_style::dialog_body(ui, |ui| {
-                        let branch = review.context.repository.branch.as_deref().unwrap_or("HEAD");
-                        let hash = review.context.repository.head.as_deref().unwrap_or("");
-                        ui.label(strings::format("CommitConfirmAmend", &[branch, hash.get(..8).unwrap_or(hash)]));
-                        if let Some(target) = &review.push {
-                            ui.label(strings::format("CommitPushTarget", &[&target.remote, &target.branch]));
-                        }
-                    });
-                    crate::workspace_style::dialog_footer(ui, |ui| {
-                        let confirmed = ui.button(text("CommitAmendReview"));
-                        let canceled = ui.button(text("ActionCancel"));
-                        // Amend rewrites history: Enter cancels until the user moves focus.
-                        crate::workspace_style::dialog_initial_focus(ui, (), &[&canceled]);
-                        (confirmed.clicked(), canceled.clicked())
-                    })
-                },
-            );
-            if confirmed && let Some(review) = self.confirm_amend.take() {
-                self.submit_commit(review, true, ctx);
-            } else if canceled || dismissed {
-                self.confirm_amend = None;
-            }
-        }
-    }
 }
 
 /// The chevron part of the Commit split button.
 const COMMIT_CHEVRON: f32 = 18.;
+
+/// The Commit button's and its menu's label: with Amend ticked it names the commit it replaces.
+fn commit_label(amend: bool, push: bool) -> &'static str {
+    match (amend, push) {
+        (false, false) => "Commit",
+        (false, true) => "CommitAndPush",
+        (true, false) => "CommitAmendLast",
+        (true, true) => "CommitAmendAndPush",
+    }
+}
+
+/// "Amending commit that has already been pushed", left of the Amend button: a warning
+/// sign and one line of text, cut short when the row is narrow, so it never moves anything.
+/// A hint, not a question: the amend runs as asked.
+fn pushed_warning(ui: &mut egui::Ui) {
+    const ICON: f32 = 16.;
+    let message = text("CommitAmendPushed");
+    let palette = crate::workspace_style::Palette::current(ui);
+    let gap = ui.spacing().item_spacing.x;
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        message.clone(),
+        egui::TextStyle::Body.resolve(ui.style()),
+        palette.text,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - ICON - gap).max(0.));
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let size = egui::vec2(ICON + gap + galley.size().x, ui.available_height());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let center = rect.center().y;
+    crate::workspace_style::paint_icon(
+        ui,
+        egui::pos2(rect.left() + ICON / 2., center),
+        crate::workspace_style::icon::WARNING,
+        ICON,
+        warning_color(ui),
+    );
+    let at = egui::pos2(rect.left() + ICON + gap, center - galley.size().y / 2.);
+    // Cut short, the hint shows itself whole on hover.
+    let tip = if galley.elided { message.clone() } else { text("CommitAmendPushedHelp") };
+    ui.painter().galley(at, galley, palette.text);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &message));
+    response.on_hover_text(tip);
+}
+
+/// Warning orange: the subject counter past 50 and the pushed warning. High contrast has no
+/// status colors, so it takes the full text color there.
+fn warning_color(ui: &egui::Ui) -> egui::Color32 {
+    let palette = crate::workspace_style::Palette::current(ui);
+    if palette.high_contrast {
+        palette.text
+    } else if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(0xF5, 0xA6, 0x23)
+    } else {
+        egui::Color32::from_rgb(0xB3, 0x5F, 0x00)
+    }
+}
 
 /// What the message box did in this pass.
 struct Fields {
@@ -712,14 +737,8 @@ fn counter_color(ui: &egui::Ui, length: usize) -> egui::Color32 {
     let dark = ui.visuals().dark_mode;
     if length <= SUBJECT_RECOMMENDED {
         palette.disabled
-    } else if palette.high_contrast {
-        palette.text
-    } else if length <= MESSAGE_COLUMN {
-        if dark {
-            egui::Color32::from_rgb(0xF5, 0xA6, 0x23)
-        } else {
-            egui::Color32::from_rgb(0xB3, 0x5F, 0x00)
-        }
+    } else if palette.high_contrast || length <= MESSAGE_COLUMN {
+        warning_color(ui)
     } else if dark {
         egui::Color32::from_rgb(0xFF, 0x6B, 0x6B)
     } else {
