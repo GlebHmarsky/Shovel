@@ -1,29 +1,7 @@
-# Batch 2026-12: 24 owner requests
+# Batch 2026-12: owner requests of 2026-12-04
 
-Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoKLerwagZ), 2026-12-04. One file per task, with the owner's requirements and the plan. Approved 2026-12-04 with the recommended answers; batches run in order. Report-only until approved: 2 (its changes), 10, 11 (structure) and 17 (step 2). Delete a file when its task ships.
+Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoKLerwagZ). One task is left; delete its file when it ships. Task 11 (Settings) moved to [../settings.md](../settings.md) as C19, task 20 (window drag) to [../performance.md](../performance.md) as C01.
 
 | Task | Priority | Size | Depends on |
 | --- | --- | --- | --- |
-| [11 settings cleanup](11-settings-cleanup.md) | P2 | M | parked: the owner discusses it last |
 | [17 fast file operations](17-fast-file-operations.md) | P1; steps 1 and 2 shipped (0.83.0) | L | follow-ups only |
-| [20 window drag stutter](20-window-drag-stutter.md) | P1 bug | M | the owner checks on their side first |
-
-## Order
-
-Tasks in one wave can run in parallel. `strings.json`, `screenshot_scenes.rs` and the docs are shared by almost all, with small additive edits; the orchestrator merges them.
-
-1. **Wave 1:** 12 then 16 (one agent, shared tests) · 5 · 20 (probe) · 17 step 1 (report) · 7 (icon choice).
-2. **Wave 2:** 1+4 · 13 · 17 step 2 (only after its report is approved; shares one test file with 13) · 3 · 9 · 24.
-3. **Wave 3:** 6 then 21 (one agent) · 19 · 22 · 23.
-4. **Wave 4:** 15 then 14 (one agent) · 8 · 11 (after approval) · 18 (shares one constant in `commit_message.rs` with 15).
-5. **Wave 5:** 10 (report).
-
-## Must be sequential (same files)
-
-- `commit_message.rs`: 16 → 13 → 6 → 15 → 14.
-- `commit.rs`, `commit_file_menu.rs`, `commit_diff.rs`: 12 → 17 step 2 → 19. `commit_queue.rs`: 17 step 2 → 6 → 15.
-- `commit_file_list.rs`, `commit_window.rs`: 13 → 18.
-- `toolbar.rs`, `network_forms.rs`, `sync_button.rs`: 1+4 → 6 → 21 → 8.
-- `workspace_style.rs` icons: 7 → 9 → 15 → 8, and 9 → 23. 1+4 touches its menu helpers only.
-- `tab_strip.rs`: 3 → 22.
-- `workspace_events.rs`: 5 → 22. The task 20 probe must not edit it in wave 1.
