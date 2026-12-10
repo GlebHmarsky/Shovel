@@ -290,6 +290,70 @@ impl Workspace {
         }
     }
 
+    /// Whether Settings or Repository settings is open: either blocks the workspace.
+    pub(super) fn settings_open(&self) -> bool {
+        self.settings_dialog.is_some() || self.repository_settings.is_some()
+    }
+
+    pub(super) fn open_repository_settings(&mut self, id: u64, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        let remotes = tab
+            .remotes
+            .value
+            .as_ref()
+            .map(|config| config.remotes.iter().map(|r| (r.name.clone(), r.location.clone())).collect())
+            .unwrap_or_default();
+        let state = (tab_markers::color(&self.settings, &tab.path), tab_markers::counts_shown(&self.settings, &tab.path));
+        self.repository_settings = Some(crate::repository_settings::Dialog::new(
+            &self.settings,
+            &tab.path,
+            id,
+            tab.name().into_owned(),
+            state,
+            remotes,
+            self.git.clone(),
+            ctx,
+        ));
+    }
+
+    pub(super) fn repository_settings_window(&mut self, ctx: &egui::Context) {
+        use crate::repository_settings::Outcome;
+        let Some(dialog) = &mut self.repository_settings else {
+            return;
+        };
+        match dialog.show(ctx, self.git.clone()) {
+            Outcome::Open => {}
+            Outcome::Cancelled => self.repository_settings = None,
+            Outcome::ManageRemotes(id) => {
+                self.repository_settings = None;
+                if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id)
+                    && let (Some(history), Some(config)) = (&tab.history, &tab.remotes.value)
+                {
+                    self.remotes.manage(&history.snapshot, config, None);
+                }
+            }
+            Outcome::Saved(saved) => {
+                self.repository_settings = None;
+                crate::repository_settings::apply(&mut self.settings, &saved);
+                if tab_markers::color(&self.settings, &saved.path) != saved.marker {
+                    self.set_tab_marker(saved.tab, saved.marker, ctx);
+                }
+                if tab_markers::counts_shown(&self.settings, &saved.path) != saved.counts {
+                    self.set_tab_counts(saved.tab, saved.counts, ctx);
+                }
+                self.preferences_dirty = true;
+                self.refresh_avatar_sources(ctx);
+                self.apply_preferences(ctx);
+                // A new identity shows in the commit box and History after a refresh.
+                if let Some(index) = self.tabs.iter().position(|tab| tab.id == saved.tab) {
+                    self.refresh_at(index, ctx);
+                }
+            }
+        }
+    }
+
     pub(super) fn save_preferences(&mut self, ctx: &egui::Context) {
         let cache = self
             .closing

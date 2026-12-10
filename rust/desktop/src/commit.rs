@@ -209,7 +209,8 @@ impl Editor {
             .and_then(|v| v.as_f64())
             .unwrap_or(12.) as f32;
         self.external_merge_tool = settings
-            .get("ExternalMergeTool")
+            // Repository settings may choose this repository's own tool.
+            .effective(Some(&self.path), "ExternalMergeTool")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
         if let Some(pane) = &mut self.conflict {

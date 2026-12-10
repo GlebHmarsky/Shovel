@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.92.6 - 2026-12-10
+
+- Repository settings: right-click a repository tab, or choose Repository → Repository settings…, to change settings for that repository only. Its title names the repository, so you always know which settings you are changing.
+- Each setting there starts as "Same as app (…)". A setting you change for the repository gets an accent bar and a Reset link.
+- Per repository: tab color and pull/push counts; automatic fetch and how often; Pull rebase or merge, auto-stash, push all tags, fetch from all remotes; Sync or separate buttons; LFS status; the commit name and email (saved in the repository's own Git configuration); the author-picture server; the merge tool.
+- Sign-in shows each remote's host, whether Git reaches it by HTTPS, SSH or a local folder, and which credential helper keeps your sign-ins. It never shows or changes a password.
+- In Settings, a setting's tooltip says when some repositories use their own value.
+
 ## Rust 0.92.5 - 2026-12-10
 
 - Settings has eight pages: General, Local Changes, History, Diff, Network, Git identity, Tools and Updates. Commit layout and the file view moved to Local Changes; fetch, the toolbar buttons and LFS status are under Network.

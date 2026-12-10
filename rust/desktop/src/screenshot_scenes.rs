@@ -57,6 +57,10 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "settings", size: WINDOW, build: settings },
     Scene { name: "settings-history", size: WINDOW, build: settings_history },
     Scene { name: "settings-diff", size: WINDOW, build: settings_diff },
+    Scene { name: "repository-settings", size: WINDOW, build: repository_settings },
+    Scene { name: "repository-settings-network", size: WINDOW, build: repository_settings_network },
+    Scene { name: "repository-settings-sign-in", size: WINDOW, build: repository_settings_sign_in },
+    Scene { name: "repository-settings-identity", size: WINDOW, build: repository_settings_identity },
     Scene { name: "settings-local-changes", size: WINDOW, build: settings_local_changes },
     Scene { name: "settings-network", size: WINDOW, build: settings_network },
     Scene { name: "settings-identity", size: WINDOW, build: settings_identity },
@@ -1434,6 +1438,35 @@ fn settings_history(shot: &mut Shot) {
 fn settings_diff(shot: &mut Shot) {
     settings(shot);
     shot.click(&strings::text("SettingsPageDiff"));
+}
+
+/// Repository → Repository settings… on a repository with a green tab marker, an HTTPS
+/// remote beside its local one, and its own fetch interval.
+fn repository_settings(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    repo.git(&["remote", "add", "upstream", "https://github.com/example/lighthouse.git"]);
+    let root = repo.root.clone();
+    open(shot, repo);
+    shot.until("the remotes", |app| app.tabs.first().is_some_and(|tab| tab.remotes.value.is_some()));
+    shot.app.settings.set("RepositoryTabMarkers", serde_json::json!({ shovel_core::case::path_key(&root): "green" }));
+    shot.app.settings.set_repository_override(&root, "AutoFetchIntervalSeconds", Some(serde_json::json!(60)));
+    menu(shot, "RepositoryMenu", "RepoSettingsMenu");
+    shot.until("the repository's settings", |app| app.repository_settings.as_ref().is_some_and(crate::repository_settings::Dialog::loaded));
+}
+
+fn repository_settings_network(shot: &mut Shot) {
+    repository_settings(shot);
+    shot.click(&strings::text("SettingsPageNetwork"));
+}
+
+fn repository_settings_sign_in(shot: &mut Shot) {
+    repository_settings(shot);
+    shot.click(&strings::text("RepoSettingsPageSignIn"));
+}
+
+fn repository_settings_identity(shot: &mut Shot) {
+    repository_settings(shot);
+    shot.click(&strings::text("SettingsPageIdentity"));
 }
 
 fn settings_local_changes(shot: &mut Shot) {

@@ -3,10 +3,12 @@
 mod avatars;
 mod lfs_checks;
 mod network_buttons;
+mod repository;
 mod sidebar_sections;
 pub use avatars::{AvatarPreferences, AvatarProvider, avatar_website};
 pub use lfs_checks::{LFS_ALWAYS_SHOW, LfsCheckRecord, REPOSITORY_LFS_CHECKS};
 pub use network_buttons::REPOSITORY_NETWORK_BUTTONS;
+pub use repository::{AVATAR_SITE, OVERRIDABLE, REPOSITORY_SETTINGS};
 pub use sidebar_sections::SIDEBAR_SECTIONS;
 use crate::updates::{Channel, PRODUCT};
 use serde_json::{Map, Value, json};
@@ -254,6 +256,7 @@ impl Settings {
         }
         self.normalize_sidebar_sections();
         self.normalize_repository_network_buttons();
+        self.normalize_repository_settings();
         self.normalize_lfs_checks();
     }
 

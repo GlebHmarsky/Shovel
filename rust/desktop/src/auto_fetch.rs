@@ -83,7 +83,8 @@ pub struct Controller {
     next_first: Option<Instant>,
     /// The last frame's clocks and the wake it asked for, to notice a sleep.
     clock: Option<(Instant, SystemTime, Option<Instant>)>,
-    interval: Option<Duration>,
+    /// Each worktree's interval at its last tick; a change restarts its timer.
+    intervals: HashMap<PathBuf, Duration>,
     active: HashMap<u64, (PathBuf, Cancellation)>,
     tx: mpsc::Sender<(u64, Finished)>,
     /// Git's progress for the header while a fetch runs.
@@ -100,7 +101,7 @@ impl Default for Controller {
             seen: Default::default(),
             next_first: None,
             clock: None,
-            interval: None,
+            intervals: Default::default(),
             active: Default::default(),
             tx,
             progress: Default::default(),
@@ -124,6 +125,8 @@ impl Controller {
             .retain(|p, _| !crate::Workspace::same_path(p, path));
         self.seen
             .retain(|p| !crate::Workspace::same_path(p, path));
+        self.intervals
+            .retain(|p, _| !crate::Workspace::same_path(p, path));
     }
     pub fn cancel(&self) {
         for (_, cancel) in self.active.values() {
@@ -171,29 +174,24 @@ impl Controller {
     ) -> Vec<Finished> {
         let mut completed = vec![];
         let now = Instant::now();
-        let interval = Duration::from_secs(seconds);
+        let app_interval = Duration::from_secs(seconds);
+        let app_enabled = settings.get("AutoFetchEnabled").and_then(serde_json::Value::as_bool).unwrap_or(true);
         while let Ok((id, result)) = self.rx.try_recv() {
             self.active.remove(&id);
+            let interval = self.intervals.get(&result.path).copied().unwrap_or(app_interval);
             if let Some(due) = self.due.get_mut(&result.path) {
                 *due = now + interval;
             }
             completed.push(result);
         }
         if !enabled {
-            self.interval = None;
+            self.intervals.clear();
             self.clock = None;
             self.due.clear();
             self.cancel();
             return completed;
         }
         self.notice_sleep(now);
-        if self
-            .interval
-            .replace(interval)
-            .is_some_and(|old| old != interval)
-        {
-            self.due.clear();
-        }
         if scheduler.has_user_work() {
             self.cancel();
             return completed;
@@ -204,6 +202,19 @@ impl Controller {
         for snapshot in snapshots {
             if snapshot.remotes.is_empty() || !snapshot.operations.is_empty() {
                 continue;
+            }
+            // Repository settings may turn fetching on or off, or change its interval, here.
+            let own = |key| settings.repository_override(&snapshot.worktree, key);
+            if !own("AutoFetchEnabled").and_then(serde_json::Value::as_bool).unwrap_or(app_enabled) {
+                self.due.remove(&snapshot.worktree);
+                self.intervals.remove(&snapshot.worktree);
+                continue;
+            }
+            let interval = own("AutoFetchIntervalSeconds")
+                .and_then(serde_json::Value::as_u64)
+                .map_or(app_interval, |seconds| Duration::from_secs(seconds.clamp(10, 3600)));
+            if self.intervals.insert(snapshot.worktree.clone(), interval).is_some_and(|old| old != interval) {
+                self.due.remove(&snapshot.worktree);
             }
             let due = match self.due.get(&snapshot.worktree) {
                 Some(due) => *due,
@@ -238,6 +249,7 @@ impl Controller {
             .into_iter()
             .take(2usize.saturating_sub(self.active.len()))
         {
+            let interval = self.intervals.get(&snapshot.worktree).copied().unwrap_or(app_interval);
             self.due.insert(snapshot.worktree.clone(), now + interval);
             let id = self.next;
             self.next += 1;

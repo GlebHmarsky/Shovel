@@ -209,7 +209,7 @@ pub(crate) fn bar(settings: &Settings, path: &Path, refusal: Option<&'static str
     let record = settings.repository_lfs_check(path)?;
     let check = Check { on_disk: record.on_disk, reclaimable: record.reclaimable, prunable: record.objects };
     let warn = check.worth_pruning();
-    (check.on_disk > 0 && (warn || settings.lfs_always_show())).then_some(Bar {
+    (check.on_disk > 0 && (warn || settings.lfs_always_show_for(path))).then_some(Bar {
         check,
         warn,
         refusal: refusal.or((check.reclaimable == 0).then_some("LfsPruneNothing")),

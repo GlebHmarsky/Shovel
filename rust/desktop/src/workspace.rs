@@ -100,6 +100,8 @@ pub(crate) struct Workspace {
     /// The rare Git LFS store checks behind the toolbar's LFS bar.
     pub(crate) lfs: lfs_status::Controller,
     pub(crate) settings_dialog: Option<settings_ui::Dialog>,
+    /// Repository settings for one tab, while open.
+    pub(crate) repository_settings: Option<crate::repository_settings::Dialog>,
     pub(crate) updater: updater::Controller,
     pub(crate) external_tools_opened: bool,
     pub(crate) tab_drag: Option<(u64, Vec<u64>)>,
@@ -223,6 +225,7 @@ impl Workspace {
             auto_fetch: Default::default(),
             lfs: Default::default(),
             settings_dialog: None,
+            repository_settings: None,
             updater: Default::default(),
             external_tools_opened: false,
             tab_drag: None,

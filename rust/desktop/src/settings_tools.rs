@@ -207,6 +207,34 @@ impl State {
     }
 }
 
+/// Git's setting's label: the tool Git has configured once the worker has read it.
+fn git_label(state: &State) -> String {
+    match state.with_found(|found| found.map(|f| f.git_tool.clone())) {
+        Some(Some(name)) => crate::strings::format("SettingsMergeGitTool", &[&name]),
+        Some(None) => text("SettingsMergeGitNone"),
+        None => text("SettingsMergeGit"),
+    }
+}
+
+/// What `tool` is called in a dropdown.
+pub(crate) fn merge_label(tool: &ToolSettings, state: &State) -> String {
+    match entry_of(tool) {
+        MergeEntry::Git => git_label(state),
+        MergeEntry::Preset(id) => PRESETS.iter().find(|p| p.id == id).map_or(id, |p| p.label).to_owned(),
+        MergeEntry::OtherTool => tool.tool_name.clone(),
+        MergeEntry::Command => text("SettingsMergeModeCustomCommand"),
+    }
+}
+
+/// The merge tools Repository settings offers: Git's setting and each installed one.
+pub(crate) fn merge_options(state: &State) -> Vec<(ToolSettings, String)> {
+    let mut options = vec![(ToolSettings::default(), git_label(state))];
+    options.extend(state.with_found(|found| {
+        found.map(|f| f.merge.iter().map(|(label, tool)| (tool.clone(), (*label).to_owned())).collect::<Vec<_>>()).unwrap_or_default()
+    }));
+    options
+}
+
 pub(crate) fn merge_tool(values: &Settings) -> ToolSettings {
     values
         .get("ExternalMergeTool")
@@ -274,7 +302,8 @@ pub(crate) fn page(ui: &mut egui::Ui, values: &mut Settings, state: &mut State) 
         MergeEntry::Command => text("SettingsMergeModeCustomCommand"),
     };
     let mut chosen = None;
-    form_row(ui, "SettingsMergeWith", Some("SettingsMergeHelp"), |ui, label| {
+    let note = crate::settings_ui::counted("SettingsMergeHelp", crate::settings_ui::overriding(values, "ExternalMergeTool"));
+    crate::settings_ui::form_row_text(ui, "SettingsMergeWith", Some(note), |ui, label| {
         egui::ComboBox::from_id_salt(label.with("merge-tool"))
             .icon(crate::workspace_style::combo_caret)
             .width(260.)

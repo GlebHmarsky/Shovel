@@ -637,11 +637,8 @@ impl Workspace {
                 && !self.pending_exit
                 && !self.confirm_exit_without_save
                 && !self.git_selection.busy()
-                && self
-                    .settings
-                    .get("AutoFetchEnabled")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(true),
+                // The app setting, or a repository that fetches on its own (Repository settings).
+                && self.settings.auto_fetch_anywhere(),
             self.settings
                 .get("AutoFetchIntervalSeconds")
                 .and_then(|v| v.as_u64())

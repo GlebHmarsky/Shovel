@@ -89,10 +89,11 @@ impl Options {
         };
         let saved = Self::saved(settings, &snapshot.worktree, kind);
         if let Some(saved) = saved {
-            options.strategy = if saved["Strategy"].as_u64() == Some(1) {
-                Strategy::Merge
-            } else {
-                Strategy::Rebase
+            // A choice reset in Repository settings has no Strategy: the app default stays.
+            options.strategy = match saved["Strategy"].as_u64() {
+                Some(1) => Strategy::Merge,
+                Some(_) => Strategy::Rebase,
+                None => options.strategy,
             };
             options.auto_stash = saved["AutoStash"].as_bool().unwrap_or(options.auto_stash);
             options.all_remotes = saved["AllRemotes"].as_bool().unwrap_or(false);
@@ -330,6 +331,39 @@ impl Options {
             }
         }
     }
+}
+
+/// `repository`'s remembered `field` for `kind` ("Strategy", "AutoStash", "AllTags",
+/// "AllRemotes"), as Repository settings shows it: `None` when the form starts from the
+/// app's Network settings.
+pub(crate) fn repository_choice(settings: &Settings, repository: &Path, kind: Kind, field: &str) -> Option<serde_json::Value> {
+    Options::saved(settings, repository, kind)?.get(field).cloned().filter(|value| !value.is_null())
+}
+
+/// Changes `repository`'s remembered `field` for `kind`; `None` returns it to the app's
+/// Network settings. A repository with no remembered form yet gets an entry holding only this.
+pub(crate) fn set_repository_choice(settings: &mut Settings, repository: &Path, kind: Kind, field: &str, value: Option<serde_json::Value>) {
+    let mut entries = settings.get("NetworkActions").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let position = entries.iter().position(|entry| {
+        entry["Action"].as_u64() == Some(kind.number())
+            && entry["Path"].as_str().is_some_and(|p| crate::Workspace::same_path(Path::new(p), repository))
+    });
+    match (position, value) {
+        (Some(index), value) => {
+            let entry = entries[index].as_object_mut().expect("saved network actions are objects");
+            match value {
+                Some(value) => entry.insert(field.into(), value),
+                None => entry.remove(field),
+            };
+        }
+        (None, Some(value)) => entries.insert(
+            0,
+            serde_json::json!({"Path": repository.to_string_lossy(), "Action": kind.number(), field: value}),
+        ),
+        (None, None) => return,
+    }
+    entries.truncate(shovel_core::settings::NETWORK_ACTIONS_LIMIT);
+    settings.set("NetworkActions", serde_json::Value::Array(entries));
 }
 
 pub(super) fn display_network_target(value: &str) -> String {

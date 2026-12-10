@@ -51,7 +51,7 @@ impl eframe::App for Workspace {
             || exit_waiting
             || self.confirm_exit_without_save
             || choosing
-            || self.settings_dialog.is_some()
+            || self.settings_open()
             || self.initialization.is_open()
             || native_editor
             || inline_prompt
@@ -167,7 +167,7 @@ impl eframe::App for Workspace {
         self.show_details(ui, ctx.clone(), flags, height, inline_editor);
         self.show_history_panel(ui, ctx.clone(), flags, inline_editor);
         let forms_open = self.closing || exit_waiting || shutdown_prompt || choosing
-            || self.settings_dialog.is_some() || self.initialization.is_open()
+            || self.settings_open() || self.initialization.is_open()
             || self.operations.active_modal_open() || self.branches.is_open() || self.remotes.is_open()
             || self.repository_dialog.is_some() || self.rebase_editor.is_some() || self.updater.open;
         let stash_input = !forms_open && !native_editor && !inline_prompt;
@@ -260,6 +260,7 @@ impl eframe::App for Workspace {
                 &self.operations,
             );
             self.settings_window(&ctx);
+            self.repository_settings_window(&ctx);
         }
         let update_blocked = self.initialization.picking
             || self.scheduler.has_accepted_work()
@@ -277,7 +278,7 @@ impl eframe::App for Workspace {
         }
         let can_show_update = !authenticating && !shutdown_prompt && !choosing
             && !native_editor && !stash_confirmation && !inline_prompt
-            && self.settings_dialog.is_none() && !self.initialization.is_open()
+            && !self.settings_open() && !self.initialization.is_open()
             && !self.branches.is_open() && !self.remotes.is_open()
             && self.repository_dialog.is_none() && self.rebase_editor.is_none()
             && !self.operations.modal_open();
@@ -290,7 +291,7 @@ impl eframe::App for Workspace {
 
         let can_show_options = !self.closing && !self.pending_exit && !shutdown_prompt && !authenticating
             && !choosing && !native_editor && !inline_prompt && !stash_confirmation
-            && self.settings_dialog.is_none() && !self.initialization.is_open()
+            && !self.settings_open() && !self.initialization.is_open()
             && self.repository_dialog.is_none() && self.rebase_editor.is_none();
         if can_show_options && !self.remotes.is_open() {
             self.operations.open_ready_branch(&mut self.branches);

@@ -294,6 +294,10 @@ impl Workspace {
                             if check_item(ui, strings::text("TabShowCounts"), counts_on).clicked() {
                                 action = Some(TabAction::Counts(tab.id, !counts_on));
                             }
+                            let icon = workspace_style::MenuIcon::item("RepoSettingsMenu");
+                            if context_menu::icon_item(ui, icon, strings::text("RepoSettingsMenu"), None, true).clicked() {
+                                action = Some(TabAction::Settings(tab.id));
+                            }
                             context_menu::separator(ui);
                             let icon = workspace_style::MenuIcon::item("CloseTab");
                             if context_menu::icon_item(ui, icon, strings::text("CloseTab"), close.as_deref(), true).clicked() {

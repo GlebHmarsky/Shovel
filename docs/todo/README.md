@@ -21,7 +21,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [dialogs-style.md](dialogs-style.md) | Focus style, default buttons in confirm dialogs | — |
 | [diff.md](diff.md) | Diff rendering and line staging | — |
 | [lfs.md](lfs.md) | LFS Prune (Minor update) | — |
-| [settings.md](settings.md) | Settings redesign and Repository settings (owner plan, 2026-12-10) | P1: S3 Repository settings |
+| [settings.md](settings.md) | Settings and Repository settings follow-ups | P2: owner check of merge commands |
 | [cleanup.md](cleanup.md) | Internal "Rust" naming, old builds on disk | P1 (owner): remove old Codex worktrees |
 | [code-structure.md](code-structure.md) | Splitting oversized source files | — |
 | [ui.md](ui.md) | Owner-reported layout, header, tabs, sidebar, Local Changes, Activity, menus, tooltips, icons, density and scale | P1: Activity entries, icon audit, commit hover card |

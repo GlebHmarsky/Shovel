@@ -662,6 +662,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
         auto_fetch: Default::default(),
         lfs: Default::default(),
         settings_dialog: None,
+        repository_settings: None,
         updater: Default::default(),
         external_tools_opened: false,
         tab_drag: None,

@@ -41,7 +41,7 @@ pub(super) enum Color {
 }
 
 impl Color {
-    const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Red,
         Self::Orange,
         Self::Yellow,
@@ -50,7 +50,7 @@ impl Color {
         Self::Purple,
     ];
 
-    fn properties(self) -> (&'static str, &'static str, Color32) {
+    pub(super) fn properties(self) -> (&'static str, &'static str, Color32) {
         match self {
             Self::Red => ("red", "TabMarkerRed", Color32::from_rgb(245, 68, 62)),
             Self::Orange => ("orange", "TabMarkerOrange", Color32::from_rgb(255, 150, 30)),

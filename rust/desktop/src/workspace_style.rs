@@ -1641,6 +1641,7 @@ impl MenuIcon {
         }
         Some(match key {
             "RepositoryNewTag" => Self::glyph(icon::TAG),
+            "RepoSettingsMenu" => Self::glyph(icon::GEAR),
             "RepositoryNewWorktree" | "HistoryBranchWorktree" => Self::Icon(Icon::Worktree),
             "SubmoduleAddMenu" => Self::Icon(Icon::Submarine),
             "RepositoryPruneWorktrees" => Self::glyph(icon::BROOM),

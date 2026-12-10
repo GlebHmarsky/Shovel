@@ -318,6 +318,13 @@ impl Workspace {
             tab.map(|tab| &tab.remotes),
             None,
         );
+        let selected = self.tabs.get(self.selected).map(|tab| tab.id);
+        if context_menu::icon_item(ui, workspace_style::MenuIcon::item("RepoSettingsMenu"), strings::text("RepoSettingsMenu"), None, selected.is_some())
+            .clicked()
+            && let Some(id) = selected
+        {
+            self.open_repository_settings(id, ui.ctx());
+        }
         if context_menu::item(ui, strings::text("ChooseGit"), None, self.can_choose_git())
             .on_disabled_hover_text(strings::text("RustGitSelectionBusy"))
             .clicked()

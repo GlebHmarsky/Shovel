@@ -116,8 +116,15 @@ impl crate::Workspace {
                 .iter()
                 .find(|r| r.name == "origin")
                 .or_else(|| remotes.remotes.first());
+            // Repository settings may name this repository's own server address.
+            let own = self
+                .settings
+                .repository_override(&tab.path, shovel_core::settings::AVATAR_SITE)
+                .and_then(serde_json::Value::as_str)
+                .and_then(avatar_website);
+            let website = own.as_ref().or(state.website.as_ref());
             let Some(source) = remote
-                .and_then(|r| avatar_provider::repository(&r.location, state.website.as_ref()))
+                .and_then(|r| avatar_provider::repository(&r.location, website))
             else {
                 continue;
             };

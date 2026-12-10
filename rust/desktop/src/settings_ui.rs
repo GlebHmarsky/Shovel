@@ -323,36 +323,45 @@ enum Page {
 }
 impl Page {
     fn tab(self, ui: &mut egui::Ui, current: bool, p: &Palette) -> egui::Response {
-        let label = egui::RichText::new(text(self.key()));
-        let label = if current && !p.high_contrast {
-            label.strong().color(p.accent)
-        } else {
-            label
-        };
-        let button = egui::Button::selectable(current, (label, egui::Atom::grow()));
-        let button = if current && !p.high_contrast {
-            button
-                .fill(p.sidebar.lerp_to_gamma(p.accent, 0.08))
-                .stroke(egui::Stroke::NONE)
-        } else {
-            button
-        };
-        let button = if current {
-            button
-        } else {
-            button.sense(egui::Sense::CLICK)
-        };
-        let tab = ui.add(button.min_size(egui::vec2(ui.available_width(), 30.)));
-        if current {
-            let edge = egui::Rect::from_min_size(
-                tab.rect.left_top() + egui::vec2(0., 4.),
-                egui::vec2(3., tab.rect.height() - 8.),
-            );
-            ui.painter().rect_filled(edge, 1., p.accent);
-        }
-        tab
+        category_tab(ui, text(self.key()), current, p)
     }
 
+}
+
+/// One category in a settings dialog's left rail: the current one in the accent, with a
+/// bar on its left edge. Shared by Settings and Repository settings.
+pub(crate) fn category_tab(ui: &mut egui::Ui, label: String, current: bool, p: &Palette) -> egui::Response {
+    let label = egui::RichText::new(label);
+    let label = if current && !p.high_contrast {
+        label.strong().color(p.accent)
+    } else {
+        label
+    };
+    let button = egui::Button::selectable(current, (label, egui::Atom::grow()));
+    let button = if current && !p.high_contrast {
+        button
+            .fill(p.sidebar.lerp_to_gamma(p.accent, 0.08))
+            .stroke(egui::Stroke::NONE)
+    } else {
+        button
+    };
+    let button = if current {
+        button
+    } else {
+        button.sense(egui::Sense::CLICK)
+    };
+    let tab = ui.add(button.min_size(egui::vec2(ui.available_width(), 30.)));
+    if current {
+        let edge = egui::Rect::from_min_size(
+            tab.rect.left_top() + egui::vec2(0., 4.),
+            egui::vec2(3., tab.rect.height() - 8.),
+        );
+        ui.painter().rect_filled(edge, 1., p.accent);
+    }
+    tab
+}
+
+impl Page {
     const ALL: [Self; 8] = [
         Self::General,
         Self::LocalChanges,
@@ -378,9 +387,9 @@ impl Page {
 }
 
 /// Space between two settings; the options of one setting sit closer ([`OPTION_GAP`]).
-const ROW_GAP: f32 = 12.;
+pub(crate) const ROW_GAP: f32 = 12.;
 /// Space between the options of one setting, such as its radio buttons.
-const OPTION_GAP: f32 = 4.;
+pub(crate) const OPTION_GAP: f32 = 4.;
 /// Width of a dropdown on a settings page.
 const CHOICE_WIDTH: f32 = 200.;
 
@@ -391,15 +400,42 @@ pub(super) fn section(ui: &mut egui::Ui, key: &str) {
     ui.separator();
 }
 
-/// Shows `tip` on hover of `response`, enabled or not.
+/// Shows `tip` (a text key) on hover of `response`, enabled or not.
 pub(super) fn tip(response: egui::Response, tip: Option<&str>) -> egui::Response {
+    tip_text(response, tip.map(text))
+}
+
+fn tip_text(response: egui::Response, tip: Option<String>) -> egui::Response {
     match tip {
-        Some(key) => {
-            let tip = text(key);
-            response.on_hover_text(&tip).on_disabled_hover_text(tip)
-        }
+        Some(tip) => response.on_hover_text(&tip).on_disabled_hover_text(tip),
         None => response,
     }
+}
+
+/// `tip_key`'s text, and how many repositories change this setting for themselves
+/// (Repository settings), so the app value never silently loses.
+pub(crate) fn counted(tip_key: &str, repositories: usize) -> String {
+    match repositories {
+        0 => text(tip_key),
+        1 => format!("{}\n{}", text(tip_key), text("SettingsChangedInOne")),
+        n => format!("{}\n{}", text(tip_key), crate::strings::format("SettingsChangedIn", &[&n.to_string()])),
+    }
+}
+
+/// How many repositories set their own `key` in Repository settings.
+pub(crate) fn overriding(values: &Settings, key: &str) -> usize {
+    values.repositories_overriding(key, |_| true)
+}
+
+/// How many repositories remember their own `field` for the form with `action` number.
+fn remembering(values: &Settings, action: u64, field: &str) -> usize {
+    values
+        .get("NetworkActions")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["Action"].as_u64() == Some(action) && !entry[field].is_null())
+        .count()
 }
 
 /// One setting: its label in a common column (until the control needs that space for
@@ -411,10 +447,21 @@ pub(super) fn form_row(
     tip_key: Option<&str>,
     control: impl FnOnce(&mut egui::Ui, egui::Id) -> egui::Response,
 ) {
+    form_row_text(ui, key, tip_key.map(text), control);
+}
+
+/// [`form_row`] with its tooltip's text given.
+pub(crate) fn form_row_text(
+    ui: &mut egui::Ui,
+    key: &str,
+    tip_key: Option<String>,
+    control: impl FnOnce(&mut egui::Ui, egui::Id) -> egui::Response,
+) {
+    let tip = tip_text;
     ui.push_id(key, |ui| {
         let width = ui.available_width();
         if width < 335. {
-            let label = tip(ui.label(text(key)), tip_key);
+            let label = tip(ui.label(text(key)), tip_key.clone());
             ui.vertical(|ui| tip(control(ui, label.id), tip_key));
         } else {
             ui.horizontal_top(|ui| {
@@ -432,7 +479,7 @@ pub(super) fn form_row(
                         },
                     )
                     .inner;
-                let label = tip(label, tip_key);
+                let label = tip(label, tip_key.clone());
                 ui.vertical(|ui| tip(control(ui, label.id), tip_key));
             });
         }
@@ -441,7 +488,7 @@ pub(super) fn form_row(
 }
 
 /// Radio buttons stacked one per line, for options worth reading side by side.
-fn radios<T: PartialEq + Clone>(ui: &mut egui::Ui, value: &mut T, options: &[(T, String)]) -> egui::Response {
+pub(crate) fn radios<T: PartialEq + Clone>(ui: &mut egui::Ui, value: &mut T, options: &[(T, String)]) -> egui::Response {
     let mut all: Option<egui::Response> = None;
     for (option, label) in options {
         let radio = ui.radio_value(value, option.clone(), label);
@@ -454,7 +501,7 @@ fn radios<T: PartialEq + Clone>(ui: &mut egui::Ui, value: &mut T, options: &[(T,
 }
 
 /// A dropdown, the forms' own (Fetch, Pull, Push), for a quick choice from a list.
-fn choice<T: PartialEq + Clone>(
+pub(crate) fn choice<T: PartialEq + Clone>(
     ui: &mut egui::Ui,
     label: egui::Id,
     value: &mut T,
@@ -480,8 +527,13 @@ fn choice<T: PartialEq + Clone>(
 
 /// A checkbox setting, with `tip_key` on hover.
 fn boolean(ui: &mut egui::Ui, settings: &mut Settings, key: &str, label: &str, tip_key: &str) -> bool {
+    boolean_counted(ui, settings, key, label, tip_key, 0)
+}
+
+/// [`boolean`] noting how many repositories change it for themselves.
+fn boolean_counted(ui: &mut egui::Ui, settings: &mut Settings, key: &str, label: &str, tip_key: &str, repositories: usize) -> bool {
     let mut value = settings.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
-    tip(ui.checkbox(&mut value, text(label)), Some(tip_key));
+    tip_text(ui.checkbox(&mut value, text(label)), Some(counted(tip_key, repositories)));
     ui.add_space(ROW_GAP - OPTION_GAP);
     settings.set(key, json!(value));
     value
@@ -598,6 +650,7 @@ fn history(ui: &mut egui::Ui, values: &mut Settings) {
     });
     section(ui, "SettingsAvatarSource");
     let mut avatars = AvatarPreferences::from_settings(values);
+    let site_note = counted("SettingsAvatarServerTip", overriding(values, shovel_core::settings::AVATAR_SITE));
     form_row(ui, "SettingsProvider", Some("SettingsAvatarHelp"), |ui, _| {
         let mut group = ui.radio_value(&mut avatars.provider, AvatarProvider::Repository, text("SettingsAvatarRepository"));
         // The server address belongs to the first option, so it sits indented under it.
@@ -613,7 +666,7 @@ fn history(ui: &mut egui::Ui, values: &mut Settings) {
                             .char_limit(2048),
                     )
                     .labelled_by(label.id);
-                    tip(field, Some("SettingsAvatarServerTip"));
+                    tip_text(field, Some(site_note.clone()));
                 });
             });
         });
@@ -651,9 +704,9 @@ fn diff(ui: &mut egui::Ui, values: &mut Settings) {
 }
 
 /// The automatic fetch intervals offered, in seconds.
-const FETCH_INTERVALS: [u64; 7] = [60, 120, 300, 600, 900, 1800, 3600];
+pub(crate) const FETCH_INTERVALS: [u64; 7] = [60, 120, 300, 600, 900, 1800, 3600];
 
-fn interval_name(seconds: u64) -> String {
+pub(crate) fn interval_name(seconds: u64) -> String {
     match seconds {
         60 => text("SettingsOneMinute"),
         3600 => text("SettingsOneHour"),
@@ -664,7 +717,7 @@ fn interval_name(seconds: u64) -> String {
 
 fn network(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "SettingsFetchTitle");
-    let enabled = boolean(ui, values, "AutoFetchEnabled", "SettingsFetchEnabled", "SettingsFetchHelp");
+    let enabled = boolean_counted(ui, values, "AutoFetchEnabled", "SettingsFetchEnabled", "SettingsFetchHelp", overriding(values, "AutoFetchEnabled"));
     let mut seconds = values
         .get("AutoFetchIntervalSeconds")
         .and_then(|v| v.as_u64())
@@ -676,7 +729,8 @@ fn network(ui: &mut egui::Ui, values: &mut Settings) {
         options.insert(at, (seconds, interval_name(seconds)));
     }
     ui.add_enabled_ui(enabled, |ui| {
-        form_row(ui, "SettingsFetchInterval", Some("SettingsFetchIntervalTip"), |ui, label| {
+        let note = counted("SettingsFetchIntervalTip", overriding(values, "AutoFetchIntervalSeconds"));
+        form_row_text(ui, "SettingsFetchInterval", Some(note), |ui, label| {
             choice(ui, label, &mut seconds, &options)
         });
     });
@@ -688,22 +742,31 @@ fn network(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "SettingsPullPushGroup");
     use shovel_core::settings::{PULL_AUTO_STASH, PULL_MERGE, PULL_STRATEGY, PUSH_ALL_TAGS};
     let mut merge = values.pull_merge();
-    form_row(ui, "SettingsPullStrategy", Some("SettingsPullStrategyTip"), |ui, label| {
+    let note = counted("SettingsPullStrategyTip", remembering(values, crate::operations::Kind::Pull.number(), "Strategy"));
+    form_row_text(ui, "SettingsPullStrategy", Some(note), |ui, label| {
         choice(ui, label, &mut merge, &[(false, text("SettingsPullRebase")), (true, text("SettingsPullMerge"))])
     });
     values.set(PULL_STRATEGY, json!(if merge { PULL_MERGE } else { "Rebase" }));
     // On unless turned off, so the checkbox starts from the same default the forms use.
     values.set(PULL_AUTO_STASH, json!(values.pull_auto_stash()));
-    boolean(ui, values, PULL_AUTO_STASH, "SettingsPullAutoStash", "SettingsPullAutoStashTip");
-    boolean(ui, values, PUSH_ALL_TAGS, "SettingsPushAllTags", "SettingsPushAllTagsTip");
+    let stash = remembering(values, crate::operations::Kind::Pull.number(), "AutoStash");
+    boolean_counted(ui, values, PULL_AUTO_STASH, "SettingsPullAutoStash", "SettingsPullAutoStashTip", stash);
+    let tags = remembering(values, crate::operations::Kind::Push.number(), "AllTags");
+    boolean_counted(ui, values, PUSH_ALL_TAGS, "SettingsPushAllTags", "SettingsPushAllTagsTip", tags);
     section(ui, "SettingsToolbarGroup");
     let mut sync = values.sync_button();
-    form_row(ui, "SettingsNetworkButtons", Some("SettingsNetworkHelp"), |ui, _| {
+    let buttons = values
+        .get(shovel_core::settings::REPOSITORY_NETWORK_BUTTONS)
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len);
+    form_row_text(ui, "SettingsNetworkButtons", Some(counted("SettingsNetworkHelp", buttons)), |ui, _| {
         radios(ui, &mut sync, &[(true, text("SettingsNetworkSync")), (false, text("SettingsNetworkSeparate"))])
     });
     use shovel_core::settings::{NETWORK_BUTTONS, SEPARATE_BUTTONS, SYNC_BUTTON};
     values.set(NETWORK_BUTTONS, json!(if sync { SYNC_BUTTON } else { SEPARATE_BUTTONS }));
-    boolean(ui, values, shovel_core::settings::LFS_ALWAYS_SHOW, "SettingsLfsAlwaysShow", "SettingsLfsAlwaysShowTip");
+    use shovel_core::settings::LFS_ALWAYS_SHOW;
+    let lfs = overriding(values, LFS_ALWAYS_SHOW);
+    boolean_counted(ui, values, LFS_ALWAYS_SHOW, "SettingsLfsAlwaysShow", "SettingsLfsAlwaysShowTip", lfs);
 }
 
 fn updates(ui: &mut egui::Ui, values: &mut Settings) {

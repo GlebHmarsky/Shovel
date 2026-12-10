@@ -43,6 +43,7 @@ mod fetch_all;
 pub(crate) mod ref_optimistic;
 pub use fetch_all::OpenRepository;
 use network_forms::Options;
+pub(crate) use network_forms::{repository_choice, set_repository_choice};
 use sync_button::SyncForms;
 use operation_admission::{PendingNetwork, RequestKind};
 
@@ -60,7 +61,7 @@ impl Kind {
             Self::Push => "Push",
         }
     }
-    fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             Self::Fetch => 2,
             Self::Pull => 3,
