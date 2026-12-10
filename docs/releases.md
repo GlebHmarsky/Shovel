@@ -23,7 +23,7 @@ Stable happens only when the owner asks for it in chat.
 2. The owner gives the go-ahead. Record it as `distribution/rust-stable-<version>-approval.json` (version, source commit, Beta package SHA-256, the owner's words).
 3. Promote with `./scripts/Promote-Stable.ps1 -Version <v>`. It reads the approval, downloads that Beta, checks the package hash and signature, repackages the unchanged binaries for the Stable channel, signs the Stable feed and proves the application files are unchanged. Everything stays in `Build/stable-promotion-<v>/` until you add `-Publish`, which publishes `rust-v<version>-win-rust-stable` as GitHub Latest, then replaces the `rust-stable` feed and verifies both anonymously. It never overwrites a published version or offers an older one. The Cargo version does not change.
 
-Past Stable versions: 0.50.3, 0.51.8, 0.54.0, 0.66.0.
+Past Stable versions: 0.50.3, 0.51.8, 0.54.0, 0.66.0, 0.92.7.
 
 ## Update signing key
 

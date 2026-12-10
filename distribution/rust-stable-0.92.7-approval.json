@@ -1,0 +1,8 @@
+{
+  "Version": "0.92.7",
+  "SourceCommit": "c6f0b5a4722ee333c1e1581be29cae0c64e24c29",
+  "BetaPackageSHA256": "CE9507E974DFAFAEDE0C9AE7129E7A8D3F33DFF04874BF92DDA1E2650146F421",
+  "OwnerApproval": "2026-12-10: Make a stable build out of current latest. Do all check and test except testing it with screen control. only script testing",
+  "ParityVerified": false,
+  "Scope": "Promotion of the exact public 0.92.7 Beta binaries to Stable and GitHub Latest; the desktop acceptance run was waived by the owner in favour of scripted checks"
+}
