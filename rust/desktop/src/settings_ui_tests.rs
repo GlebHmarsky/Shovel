@@ -170,7 +170,7 @@ fn vertical_categories_publish_linked_tabs_and_keep_arrow_navigation_inside_the_
     let size = egui::vec2(760., 520.);
     let opening = settled(&ctx, &mut dialog, size);
     let initial_tree = &opening.tree;
-    let initial = current(initial_tree, Page::Appearance.key());
+    let initial = current(initial_tree, Page::General.key());
     frame(
         &ctx,
         &mut dialog,
@@ -198,11 +198,11 @@ fn vertical_categories_publish_linked_tabs_and_keep_arrow_navigation_inside_the_
             .to_vec()
     };
     for (input, page) in [
-        (egui::Key::ArrowDown, Page::History),
+        (egui::Key::ArrowDown, Page::LocalChanges),
         (egui::Key::End, Page::Updates),
-        (egui::Key::ArrowDown, Page::Appearance),
+        (egui::Key::ArrowDown, Page::General),
         (egui::Key::ArrowUp, Page::Updates),
-        (egui::Key::Home, Page::Appearance),
+        (egui::Key::Home, Page::General),
     ] {
         frame(&ctx, &mut dialog, size, key(input)).drop_without_applying_deltas();
         let output = settled(&ctx, &mut dialog, size);
@@ -213,7 +213,7 @@ fn vertical_categories_publish_linked_tabs_and_keep_arrow_navigation_inside_the_
     frame(&ctx, &mut dialog, size, key(egui::Key::Tab)).drop_without_applying_deltas();
     let output = settled(&ctx, &mut dialog, size);
     let tree = &output.tree;
-    assert_eq!(dialog.page, Page::Appearance);
+    assert_eq!(dialog.page, Page::General);
     let (_, control) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
     // The first control is the Color theme dropdown.
     assert_eq!(control.role(), egui::Role::ComboBox);
@@ -293,15 +293,17 @@ fn tools_aligns_paths_and_stacks_them_in_a_narrow_window_with_a_fixed_footer() {
         );
         let save = bounds(&open, &text("SettingsSave"));
         assert!(save.right() < bounds(&open, &text("Cancel")).left());
-        click(
-            &ctx,
-            &mut dialog,
-            size,
-            bounds(&open, &text("SettingsPageTools")).center(),
-        );
+        if wide {
+            click(&ctx, &mut dialog, size, bounds(&open, &text("SettingsPageTools")).center());
+        } else {
+            // Eight categories scroll in a window this short; Tools is below the fold.
+            dialog.show_tools();
+        }
         let out = settled(&ctx, &mut dialog, size);
         let rider = painted(&out, |s| s == text("SettingsRiderApp"));
-        let field = painted(&out, |s| s == text("SettingsAutoDetect"));
+        // The grey hint may be cut short beside Browse… in a narrow window.
+        let hint = text("SettingsNotFound");
+        let field = painted(&out, |s| hint.starts_with(s.trim_end_matches('…')) && s.len() > 4);
         assert!(rider.pos.x > rail[0].right());
         if wide {
             assert!((rider.pos.y - field.pos.y).abs() <= 6. && rider.pos.x + 55. < field.pos.x);
@@ -330,7 +332,7 @@ fn tool_path_edits_survive_validation_and_cancel_discards_the_draft() {
     };
     click_control(&mut app, "SettingsPageTools");
     let out = released(workspace_frame(&ctx, &mut app, vec![]));
-    let input = painted(&out, |s| s == text("SettingsAutoDetect")).pos + egui::vec2(4., 4.);
+    let input = painted(&out, |s| s == text("SettingsNotFound")).pos + egui::vec2(4., 4.);
     for event in [
         Event::PointerMoved(input),
         Event::PointerButton {
@@ -356,7 +358,7 @@ fn tool_path_edits_survive_validation_and_cancel_discards_the_draft() {
         dialog.values.get("RiderExecutable"),
         Some(&json!("relative.exe"))
     );
-    click_control(&mut app, "SettingsPageGit");
+    click_control(&mut app, "SettingsPageNetwork");
     click_control(&mut app, "SettingsPageTools");
     let returned = released(workspace_frame(&ctx, &mut app, vec![]));
     painted(&returned, |s| s == "relative.exe");
@@ -392,7 +394,7 @@ fn keyboard_starts_on_the_selected_category_and_reaches_the_footer_after_the_pag
         )
     };
     let start = focused(&mut render).expect("initial focus");
-    assert_eq!((start.role, start.name.as_str()), (egui::Role::Tab, text("SettingsPageAppearance").as_str()));
+    assert_eq!((start.role, start.name.as_str()), (egui::Role::Tab, text("SettingsPageGeneral").as_str()));
     tap(&mut render, Key::Enter, Modifiers::NONE);
     assert_eq!(result.get(), (false, false), "Enter on a category neither saves nor closes");
     let cycle = tab_cycle(&mut render);

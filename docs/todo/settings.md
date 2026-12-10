@@ -5,7 +5,7 @@ Owner discussion 2026-12-10; every Settings batch ships as a **patch** version (
 - **Settings** (File → Settings…): the whole app. Nothing repository-specific.
 - **Repository settings…** (right-click a repository tab, and the Repository menu): one repository. The title names it, with its tab color marker beside it.
 
-S1 (the look, channel default) shipped in 0.92.4. Every batch: existing keys still load and save, and screenshots of every page (Light and Dark, 100% and 150%) go to the owner before shipping.
+S1 (the look, channel default) shipped in 0.92.4, S2 (pages, Pull/Push defaults, Tools) in 0.92.5. Every batch: existing keys still load and save, and screenshots of every page (Light and Dark, 100% and 150%) go to the owner before shipping.
 
 ## Rules for both dialogs
 
@@ -24,7 +24,7 @@ General · Local Changes · History · Diff · Network · Git identity · Tools 
 - **Local Changes:** Commit layout (radios). Files (dropdown: Plain list, Tree, Combined list). Recent messages from all repositories (checkbox). Mark drafts as "not committed" (checkbox, default off, C18).
 - **History:** Labels after the commit subject (checkbox). Commit description (radios; the marker option draws History's real icon, not "↩"). Author pictures (radios: From the repository's server (GitHub, Gitea, …) / Gravatar / Initials only), with an indented "Server address (optional)" field under the first one, enabled only when it is chosen.
 - **Diff:** preview stays on top. Default layout (dropdown: Unified, Side by side). Font size (slider).
-- **Network:** Toolbar buttons (radios: Single Sync, Separate Pull and Push). Automatic fetch (checkbox) and Interval (dropdown: 1, 2, 5, 10, 15, 30 min, 1 h). Pull integrates by (dropdown: Merge, Rebase) and Stash local changes automatically (checkbox, on). Push tags with commits (checkbox). Always show LFS status (checkbox).
+- **Network:** Toolbar buttons (radios: Single Sync, Separate Pull and Push). Automatic fetch (checkbox) and Interval (dropdown: 1, 2, 5, 10, 15, 30 min, 1 h). Pull integrates by (dropdown: Rebase, the default, or Merge) and Stash local changes automatically (checkbox, on). Push all local tags (checkbox, off). Always show LFS status (checkbox).
 - **Git identity:** as now (global Git configuration).
 - **Tools:** Open in: each app's field shows the auto-detected path in grey when empty, plus Browse…. Merge conflicts with (dropdown: "Git's setting (currently: …)", each detected tool (VS Code, Rider, Visual Studio, WinMerge, KDiff3, Beyond Compare, Meld), "Custom command…" which reveals the command field).
 - **Updates:** Channel (dropdown: Shovel Beta, Shovel Stable). Check every hour (checkbox).
@@ -47,11 +47,9 @@ Each row starts as "Same as app (current app value)", the first entry of its dro
 
 Storage: only the identity goes into the repository's Git configuration (`git config --local`), because Git reads it when committing. Everything else stays in Shovel's settings file keyed by repository path, as the existing per-repository values do (`RepositoryNetworkButtons`, `RepositoryTabMarkers`, `RepositoryTabCounts`, `NetworkActions`). Shovel passes its pull, tag and stash choices to Git as explicit flags, so nothing else edits `.git/config`.
 
-The Fetch/Pull/Push forms keep remembering their last choice per repository; that remembered value is the repository setting shown here, so there is one source (owner, 2026-12-10). App Settings gets the defaults it falls back to (Merge, auto-stash on, push tags off).
+The Fetch/Pull/Push forms keep remembering their last choice per repository; that remembered value is the repository setting shown here, so there is one source (owner, 2026-12-10). App Settings gets the defaults it falls back to (Rebase, auto-stash on, push tags off: what the forms always started with).
 
 ## Rows
 
-- [ ] **P1** S2 **Settings pages and Tools (patch).** The eight pages above; Local Changes rows including C18; Pull/Push defaults on Network; Open in Browse and detected paths; Merge conflicts with dropdown.
-  Check: tools detected in a disposable profile; old merge-tool modes map to the dropdown; screenshots.
 - [ ] **P1** S3 **Repository settings (patch).** Dialog, menu entries, "Same as app" rows and Reset, Sign-in page, local identity, "Changed in N repositories" hints.
   Check: overrides and resets in disposable repositories with isolated Git configuration; existing shortcuts and the dialog stay in step.

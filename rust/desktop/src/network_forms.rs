@@ -37,6 +37,12 @@ impl Options {
             .expect("network action contains only strings and flags");
         format!("network:{}:{:x}", self.kind.key(), Sha256::digest(bytes))
     }
+    /// What a repository with no saved choice starts with, from Settings → Network: the
+    /// Pull strategy, Pull's auto-stash and Push's all tags.
+    fn app_defaults(settings: &Settings, kind: Kind) -> (Strategy, bool, bool) {
+        let strategy = if settings.pull_merge() { Strategy::Merge } else { Strategy::Rebase };
+        (strategy, kind == Kind::Pull && settings.pull_auto_stash(), kind == Kind::Push && settings.push_all_tags())
+    }
     pub(super) fn load(settings: &Settings, snapshot: &Snapshot, kind: Kind) -> Self {
         let branch = snapshot.branch.clone().unwrap_or_default();
         let upstream = snapshot
@@ -66,15 +72,16 @@ impl Options {
                     branch.clone(),
                 )
             });
+        let (strategy, auto_stash, all_tags) = Self::app_defaults(settings, kind);
         let mut options = Self {
             kind,
             source: branch.clone(),
             remote,
             branch: destination,
-            strategy: Strategy::Rebase,
-            auto_stash: kind == Kind::Pull,
+            strategy,
+            auto_stash,
             all_remotes: false,
-            all_tags: false,
+            all_tags,
             set_upstream: false,
             explicit: false,
             remember: true,
@@ -89,7 +96,7 @@ impl Options {
             };
             options.auto_stash = saved["AutoStash"].as_bool().unwrap_or(options.auto_stash);
             options.all_remotes = saved["AllRemotes"].as_bool().unwrap_or(false);
-            options.all_tags = saved["AllTags"].as_bool().unwrap_or(false);
+            options.all_tags = saved["AllTags"].as_bool().unwrap_or(options.all_tags);
             options.set_upstream = saved["SetUpstream"].as_bool().unwrap_or(false);
             let valid = ["SourceBranch", "Remote", "RemoteBranch"].iter().all(|k| {
                 saved[*k]
@@ -694,5 +701,25 @@ impl Controller {
             self.options_opened = false;
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod defaults_tests {
+    use super::*;
+
+    #[test]
+    fn forms_start_from_the_network_settings_until_a_repository_has_its_own_choice() {
+        use shovel_core::settings::{PULL_AUTO_STASH, PULL_STRATEGY, PUSH_ALL_TAGS};
+        let mut settings = Settings::default();
+        // Unset: rebase, auto-stash for Pull, no tags, as before these settings existed.
+        assert_eq!(Options::app_defaults(&settings, Kind::Pull), (Strategy::Rebase, true, false));
+        assert_eq!(Options::app_defaults(&settings, Kind::Push), (Strategy::Rebase, false, false));
+        settings.set(PULL_STRATEGY, serde_json::json!("Merge"));
+        settings.set(PULL_AUTO_STASH, serde_json::json!(false));
+        settings.set(PUSH_ALL_TAGS, serde_json::json!(true));
+        assert_eq!(Options::app_defaults(&settings, Kind::Pull), (Strategy::Merge, false, false));
+        assert_eq!(Options::app_defaults(&settings, Kind::Push), (Strategy::Merge, false, true));
+        assert!(!Options::app_defaults(&settings, Kind::Fetch).1);
     }
 }

@@ -5,16 +5,18 @@ use serde_json::json;
 #[cfg(test)]
 #[path = "settings_ui_tests.rs"]
 mod tests;
-use shovel_core::{
-    conflicts::ToolSettings,
-    settings::{AvatarPreferences, AvatarProvider, Settings},
-};
+use shovel_core::settings::{AvatarPreferences, AvatarProvider, Settings};
 pub const KEYS: &[&str] = &[
     "Appearance",
     ACCENT_SETTING,
     "UiScale",
     "CommitInWorkspace",
     shovel_core::settings::COMMIT_FILE_VIEW,
+    shovel_core::settings::COMMIT_RECENT_ALL_REPOSITORIES,
+    shovel_core::settings::COMMIT_KEEP_TYPED,
+    shovel_core::settings::PULL_STRATEGY,
+    shovel_core::settings::PULL_AUTO_STASH,
+    shovel_core::settings::PUSH_ALL_TAGS,
     "HistoryRefsOnRight",
     "CommitDescriptionInList",
     "Avatars",
@@ -37,6 +39,7 @@ pub struct Dialog {
     pub identity: crate::git_identity::Editor,
     pub values: Settings,
     page: Page,
+    tools: crate::settings_tools::State,
     pub saving: bool,
     pub error: Option<String>,
     /// Save pressed while the identity is being written; preferences follow when it succeeds.
@@ -47,7 +50,8 @@ impl Dialog {
         Self {
             identity: Default::default(),
             values: settings.clone(),
-            page: Page::Appearance,
+            page: Page::General,
+            tools: Default::default(),
             saving: false,
             error: None,
             identity_then_save: false,
@@ -78,6 +82,7 @@ impl Dialog {
         git: Option<std::sync::Arc<shovel_core::git::Git>>,
     ) -> (bool, bool) {
         self.identity.poll();
+        self.tools.start(git.clone(), ctx);
         let mut result = (false, false);
         let height = (ctx.content_rect().height() - 95.).clamp(100., 465.);
         let dismissible = !self.saving && !self.identity.busy;
@@ -141,12 +146,13 @@ impl Dialog {
                                             ui.heading(text(self.page.key()));
                                             ui.add_space(5.);
                                             match self.page {
-                                                Page::Appearance => appearance(ui, &mut self.values),
+                                                Page::General => general(ui, &mut self.values),
+                                                Page::LocalChanges => local_changes(ui, &mut self.values),
                                                 Page::History => history(ui, &mut self.values),
                                                 Page::Diff => diff(ui, &mut self.values),
-                                                Page::Git => fetch(ui, &mut self.values),
+                                                Page::Network => network(ui, &mut self.values),
                                                 Page::Identity => self.identity.show(ui, git),
-                                                Page::Tools => tools(ui, &mut self.values),
+                                                Page::Tools => crate::settings_tools::page(ui, &mut self.values, &mut self.tools),
                                                 Page::Updates => updates(ui, &mut self.values),
                                             }
                                         });
@@ -298,7 +304,7 @@ impl Dialog {
                 return Err(text("SettingsToolPathInvalid"));
             }
         }
-        merge_tool(&self.values)
+        crate::settings_tools::merge_tool(&self.values)
             .validate()
             .map_err(|e| text(&e.to_string()))
     }
@@ -306,10 +312,11 @@ impl Dialog {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Page {
-    Appearance,
+    General,
+    LocalChanges,
     History,
     Diff,
-    Git,
+    Network,
     Identity,
     Tools,
     Updates,
@@ -346,21 +353,23 @@ impl Page {
         tab
     }
 
-    const ALL: [Self; 7] = [
-        Self::Appearance,
+    const ALL: [Self; 8] = [
+        Self::General,
+        Self::LocalChanges,
         Self::History,
         Self::Diff,
-        Self::Git,
+        Self::Network,
         Self::Identity,
         Self::Tools,
         Self::Updates,
     ];
     fn key(self) -> &'static str {
         match self {
-            Self::Appearance => "SettingsPageAppearance",
+            Self::General => "SettingsPageGeneral",
+            Self::LocalChanges => "SettingsPageLocalChanges",
             Self::History => "SettingsPageHistory",
             Self::Diff => "SettingsPageDiff",
-            Self::Git => "SettingsPageGit",
+            Self::Network => "SettingsPageNetwork",
             Self::Identity => "SettingsPageIdentity",
             Self::Tools => "SettingsPageTools",
             Self::Updates => "SettingsPageUpdates",
@@ -496,8 +505,7 @@ fn accent_swatch(ui: &mut egui::Ui, preset: AccentPreset, selected: bool) -> egu
     crate::workspace_style::swatch(ui, Some(color), selected, &text(preset.label()))
 }
 
-fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
-    section(ui, "SettingsDisplayGroup");
+fn general(ui: &mut egui::Ui, values: &mut Settings) {
     let mut light = values.get("Appearance").and_then(|v| v.as_u64()) == Some(1);
     form_row(ui, "SettingsTheme", Some("SettingsThemeTip"), |ui, label| {
         choice(ui, label, &mut light, &[(false, text("WorkspaceDark")), (true, text("WorkspaceLight"))])
@@ -522,7 +530,9 @@ fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
         slider(ui, egui::Slider::new(&mut scale, 70. ..=200.).step_by(1.).integer().suffix("%")).labelled_by(label)
     });
     values.set("UiScale", json!(scale / 100.));
-    section(ui, "SettingsWorkspaceGroup");
+}
+
+fn local_changes(ui: &mut egui::Ui, values: &mut Settings) {
     form_row(ui, "SettingsCommitPlacement", Some("SettingsCommitPlacementTip"), |ui, _| {
         let mut inline = values.commit_in_workspace();
         let group = radios(ui, &mut inline, &[(false, text("SettingsCommitWindow")), (true, text("SettingsCommitSidebar"))]);
@@ -532,6 +542,10 @@ fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
     form_row(ui, "SettingsFileView", Some("SettingsFileViewTip"), |ui, label| {
         file_view(ui, label, values)
     });
+    section(ui, "SettingsRecentGroup");
+    use shovel_core::settings::{COMMIT_KEEP_TYPED, COMMIT_RECENT_ALL_REPOSITORIES};
+    boolean(ui, values, COMMIT_RECENT_ALL_REPOSITORIES, "SettingsRecentAll", "SettingsRecentAllTip");
+    boolean(ui, values, COMMIT_KEEP_TYPED, "SettingsKeepTyped", "SettingsKeepTypedTip");
 }
 
 /// The Local Changes file view as a dropdown with the same items, icons included, as the
@@ -648,7 +662,7 @@ fn interval_name(seconds: u64) -> String {
     }
 }
 
-fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
+fn network(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "SettingsFetchTitle");
     let enabled = boolean(ui, values, "AutoFetchEnabled", "SettingsFetchEnabled", "SettingsFetchHelp");
     let mut seconds = values
@@ -671,6 +685,17 @@ fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
         "AutoFetchCadenceRevision",
         json!(shovel_core::settings::AUTO_FETCH_CADENCE_REVISION),
     );
+    section(ui, "SettingsPullPushGroup");
+    use shovel_core::settings::{PULL_AUTO_STASH, PULL_MERGE, PULL_STRATEGY, PUSH_ALL_TAGS};
+    let mut merge = values.pull_merge();
+    form_row(ui, "SettingsPullStrategy", Some("SettingsPullStrategyTip"), |ui, label| {
+        choice(ui, label, &mut merge, &[(false, text("SettingsPullRebase")), (true, text("SettingsPullMerge"))])
+    });
+    values.set(PULL_STRATEGY, json!(if merge { PULL_MERGE } else { "Rebase" }));
+    // On unless turned off, so the checkbox starts from the same default the forms use.
+    values.set(PULL_AUTO_STASH, json!(values.pull_auto_stash()));
+    boolean(ui, values, PULL_AUTO_STASH, "SettingsPullAutoStash", "SettingsPullAutoStashTip");
+    boolean(ui, values, PUSH_ALL_TAGS, "SettingsPushAllTags", "SettingsPushAllTagsTip");
     section(ui, "SettingsToolbarGroup");
     let mut sync = values.sync_button();
     form_row(ui, "SettingsNetworkButtons", Some("SettingsNetworkHelp"), |ui, _| {
@@ -679,91 +704,6 @@ fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
     use shovel_core::settings::{NETWORK_BUTTONS, SEPARATE_BUTTONS, SYNC_BUTTON};
     values.set(NETWORK_BUTTONS, json!(if sync { SYNC_BUTTON } else { SEPARATE_BUTTONS }));
     boolean(ui, values, shovel_core::settings::LFS_ALWAYS_SHOW, "SettingsLfsAlwaysShow", "SettingsLfsAlwaysShowTip");
-}
-
-fn merge_tool(values: &Settings) -> ToolSettings {
-    values
-        .get("ExternalMergeTool")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default()
-}
-
-fn tools(ui: &mut egui::Ui, values: &mut Settings) {
-    section(ui, "SettingsOpenInGroup");
-    let p = Palette::current(ui);
-    egui::Frame::new()
-        .stroke((1., p.border))
-        .fill(p.canvas)
-        .inner_margin(8)
-        .show(ui, |ui| {
-            // Compact layouts repeat the application label immediately above each field.
-            if ui.available_width() >= 335. {
-                form_row(ui, "SettingsApplication", None, |ui, _| {
-                    ui.label(text("SettingsExecutablePath"))
-                });
-                ui.separator();
-            }
-            for (key, name) in [
-                ("RiderExecutable", "SettingsRiderApp"),
-                ("CodeExecutable", "SettingsCodeApp"),
-                ("BashExecutable", "SettingsBashApp"),
-                ("VisualStudioExecutable", "RustVisualStudio"),
-            ] {
-                let mut path = values
-                    .get(key)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_owned();
-                form_row(ui, name, Some("SettingsToolHelp"), |ui, label| {
-                    crate::workspace_style::text_field(
-                        ui,
-                        egui::TextEdit::singleline(&mut path)
-                            .desired_width(f32::INFINITY)
-                            .hint_text(text("SettingsAutoDetect"))
-                            .char_limit(32767),
-                    )
-                    .labelled_by(label)
-                });
-                values.set(key, json!(path));
-            }
-        });
-    section(ui, "SettingsMergeTitle");
-    let mut tool = merge_tool(values);
-    form_row(ui, "SettingsMergeMode", Some("SettingsMergeHelp"), |ui, _| {
-        radios(
-            ui,
-            &mut tool.mode,
-            &[
-                (0, text("SettingsMergeModeGitDefault")),
-                (1, text("SettingsMergeModeNamedTool")),
-                (2, text("SettingsMergeModeCustomCommand")),
-            ],
-        )
-    });
-    if tool.mode == 1 {
-        form_row(ui, "SettingsMergeName", Some("SettingsMergeNameHelp"), |ui, label| {
-            crate::workspace_style::text_field(ui, egui::TextEdit::singleline(&mut tool.tool_name).desired_width(f32::INFINITY))
-                .labelled_by(label)
-        });
-        form_row(ui, "SettingsMergeExecutable", Some("SettingsMergeNameHelp"), |ui, label| {
-            crate::workspace_style::text_field(
-                ui,
-                egui::TextEdit::singleline(&mut tool.executable_path).desired_width(f32::INFINITY),
-            )
-            .labelled_by(label)
-        });
-    } else if tool.mode == 2 {
-        form_row(ui, "SettingsMergeCommand", Some("SettingsMergeCommandHelp"), |ui, label| {
-            crate::workspace_style::text_field(
-                ui,
-                egui::TextEdit::multiline(&mut tool.command)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(3),
-            )
-            .labelled_by(label)
-        });
-    }
-    values.set("ExternalMergeTool", serde_json::to_value(tool).unwrap());
 }
 
 fn updates(ui: &mut egui::Ui, values: &mut Settings) {

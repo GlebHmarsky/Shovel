@@ -190,6 +190,8 @@ pub struct Editor {
     /// repositories (its saved checkbox), and whether the checkbox changed it since the
     /// workspace last took it.
     recent_all_repositories: (bool, bool),
+    /// Settings → Local Changes: keep text typed and then cleared as a recent message.
+    recent_keep_typed: bool,
     patch_picking: bool,
     shell_launcher: crate::file_shell::Launcher,
     pub(super) inspector: Option<crate::file_history::Inspector>,
@@ -215,6 +217,7 @@ impl Editor {
         }
         self.apply_file_view(settings);
         self.recent_all_repositories.0 = settings.commit_recent_all_repositories();
+        self.recent_keep_typed = settings.commit_keep_typed();
     }
 
     pub fn new(path: PathBuf, git: Arc<Git>, scheduler: Scheduler, store: drafts::Store) -> Self {
@@ -315,6 +318,7 @@ impl Editor {
             files_focus: None,
             file_view: Default::default(),
             recent_all_repositories: (false, false),
+            recent_keep_typed: false,
             patch_picking: false,
             shell_launcher: Arc::new(crate::file_shell::launch),
             inspector: None,

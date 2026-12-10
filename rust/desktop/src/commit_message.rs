@@ -222,7 +222,7 @@ impl Editor {
             let fields = message_box(ui, ids, &mut self.draft, footer.top() - FOOTER_GAP);
             if fields.changed {
                 self.edited();
-                // Text the user cleared stays in the recent messages (with `drafts::TYPED_HISTORY`).
+                // Text the user cleared stays in the recent messages when Settings keeps typed messages.
                 if let Some(before) = before.filter(|before| !before.is_empty() && self.draft.is_empty()) {
                     self.remember_message(before, drafts::Kept::Typed, &ctx);
                 }

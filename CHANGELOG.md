@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.92.5 - 2026-12-10
+
+- Settings has eight pages: General, Local Changes, History, Diff, Network, Git identity, Tools and Updates. Commit layout and the file view moved to Local Changes; fetch, the toolbar buttons and LFS status are under Network.
+- Network sets what Fetch, Pull and Push start with in a repository where you have not chosen yet: rebase or merge, stash local changes automatically, and push all tags. A choice you make in a repository's form is still remembered for that repository.
+- Local Changes has "Show messages from all repositories" and a new "Keep text you typed and cleared", off by default, which lists cleared commit-box text in Recent messages as "Not committed".
+- Tools: each Open in application shows the program Shovel found in grey and has a Browse… button. "Merge conflicts with" lists Git's own setting, the merge tools installed on this computer (Visual Studio Code, Rider, Visual Studio, WinMerge, KDiff3, Beyond Compare, Meld, P4Merge, TortoiseGitMerge), another Git tool, or a custom command.
+
 ## Rust 0.92.4 - 2026-12-10
 
 - Settings explain each option in a tooltip when you point at it, instead of paragraphs of grey text, and leave more room between settings so each one reads as its own.

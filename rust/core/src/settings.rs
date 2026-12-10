@@ -31,6 +31,17 @@ pub const COMMIT_FILE_VIEW: &str = "CommitFileView";
 pub const COMMIT_FILE_VIEWS: [&str; 3] = ["List", "Tree", "Combined"];
 /// The recent-messages list's "Show from all repositories" checkbox; off by default.
 pub const COMMIT_RECENT_ALL_REPOSITORIES: &str = "CommitRecentAllRepositories";
+/// Settings → Local Changes: keep text typed and then cleared as a "Not committed" recent
+/// message; off by default.
+pub const COMMIT_KEEP_TYPED: &str = "CommitKeepTypedMessages";
+/// Settings → Network: what a Pull form starts with in a repository with no saved choice.
+/// [`PULL_MERGE`] or rebase (the default).
+pub const PULL_STRATEGY: &str = "PullStrategy";
+pub const PULL_MERGE: &str = "Merge";
+/// Settings → Network: whether Pull stashes local changes automatically by default; on.
+pub const PULL_AUTO_STASH: &str = "PullAutoStash";
+/// Settings → Network: whether Push sends all tags by default; off.
+pub const PUSH_ALL_TAGS: &str = "PushAllTags";
 /// Automatic fetch interval for new profiles, in seconds.
 pub const AUTO_FETCH_DEFAULT_SECONDS: u64 = 300;
 /// Bumped when the default cadence changes. Revision 2 moved the untouched 60 s default to
@@ -90,6 +101,19 @@ impl Settings {
     }
     pub fn commit_recent_all_repositories(&self) -> bool {
         self.get(COMMIT_RECENT_ALL_REPOSITORIES).and_then(Value::as_bool) == Some(true)
+    }
+    pub fn commit_keep_typed(&self) -> bool {
+        self.get(COMMIT_KEEP_TYPED).and_then(Value::as_bool) == Some(true)
+    }
+    /// The app-wide Pull default: merge instead of rebase.
+    pub fn pull_merge(&self) -> bool {
+        self.get(PULL_STRATEGY).and_then(Value::as_str) == Some(PULL_MERGE)
+    }
+    pub fn pull_auto_stash(&self) -> bool {
+        self.get(PULL_AUTO_STASH).and_then(Value::as_bool) != Some(false)
+    }
+    pub fn push_all_tags(&self) -> bool {
+        self.get(PUSH_ALL_TAGS).and_then(Value::as_bool) == Some(true)
     }
     pub fn repositories(&self) -> Vec<PathBuf> {
         self.get("RepositoryPaths")

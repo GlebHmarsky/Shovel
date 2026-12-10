@@ -57,7 +57,8 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "settings", size: WINDOW, build: settings },
     Scene { name: "settings-history", size: WINDOW, build: settings_history },
     Scene { name: "settings-diff", size: WINDOW, build: settings_diff },
-    Scene { name: "settings-git", size: WINDOW, build: settings_git },
+    Scene { name: "settings-local-changes", size: WINDOW, build: settings_local_changes },
+    Scene { name: "settings-network", size: WINDOW, build: settings_network },
     Scene { name: "settings-identity", size: WINDOW, build: settings_identity },
     Scene { name: "settings-tools", size: WINDOW, build: settings_tools },
     Scene { name: "settings-updates", size: WINDOW, build: settings_updates },
@@ -1435,9 +1436,14 @@ fn settings_diff(shot: &mut Shot) {
     shot.click(&strings::text("SettingsPageDiff"));
 }
 
-fn settings_git(shot: &mut Shot) {
+fn settings_local_changes(shot: &mut Shot) {
     settings(shot);
-    shot.click(&strings::text("SettingsPageGit"));
+    shot.click(&strings::text("SettingsPageLocalChanges"));
+}
+
+fn settings_network(shot: &mut Shot) {
+    settings(shot);
+    shot.click(&strings::text("SettingsPageNetwork"));
 }
 
 fn settings_identity(shot: &mut Shot) {

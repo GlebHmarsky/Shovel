@@ -48,6 +48,7 @@ mod recovery_ui;
 mod reflog;
 mod repository_tools;
 mod repository_watch;
+mod settings_tools;
 mod settings_ui;
 mod sidebar;
 mod stashes;

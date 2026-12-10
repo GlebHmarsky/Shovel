@@ -17,7 +17,7 @@ use std::{
 mod commit_log;
 mod recent;
 mod words;
-pub use recent::{KEEP as RECENT_KEEP, Kept, Message, Origin, TYPED_HISTORY, list as recent_messages, own_commits};
+pub use recent::{KEEP as RECENT_KEEP, Kept, Message, Origin, list as recent_messages, own_commits};
 pub use words::{LIMIT as SPELLING_WORDS_LIMIT, spelling_word_valid};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -79,13 +79,13 @@ impl Editor {
         let root = self.recent_root();
         let identity = self.identity.clone();
         let store = self.store.clone();
-        let all = self.recent_all_repositories.0;
+        let scope = (self.recent_all_repositories.0, self.recent_keep_typed);
         let cancel = Cancellation::default();
         let lease = self.read_workers.start(cancel.clone());
         let (shared, worker_ctx) = (recent.clone(), ctx.clone());
         let worker = thread::Builder::new().spawn(move || {
             let _lease = lease;
-            let (messages, failed) = drafts::recent_messages(&git, &root, &store, identity.as_ref(), all, &cancel);
+            let (messages, failed) = drafts::recent_messages(&git, &root, &store, identity.as_ref(), scope, &cancel);
             let mut inner = shared.0.lock().unwrap();
             if inner.generation == generation {
                 inner.loading = false;
@@ -103,15 +103,16 @@ impl Editor {
     }
 
     /// Keeps `text` as an uncommitted message, on a worker: a failed commit's message, or
-    /// text the user replaced or cleared (dropped while `drafts::TYPED_HISTORY` is off).
+    /// text the user replaced or cleared (dropped unless Settings keeps typed messages).
     pub(crate) fn remember_message(&self, text: drafts::Text, kept: drafts::Kept, ctx: &egui::Context) {
         let Some(identity) = self.identity.clone() else {
             return;
         };
-        if !kept.recorded() || (text.subject.trim().is_empty() && text.description.trim().is_empty()) {
+        let typed = self.recent_keep_typed;
+        if !kept.recorded(typed) || (text.subject.trim().is_empty() && text.description.trim().is_empty()) {
             return;
         }
-        self.recent_store_write(ctx, move |store| store.remember(&identity, &text, kept, &Cancellation::default()));
+        self.recent_store_write(ctx, move |store| store.remember(&identity, &text, kept, typed, &Cancellation::default()));
     }
 
     /// Adds a commit just made here to Shovel's own log, on a worker, for the lists of

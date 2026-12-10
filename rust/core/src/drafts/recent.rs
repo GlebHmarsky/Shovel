@@ -22,11 +22,6 @@ pub const KEEP: usize = 20;
 /// The stored list's size limit: 20 full drafts fit.
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
-/// Whether text the user typed and then cleared or replaced is kept and listed as "Not
-/// committed". Off: accidental typing filled the list with single letters and abandoned
-/// text. The code stays for a later Settings option; a failed commit's message is kept
-/// either way.
-pub const TYPED_HISTORY: bool = false;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
@@ -46,7 +41,7 @@ pub enum Origin {
     Repository(PathBuf),
     /// A commit that failed or never ran.
     Failed,
-    /// Text the user cleared or replaced; listed only with [`TYPED_HISTORY`].
+    /// Text the user cleared or replaced; listed only when typed messages are kept.
     Typed,
 }
 
@@ -55,12 +50,14 @@ pub enum Origin {
 pub enum Kept {
     /// A commit failed or never ran: always kept.
     Failed,
-    /// Text the user cleared or replaced: kept only with [`TYPED_HISTORY`].
+    /// Text the user cleared or replaced: kept only when `typed` is on (Settings → Local
+    /// Changes, [`crate::settings::COMMIT_KEEP_TYPED`], off by default: accidental typing
+    /// filled the list with single letters and abandoned text).
     Typed,
 }
 impl Kept {
-    pub fn recorded(self) -> bool {
-        self == Self::Failed || TYPED_HISTORY
+    pub fn recorded(self, typed: bool) -> bool {
+        self == Self::Failed || typed
     }
 }
 
@@ -95,26 +92,25 @@ impl Store {
     }
 
     /// The messages kept for this worktree and listed, newest first: failed commits', and
-    /// typed ones only with [`TYPED_HISTORY`].
-    pub fn uncommitted(&self, identity: &Identity, cancel: &Cancellation) -> Result<Vec<Message>, Error> {
+    /// typed ones only with `typed`.
+    pub fn uncommitted(&self, identity: &Identity, typed: bool, cancel: &Cancellation) -> Result<Vec<Message>, Error> {
         let mut messages = retry(cancel, || {
             validate(identity, cancel)?;
             let key = Self::key(identity);
             read(&self.recent_path(&key), &key)
         })?;
-        messages.retain(|message| message.origin == Origin::Failed || TYPED_HISTORY);
+        messages.retain(|message| message.origin == Origin::Failed || typed);
         Ok(messages)
     }
 
     /// Keeps `text` as the newest uncommitted message: an equal one moves to the top, and
-    /// only the newest [`KEEP`] stay. Empty text, and typed text without
-    /// [`TYPED_HISTORY`], is not kept.
-    pub fn remember(&self, identity: &Identity, text: &Text, kept: Kept, cancel: &Cancellation) -> Result<(), Error> {
+    /// only the newest [`KEEP`] stay. Empty text, and typed text without `typed`, is not kept.
+    pub fn remember(&self, identity: &Identity, text: &Text, kept: Kept, typed: bool, cancel: &Cancellation) -> Result<(), Error> {
         let text = Text {
             subject: text.subject.trim().to_owned(),
             description: text.description.trim_end().to_owned(),
         };
-        if text.is_empty() || !kept.recorded() {
+        if text.is_empty() || !kept.recorded(typed) {
             return Ok(());
         }
         validate_text(&text)?;
@@ -189,18 +185,19 @@ fn read(path: &Path, key: &str) -> Result<Vec<Message>, Error> {
 /// The recent-messages list for the worktree at `root`, newest first and each message
 /// once: the user's own commits there and the commits that failed in it; with
 /// `all_repositories` also the commits made through Shovel in other repositories, read
-/// from Shovel's own log, so no Git runs for them. True beside the list when a source
-/// could not be read; the others are still listed.
+/// from Shovel's own log, so no Git runs for them; with `typed`, also text the user typed
+/// and cleared. True beside the list when a source could not be read; the others are
+/// still listed.
 pub fn list(
     git: &Git,
     root: &Path,
     store: &Store,
     identity: Option<&Identity>,
-    all_repositories: bool,
+    (all_repositories, typed): (bool, bool),
     cancel: &Cancellation,
 ) -> (Vec<Message>, bool) {
     let commits = own_commits(git, root, cancel);
-    let kept = identity.map_or(Ok(Vec::new()), |identity| store.uncommitted(identity, cancel));
+    let kept = identity.map_or(Ok(Vec::new()), |identity| store.uncommitted(identity, typed, cancel));
     let here = path_key(root);
     let logged = if all_repositories {
         store.logged_commits(cancel).map(|logged| {
@@ -333,15 +330,15 @@ mod tests {
         fs::create_dir_all(&store.directory).unwrap();
         fs::write(store.recent_path(&key), serde_json::to_vec(&document).unwrap()).unwrap();
         let text = |subject: &str| Text { subject: subject.into(), description: String::new() };
-        store.remember(&identity, &text("a"), Kept::Typed, &cancel).unwrap();
-        store.remember(&identity, &text("Failed attempt"), Kept::Failed, &cancel).unwrap();
+        store.remember(&identity, &text("a"), Kept::Typed, false, &cancel).unwrap();
+        store.remember(&identity, &text("Failed attempt"), Kept::Failed, false, &cancel).unwrap();
         // Shovel's log: a commit in another repository (gone since), and this one's own.
         store.log_commit(&temp.path().join("gone"), &text("Bump the submodule"), &cancel).unwrap();
         store.log_commit(&root, &text("Own subject"), &cancel).unwrap();
 
         let subjects = |all: bool| {
             let before = process::started_on_this_thread();
-            let (messages, failed) = list(&git, &root, &store, Some(&identity), all, &cancel);
+            let (messages, failed) = list(&git, &root, &store, Some(&identity), (all, false), &cancel);
             assert!(!failed);
             let subjects: Vec<_> = messages.iter().map(|m| (m.text.subject.clone(), m.origin.clone())).collect();
             (subjects, process::started_on_this_thread() - before)

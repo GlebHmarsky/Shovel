@@ -257,7 +257,7 @@ pub fn launch(kind: &str, root: &Path, settings: &Settings) -> Result<Handoff, S
         tracked,
     })
 }
-fn discover(kind: &str) -> Option<PathBuf> {
+pub(crate) fn discover(kind: &str) -> Option<PathBuf> {
     let program = std::env::var_os("ProgramFiles").map(PathBuf::from)?;
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
