@@ -32,10 +32,12 @@ pub(crate) struct Startup {
 /// The settings in `directory`; invalid or unreadable ones give the defaults and a notice.
 fn load(directory: PathBuf) -> Loaded {
     let mut store = SettingsStore::new(directory);
-    let (settings, notice) = match store.load() {
+    let (mut settings, notice) = match store.load() {
         Ok(settings) => (settings, None),
         Err(_) => (Settings::default(), Some(strings::text("SettingsInvalid"))),
     };
+    // Read here, on the startup worker: the package manifest is a file read.
+    settings.settle_channel(!store.existed() && notice.is_none(), crate::update_check::installed_channel());
     Loaded { settings, store, notice }
 }
 

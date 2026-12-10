@@ -215,8 +215,8 @@ fn vertical_categories_publish_linked_tabs_and_keep_arrow_navigation_inside_the_
     let tree = &output.tree;
     assert_eq!(dialog.page, Page::Appearance);
     let (_, control) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap();
-    assert_eq!(control.role(), egui::Role::RadioButton);
-    assert_eq!(control.label(), Some(text("WorkspaceDark").as_str()));
+    // The first control is the Color theme dropdown.
+    assert_eq!(control.role(), egui::Role::ComboBox);
 }
 
 #[test]
@@ -241,12 +241,11 @@ fn preview_uses_pending_layout_and_font_and_both_modes_keep_the_original_setting
     assert_eq!(old.pos.x, new.pos.x);
     assert!(old.pos.y < new.pos.y);
     assert_eq!(new.galley.job.sections[0].format.font_id.size, 12.);
-    click(
-        &ctx,
-        &mut dialog,
-        size,
-        bounds(&unified, &text("SettingsDiffDefault")).center(),
-    );
+    // Default layout is a dropdown: open it, then choose Side by side.
+    let layout = unified.tree.nodes.iter().find(|(_, n)| n.role() == egui::Role::ComboBox).unwrap().1.bounds().unwrap();
+    click(&ctx, &mut dialog, size, egui::pos2(((layout.x0 + layout.x1) / 2.) as f32, ((layout.y0 + layout.y1) / 2.) as f32));
+    let open = settled(&ctx, &mut dialog, size);
+    click(&ctx, &mut dialog, size, bounds(&open, &text("SettingsDiffSideBySide")).center());
     let controls = settled(&ctx, &mut dialog, size);
     let slider = controls
         .tree
@@ -293,7 +292,7 @@ fn tools_aligns_paths_and_stacks_them_in_a_narrow_window_with_a_fixed_footer() {
                 .all(|pair| pair[0].left() == pair[1].left() && pair[0].bottom() <= pair[1].top())
         );
         let save = bounds(&open, &text("SettingsSave"));
-        assert!(bounds(&open, &text("Cancel")).right() < save.left());
+        assert!(save.right() < bounds(&open, &text("Cancel")).left());
         click(
             &ctx,
             &mut dialog,
@@ -397,13 +396,13 @@ fn keyboard_starts_on_the_selected_category_and_reaches_the_footer_after_the_pag
     tap(&mut render, Key::Enter, Modifiers::NONE);
     assert_eq!(result.get(), (false, false), "Enter on a category neither saves nor closes");
     let cycle = tab_cycle(&mut render);
-    let [tab, page @ .., cancel, save, close]: &[Control] = &cycle[..] else {
+    let [tab, page @ .., save, cancel, close]: &[Control] = &cycle[..] else {
         panic!("{cycle:?}")
     };
     assert_eq!(tab, &start);
-    assert_eq!(names(&[cancel.clone(), save.clone(), close.clone()]), [text("Cancel"), text("SettingsSave"), text("WindowClose")]);
+    assert_eq!(names(&[save.clone(), cancel.clone(), close.clone()]), [text("SettingsSave"), text("Cancel"), text("WindowClose")]);
     assert!(!page.is_empty() && page.iter().all(|c| c.rect.left() > tab.rect.right() && c.rect.bottom() <= cancel.rect.top()));
-    assert!(cancel.rect.right() <= save.rect.left(), "footer Tab order follows its visual order");
+    assert!(save.rect.right() <= cancel.rect.left(), "footer Tab order follows its visual order");
     tap(&mut render, Key::Escape, Modifiers::NONE);
     assert_eq!(result.get(), (false, true), "Escape cancels without saving");
 }

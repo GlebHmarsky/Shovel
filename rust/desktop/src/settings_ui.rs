@@ -137,7 +137,7 @@ impl Dialog {
                                                 node.set_controls(vec![panel.accesskit_id()]);
                                             });
                                             ui.set_min_width(ui.available_width());
-                                            ui.spacing_mut().item_spacing.y = 6.;
+                                            ui.spacing_mut().item_spacing.y = OPTION_GAP;
                                             ui.heading(text(self.page.key()));
                                             ui.add_space(5.);
                                             match self.page {
@@ -251,9 +251,6 @@ impl Dialog {
                 ui.label(text("SettingsSaving"));
             }
             ui.add_enabled_ui(!self.saving && !self.identity.busy, |ui| {
-                result.1 = ui
-                    .add(egui::Button::new(text("Cancel")).min_size(egui::vec2(70., 28.)))
-                    .clicked();
                 let save =
                     egui::Button::new(egui::RichText::new(text("SettingsSave")).color(p.text))
                         .fill(p.raised)
@@ -262,6 +259,10 @@ impl Dialog {
                 let save = ui.add(save);
                 // The accent border hides egui's own focus look: focus strengthens it instead.
                 crate::workspace_style::button_focus(ui, &save, Some(p.accent));
+                // Save first, then Cancel, as in every other Shovel form.
+                result.1 = ui
+                    .add(egui::Button::new(text("Cancel")).min_size(egui::vec2(70., 28.)))
+                    .clicked();
                 if save.clicked() {
                     match self.validate() {
                         Ok(()) if self.identity.dirty() => {
@@ -367,31 +368,45 @@ impl Page {
     }
 }
 
+/// Space between two settings; the options of one setting sit closer ([`OPTION_GAP`]).
+const ROW_GAP: f32 = 12.;
+/// Space between the options of one setting, such as its radio buttons.
+const OPTION_GAP: f32 = 4.;
+/// Width of a dropdown on a settings page.
+const CHOICE_WIDTH: f32 = 200.;
+
+/// A heading over several settings that belong together.
 pub(super) fn section(ui: &mut egui::Ui, key: &str) {
-    ui.add_space(4.);
+    ui.add_space(ROW_GAP - OPTION_GAP);
     ui.strong(text(key));
     ui.separator();
 }
 
-pub(super) fn note(ui: &mut egui::Ui, key: &str) {
-    ui.label(
-        egui::RichText::new(text(key))
-            .size(crate::workspace_style::type_scale::SMALL)
-            .color(Palette::current(ui).muted),
-    );
+/// Shows `tip` on hover of `response`, enabled or not.
+pub(super) fn tip(response: egui::Response, tip: Option<&str>) -> egui::Response {
+    match tip {
+        Some(key) => {
+            let tip = text(key);
+            response.on_hover_text(&tip).on_disabled_hover_text(tip)
+        }
+        None => response,
+    }
 }
 
-/// Keep a common label column until the control needs that space for itself.
+/// One setting: its label in a common column (until the control needs that space for
+/// itself) and the control. `tip_key` explains the setting on hover of both the label and
+/// whatever response `control` returns.
 pub(super) fn form_row(
     ui: &mut egui::Ui,
     key: &str,
-    control: impl FnOnce(&mut egui::Ui, egui::Id),
+    tip_key: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui, egui::Id) -> egui::Response,
 ) {
     ui.push_id(key, |ui| {
         let width = ui.available_width();
         if width < 335. {
-            let label = ui.label(text(key));
-            ui.vertical(|ui| control(ui, label.id));
+            let label = tip(ui.label(text(key)), tip_key);
+            ui.vertical(|ui| tip(control(ui, label.id), tip_key));
         } else {
             ui.horizontal_top(|ui| {
                 let label_width = (width * 0.31).clamp(98., 155.);
@@ -408,17 +423,71 @@ pub(super) fn form_row(
                         },
                     )
                     .inner;
-                ui.vertical(|ui| control(ui, label.id));
+                let label = tip(label, tip_key);
+                ui.vertical(|ui| tip(control(ui, label.id), tip_key));
             });
         }
     });
+    ui.add_space(ROW_GAP - OPTION_GAP);
 }
 
-fn boolean(ui: &mut egui::Ui, settings: &mut Settings, key: &str, label: &str) -> bool {
+/// Radio buttons stacked one per line, for options worth reading side by side.
+fn radios<T: PartialEq + Clone>(ui: &mut egui::Ui, value: &mut T, options: &[(T, String)]) -> egui::Response {
+    let mut all: Option<egui::Response> = None;
+    for (option, label) in options {
+        let radio = ui.radio_value(value, option.clone(), label);
+        all = Some(match all {
+            Some(all) => all | radio,
+            None => radio,
+        });
+    }
+    all.expect("radio group has options")
+}
+
+/// A dropdown, the forms' own (Fetch, Pull, Push), for a quick choice from a list.
+fn choice<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    label: egui::Id,
+    value: &mut T,
+    options: &[(T, String)],
+) -> egui::Response {
+    let current = options
+        .iter()
+        .find(|(option, _)| option == value)
+        .map(|(_, name)| name.clone())
+        .unwrap_or_default();
+    egui::ComboBox::from_id_salt(label.with("choice"))
+        .icon(crate::workspace_style::combo_caret)
+        .width(CHOICE_WIDTH)
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            for (option, name) in options {
+                ui.selectable_value(value, option.clone(), name);
+            }
+        })
+        .response
+        .labelled_by(label)
+}
+
+/// A checkbox setting, with `tip_key` on hover.
+fn boolean(ui: &mut egui::Ui, settings: &mut Settings, key: &str, label: &str, tip_key: &str) -> bool {
     let mut value = settings.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
-    ui.checkbox(&mut value, text(label));
+    tip(ui.checkbox(&mut value, text(label)), Some(tip_key));
+    ui.add_space(ROW_GAP - OPTION_GAP);
     settings.set(key, json!(value));
     value
+}
+
+/// A settings slider: its rail stands out from the page in both themes.
+fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
+    let p = Palette::current(ui);
+    ui.scope(|ui| {
+        if !p.high_contrast {
+            ui.visuals_mut().widgets.inactive.bg_fill = p.panel.lerp_to_gamma(p.text, 0.28);
+        }
+        ui.add(slider.trailing_fill(true))
+    })
+    .inner
 }
 
 /// One accent color circle, drawn by the shared swatch.
@@ -430,93 +499,123 @@ fn accent_swatch(ui: &mut egui::Ui, preset: AccentPreset, selected: bool) -> egu
 fn appearance(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "SettingsDisplayGroup");
     let mut light = values.get("Appearance").and_then(|v| v.as_u64()) == Some(1);
-    form_row(ui, "SettingsTheme", |ui, _| {
-        ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut light, false, text("WorkspaceDark"));
-            ui.radio_value(&mut light, true, text("WorkspaceLight"));
-        });
+    form_row(ui, "SettingsTheme", Some("SettingsThemeTip"), |ui, label| {
+        choice(ui, label, &mut light, &[(false, text("WorkspaceDark")), (true, text("WorkspaceLight"))])
     });
     values.set("Appearance", json!(u64::from(light)));
     let mut accent = AccentPreset::from_settings(values);
-    form_row(ui, "SettingsAccent", |ui, _| {
+    form_row(ui, "SettingsAccent", Some("SettingsAccentTip"), |ui, _| {
         ui.horizontal(|ui| {
             for preset in AccentPreset::ALL {
                 if accent_swatch(ui, preset, preset == accent).clicked() {
                     accent = preset;
                 }
             }
-        });
+        })
+        .response
     });
     values.set(ACCENT_SETTING, json!(accent.id()));
     // Preview the pending look at once; Cancel restores the saved one.
     crate::workspace_style::apply_accent(ui.ctx(), light, accent);
     let mut scale = (values.ui_scale() * 100.).round();
-    form_row(ui, "SettingsScale", |ui, label| {
-        ui.add(
-            egui::Slider::new(&mut scale, 70. ..=200.)
-                .step_by(1.)
-                .integer()
-                .trailing_fill(true)
-                .suffix("%"),
-        )
-        .labelled_by(label);
+    form_row(ui, "SettingsScale", Some("SettingsScaleHelp"), |ui, label| {
+        slider(ui, egui::Slider::new(&mut scale, 70. ..=200.).step_by(1.).integer().suffix("%")).labelled_by(label)
     });
     values.set("UiScale", json!(scale / 100.));
     section(ui, "SettingsWorkspaceGroup");
-    form_row(ui, "SettingsCommitPlacement", |ui, _| {
+    form_row(ui, "SettingsCommitPlacement", Some("SettingsCommitPlacementTip"), |ui, _| {
         let mut inline = values.commit_in_workspace();
-        ui.radio_value(&mut inline, false, text("SettingsCommitWindow"));
-        ui.radio_value(&mut inline, true, text("SettingsCommitSidebar"));
+        let group = radios(ui, &mut inline, &[(false, text("SettingsCommitWindow")), (true, text("SettingsCommitSidebar"))]);
         values.set("CommitInWorkspace", json!(inline));
+        group
     });
-    form_row(ui, "SettingsFileView", |ui, _| {
-        use shovel_core::settings::{COMMIT_FILE_VIEW, COMMIT_FILE_VIEWS};
-        let mut view = values.commit_file_view().to_owned();
-        ui.horizontal_wrapped(|ui| {
-            for (id, key) in COMMIT_FILE_VIEWS.into_iter().zip(["CommitViewList", "CommitViewTree", "CommitViewCombined"]) {
-                ui.radio_value(&mut view, id.to_owned(), text(key));
+    form_row(ui, "SettingsFileView", Some("SettingsFileViewTip"), |ui, label| {
+        file_view(ui, label, values)
+    });
+}
+
+/// The Local Changes file view as a dropdown with the same items, icons included, as the
+/// Local Changes header's own menu.
+fn file_view(ui: &mut egui::Ui, label: egui::Id, values: &mut Settings) -> egui::Response {
+    use crate::commit::{FileViewMode, file_view_item};
+    let mut mode = FileViewMode::from_id(values.commit_file_view());
+    let response = egui::ComboBox::from_id_salt(label.with("choice"))
+        .icon(crate::workspace_style::combo_caret)
+        .width(CHOICE_WIDTH)
+        .selected_text(text(mode.label()))
+        .show_ui(ui, |ui| {
+            let names = FileViewMode::ALL.map(|mode| text(mode.label()));
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let widest = names
+                .iter()
+                .map(|name| ui.fonts_mut(|fonts| fonts.layout_no_wrap(name.clone(), font.clone(), egui::Color32::PLACEHOLDER).size().x))
+                .fold(0., f32::max);
+            for (option, name) in FileViewMode::ALL.into_iter().zip(names) {
+                if file_view_item(ui, option, &name, option == mode, widest).clicked() {
+                    mode = option;
+                    ui.close();
+                }
             }
-        });
-        values.set(COMMIT_FILE_VIEW, json!(view));
-    });
-    note(ui, "SettingsLayoutHelp");
+        })
+        .response
+        .labelled_by(label);
+    values.set(shovel_core::settings::COMMIT_FILE_VIEW, json!(mode.id()));
+    response
 }
 
 fn history(ui: &mut egui::Ui, values: &mut Settings) {
-    section(ui, "HistoryRefsSettingsTitle");
-    boolean(ui, values, "HistoryRefsOnRight", "RustRefsRight");
-    form_row(ui, "SettingsCommitDescription", |ui, _| {
+    section(ui, "SettingsCommitListGroup");
+    boolean(ui, values, "HistoryRefsOnRight", "RustRefsRight", "SettingsRefsRightTip");
+    form_row(ui, "SettingsCommitDescription", Some("SettingsCommitDescriptionTip"), |ui, _| {
         let mut inline = values.get("CommitDescriptionInList").and_then(|v| v.as_str()) == Some("Inline");
-        ui.radio_value(&mut inline, false, text("SettingsDescriptionMarker"));
-        ui.radio_value(&mut inline, true, text("SettingsDescriptionInline"));
+        let marker = ui
+            .horizontal(|ui| {
+                let radio = ui.radio_value(&mut inline, false, text("SettingsDescriptionMarker"));
+                // The icon History draws after a subject with a description.
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(14., radio.rect.height()), egui::Sense::hover());
+                let color = Palette::current(ui).muted;
+                crate::workspace_style::paint_icon(ui, rect.center(), crate::workspace_style::icon::ARROW_U_DOWN_LEFT, 12., color);
+                radio
+            })
+            .inner;
+        let text_option = ui.radio_value(&mut inline, true, text("SettingsDescriptionInline"));
         values.set("CommitDescriptionInList", json!(if inline { "Inline" } else { "Marker" }));
+        marker | text_option
     });
     section(ui, "SettingsAvatarSource");
     let mut avatars = AvatarPreferences::from_settings(values);
-    form_row(ui, "SettingsProvider", |ui, _| {
+    form_row(ui, "SettingsProvider", Some("SettingsAvatarHelp"), |ui, _| {
+        let mut group = ui.radio_value(&mut avatars.provider, AvatarProvider::Repository, text("SettingsAvatarRepository"));
+        // The server address belongs to the first option, so it sits indented under it.
+        ui.horizontal(|ui| {
+            ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
+            ui.vertical(|ui| {
+                ui.add_enabled_ui(avatars.provider == AvatarProvider::Repository, |ui| {
+                    let label = tip(ui.label(text("SettingsGiteaServer")), Some("SettingsAvatarServerTip"));
+                    let field = crate::workspace_style::text_field(
+                        ui,
+                        egui::TextEdit::singleline(&mut avatars.site)
+                            .desired_width(f32::INFINITY)
+                            .char_limit(2048),
+                    )
+                    .labelled_by(label.id);
+                    tip(field, Some("SettingsAvatarServerTip"));
+                });
+            });
+        });
         for (provider, key) in [
-            (AvatarProvider::Repository, "SettingsAvatarRepository"),
             (AvatarProvider::Gravatar, "SettingsAvatarGravatar"),
             (AvatarProvider::Initials, "SettingsAvatarInitials"),
         ] {
-            ui.radio_value(&mut avatars.provider, provider, text(key));
+            group |= ui.radio_value(&mut avatars.provider, provider, text(key));
         }
+        group
     });
-    form_row(ui, "SettingsGiteaServer", |ui, label| {
-        crate::workspace_style::text_field(
-            ui,
-            egui::TextEdit::singleline(&mut avatars.site)
-                .desired_width(f32::INFINITY)
-                .char_limit(2048),
-        )
-        .labelled_by(label);
-    });
-    note(ui, "SettingsAvatarHelp");
     avatars.save(values);
 }
 
 fn diff(ui: &mut egui::Ui, values: &mut Settings) {
-    let paired = values
+    let mut paired = values
         .get("DiffSideBySide")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
@@ -527,30 +626,44 @@ fn diff(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "SettingsDiffPreview");
     crate::diff_view::settings_preview(ui, paired, size as f32);
     section(ui, "SettingsDisplayGroup");
-    boolean(ui, values, "DiffSideBySide", "SettingsDiffDefault");
-    form_row(ui, "SettingsDiffFont", |ui, label| {
-        ui.add(
-            egui::Slider::new(&mut size, 9. ..=24.)
-                .integer()
-                .trailing_fill(true),
-        )
-        .labelled_by(label);
+    form_row(ui, "SettingsDiffLayout", Some("SettingsDiffHelp"), |ui, label| {
+        choice(ui, label, &mut paired, &[(false, text("SettingsDiffUnified")), (true, text("SettingsDiffSideBySide"))])
+    });
+    values.set("DiffSideBySide", json!(paired));
+    form_row(ui, "SettingsDiffFont", Some("SettingsDiffFontTip"), |ui, label| {
+        slider(ui, egui::Slider::new(&mut size, 9. ..=24.).integer()).labelled_by(label)
     });
     values.set("DiffFontSize", json!(size));
-    note(ui, "SettingsDiffHelp");
+}
+
+/// The automatic fetch intervals offered, in seconds.
+const FETCH_INTERVALS: [u64; 7] = [60, 120, 300, 600, 900, 1800, 3600];
+
+fn interval_name(seconds: u64) -> String {
+    match seconds {
+        60 => text("SettingsOneMinute"),
+        3600 => text("SettingsOneHour"),
+        s if s % 60 == 0 => crate::strings::format("SettingsMinutes", &[&(s / 60).to_string()]),
+        s => crate::strings::format("SettingsSeconds", &[&s.to_string()]),
+    }
 }
 
 fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
     section(ui, "SettingsFetchTitle");
-    let enabled = boolean(ui, values, "AutoFetchEnabled", "SettingsFetchEnabled");
+    let enabled = boolean(ui, values, "AutoFetchEnabled", "SettingsFetchEnabled", "SettingsFetchHelp");
     let mut seconds = values
         .get("AutoFetchIntervalSeconds")
         .and_then(|v| v.as_u64())
         .unwrap_or(shovel_core::settings::AUTO_FETCH_DEFAULT_SECONDS);
+    // A saved interval that is not a preset stays selectable until another is chosen.
+    let mut options: Vec<(u64, String)> = FETCH_INTERVALS.iter().map(|&s| (s, interval_name(s))).collect();
+    if !FETCH_INTERVALS.contains(&seconds) {
+        let at = options.iter().position(|(s, _)| *s > seconds).unwrap_or(options.len());
+        options.insert(at, (seconds, interval_name(seconds)));
+    }
     ui.add_enabled_ui(enabled, |ui| {
-        form_row(ui, "SettingsFetchInterval", |ui, label| {
-            ui.add(egui::DragValue::new(&mut seconds).range(10..=3600))
-                .labelled_by(label);
+        form_row(ui, "SettingsFetchInterval", Some("SettingsFetchIntervalTip"), |ui, label| {
+            choice(ui, label, &mut seconds, &options)
         });
     });
     values.set("AutoFetchIntervalSeconds", json!(seconds));
@@ -558,18 +671,14 @@ fn fetch(ui: &mut egui::Ui, values: &mut Settings) {
         "AutoFetchCadenceRevision",
         json!(shovel_core::settings::AUTO_FETCH_CADENCE_REVISION),
     );
-    note(ui, "SettingsFetchHelp");
-    ui.add_space(8.);
+    section(ui, "SettingsToolbarGroup");
     let mut sync = values.sync_button();
-    form_row(ui, "SettingsNetworkButtons", |ui, _| {
-        ui.radio_value(&mut sync, true, text("SettingsNetworkSync"));
-        ui.radio_value(&mut sync, false, text("SettingsNetworkSeparate"));
+    form_row(ui, "SettingsNetworkButtons", Some("SettingsNetworkHelp"), |ui, _| {
+        radios(ui, &mut sync, &[(true, text("SettingsNetworkSync")), (false, text("SettingsNetworkSeparate"))])
     });
     use shovel_core::settings::{NETWORK_BUTTONS, SEPARATE_BUTTONS, SYNC_BUTTON};
     values.set(NETWORK_BUTTONS, json!(if sync { SYNC_BUTTON } else { SEPARATE_BUTTONS }));
-    note(ui, "SettingsNetworkHelp");
-    ui.add_space(8.);
-    boolean(ui, values, shovel_core::settings::LFS_ALWAYS_SHOW, "SettingsLfsAlwaysShow");
+    boolean(ui, values, shovel_core::settings::LFS_ALWAYS_SHOW, "SettingsLfsAlwaysShow", "SettingsLfsAlwaysShowTip");
 }
 
 fn merge_tool(values: &Settings) -> ToolSettings {
@@ -589,8 +698,8 @@ fn tools(ui: &mut egui::Ui, values: &mut Settings) {
         .show(ui, |ui| {
             // Compact layouts repeat the application label immediately above each field.
             if ui.available_width() >= 335. {
-                form_row(ui, "SettingsApplication", |ui, _| {
-                    ui.label(text("SettingsExecutablePath"));
+                form_row(ui, "SettingsApplication", None, |ui, _| {
+                    ui.label(text("SettingsExecutablePath"))
                 });
                 ui.separator();
             }
@@ -605,7 +714,7 @@ fn tools(ui: &mut egui::Ui, values: &mut Settings) {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_owned();
-                form_row(ui, name, |ui, label| {
+                form_row(ui, name, Some("SettingsToolHelp"), |ui, label| {
                     crate::workspace_style::text_field(
                         ui,
                         egui::TextEdit::singleline(&mut path)
@@ -613,67 +722,67 @@ fn tools(ui: &mut egui::Ui, values: &mut Settings) {
                             .hint_text(text("SettingsAutoDetect"))
                             .char_limit(32767),
                     )
-                    .labelled_by(label);
+                    .labelled_by(label)
                 });
                 values.set(key, json!(path));
             }
         });
-    note(ui, "SettingsToolHelp");
     section(ui, "SettingsMergeTitle");
     let mut tool = merge_tool(values);
-    form_row(ui, "SettingsMergeMode", |ui, _| {
-        for (mode, key) in [
-            (0, "SettingsMergeModeGitDefault"),
-            (1, "SettingsMergeModeNamedTool"),
-            (2, "SettingsMergeModeCustomCommand"),
-        ] {
-            ui.radio_value(&mut tool.mode, mode, text(key));
-        }
+    form_row(ui, "SettingsMergeMode", Some("SettingsMergeHelp"), |ui, _| {
+        radios(
+            ui,
+            &mut tool.mode,
+            &[
+                (0, text("SettingsMergeModeGitDefault")),
+                (1, text("SettingsMergeModeNamedTool")),
+                (2, text("SettingsMergeModeCustomCommand")),
+            ],
+        )
     });
     if tool.mode == 1 {
-        form_row(ui, "SettingsMergeName", |ui, label| {
+        form_row(ui, "SettingsMergeName", Some("SettingsMergeNameHelp"), |ui, label| {
             crate::workspace_style::text_field(ui, egui::TextEdit::singleline(&mut tool.tool_name).desired_width(f32::INFINITY))
-                .labelled_by(label);
+                .labelled_by(label)
         });
-        form_row(ui, "SettingsMergeExecutable", |ui, label| {
+        form_row(ui, "SettingsMergeExecutable", Some("SettingsMergeNameHelp"), |ui, label| {
             crate::workspace_style::text_field(
                 ui,
                 egui::TextEdit::singleline(&mut tool.executable_path).desired_width(f32::INFINITY),
             )
-            .labelled_by(label);
+            .labelled_by(label)
         });
     } else if tool.mode == 2 {
-        form_row(ui, "SettingsMergeCommand", |ui, label| {
+        form_row(ui, "SettingsMergeCommand", Some("SettingsMergeCommandHelp"), |ui, label| {
             crate::workspace_style::text_field(
                 ui,
                 egui::TextEdit::multiline(&mut tool.command)
                     .desired_width(f32::INFINITY)
                     .desired_rows(3),
             )
-            .labelled_by(label);
+            .labelled_by(label)
         });
-        note(ui, "SettingsMergeCommandHelp");
     }
     values.set("ExternalMergeTool", serde_json::to_value(tool).unwrap());
 }
 
 fn updates(ui: &mut egui::Ui, values: &mut Settings) {
-    section(ui, "SettingsUpdateChannelGroup");
-    form_row(ui, "SettingsUpdateChannel", |ui, _| {
-        let mut channel = values.channel();
-        ui.horizontal_wrapped(|ui| {
-            for option in [shovel_core::updates::Channel::Beta, shovel_core::updates::Channel::Stable] {
-                ui.radio_value(&mut channel, option, option.label());
-            }
-        });
-        values.set_channel(channel);
+    use shovel_core::updates::Channel;
+    let mut channel = values.channel();
+    form_row(ui, "SettingsUpdateChannel", Some("RustUpdatesHelp"), |ui, label| {
+        choice(
+            ui,
+            label,
+            &mut channel,
+            &[Channel::Beta, Channel::Stable].map(|option| (option, option.label().to_owned())),
+        )
     });
-    note(ui, "RustUpdatesHelp");
-    section(ui, "SettingsUpdateChecks");
+    values.set_channel(channel);
     boolean(
         ui,
         values,
         "CheckUpdatesPeriodically",
         "SettingsPeriodicUpdates",
+        "SettingsPeriodicUpdatesTip",
     );
 }

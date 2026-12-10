@@ -245,25 +245,24 @@ impl Editor {
             }
         }
         crate::settings_ui::section(ui, "SettingsGlobalIdentity");
-        crate::settings_ui::note(ui, "SettingsIdentityHelp");
         ui.add_enabled_ui(!self.busy, |ui| {
-            crate::settings_ui::form_row(ui, "SettingsIdentityName", |ui, label| {
+            crate::settings_ui::form_row(ui, "SettingsIdentityName", Some("SettingsIdentityHelp"), |ui, label| {
                 crate::workspace_style::text_field(
                     ui,
                     egui::TextEdit::singleline(&mut self.name)
                         .desired_width(f32::INFINITY)
                         .char_limit(512),
                 )
-                .labelled_by(label);
+                .labelled_by(label)
             });
-            crate::settings_ui::form_row(ui, "SettingsIdentityEmail", |ui, label| {
+            crate::settings_ui::form_row(ui, "SettingsIdentityEmail", Some("SettingsIdentityHelp"), |ui, label| {
                 crate::workspace_style::text_field(
                     ui,
                     egui::TextEdit::singleline(&mut self.email)
                         .desired_width(f32::INFINITY)
                         .char_limit(512),
                 )
-                .labelled_by(label);
+                .labelled_by(label)
             });
         });
         ui.label(&self.status);

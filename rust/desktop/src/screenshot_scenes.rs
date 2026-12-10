@@ -55,6 +55,12 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "submodule-remove", size: WINDOW, build: submodule_remove },
     Scene { name: "reflog", size: WINDOW, build: reflog },
     Scene { name: "settings", size: WINDOW, build: settings },
+    Scene { name: "settings-history", size: WINDOW, build: settings_history },
+    Scene { name: "settings-diff", size: WINDOW, build: settings_diff },
+    Scene { name: "settings-git", size: WINDOW, build: settings_git },
+    Scene { name: "settings-identity", size: WINDOW, build: settings_identity },
+    Scene { name: "settings-tools", size: WINDOW, build: settings_tools },
+    Scene { name: "settings-updates", size: WINDOW, build: settings_updates },
     Scene { name: "activity", size: WINDOW, build: activity },
     Scene { name: "activity-user-empty", size: WINDOW, build: activity_user_empty },
     Scene { name: "activity-push-progress", size: WINDOW, build: activity_push_progress },
@@ -1417,6 +1423,36 @@ fn reflog(shot: &mut Shot) {
 
 pub(crate) fn settings(shot: &mut Shot) {
     menu(shot, "FileMenu", "SettingsMenu");
+}
+
+fn settings_history(shot: &mut Shot) {
+    settings(shot);
+    shot.click(&strings::text("SettingsPageHistory"));
+}
+
+fn settings_diff(shot: &mut Shot) {
+    settings(shot);
+    shot.click(&strings::text("SettingsPageDiff"));
+}
+
+fn settings_git(shot: &mut Shot) {
+    settings(shot);
+    shot.click(&strings::text("SettingsPageGit"));
+}
+
+fn settings_identity(shot: &mut Shot) {
+    settings(shot);
+    shot.click(&strings::text("SettingsPageIdentity"));
+}
+
+fn settings_tools(shot: &mut Shot) {
+    settings(shot);
+    shot.click(&strings::text("SettingsPageTools"));
+}
+
+fn settings_updates(shot: &mut Shot) {
+    settings(shot);
+    shot.click(&strings::text("SettingsPageUpdates"));
 }
 
 /// Automatic fetches of the open repository in Activity: one done, one that failed.

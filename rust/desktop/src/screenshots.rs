@@ -280,6 +280,11 @@ impl Shot {
     pub(crate) fn look(&mut self, variant: Variant) {
         self.app.settings.set("Appearance", serde_json::json!(u64::from(variant.light)));
         self.app.settings.set("UiScale", serde_json::json!(variant.scale));
+        // An open Settings draft previews its own theme; it follows the variant too.
+        if let Some(dialog) = &mut self.app.settings_dialog {
+            dialog.values.set("Appearance", serde_json::json!(u64::from(variant.light)));
+            dialog.values.set("UiScale", serde_json::json!(variant.scale));
+        }
         workspace_style::force_contrast(variant.contrast);
         theme(&self.ctx, &self.app.settings);
         ui_scale::set(&self.ctx, variant.scale);

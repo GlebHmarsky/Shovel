@@ -67,6 +67,14 @@ impl Settings {
     pub fn set_channel(&mut self, channel: Channel) {
         self.set("UpdateChannel", json!(channel.id()));
     }
+    /// A new profile (no settings file yet) starts on the channel of the package that
+    /// installed Shovel (`installed`), so the Stable installer starts on Stable. An existing
+    /// profile keeps its saved channel, or Beta ([`Self::normalize`]) if it never chose one.
+    pub fn settle_channel(&mut self, new_profile: bool, installed: Option<Channel>) {
+        if new_profile && let Some(channel) = installed {
+            self.set_channel(channel);
+        }
+    }
     pub fn ui_scale(&self) -> f64 {
         self.get("UiScale").and_then(Value::as_f64).unwrap_or(1.0)
     }
@@ -282,6 +290,10 @@ impl SettingsStore {
     pub fn path(&self) -> PathBuf {
         self.directory.join("settings.json")
     }
+    /// Whether the last [`Self::load`] found a settings file, so the profile is not new.
+    pub fn existed(&self) -> bool {
+        self.expected.is_some()
+    }
     pub fn load(&mut self) -> Result<Settings, SettingsError> {
         self.writable = false;
         self.expected = read_bounded(&self.path())?;
@@ -470,6 +482,26 @@ mod tests {
         settings.set_channel(Channel::Stable);
         settings.normalize();
         assert_eq!(settings.channel(), Channel::Stable);
+    }
+    #[test]
+    fn a_new_profile_takes_the_installed_channel_and_an_existing_one_keeps_its_own() {
+        let settle = |saved: &[u8], new_profile, installed| {
+            let mut settings = Settings::decode(saved).unwrap();
+            settings.settle_channel(new_profile, installed);
+            settings.channel()
+        };
+        let fresh = serde_json::to_vec(&Settings::default().values).unwrap();
+        assert_eq!(settle(&fresh, true, Some(Channel::Stable)), Channel::Stable);
+        assert_eq!(settle(&fresh, true, None), Channel::Beta);
+        // An existing profile that never chose stays on Beta, whichever package runs it.
+        let mut old = Settings::default().values;
+        old.remove("UpdateChannel");
+        let old = serde_json::to_vec(&old).unwrap();
+        assert_eq!(settle(&old, false, Some(Channel::Stable)), Channel::Beta);
+        let mut stable = Settings::default();
+        stable.set_channel(Channel::Stable);
+        let stable = serde_json::to_vec(&stable.values).unwrap();
+        assert_eq!(settle(&stable, false, Some(Channel::Beta)), Channel::Stable);
     }
     #[test]
     fn untouched_fetch_interval_moves_to_five_minutes_once() {

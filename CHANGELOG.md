@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.92.4 - 2026-12-10
+
+- Settings explain each option in a tooltip when you point at it, instead of paragraphs of grey text, and leave more room between settings so each one reads as its own.
+- Quick choices are dropdowns: Color theme, Local Changes files (the same items and icons as the Local Changes menu), Diff default layout, update channel, and how often to fetch automatically (1 minute to 1 hour).
+- Save comes before Cancel in Settings, as in every other Shovel form, and slider tracks stand out from the page in Dark and Light.
+- History → Commit description shows the same icon History draws. Author pictures: the server address field sits under "From the repository's server" and works for any host, not only Gitea.
+- A new installation from the Shovel Stable installer starts on Shovel Stable, and one from the Beta installer on Shovel Beta. An existing installation keeps its channel.
+
 ## Rust 0.92.3 - 2026-12-09
 
 - Commit message hints offer changed files by name only, without folders or extension: `Source/Game/PlayerController.cpp` is suggested as `PlayerController`, and `Foo.cpp` with `Foo.h` as one `Foo`.

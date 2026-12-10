@@ -23,7 +23,7 @@ Source: the owner's [change list](https://claude.ai/artifact/YSV155XMQJTUr1VdT5K
 
 ## Parked
 
-C18 drafts flag in Settings and C19 Settings cleanup ([settings.md](settings.md)): only after the owner's Settings discussion.
+C18 and C19 are now part of the Settings plan in [settings.md](settings.md) (S1–S3).
 
 ## Files shared within a batch
 

@@ -86,4 +86,4 @@ Shovel is a free, open-source (MIT) Git client for Windows 10/11. Its layout is 
 ## Settings and updates
 
 - Settings categories: Appearance (Light/Dark, accent, scale 70–200%, commit layout), History and avatars, Diff, Git, Git identity, Tools, Updates.
-- Updates: Shovel checks its channel (Beta or Stable) at startup and hourly. **Update Shovel** downloads, verifies and restarts only after you approve, and waits for running work first.
+- Updates: Shovel checks its channel (Beta or Stable) at startup and hourly. A new profile starts on the channel of the package that installed it (the Stable installer on Stable); an existing profile keeps its choice whichever package later installs over it. **Update Shovel** downloads, verifies and restarts only after you approve, and waits for running work first.

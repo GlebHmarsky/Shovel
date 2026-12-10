@@ -1070,6 +1070,9 @@ mod conflict_tests;
 mod diff_pane;
 #[path = "commit_draft.rs"]
 mod draft;
+/// The Local Changes file-view choice, shared with Settings.
+pub(crate) use file_filter::mode_item as file_view_item;
+pub(crate) use file_tree::ViewMode as FileViewMode;
 #[path = "commit_file_filter.rs"]
 mod file_filter;
 #[path = "commit_file_list.rs"]

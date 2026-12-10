@@ -386,7 +386,7 @@ fn hover_fill(ui: &egui::Ui, response: &egui::Response, open: bool, p: &Palette)
 }
 
 /// One mode in the dropdown: a check on the current one, the mode's icon, its name.
-fn mode_item(ui: &mut egui::Ui, mode: ViewMode, name: &str, selected: bool, widest: f32) -> egui::Response {
+pub(crate) fn mode_item(ui: &mut egui::Ui, mode: ViewMode, name: &str, selected: bool, widest: f32) -> egui::Response {
     let height = ui.spacing().interact_size.y.max(22.);
     // Sized to the longest name; the menu shrinks around it.
     let width = widest + 58.;

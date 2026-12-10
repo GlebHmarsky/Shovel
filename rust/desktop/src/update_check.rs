@@ -147,9 +147,9 @@ pub(super) fn discover(
     })
 }
 
-fn installed_cache_for_check(executable: &Path) -> Option<PathBuf> {
-    use windows_sys::Win32::Storage::FileSystem::{FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS};
-
+/// The Shovel package `executable` was installed from: its Velopack root, locations and
+/// manifest. Only reads existing files; a portable or foreign build gives `None`.
+fn installed_package(executable: &Path) -> Option<(PathBuf, velopack::locator::VelopackLocatorConfig, velopack::bundle::Manifest)> {
     let directory = executable.parent()?;
     let root = if directory.join("Update.exe").is_file() {
         directory
@@ -173,14 +173,24 @@ fn installed_cache_for_check(executable: &Path) -> Option<PathBuf> {
         .take(MAX_MANIFEST + 1)
         .read_to_string(&mut manifest)
         .ok()?;
-    if manifest.len() as u64 > MAX_MANIFEST
-        || velopack::bundle::read_manifest_from_string(&manifest)
-            .ok()?
-            .id
-            != updates::PRODUCT
-    {
+    if manifest.len() as u64 > MAX_MANIFEST {
         return None;
     }
+    let manifest = velopack::bundle::read_manifest_from_string(&manifest).ok()?;
+    (manifest.id == updates::PRODUCT).then(|| (root.to_path_buf(), config, manifest))
+}
+
+/// The update channel of the package this copy of Shovel was installed from, for a profile
+/// that has never chosen one.
+pub(crate) fn installed_channel() -> Option<Channel> {
+    let (_, _, manifest) = installed_package(&std::env::current_exe().ok()?)?;
+    [Channel::Beta, Channel::Stable].into_iter().find(|channel| channel.id() == manifest.channel)
+}
+
+fn installed_cache_for_check(executable: &Path) -> Option<PathBuf> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS};
+    let (root, config, _) = installed_package(executable)?;
+    let root = root.as_path();
 
     // Velopack's locator can create a probe file and copy an updater to
     // LocalAppData. Discovery only opens existing paths.
