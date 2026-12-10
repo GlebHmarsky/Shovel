@@ -87,7 +87,10 @@ pub(crate) fn header(ui: &mut egui::Ui, commit: &Commit, parents: &[Commit], wor
     }
     ui.add_space(ROW_GAP);
     labelled(ui, column, &captions[1], |ui| {
-        ui.add(egui::Label::new(RichText::new(&commit.hash).monospace().size(type_scale::DETAILS).color(p.text)).selectable(true));
+        let sha = ui.add(egui::Label::new(RichText::new(&commit.hash).monospace().size(type_scale::DETAILS).color(p.text)).selectable(true));
+        // A bare hash is no name for a screen reader: say the caption first.
+        let spoken = format!("{} {}", captions[1], commit.hash);
+        ui.ctx().accesskit_node_builder(sha.id, |node| node.set_label(spoken));
     });
     let mut jump = None;
     labelled(ui, column, &captions[2], |ui| {

@@ -84,7 +84,7 @@ fn commit_layout_setting_switches_sidebar_view_and_preserves_the_commit_editor()
     let save_layout = |app: &mut Workspace, key: &str| {
         until(app, &ctx, |app| !app.saving && !app.preferences_dirty);
         app.settings_dialog = Some(settings_ui::Dialog::new(&app.settings));
-        for key in [key, "SettingsSave"] {
+        for key in ["SettingsPageLocalChanges", key, "SettingsSave"] {
             sidebar_click(&ctx, app, &strings::text(key), egui::PointerButton::Primary);
         }
         until(app, &ctx, |app| {

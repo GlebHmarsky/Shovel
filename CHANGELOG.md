@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.92.7 - 2026-12-10
+
+- Screen readers read the commit SHA in History details as "SHA" followed by the hash, not the bare hash.
+
 ## Rust 0.92.6 - 2026-12-10
 
 - Repository settings: right-click a repository tab, or choose Repository → Repository settings…, to change settings for that repository only. Its title names the repository, so you always know which settings you are changing.

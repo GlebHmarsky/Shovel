@@ -214,7 +214,7 @@ fn history_cherry_pick_opens_review_and_can_apply_without_committing() {
     let mut app = fixture.workspace();
     app.open(fixture.root.clone(), &ctx);
     crate::history_view::tests::wait(&mut app, &ctx);
-    let commit_row = visible_label(&ctx, &mut app, |_, label| label.contains(source.trim())).unwrap();
+    let commit_row = visible_label(&ctx, &mut app, |node, label| node.role() == egui::Role::Button && label.contains(source.trim())).unwrap();
     sidebar_click(&ctx, &mut app, &commit_row, egui::PointerButton::Secondary);
     let cherry_pick = strings::text("HistoryCherryPick");
     sidebar_click(&ctx, &mut app, &cherry_pick, egui::PointerButton::Primary);
