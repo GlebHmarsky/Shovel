@@ -335,17 +335,22 @@ impl Workspace {
                                         (Some(run), Some(local)) => Some(format!("{run} · {local}")),
                                         (run, local) => run.or(local),
                                     };
+                                    let snapshot = tab
+                                        .history
+                                        .as_ref()
+                                        .map(|h| &h.snapshot)
+                                        .or_else(|| tab.view.preview.as_ref().map(|(s, _)| s));
                                     header_status::Idle {
                                         name,
                                         root,
-                                        branch: tab
-                                            .history
-                                            .as_ref()
-                                            .map(|h| &h.snapshot)
-                                            .or_else(|| tab.view.preview.as_ref().map(|(s, _)| s))
+                                        branch: snapshot
                                             .and_then(|snapshot| snapshot.branch.as_deref())
                                             .map(|real| renamed.as_deref().unwrap_or(real))
                                             .unwrap_or_default(),
+                                        // No branch, but a commit: a detached HEAD.
+                                        detached: snapshot
+                                            .filter(|snapshot| snapshot.branch.is_none())
+                                            .and_then(|snapshot| snapshot.head.as_deref()),
                                         last,
                                     }
                                 });

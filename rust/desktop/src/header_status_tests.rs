@@ -205,7 +205,7 @@ fn only_the_name_line_rolls_and_long_context_truncates_inside_the_frame() {
     let pull = Busy { id: 1, title: "Pull".into(), context: vec![context.clone()], bar: Bar::Shown, fraction: Some(0.5), ..Default::default() };
     let frame = |time: f64, busy: Option<Busy>| {
         ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
-            let idle = Idle { name: "lighthouse", root: "C:/lighthouse", branch: "main", last: None };
+            let idle = Idle { name: "lighthouse", root: "C:/lighthouse", branch: "main", detached: None, last: None };
             let header = Header { owner: Some(Path::new("lighthouse")), busy: busy.clone(), housekeeping: false, hover: None, idle: Some(idle) };
             show(ui, 220., 8., header, &Palette::for_mode(true));
         })

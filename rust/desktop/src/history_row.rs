@@ -77,6 +77,8 @@ const BRANCH_MARK: f32 = 13.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum RefKind {
+    /// HEAD on no branch: the first label of the checked-out commit's row.
+    Detached,
     Current,
     Local,
     Remote,
@@ -165,6 +167,41 @@ fn tag_colors(dark: bool) -> (Color32, Color32) {
     }
 }
 
+/// Width of the point on a Detached label's left end, aimed at the ringed commit dot.
+pub(crate) const DETACHED_POINT: f32 = 6.;
+
+/// Amber, unlike the green branch, red remote, violet tag and gray stash labels: HEAD is on
+/// no branch.
+pub(crate) fn detached_colors(dark: bool) -> (Color32, Color32) {
+    if dark {
+        (Color32::from_rgb(0xF2, 0xC9, 0x6B), Color32::from_rgb(0x4A, 0x37, 0x10))
+    } else {
+        (Color32::from_rgb(0x7A, 0x50, 0x00), Color32::from_rgb(0xFB, 0xEE, 0xCC))
+    }
+}
+
+/// A Detached label's outline: rounded on the right like every label, its left end a point.
+pub(crate) fn paint_pointed_label(painter: &egui::Painter, badge: Rect, fill: Option<Color32>, stroke: Color32) {
+    // The stroke centred half a point in, as the other labels' inside strokes are.
+    let r = badge.shrink(0.5);
+    let corner = f32::from(radius::SMALL) - 0.5;
+    let mut points = vec![
+        egui::pos2(r.left(), r.center().y),
+        egui::pos2(r.left() + DETACHED_POINT, r.top()),
+    ];
+    for (center, from) in [
+        (egui::pos2(r.right() - corner, r.top() + corner), -90f32),
+        (egui::pos2(r.right() - corner, r.bottom() - corner), 0.),
+    ] {
+        for step in 0..=4 {
+            let angle = (from + 22.5 * step as f32).to_radians();
+            points.push(center + corner * egui::vec2(angle.cos(), angle.sin()));
+        }
+    }
+    points.push(egui::pos2(r.left() + DETACHED_POINT, r.bottom()));
+    painter.add(egui::Shape::convex_polygon(points, fill.unwrap_or(Color32::TRANSPARENT), Stroke::new(1., stroke)));
+}
+
 /// Ref label text centred in its chip: across by width, down by the capital height, so
 /// labels with and without descenders sit on one line and never touch the border.
 fn label_text(ui: &Ui, chip: Rect, label: &str, font: FontId, color: Color32) {
@@ -225,6 +262,9 @@ pub(super) struct Style<'a> {
     pub incoming: bool,
     /// The checked-out branch (`refs/heads/…`): its label is listed first.
     pub current_ref: Option<&'a str>,
+    /// The checked-out commit: its dot is ringed, and with no current branch it is labelled
+    /// Detached.
+    pub head: Option<&'a str>,
     /// Settings → History → Commit description in list: the body inline instead of a ↩ marker.
     pub inline_description: bool,
     pub current_lane_color: Option<usize>,
@@ -297,6 +337,12 @@ fn graph(ui: &Ui, entry: &Entry, rect: Rect, p: &Palette, foreground: Color32, l
         );
     }
     let color = lane_color(entry.graph.color);
+    if style.head == Some(entry.commit.hash.as_str()) {
+        // "You are here": a ring around the checked-out commit, white in Dark and the row's
+        // text color in Light (white on a selected row there too).
+        let ring = if ui.visuals().dark_mode && !p.high_contrast { Color32::WHITE } else { foreground };
+        painter.circle_stroke(center, 6.3, Stroke::new(1.6, ring));
+    }
     if entry.graph.is_stash() {
         painter.circle_filled(center, 3.3, stash_color);
     } else if entry.graph.is_merge {
@@ -460,20 +506,22 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
         incoming,
         refs_right,
         current_ref,
+        head,
         inline_description,
         ..
     } = style;
+    let detached = (current_ref.is_none() && head == Some(entry.commit.hash.as_str()))
+        .then(|| strings::text("HistoryDetached"));
     let graph_width = lanes as f32 * 16.;
     let width = ui.available_width().max(graph_width + 599.);
     let sense = if provisional { egui::Sense::hover() } else { egui::Sense::click() };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), sense);
     let c = &entry.commit;
     let committed = crate::dates::local(ui.ctx(), &c.committed);
-    let refs = entry
-        .references
+    let refs = detached
         .iter()
-        .filter(|r| visible_ref(&r.name))
-        .map(|r| r.name.as_str())
+        .map(String::as_str)
+        .chain(entry.references.iter().filter(|r| visible_ref(&r.name)).map(|r| r.name.as_str()))
         .collect::<Vec<_>>()
         .join(", ");
     let empty_subject = c
@@ -588,7 +636,10 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
     );
     // Whole labels only, at most 40% of the row; what does not fit becomes one +N chip.
     let budget = subject.width() * 0.4;
-    let labels = ref_labels(&entry.references, current_ref);
+    let mut labels = ref_labels(&entry.references, current_ref);
+    if let Some(name) = &detached {
+        labels.insert(0, RefLabel { kind: RefKind::Detached, name, remote: None, drawn: false });
+    }
     let body_font = font;
     let font = FontId::proportional(type_scale::SMALL);
     let chip_width = |label: &RefLabel| {
@@ -596,6 +647,7 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
         text + 12.
             + if matches!(label.kind, RefKind::Current | RefKind::Local) { BRANCH_MARK } else { 0. }
             + if label.kind == RefKind::Tag { TAG_ICON } else { 0. }
+            + if label.kind == RefKind::Detached { DETACHED_POINT } else { 0. }
     };
     let more_width = |hidden: usize| {
         ui.painter().layout_no_wrap(format!("+{hidden}"), font.clone(), fg).size().x + 12.
@@ -641,20 +693,26 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
                     let (text, fill) = tag_colors(ui.visuals().dark_mode);
                     (text, Some(fill))
                 }
+                RefKind::Detached => {
+                    let (text, fill) = detached_colors(ui.visuals().dark_mode);
+                    (text, Some(fill))
+                }
                 RefKind::Other => (fg, None),
             }
         };
         let badge = Rect::from_min_size(egui::pos2(x, rect.top() + 3.), egui::vec2(width, 17.));
-        if let Some(bg) = badge_bg {
-            ui.painter().rect_filled(badge, f32::from(radius::SMALL), bg);
-        }
-        ui.painter().rect_stroke(
-            badge,
-            f32::from(radius::SMALL),
-            Stroke::new(1., badge_bg.map_or(secondary, |_| badge_fg)),
-            egui::StrokeKind::Inside,
-        );
+        let outline = badge_bg.map_or(secondary, |_| badge_fg);
         let mut text_rect = badge;
+        if label.kind == RefKind::Detached {
+            // Its point aims left, at the ringed commit dot.
+            paint_pointed_label(ui.painter(), badge, badge_bg, outline);
+            text_rect.min.x += DETACHED_POINT;
+        } else {
+            if let Some(bg) = badge_bg {
+                ui.painter().rect_filled(badge, f32::from(radius::SMALL), bg);
+            }
+            ui.painter().rect_stroke(badge, f32::from(radius::SMALL), Stroke::new(1., outline), egui::StrokeKind::Inside);
+        }
         if label.kind == RefKind::Tag && badge.width() > TAG_ICON + 8. {
             text_rect.min.x += TAG_ICON;
             tag_icon(ui, badge, badge_fg, badge_bg.is_some());
@@ -932,6 +990,7 @@ mod tests {
                     peer: false,
                     incoming: false,
                     current_ref: None,
+                    head: None,
                     inline_description: false,
                     current_lane_color: None,
                     refs_right: false,
@@ -1015,6 +1074,7 @@ mod tests {
                 peer: false,
                 incoming: false,
                 current_ref: Some("refs/heads/work"),
+                head: None,
                 inline_description: false,
                 current_lane_color: None,
                 refs_right: false,
@@ -1048,6 +1108,51 @@ mod tests {
     }
 
     #[test]
+    fn the_checked_out_commit_is_ringed_and_a_detached_one_is_labelled_first() {
+        let mut entry = entry();
+        entry.references = vec![reference("refs/heads/work", None)];
+        let ctx = egui::Context::default();
+        crate::workspace_style::install_icon_font(&ctx);
+        let palette = Palette::for_mode(true);
+        for (current, head, detached) in [
+            (None, Some(entry.commit.hash.clone()), true),
+            (Some("refs/heads/work"), Some(entry.commit.hash.clone()), false),
+            (None, Some("f".repeat(40)), false),
+        ] {
+            let out = ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(900.);
+                show(ui, &entry, 1, Style {
+                    list_focused: false,
+                    worktree: std::path::Path::new(""),
+                    selected: false,
+                    peer: false,
+                    incoming: false,
+                    current_ref: current,
+                    head: head.as_deref(),
+                    inline_description: false,
+                    current_lane_color: None,
+                    refs_right: false,
+                }, &palette);
+            });
+            let rings = out.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Circle(c) if (c.radius - 6.3).abs() < 0.01 && c.stroke.color == Color32::WHITE)).count();
+            let text_left = |wanted: &str| out.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == wanted => Some(text.pos.x),
+                _ => None,
+            });
+            let pointed = out.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Path(path) if path.closed && path.points.len() == 13));
+            let (label, branch) = (text_left(&strings::text("HistoryDetached")), text_left("work"));
+            out.drop_without_applying_deltas();
+            let here = head.as_deref() == Some(entry.commit.hash.as_str());
+            assert_eq!(rings, usize::from(here), "ring only on the checked-out commit");
+            assert_eq!(label.is_some(), detached, "Detached only with no current branch");
+            assert_eq!(pointed, detached, "the Detached label is the pointed one");
+            if let (Some(label), Some(branch)) = (label, branch) {
+                assert!(label < branch, "Detached comes before the branch labels");
+            }
+        }
+    }
+
+    #[test]
     fn crowded_rows_keep_whole_labels_and_collapse_the_rest() {
         let mut entry = entry();
         entry.references = (0..12).map(|i| reference(&format!("refs/heads/feature/long-name-{i}"), None)).collect();
@@ -1062,6 +1167,7 @@ mod tests {
                 peer: false,
                 incoming: false,
                 current_ref: None,
+                head: None,
                 inline_description: false,
                 current_lane_color: None,
                 refs_right: false,
@@ -1104,6 +1210,7 @@ mod tests {
                     peer: false,
                     incoming: false,
                     current_ref: None,
+                    head: None,
                     inline_description: inline,
                     current_lane_color: None,
                     refs_right: false,
@@ -1209,6 +1316,7 @@ mod tests {
                         peer: false,
                         incoming: false,
                         current_ref: None,
+                        head: None,
                         inline_description: false,
                         current_lane_color: None,
                         refs_right: false,
@@ -1238,6 +1346,7 @@ mod tests {
                         peer: false,
                         incoming: true,
                         current_ref: None,
+                        head: None,
                         inline_description: false,
                         current_lane_color: None,
                         refs_right: false,
@@ -1278,6 +1387,7 @@ mod tests {
                     peer: false,
                     incoming: true,
                     current_ref: None,
+                    head: None,
                     inline_description: false,
                     current_lane_color: None,
                     refs_right: false,
@@ -1368,6 +1478,7 @@ mod tests {
                         peer: true,
                         incoming: true,
                         current_ref: None,
+                        head: None,
                         inline_description: false,
                         current_lane_color: None,
                         refs_right: false,

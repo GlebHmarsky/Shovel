@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.93.0 - 2026-12-11
+
+- History rings the checked-out commit's dot, so you can see where you are on any branch.
+- On a detached HEAD (a commit checked out, not a branch), that commit's row also leads with an amber "Detached" label pointing at the ring. The header's second line shows the same label and the commit's short SHA where the branch name would be. Hover it for what a detached HEAD means.
+
 ## Rust 0.92.8 - 2026-12-11
 
 - When another program has a file open (a level open in a game editor, say) and Pull, Sync or their rebase needs to replace it, Shovel asks "Couldn't write <file>, another program may be using it. Try again?". Close the file there and choose Yes: Git carries on where it was. Git waits until you answer.

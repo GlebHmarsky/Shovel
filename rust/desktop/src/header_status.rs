@@ -554,6 +554,8 @@ pub struct Idle<'a> {
     pub name: &'a str,
     pub root: &'a str,
     pub branch: &'a str,
+    /// The checked-out commit when HEAD is on no branch: shown, short, in the branch's place.
+    pub detached: Option<&'a str>,
     /// The last operation's summary, shown in the repository tooltip.
     pub last: Option<String>,
 }
@@ -612,6 +614,7 @@ pub fn show(ui: &mut egui::Ui, width: f32, reach: f32, header: Header<'_>, palet
     // A waiting request takes the branch's place in its fixed slot; nothing else moves.
     match (view.busy.as_ref().and_then(|busy| busy.waiting.as_deref()), &idle) {
         (Some(waiting), _) => show_waiting(ui, branch_rect, waiting, palette),
+        (None, Some(Idle { detached: Some(head), .. })) => show_detached(ui, branch_rect, head, palette),
         (None, Some(idle)) => show_branch(ui, branch_rect, idle.branch, palette),
         (None, None) => {}
     }
@@ -722,6 +725,43 @@ fn show_branch(ui: &mut egui::Ui, rect: egui::Rect, branch: &str, palette: &Pale
             .layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
     )
     .add(egui::Label::new(RichText::new(branch).size(14.)).truncate());
+}
+
+/// The branch line on a detached HEAD: History's pointed Detached label, then the commit's
+/// short hash, centred together.
+fn show_detached(ui: &mut egui::Ui, rect: egui::Rect, head: &str, palette: &Palette) {
+    use crate::history_row::{DETACHED_POINT, detached_colors, paint_pointed_label};
+    let short = &head[..head.len().min(8)];
+    let label = crate::strings::text("HistoryDetached");
+    let chip_font = egui::FontId::proportional(crate::workspace_style::type_scale::SMALL);
+    let hash_font = egui::FontId::monospace(13.);
+    let painter = ui.painter();
+    let (text_color, fill) = if palette.high_contrast {
+        (palette.text, None)
+    } else {
+        let (text, fill) = detached_colors(ui.visuals().dark_mode);
+        (text, Some(fill))
+    };
+    let chip_text = painter.layout_no_wrap(label.clone(), chip_font, text_color);
+    let hash = painter.layout_no_wrap(short.to_owned(), hash_font, palette.text);
+    let chip_width = chip_text.size().x + 12. + DETACHED_POINT;
+    let gap = 6.;
+    let left = rect.center().x - (chip_width + gap + hash.size().x) / 2.;
+    let chip = egui::Rect::from_center_size(
+        egui::pos2(left + chip_width / 2., rect.center().y),
+        egui::vec2(chip_width, 17f32.min(rect.height() + 2.)),
+    );
+    paint_pointed_label(painter, chip, fill, text_color);
+    let text_left = chip.left() + DETACHED_POINT + (chip_width - DETACHED_POINT - chip_text.size().x) / 2.;
+    painter.galley(egui::pos2(text_left, chip.center().y - chip_text.size().y / 2.), chip_text, text_color);
+    let hash_pos = egui::pos2(chip.right() + gap, rect.center().y - hash.size().y / 2.);
+    let hash_rect = egui::Rect::from_min_size(hash_pos, hash.size());
+    painter.galley(hash_pos, hash, palette.text);
+    // One name for screen readers and the tooltip: "Detached HEAD: 1a2b3c4d".
+    let spoken = crate::strings::format("DetachedHead", &[short]);
+    let response = ui.interact(rect.intersect(chip.union(hash_rect)), ui.scope_id().with("header-detached"), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
+    response.on_hover_text(crate::strings::text("HeaderDetachedHelp"));
 }
 
 /// The second line while a request waits: muted, centred, cut to the width, in the branch's slot.

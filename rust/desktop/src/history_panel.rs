@@ -121,6 +121,8 @@ impl Workspace {
                 let current_ref = ref_overlay
                     .branch(tab.history.as_ref().and_then(|history| history.snapshot.branch.as_deref()))
                     .map(|branch| format!("refs/heads/{branch}"));
+                // The checked-out commit, ringed in History; labelled Detached without a branch.
+                let head = tab.history.as_ref().and_then(|history| history.snapshot.head.clone());
                 let inline_description = self
                     .settings
                     .get("CommitDescriptionInList")
@@ -173,6 +175,7 @@ impl Workspace {
                                         worktree: &tab.path,
                                         incoming: tab.divergence.is_incoming(&entry.commit.hash),
                                         current_ref: current_ref.as_deref(),
+                                        head: head.as_deref(),
                                         inline_description,
                                         current_lane_color: tab.view.current_lane_color,
                                     },
@@ -270,6 +273,7 @@ impl Workspace {
                                         worktree: &tab.path,
                                         incoming: tab.divergence.is_incoming(&entry.commit.hash),
                                         current_ref: current_ref.as_deref(),
+                                        head: head.as_deref(),
                                         inline_description,
                                         current_lane_color: tab.view.current_lane_color,
                                     },
@@ -299,6 +303,7 @@ impl Workspace {
                                 worktree: &tab.path,
                                 incoming: tab.divergence.is_incoming(&entry.commit.hash),
                                 current_ref: current_ref.as_deref(),
+                                head: head.as_deref(),
                                 inline_description,
                                 current_lane_color: None,
                             };

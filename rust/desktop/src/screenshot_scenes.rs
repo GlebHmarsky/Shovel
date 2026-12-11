@@ -36,6 +36,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "sidebar-remote-menu", size: WINDOW, build: sidebar_remote_menu },
     Scene { name: "sidebar-worktrees-menu", size: WINDOW, build: sidebar_worktrees_menu },
     Scene { name: "history-sync-labels", size: WINDOW, build: history_sync_labels },
+    Scene { name: "history-detached", size: WINDOW, build: history_detached },
     Scene { name: "sync-in-sync", size: WINDOW, build: sync_in_sync },
     Scene { name: "sync-ahead-behind", size: WINDOW, build: sync_ahead_behind },
     Scene { name: "sync-no-upstream", size: WINDOW, build: sync_no_upstream },
@@ -665,6 +666,16 @@ fn history_sync_labels(shot: &mut Shot) {
     repo.git(&["switch", "--quiet", "feature/dashboard"]);
     repo.commit(GRACE, "Dashboard: show beacon health", &[("src/dashboard.rs", b"pub fn draw() { health() }\nfn health() {}\n")]);
     repo.git(&["switch", "--quiet", "main"]);
+    open(shot, repo);
+    select(shot, "Merge branch 'fix/timeout'");
+}
+
+/// A detached HEAD: the header names the commit, and its History row has a ringed dot and the
+/// pointed Detached label, with another row selected.
+fn history_detached(shot: &mut Shot) {
+    let repo = Repo::tracked();
+    let head = repo.git(&["rev-parse", "main~2"]);
+    repo.git(&["switch", "--quiet", "--detach", head.trim()]);
     open(shot, repo);
     select(shot, "Merge branch 'fix/timeout'");
 }

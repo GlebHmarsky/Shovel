@@ -164,6 +164,8 @@
   "NotInspected": "Not inspected",
   "UnbornHead": "Branch: {0} — no commits yet",
   "DetachedHead": "Detached HEAD: {0}",
+  "HistoryDetached": "Detached",
+  "HeaderDetachedHelp": "Detached HEAD: you checked out this commit, not a branch. Commits made here belong to no branch until you create one.",
   "BranchHead": "Branch: {0}",
   "NoSequence": "No interrupted Git sequence detected. Working-tree changes have not been checked.",
   "SequenceDetected": "Operation in progress: {0}. Resolve and stage files in Local Changes, then use the recovery controls in the sidebar or Repository menu. Unrecognized operations require your existing Git tools.",
