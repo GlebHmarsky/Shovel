@@ -38,6 +38,10 @@ pub enum Kind {
     Secret,
     Confirmation,
     Information,
+    /// Git for Windows could not delete, replace or rename a file that another program holds
+    /// open, and asks through `GIT_ASK_YESNO` whether to try again ([`file_in_use`]). Git waits
+    /// for the answer, so this prompt has no time limit and does not count toward the limit.
+    FileInUse,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -57,6 +61,23 @@ pub struct Session {
     stop: Cancellation,
     worker: Option<thread::JoinHandle<()>>,
     failure: Arc<Mutex<Option<Failure>>>,
+    declined: Arc<Mutex<Option<String>>>,
+}
+/// The file Git for Windows could not write, from the question `compat/mingw.c` asks through
+/// `GIT_ASK_YESNO` after its own short retries: "Unlink of file '%s' failed. Should I try
+/// again?", the same for "Deletion of directory '%s'", and "Rename from '%s' to '%s'" (the
+/// destination is named: Git replaces a file another program has open). Exit code 0 is yes.
+pub fn file_in_use(question: &str) -> Option<&str> {
+    let rest = question.strip_suffix("' failed. Should I try again?")?;
+    if let Some(path) = rest
+        .strip_prefix("Unlink of file '")
+        .or_else(|| rest.strip_prefix("Deletion of directory '"))
+    {
+        return Some(path);
+    }
+    rest.strip_prefix("Rename from '")?
+        .rsplit_once("' to '")
+        .map(|(_, to)| to)
 }
 fn unavailable() -> io::Error {
     io::Error::other("authentication unavailable")
@@ -301,6 +322,7 @@ impl Session {
         let secret = nonce.iter().map(|b| format!("{b:02X}")).collect::<String>();
         let stop = Cancellation::default();
         let failure = Arc::new(Mutex::new(None));
+        let declined = Arc::new(Mutex::new(None));
         let environment = [
             ("GIT_ASKPASS", Some(helper.as_os_str().to_owned())),
             ("SSH_ASKPASS", Some(helper.as_os_str().to_owned())),
@@ -309,14 +331,25 @@ impl Session {
             (PIPE_VARIABLE, Some(name.into())),
             (TOKEN_VARIABLE, Some(secret.into())),
             (SERVER_VARIABLE, Some(std::process::id().to_string().into())),
+            // Git for Windows asks it whether to retry a file another program holds open;
+            // without it and without a terminal Git answers no at once.
+            ("GIT_ASK_YESNO", Some(helper.as_os_str().to_owned())),
         ]
         .into_iter()
         .map(|(key, value)| (key.into(), value))
         .collect();
         let worker_stop = stop.clone();
         let worker_failure = failure.clone();
+        let worker_declined = declined.clone();
         let worker = thread::spawn(move || {
-            let result = serve(pipe, &nonce, prompt, &worker_stop, timeout, &worker_failure);
+            let result = serve(
+                pipe,
+                &nonce,
+                prompt,
+                &worker_stop,
+                timeout,
+                (&worker_failure, &worker_declined),
+            );
             if !worker_stop.is_cancelled()
                 && let Err(error) = result
             {
@@ -336,10 +369,15 @@ impl Session {
             stop,
             worker: Some(worker),
             failure,
+            declined,
         })
     }
     pub fn failure(&self) -> Option<Failure> {
         *self.failure.lock().unwrap()
+    }
+    /// The file the user last chose not to retry ([`Kind::FileInUse`]): Git stopped there.
+    pub fn declined_file(&self) -> Option<String> {
+        self.declined.lock().unwrap().clone()
     }
 }
 impl Drop for Session {
@@ -356,15 +394,12 @@ fn serve(
     prompt: PromptHandler,
     stop: &Cancellation,
     timeout: Duration,
-    failure: &Mutex<Option<Failure>>,
+    (failure, declined): (&Mutex<Option<Failure>>, &Mutex<Option<String>>),
 ) -> io::Result<()> {
     let handle = pipe.as_raw_handle();
-    for count in 0..=16 {
+    let mut count = 0;
+    loop {
         connect(handle, stop)?;
-        if count == 16 {
-            *failure.lock().unwrap() = Some(Failure::PromptLimit);
-            return Err(unavailable());
-        }
         let deadline = Instant::now() + timeout;
         let received = read_frame(handle, 32, stop, deadline)?;
         if received.len() != 32 || !bool::from(received.as_slice().ct_eq(nonce)) {
@@ -375,9 +410,24 @@ fn serve(
             Some(0) => Kind::Secret,
             Some(1) => Kind::Confirmation,
             Some(2) => Kind::Information,
+            Some(3) => Kind::FileInUse,
             _ => return Err(unavailable()),
         };
         let message = String::from_utf8(request[1..].to_vec()).map_err(|_| unavailable())?;
+        // Git asks again after each yes until the file is free, so a retry question is not
+        // counted; anything else is, and the limit ends a helper that asks forever.
+        if kind == Kind::FileInUse {
+            if file_in_use(&message).is_none() {
+                return Err(unavailable());
+            }
+        } else if count == 16 {
+            *failure.lock().unwrap() = Some(Failure::PromptLimit);
+            return Err(unavailable());
+        } else {
+            count += 1;
+        }
+        let path = file_in_use(&message).map(str::to_owned);
+        let waits = kind == Kind::FileInUse;
         let (tx, rx) = mpsc::channel();
         let closed = Cancellation::default();
         prompt(Prompt {
@@ -388,7 +438,7 @@ fn serve(
         });
         let result = (|| {
             loop {
-                if stop.is_cancelled() || Instant::now() >= deadline {
+                if stop.is_cancelled() || (!waits && Instant::now() >= deadline) {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
                 let mut available = 0;
@@ -413,6 +463,12 @@ fn serve(
                 }
                 match rx.try_recv() {
                     Ok(answer) => {
+                        // The user may have taken a while over a retry question.
+                        let deadline = if waits { Instant::now() + timeout } else { deadline };
+                        if waits {
+                            *declined.lock().unwrap() =
+                                if answer.is_none() { path.clone() } else { None };
+                        }
                         if let Some(answer) = answer {
                             if answer.len() > MAX_ANSWER
                                 || answer.iter().any(|b| matches!(b, 0 | 10 | 13))
@@ -440,7 +496,6 @@ fn serve(
         result?;
         unsafe { DisconnectNamedPipe(handle) };
     }
-    Ok(())
 }
 pub fn client_from_environment(message: &str) -> io::Result<Secret> {
     let name = std::env::var(PIPE_VARIABLE).map_err(|_| unavailable())?;
@@ -450,6 +505,7 @@ pub fn client_from_environment(message: &str) -> io::Result<Secret> {
         .parse::<u32>()
         .map_err(|_| unavailable())?;
     let kind = match std::env::var("SSH_ASKPASS_PROMPT").as_deref() {
+        _ if file_in_use(message).is_some() => Kind::FileInUse,
         Ok("confirm") => Kind::Confirmation,
         Ok("none") => Kind::Information,
         _ => Kind::Secret,
@@ -507,9 +563,16 @@ fn client(name: &str, token: &str, server: u32, message: &str, kind: Kind) -> io
         Kind::Secret => 0,
         Kind::Confirmation => 1,
         Kind::Information => 2,
+        Kind::FileInUse => 3,
     }];
     request.extend(message.as_bytes());
     write_frame(handle, &request, &stop, deadline)?;
+    // Git waits as long as the user does; Shovel closing the pipe still ends the wait.
+    let deadline = if kind == Kind::FileInUse {
+        Instant::now() + Duration::from_secs(366 * 24 * 60 * 60)
+    } else {
+        deadline
+    };
     let mut status = [0];
     read_exact(handle, &mut status, &stop, deadline)?;
     if status[0] != 1 {
@@ -595,6 +658,38 @@ mod tests {
             *observed.lock().unwrap(),
             vec![Kind::Secret, Kind::Confirmation]
         );
+    }
+    #[test]
+    fn file_in_use_questions_wait_past_the_timeout_and_record_a_no() {
+        assert_eq!(file_in_use("Unlink of file 'Content/a b.umap' failed. Should I try again?"), Some("Content/a b.umap"));
+        assert_eq!(file_in_use("Deletion of directory 'x' failed. Should I try again?"), Some("x"));
+        assert_eq!(file_in_use("Rename from '.git/index.lock' to '.git/index' failed. Should I try again?"), Some(".git/index"));
+        assert_eq!(file_in_use("Password for 'https://host': "), None);
+        let session = Session::start_with_timeout(
+            &std::env::current_exe().unwrap(),
+            Arc::new(|prompt| {
+                assert_eq!(prompt.kind, Kind::FileInUse);
+                // Answered after the time limit other prompts have: Git is still waiting.
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(300));
+                    let yes = prompt.message.contains("'again'");
+                    let _ = prompt.answer.send(yes.then(|| Zeroizing::new(Vec::new())));
+                });
+            }),
+            Duration::from_millis(120),
+        )
+        .unwrap();
+        let ask = |path: &str| {
+            let message = format!("Unlink of file '{path}' failed. Should I try again?");
+            call(&session, &message, Kind::FileInUse, std::process::id(), None)
+        };
+        assert!(ask("again").is_ok());
+        assert_eq!(session.declined_file(), None);
+        assert!(ask("held").is_err());
+        assert_eq!(session.declined_file().as_deref(), Some("held"));
+        // Only Git's retry questions may use the kind.
+        assert!(call(&session, "Password:", Kind::FileInUse, std::process::id(), None).is_err());
+        assert!(session.failure().is_some());
     }
     #[test]
     fn wrong_nonce_and_server_pid_never_reach_the_prompt() {

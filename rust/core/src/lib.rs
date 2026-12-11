@@ -37,6 +37,8 @@ pub mod historical;
 #[cfg(windows)]
 pub mod identity;
 #[cfg(windows)]
+pub mod in_use;
+#[cfg(windows)]
 mod index_file;
 #[cfg(windows)]
 pub mod index_lock;

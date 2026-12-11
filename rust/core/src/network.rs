@@ -864,6 +864,9 @@ impl Git {
         let mut commands = Vec::new();
         let mut output = String::new();
         let mut output_truncated = false;
+        let mut file_in_use = None;
+        // The last command's output, for what it says after it failed.
+        let last = std::cell::RefCell::new(String::new());
         let mut write = |args: Vec<String>| -> Result<bool, Error> {
             let mut request = self.request(
                 root,
@@ -896,6 +899,7 @@ impl Git {
             output_truncated |= result.outcome == process::Outcome::OutputLimit;
             let start = output.len();
             let (captured, stdout) = captured_parts(&result);
+            last.replace(captured.clone());
             append(&mut output, &captured, &mut output_truncated);
             command.output = start..output.len();
             command.stdout = stdout;
@@ -1169,7 +1173,7 @@ impl Git {
                     } else {
                         "--no-autostash"
                     };
-                    if *strategy == Strategy::Rebase {
+                    let updated = if *strategy == Strategy::Rebase {
                         let additions = self.network_read(
                             root,
                             &[
@@ -1229,7 +1233,7 @@ impl Git {
                             ]
                             .map(str::to_owned)
                             .to_vec(),
-                        )?;
+                        )?
                     } else {
                         stage(Stage::Merging);
                         write(
@@ -1252,12 +1256,29 @@ impl Git {
                             ]
                             .map(str::to_owned)
                             .to_vec(),
+                        )?
+                    };
+                    // Another program held a file open and the user chose not to retry: end
+                    // what Git left half done and put the branch and local changes back.
+                    if !updated
+                        && let Some(file) = auth.and_then(authentication::Session::declined_file)
+                    {
+                        let stopped = self.put_back(
+                            root,
+                            &context.repository.git_directory,
+                            &crate::in_use::Start { branch, head, tip: Some(tip) },
+                            &last.take(),
+                            &mut |args| write(args),
                         )?;
+                        file_in_use = Some(file);
+                        return Err(Error::Code(stopped.code()));
                     }
                 }
             }
             Ok(())
         })();
+        // A retry declined at any other step: Git's own output says what stopped.
+        let file_in_use = file_in_use.or_else(|| auth.and_then(authentication::Session::declined_file));
         let message = match execution {
             Err(error) if commands.is_empty() => return Err(error),
             Err(error) => Some(error.code()),
@@ -1300,6 +1321,7 @@ impl Git {
             updated,
             related: Vec::new(),
             authentication_failure: auth.and_then(authentication::Session::failure),
+            file_in_use,
         })
     }
 }

@@ -160,6 +160,9 @@ pub struct Completed {
     pub updated: Result<Snapshot, Error>,
     pub related: Vec<std::path::PathBuf>,
     pub authentication_failure: Option<authentication::Failure>,
+    /// The file another program held open when the user chose not to retry; `message` then
+    /// names what Shovel did about it ([`crate::in_use::Stopped`]).
+    pub file_in_use: Option<String>,
 }
 impl Completed {
     pub fn succeeded(&self) -> bool {
@@ -305,6 +308,7 @@ impl Transcript {
             updated,
             related: Vec::new(),
             authentication_failure: None,
+            file_in_use: None,
         })
     }
 }

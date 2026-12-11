@@ -943,6 +943,53 @@ fn approval_prompt_starts_on_decline_so_enter_never_approves() {
 }
 
 #[test]
+fn file_in_use_question_names_the_file_and_enter_tries_again() {
+    use crate::dialog_keyboard_tests::{assert_keyboard_path, tap};
+    let mut controller = Controller::default();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let (answer, received) = mpsc::channel();
+    let ask = |answer| Question {
+        run: 1,
+        prompt: authentication::Prompt {
+            kind: authentication::Kind::FileInUse,
+            message: "Unlink of file 'Content/Maps/L_Campus.umap' failed. Should I try again?".into(),
+            answer,
+            closed: Cancellation::default(),
+        },
+        response: Zeroizing::new(String::new()),
+        focus: true,
+    };
+    controller.prompts.push_back(ask(answer.clone()));
+    controller.prompts.push_back(ask(answer));
+    let mut frame = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 620.))),
+                events,
+                ..Default::default()
+            },
+            |_ui| controller.show_prompt(&ctx),
+        )
+    };
+    let output = frame(vec![]);
+    let update = format!("{:?}", output.platform_output.accesskit_update);
+    output.drop_without_applying_deltas();
+    let question = strings::format("FileInUseQuestion", &["Content/Maps/L_Campus.umap"]);
+    assert!(update.contains(&question), "{update}");
+    let [close, yes, no] = ["WindowClose", "FileInUseYes", "FileInUseNo"].map(text);
+    assert_keyboard_path(&mut frame, &yes, &[&close, &yes, &no]);
+    tap(&mut frame, egui::Key::Enter, egui::Modifiers::NONE);
+    assert!(received.try_recv().unwrap().is_some(), "Enter tried again");
+    // The next question (Git asks again while the file stays held); Escape stops.
+    frame(vec![]).drop_without_applying_deltas();
+    tap(&mut frame, egui::Key::Escape, egui::Modifiers::NONE);
+    drop(frame);
+    assert!(received.try_recv().unwrap().is_none(), "Escape answered no");
+    assert!(!controller.modal_open());
+}
+
+#[test]
 fn commit_refused_for_a_missing_identity_offers_the_identity_page() {
     use egui::accesskit::{Action, ActionRequest};
     assert!(missing_identity("Author identity unknown\n\n*** Please tell me who you are."));

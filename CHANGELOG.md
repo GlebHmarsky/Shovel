@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.92.8 - 2026-12-11
+
+- When another program has a file open (a level open in a game editor, say) and Pull, Sync or their rebase needs to replace it, Shovel asks "Couldn't write <file>, another program may be using it. Try again?". Close the file there and choose Yes: Git carries on where it was. Git waits until you answer.
+- No stops cleanly: Shovel ends what Git left half done and puts your branch, staged changes and local changes back as they were before the Pull. The notice names the file. If some file cannot be put back, your local changes stay in the stash list as "autostash" and are never lost.
+- A rebase that a file in use stopped before it began (only its autostash left, so Git could neither continue nor abort it) now shows "A rebase stopped before it began". Abort puts your local changes back. Continue is not offered there.
+- "Finish or abort the paused Git operation first" now says where: Continue or Abort in the bar above History.
+
 ## Rust 0.92.7 - 2026-12-10
 
 - Screen readers read the commit SHA in History details as "SHA" followed by the hash, not the bare hash.

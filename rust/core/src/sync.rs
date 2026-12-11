@@ -73,6 +73,7 @@ fn append(total: &mut Completed, next: Completed) {
     total.authentication_failure = next
         .authentication_failure
         .or(total.authentication_failure);
+    total.file_in_use = next.file_in_use.or(total.file_in_use.take());
 }
 
 impl Git {

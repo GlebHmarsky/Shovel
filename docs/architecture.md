@@ -6,7 +6,7 @@ One Cargo workspace (`Cargo.toml`) pins Rust `1.99.1` (`rust-toolchain.toml`) an
 | --- | --- | --- |
 | `rust/core` (`shovel-core`) | — | Git, processes, scheduling, storage and update verification. No UI. |
 | `rust/desktop` (`shovel-desktop`) | `Shovel.exe` | eframe/egui 0.37 UI on wgpu; Velopack updater |
-| `rust/askpass` (`shovel-askpass`) | `ShovelAskPass.exe` | Git `GIT_ASKPASS`/`SSH_ASKPASS` helper; must sit next to `Shovel.exe` |
+| `rust/askpass` (`shovel-askpass`) | `ShovelAskPass.exe` | Git `GIT_ASKPASS`/`SSH_ASKPASS`/`GIT_ASK_YESNO` helper; must sit next to `Shovel.exe` |
 
 Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI text, looked up by key through `strings.rs`: `text`, `format` with `{0}` placeholders, `plural` with `Key.one`/`Key.other` CLDR forms; tests check every key and placeholder).
 
@@ -31,7 +31,7 @@ Resources: `rust/assets` (icon), `rust/desktop/resources/strings.json` (all UI t
 | Working copy | `working` (status, stage, commit; `working/amend`: Amend's rows and pushed check), `diff` (bounded diffs, hunks), `image_bytes` (old and new image bytes for previews, LFS store), `line_staging` (patches for selected diff lines), `files` (selected-file actions), `file_rules` (ignore targets and attributes), `file_tools` (external diff), `lfs`, `lfs_prune` (store size from directory listings, `git lfs prune --dry-run` parsed while it streams, the 30 % rule), `patches`, `drafts` (+ `drafts/recent`: the recent-messages list, your own commits and failed ones; `drafts/commit_log`: Shovel's log of commits made through it; `drafts/words`: spelling words) |
 | Branches and history actions | `branches`, `history_actions` (reset, revert, cherry-pick), `rebase_plan` (interactive rebase todo and messages), `repository_actions` (Repository menu), `recovery` (sequences), `reflog` (reflog pages, lost commits), `conflicts`, `conflict_text` |
 | Stashes and files | `stashes`, `selected_stash`, `historical` (historical file actions), `file_history` (history, Blame) |
-| Network and repositories | `network` (fetch/pull/push), `sync`, `force_push` (rejection check, review, lease), `authentication` (askpass broker), `remotes`, `cloning`, `initialization`, `submodules` |
+| Network and repositories | `network` (fetch/pull/push), `sync`, `force_push` (rejection check, review, lease), `authentication` (askpass broker, also Git's file-in-use retry question), `in_use` (puts a Pull back after a declined retry), `remotes`, `cloning`, `initialization`, `submodules` |
 | Platform | `process`, `scheduler`, `identity`, `case` (lock-name casing), `operation` (shared outcomes), `index_lock` (waits out another program's `index.lock`) |
 | Storage and updates | `settings` (+ `settings/avatars`, `settings/sidebar_sections` per-repository open sections, `settings/network_buttons` per-repository Sync or Pull and Push, `settings/lfs_checks` each repository's last Git LFS store check), `updates` (+ `updates/floor`, `updates/keys`: the trusted update keys built in from `distribution/update-public*.pem`) |
 

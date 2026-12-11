@@ -40,10 +40,18 @@ pub struct State {
     /// A rebase stopped at an `edit` step to let the commit be amended.
     #[serde(default)]
     pub editing: bool,
+    /// A rebase that died before it began, leaving only its autostash (a file another program
+    /// held open stopped the stash's reset). Git can neither continue nor abort it; Shovel's
+    /// Abort puts the local changes back ([`crate::in_use`]).
+    #[serde(default)]
+    pub unstarted: bool,
 }
 impl State {
     pub fn can_skip(&self) -> bool {
-        self.kind != Kind::Merge && !self.current.is_empty()
+        self.kind != Kind::Merge && !self.current.is_empty() && !self.unstarted
+    }
+    pub fn can_continue(&self) -> bool {
+        !self.unstarted
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +186,10 @@ pub(crate) fn read(directory: &Path, operations: &[String]) -> std::io::Result<O
         current: hash(current),
         branch,
         editing: kind == Kind::Rebase && values.contains_key("rebase-merge/amend"),
+        unstarted: kind == Kind::Rebase
+            && !["rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/onto", "rebase-apply/onto"]
+                .iter()
+                .any(|name| values.contains_key(name)),
     }))
 }
 impl Git {
@@ -246,8 +258,13 @@ impl Git {
         let _gate = MutationGate::acquire(&expected.common_directory, false)?;
         stage(Stage::Validating);
         let state = self.validate_recovery(expected, &cancel)?;
-        if action == Action::Skip && !state.can_skip() {
+        if (action == Action::Skip && !state.can_skip())
+            || (action == Action::Continue && !state.can_continue())
+        {
             return Err(Error::Code("RecoveryUnavailable"));
+        }
+        if state.unstarted && action == Action::Abort {
+            return self.abort_unstarted(expected, progress.as_ref());
         }
         let index = self.semantic_index(expected, &cancel)?;
         if action == Action::Continue
@@ -287,6 +304,30 @@ impl Git {
         let result = log.run(&request).map(|_| None);
         stage(Stage::Reconciling);
         log.finish(self, &expected.worktree, Some(expected), result)
+    }
+    /// Abort for a rebase that never began: `rebase --quit` saves its autostash in the stash
+    /// list, and Shovel puts the files the stash's reset changed back from it.
+    fn abort_unstarted(&self, expected: &Snapshot, progress: Option<&Progress>) -> Result<Completed, Error> {
+        let (Some(branch), Some(head)) = (&expected.branch, &expected.head) else {
+            return Err(Error::Code("RecoveryUnavailable"));
+        };
+        if let Some(callback) = progress {
+            callback(Stage::Recovering);
+        }
+        let mut log = Transcript::default();
+        let root = &expected.worktree;
+        let start = crate::in_use::Start { branch, head, tip: None };
+        let result = self
+            .put_back(root, &expected.git_directory, &start, "", &mut |args| log.write(self, root, args))
+            .map(|stopped| match stopped {
+                crate::in_use::Stopped::Restored => None,
+                crate::in_use::Stopped::Kept => Some("RecoveryAbortKept"),
+                _ => Some("RecoveryAbortUnrestored"),
+            });
+        if let Some(callback) = progress {
+            callback(Stage::Reconciling);
+        }
+        log.finish(self, root, Some(expected), result)
     }
 }
 

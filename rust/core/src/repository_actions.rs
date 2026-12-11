@@ -132,7 +132,7 @@ impl Git {
                 commands: vec![], output: review.destination.clone(), output_truncated: false,
                 message: None, warning: None, has_conflicts: false, preserves_worktree: false,
                 unchanged: false, updated: self.inspect(&review.source.repository.worktree, &Cancellation::default()).map_err(Error::from),
-                related: vec![], authentication_failure: None,
+                related: vec![], authentication_failure: None, file_in_use: None,
             });
         }
         let _gate = MutationGate::acquire(&reviewed.common_directory, false)?;
@@ -158,6 +158,7 @@ impl Git {
                 updated: self.inspect(root, &cancel).map_err(Error::from),
                 related: Vec::new(),
                 authentication_failure: None,
+                file_in_use: None,
             });
         }
         let verified = if matches!(action, Action::Bisect(_)) {

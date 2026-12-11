@@ -144,7 +144,7 @@ impl Editor {
             && !self.has_prompt()
             && self.file_menu.is_none()
             && self.context.as_ref().is_some_and(|context| {
-                context.repository.recovery.is_some()
+                context.repository.recovery.as_ref().is_some_and(|state| state.can_continue())
                     && context.group(Group::Conflicted).is_empty()
                     && !crate::recovery_ui::sequence_busy(&context.repository, &self.scheduler)
             })

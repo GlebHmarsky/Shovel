@@ -475,6 +475,47 @@ impl Controller {
             return;
         };
         let mut reply = None;
+        let file = authentication::file_in_use(&question.prompt.message)
+            .filter(|_| question.prompt.kind == authentication::Kind::FileInUse)
+            .map(str::to_owned);
+        if let Some(file) = file {
+            // Git waits until this is answered: Yes tries again, No stops (Shovel then puts
+            // the branch and local changes back), as does closing the dialog.
+            let title = text("FileInUseTitle");
+            let (_, dismissed) = crate::workspace_style::show_dialog(
+                ctx, egui::Id::unique("file-in-use"), &title, 460., true, true, |ui| {
+                    crate::workspace_style::dialog_body(ui, |ui| {
+                        if let Some(run) = self.runs.iter().find(|r| r.sequence == question.run) {
+                            let path = run.path.to_string_lossy();
+                            let path = PathText::new(ctx, &path);
+                            let label = run.title();
+                            let context = |target| strings::format("AuthContext", &[target, &label]);
+                            path_text::label(ui, context(path.visual()), path.reordered().then(|| context(path.spoken())));
+                        }
+                        ui.add(egui::Label::new(strings::format("FileInUseQuestion", &[&file])).selectable(true));
+                        ui.label(text("FileInUseHint"));
+                    });
+                    crate::workspace_style::dialog_footer(ui, |ui| {
+                        let yes = ui.button(text("FileInUseYes"));
+                        let no = ui.button(text("FileInUseNo"));
+                        crate::workspace_style::dialog_initial_focus(ui, (), &[&yes]);
+                        if yes.clicked() {
+                            reply = Some(Some(Vec::new().into()));
+                        } else if no.clicked() {
+                            reply = Some(None);
+                        }
+                    });
+                },
+            );
+            if dismissed {
+                reply = Some(None);
+            }
+            if let Some(reply) = reply {
+                let _ = question.prompt.answer.send(reply);
+                self.prompts.pop_front();
+            }
+            return;
+        }
         let (_, dismissed) = crate::workspace_style::show_dialog(
             ctx, egui::Id::unique("authentication"), &text("AuthTitle"), 500., true, true, |ui| {
             let mut entered = false;

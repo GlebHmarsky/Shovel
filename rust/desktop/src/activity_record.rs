@@ -155,6 +155,14 @@ fn short(line: &str) -> String {
     format!("{}…", &line[..line.floor_char_boundary(LIMIT)])
 }
 
+/// `key`'s text; the messages about a file another program held open name that file.
+fn message_text(result: &Completed, key: &str) -> String {
+    match &result.file_in_use {
+        Some(file) if key.starts_with("FileInUse") => strings::format(key, &[file]),
+        _ => text(key),
+    }
+}
+
 /// "Failed: <reason>" for an operation that ended with only an error message.
 pub(crate) fn failed_line(error: &str) -> String {
     let reason = reason(error).unwrap_or_else(|| short(error.lines().next().unwrap_or_default().trim()));
@@ -204,7 +212,7 @@ fn failure_reason(result: &Completed) -> String {
         return text("ActivityReasonConflicts");
     }
     if let Some(message) = &result.message {
-        return text(message);
+        return message_text(result, message);
     }
     if let Some(reason) = reason(&result.output) {
         return reason;
@@ -295,7 +303,12 @@ pub(crate) fn prepare_git(result: &mut Completed, news: Option<String>) -> Strin
     let mut detail = summary(git_progress::transfer(&result.output).as_ref(), &line, ending, &reason);
     detail.push('\n');
     for key in [&result.message, &result.warning].into_iter().flatten() {
-        let _ = writeln!(detail, "{}", text(key));
+        let _ = writeln!(detail, "{}", message_text(result, key));
+    }
+    if let Some(file) = &result.file_in_use
+        && !result.message.as_deref().is_some_and(|key| key.starts_with("FileInUse"))
+    {
+        let _ = writeln!(detail, "{}", strings::format("FileInUseStopped", &[file]));
     }
     if let Err(error) = &result.updated {
         let _ = writeln!(detail, "{}", operations::error_log(error));

@@ -284,7 +284,9 @@ impl Workspace {
                         return;
                     };
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(if state.editing && !state.current.is_empty() {
+                        ui.label(if state.unstarted {
+                            strings::text("RecoveryRebaseUnstarted")
+                        } else if state.editing && !state.current.is_empty() {
                             strings::format("RecoveryRebaseEditing", &[&state.current[..8]])
                         } else {
                             strings::format(
@@ -292,7 +294,8 @@ impl Workspace {
                                 &[&branches::recovery_name(state.kind)],
                             )
                         });
-                        match conflicts {
+                        // A rebase that never began has nothing to resolve or continue.
+                        match conflicts.filter(|_| state.can_continue()) {
                             Some(true) => {
                                 let (fill, text) = palette.accent_control(ui.visuals().dark_mode);
                                 resolve = crate::workspace_style::filled_button(

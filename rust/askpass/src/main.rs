@@ -6,7 +6,11 @@ fn main() {
     } else {
         Err(std::io::ErrorKind::InvalidInput.into())
     };
+    // Git's retry question (`GIT_ASK_YESNO`) reads only the exit code; its standard output
+    // is Git's, so nothing is written there.
+    let retry = args.len() == 1 && shovel_core::authentication::file_in_use(&args[0]).is_some();
     let code = match answer {
+        Ok(_) if retry => 0,
         Ok(answer) => {
             let mut output = std::io::stdout().lock();
             if output

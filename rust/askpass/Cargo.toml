@@ -12,6 +12,10 @@ path = "src/main.rs"
 [dependencies]
 shovel-core = { path = "../core" }
 
+[features]
+# Long end-to-end tests, run before Stable: cargo test --features slow-tests
+slow-tests = []
+
 [dev-dependencies]
 tempfile.workspace = true
 
