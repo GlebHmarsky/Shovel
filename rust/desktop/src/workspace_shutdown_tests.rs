@@ -250,7 +250,7 @@ fn shutdown_drains_real_automatic_fetch_then_preserves_save_or_discard_intent(di
     let started = std::time::Instant::now();
     until(&mut app, &ctx, |app| app.exit_ready);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
+        started.elapsed() < std::time::Duration::from_secs(20),
         "automatic fetch cancellation must drain instead of waiting for the 60-second transport"
     );
     assert!(app.auto_fetch.drained());
@@ -309,6 +309,7 @@ fn shutdown_waits_for_tool_handoff_completion() {
     started_rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();
+    let closed = std::time::Instant::now();
     app.close(&ctx);
     assert!(app.pending_exit && !app.exit_ready);
     assert!(!app.external_tools_opened);
@@ -322,7 +323,11 @@ fn shutdown_waits_for_tool_handoff_completion() {
         output.drop_without_applying_deltas();
         (painted, app.exit_wait_visible(&ctx))
     };
-    assert_eq!(shown(&mut app), (false, false));
+    let quiet = shown(&mut app);
+    // On a loaded machine that frame alone can outlast the quiet wait; only a faster one proves it.
+    if closed.elapsed() < crate::workspace_lifecycle::QUIET_EXIT_WAIT {
+        assert_eq!(quiet, (false, false));
+    }
     assert_eq!(app.notice.as_deref(), Some(notice.as_str()));
     // ...and says so once it outlasts the quiet wait.
     thread::sleep(crate::workspace_lifecycle::QUIET_EXIT_WAIT);

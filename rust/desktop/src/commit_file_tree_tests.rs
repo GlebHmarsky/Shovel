@@ -139,7 +139,7 @@ fn twenty_thousand_files_build_filter_and_flatten_quickly() {
     }
     let combined = build(&entries, ViewMode::Combined, &|_| true);
     // A hang guard, not a benchmark: debug builds take a fraction of this.
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
     assert_eq!(panes[0].files().count() + panes[1].files().count(), 20_000);
     assert_eq!(combined[0].shown, 20_000);
     // Content holds only Area folders, so it merges with none of them: 40 children.

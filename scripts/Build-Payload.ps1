@@ -26,13 +26,15 @@ try {
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
     & cargo build --locked --release --target x86_64-pc-windows-msvc -j 1 -p shovel-desktop -p shovel-askpass -p shovel-core --bins --example verify_update_bundle
     if ($LASTEXITCODE -ne 0) { throw 'Native Rust payload compilation failed.' }
+    # Use-Toolchain moves the build into CARGO_TARGET_DIR inside agent worktrees.
+    $release = Join-Path $(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }) 'x86_64-pc-windows-msvc/release'
     $binaries = foreach ($executable in @('Shovel.exe','ShovelAskPass.exe')) {
-        $path = Join-Path $root "target/x86_64-pc-windows-msvc/release/$executable"
+        $path = Join-Path $release $executable
         $verified = Test-RustNativeExecutable -Path $path -Version $version -Executable $executable
         Copy-Item -LiteralPath $path -Destination $app
         $verified
     }
-    $probe = Join-Path $root 'target/x86_64-pc-windows-msvc/release/examples/verify_update_bundle.exe'
+    $probe = Join-Path $release 'examples/verify_update_bundle.exe'
     Copy-Item -LiteralPath $probe -Destination $output
     $metadata = & cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { throw 'Locked Rust dependency metadata failed.' }

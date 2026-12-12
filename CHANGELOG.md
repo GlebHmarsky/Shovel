@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.94.4 - 2026-12-12
+
+- No change in the app itself. After `Measure-Performance.ps1`, Git in the same terminal uses your own configuration again instead of a deleted test one.
+- Stable promotion and payload builds find the built programs wherever Cargo put them, instead of a possibly stale copy.
+- Tests no longer fail on a busy computer because a wait was too short, and tests no longer read your own Git configuration. `Test-Slow.ps1` shows compiler errors and forgets the times of deleted tests.
+
 ## Rust 0.94.3 - 2026-12-12
 
 - Any workspace can be removed, Work and Home included, as long as one remains. Removing one asks first, says how many repository tabs close, and, if it is the open one, which workspace Shovel switches to.

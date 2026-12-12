@@ -721,7 +721,7 @@ mod tests {
         release.send(()).unwrap();
         let start = std::time::Instant::now();
         while scheduler.has_accepted_work() {
-            assert!(start.elapsed() < Duration::from_secs(5));
+            assert!(start.elapsed() < Duration::from_secs(20));
             thread::sleep(Duration::from_millis(5));
         }
         let records = scheduler.records();

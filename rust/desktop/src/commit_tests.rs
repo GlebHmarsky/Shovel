@@ -33,7 +33,11 @@ fn settle(editor: &mut Editor, ctx: &egui::Context, ready: impl Fn(&Editor) -> b
 fn native_window_geometry_preserves_commit_size_and_panes_across_profile_reload() {
     use crate::window_geometry::{fixture_input, points};
     let temp = tempfile::tempdir().unwrap();
-    let git = Arc::new(Git::discover(None, &Cancellation::default()).unwrap());
+    let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+    // Isolated from the owner's Git configuration.
+    git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
+    git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+    let git = Arc::new(git);
     let new_editor = || {
         Editor::new(
             temp.path().join("unused-repository"),

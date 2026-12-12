@@ -14,10 +14,15 @@ try {
     # Network and clone tests need the askpass helper next to the test binaries.
     & cargo build --locked -p shovel-askpass
     if ($LASTEXITCODE -ne 0) { throw 'Askpass build failed.' }
-    $artifacts = & cargo test --locked --workspace --features slow-tests --no-run --message-format=json 2>$null |
-        ForEach-Object { $_ | ConvertFrom-Json } |
-        Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable }
-    if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed.' }
+    $messages = & cargo test --locked --workspace --features slow-tests --no-run --message-format=json 2>$null |
+        ForEach-Object { $_ | ConvertFrom-Json }
+    if ($LASTEXITCODE -ne 0) {
+        # The JSON stream carries the compiler's errors; stderr holds only Cargo's progress.
+        $messages | Where-Object { $_.reason -eq 'compiler-message' -and $_.message.level -eq 'error' } |
+            Select-Object -First 10 | ForEach-Object { Write-Host $_.message.rendered }
+        throw 'Test compilation failed.'
+    }
+    $artifacts = $messages | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable }
 } finally { Pop-Location }
 
 $tests = foreach ($artifact in $artifacts) {
@@ -55,7 +60,12 @@ $results = $ordered | ForEach-Object -ThrottleLimit $Jobs -Parallel {
 }
 $elapsed = $suite.Elapsed.TotalSeconds
 
-# Keep the times of tests a filtered run skipped.
+# Keep the times of tests a filtered run skipped; a full run drops tests that no longer exist.
+if (!$Filter) {
+    $current = @{}
+    foreach ($test in $tests) { $current["$($test.Binary)/$($test.Name)"] = $true }
+    foreach ($key in @($known.Keys)) { if (!$current.ContainsKey($key)) { $known.Remove($key) } }
+}
 foreach ($result in $results) { $known[$result.Key] = [Math]::Round($result.Seconds, 2) }
 $times = [ordered]@{}
 foreach ($key in ($known.Keys | Sort-Object)) { $times[$key] = $known[$key] }

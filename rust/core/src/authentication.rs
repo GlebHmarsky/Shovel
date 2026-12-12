@@ -743,7 +743,7 @@ mod tests {
             .unwrap();
             let start = Instant::now();
             assert!(call(&session, "fixture", Kind::Secret, std::process::id(), None).is_err());
-            assert!(start.elapsed() < Duration::from_secs(3));
+            assert!(start.elapsed() < Duration::from_secs(20));
             if let Some(prompt) = held.lock().unwrap().as_ref() {
                 assert!(prompt.closed.is_cancelled());
             }

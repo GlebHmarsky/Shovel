@@ -17,7 +17,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $approval=Get-StableApproval (Join-Path $root "distribution/rust-stable-$Version-approval.json") $Version
 $source=$approval.SourceCommit
-if($Publish -and (git -C $root status --porcelain)){throw 'Commit the approval and promotion tooling before publishing.'}
+if($Publish){
+    $dirty=git -C $root status --porcelain
+    if($LASTEXITCODE -ne 0){throw 'Could not read the working tree state.'}
+    if($dirty){throw 'Commit the approval and promotion tooling before publishing.'}
+}
 $repository='GlebHmarsky/Shovel'
 $beta=Get-RustReleasePlan -Channel win-rust-beta -Version $Version -SourceCommit $source -SourceBranch master
 $stable=Get-RustReleasePlan -Channel win-rust-stable -Version $Version -SourceCommit $source -SourceBranch master -StableApproval $approval.OwnerApproval
@@ -26,9 +30,11 @@ $inputDirectory=Join-Path $work 'input';$app=Join-Path $work 'app';$output=Join-
 
 if(!$VerifierPath){
     . (Join-Path $PSScriptRoot 'Use-Toolchain.ps1')
-    cargo build --locked -p shovel-core --example verify_update_bundle --release
+    cargo build --locked --manifest-path (Join-Path $root 'Cargo.toml') -p shovel-core --example verify_update_bundle --release
     if($LASTEXITCODE -ne 0){throw 'Could not build the update verifier.'}
-    $VerifierPath=Join-Path $root 'target/release/examples/verify_update_bundle.exe'
+    # Use-Toolchain moves the build into CARGO_TARGET_DIR inside agent worktrees.
+    $targetDirectory=if($env:CARGO_TARGET_DIR){$env:CARGO_TARGET_DIR}else{Join-Path $root 'target'}
+    $VerifierPath=Join-Path $targetDirectory 'release/examples/verify_update_bundle.exe'
 }
 
 # 1. The approved Beta bytes, checked against the approval and the production verifier.

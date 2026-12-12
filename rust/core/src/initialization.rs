@@ -240,7 +240,10 @@ mod tests {
             let _ = release_rx.recv();
         });
         ready_rx.recv().unwrap();
-        let git = Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        // Isolated from the owner's Git configuration.
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         let error = git
             .initialize_repository(&Options {
                 directory: temp.path().join("unused/../created"),
@@ -273,7 +276,10 @@ mod tests {
         assert!(len > 0 && len < buffer.len());
         let alias = PathBuf::from(OsString::from_wide(&buffer[..len]));
         let canonical = crate::identity::long_name(&parent);
-        let git = Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        // Isolated from the owner's Git configuration.
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         for (owner, contender) in [(&alias, &canonical), (&canonical, &alias)] {
             let owned = owner.join("nested/new repository");
             let target = contender.join("nested/new repository");

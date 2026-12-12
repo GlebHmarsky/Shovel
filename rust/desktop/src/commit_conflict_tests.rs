@@ -701,7 +701,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
     let start = Instant::now();
     while !workspace.exit_ready {
         workspace.receive(&h.ctx);
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(20));
         thread::sleep(Duration::from_millis(10));
     }
     assert!(

@@ -90,7 +90,10 @@ fn pointer_activation_opens_the_real_commit_view_without_waiting_for_history() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("repo");
     std::fs::create_dir_all(path.join(".git")).unwrap();
-    let git = Git::discover(None, &Cancellation::default()).unwrap();
+    let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+    // Isolated from the owner's Git configuration.
+    git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
+    git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     ctx.set_embed_viewports(true);

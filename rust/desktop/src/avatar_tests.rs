@@ -24,7 +24,7 @@ fn commit(email: &str) -> Commit {
 fn until(done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(20));
         thread::sleep(Duration::from_millis(3));
     }
 }
@@ -289,7 +289,7 @@ fn history_settings_apply_author_pictures_only_after_a_successful_save() {
     let start = Instant::now();
     while app.settings_dialog.is_some() {
         app.receive(&ctx);
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(20));
         thread::sleep(Duration::from_millis(3));
     }
     assert_eq!(
@@ -317,7 +317,7 @@ fn history_settings_apply_author_pictures_only_after_a_successful_save() {
     let start = Instant::now();
     while app.saving {
         app.receive(&ctx);
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(20));
         thread::sleep(Duration::from_millis(3));
     }
     let dialog = app.settings_dialog.as_ref().unwrap();

@@ -281,7 +281,10 @@ mod tests {
     #[test]
     fn patch_atomic_write_preserves_locked_readonly_destinations_and_cleans_own_temp() {
         let directory = tempfile::tempdir().unwrap();
-        let git = Git::discover(None, &Cancellation::default()).unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        // Isolated from the owner's Git configuration.
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
         let target = directory.path().join("output.patch");
         fs::write(&target, b"existing").unwrap();
         let lock = OpenOptions::new()

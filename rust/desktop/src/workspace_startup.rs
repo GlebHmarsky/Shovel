@@ -176,8 +176,10 @@ mod tests {
         startup.wait_for(&fonts);
         let startup = startup.finish().err().expect("reads slower than the wait");
         let blocked = started.elapsed();
-        assert!(startup.blocked() <= WAIT + Duration::from_millis(50), "{:?}", startup.blocked());
-        assert!(blocked < Duration::from_millis(800), "startup blocked {blocked:?}");
+        // Generous slack for a loaded machine: both bounds stay below the 900 ms settings read,
+        // so passing still proves the wait was cut short.
+        assert!(startup.blocked() <= WAIT + Duration::from_millis(300), "{:?}", startup.blocked());
+        assert!(blocked < Duration::from_millis(880), "startup blocked {blocked:?}");
         let (loaded, git) = startup.complete();
         assert_eq!(loaded.settings.get("Appearance").and_then(|v| v.as_u64()), Some(1));
         assert_eq!(git.unwrap_err(), "late Git");

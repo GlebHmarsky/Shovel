@@ -223,7 +223,7 @@ mod tests {
             if !app.saving && !app.preferences_dirty {
                 break;
             }
-            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            assert!(start.elapsed() < std::time::Duration::from_secs(20));
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }

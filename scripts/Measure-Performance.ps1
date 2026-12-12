@@ -16,6 +16,11 @@ $fixtures = Join-Path ([IO.Path]::GetTempPath()) "shovel-performance-$([guid]::N
 New-Item -ItemType Directory -Path $fixtures | Out-Null
 $config = Join-Path $fixtures 'gitconfig'
 Set-Content -LiteralPath $config -Encoding utf8NoBOM -Value "[user]`n`tname = Fixture`n`temail = fixture@example.invalid`n[commit]`n`tgpgsign = false`n[core]`n`tautocrlf = false"
+# The isolation lasts only while the script runs: run from a terminal, it would otherwise leave
+# every later `git` there reading a deleted configuration (no identity, no credential helper).
+$isolation = 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'SHOVEL_NAVIGATION_FIXTURES', 'SHOVEL_NAVIGATION_SAMPLES', 'SHOVEL_TRACE_PROCESSES'
+$previous = @{}
+foreach ($name in $isolation) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 $env:GIT_CONFIG_GLOBAL = $config
 $env:GIT_CONFIG_NOSYSTEM = '1'
 
@@ -62,7 +67,7 @@ try {
         $test = if ($Load) { 'measure_opening_under_load' } else { 'measure_repository_navigation' }
         $log = & cargo test --release --locked -p shovel-desktop --bin Shovel "history_view::refresh_tests::$test" -- --ignored --exact --nocapture 2>&1 | ForEach-Object { "$_" }
         if ($LASTEXITCODE -ne 0) { $log | Select-Object -Last 30 | Write-Host; throw 'Benchmark failed.' }
-    } finally { Pop-Location; Remove-Item Env:SHOVEL_TRACE_PROCESSES -ErrorAction SilentlyContinue }
+    } finally { Pop-Location }
     if ($Trace) { $log | Where-Object { $_ -like 'TRACE*' -or $_ -like 'MARK*' } | Write-Output }
     $json = $log | Where-Object { $_.StartsWith('[{') } | Select-Object -Last 1
     if (!$json) { throw 'Benchmark printed no measurements.' }
@@ -88,5 +93,6 @@ try {
         Measurements = $measurements
     } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output $(if ($Load) { 'performance-load.json' } else { 'performance.json' })) -Encoding utf8NoBOM
 } finally {
+    foreach ($name in $isolation) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
     Remove-Item -LiteralPath $fixtures -Recurse -Force -ErrorAction SilentlyContinue
 }

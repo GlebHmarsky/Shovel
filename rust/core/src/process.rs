@@ -1281,6 +1281,8 @@ mod tests {
         }
     }
     #[test]
+    // Waits 2.3 s by design (the queue must outlast a 2 s deadline).
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn queued_read_receives_full_execution_deadline_after_admission() {
         let _fixture = SATURATION_FIXTURE.lock().unwrap_or_else(|e| e.into_inner());
         let held = Held::new(Lifetime::Read, 2);

@@ -510,7 +510,11 @@ mod tests {
         let mut app = workspace();
         app.settings.set("Appearance", serde_json::json!(0));
         theme(&ctx, &app.settings);
-        app.git = Some(Arc::new(shovel_core::git::Git::discover(None, &Cancellation::default()).unwrap()));
+        let mut git = shovel_core::git::Git::discover(None, &Cancellation::default()).unwrap();
+        // Isolated from the owner's Git configuration.
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some("NUL".into()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        app.git = Some(Arc::new(git));
         app.selected = 1;
         let counts = |ahead, behind| crate::auto_fetch::Counts { branch: Some("main".into()), state: State::Available { ahead, behind } };
         app.tab_markers.record_fetch(1, Some(counts(1, 3)), None);

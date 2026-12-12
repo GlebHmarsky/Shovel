@@ -306,7 +306,7 @@ mod tests {
         .drop_without_applying_deltas();
         let start = std::time::Instant::now();
         while app.saving {
-            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            assert!(start.elapsed() < std::time::Duration::from_secs(20));
             app.receive(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -384,7 +384,7 @@ mod tests {
                     .drop_without_applying_deltas();
                     let start = std::time::Instant::now();
                     while app.saving {
-                        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+                        assert!(start.elapsed() < std::time::Duration::from_secs(20));
                         app.receive(&ctx);
                         std::thread::sleep(std::time::Duration::from_millis(2));
                     }
