@@ -34,10 +34,16 @@ fn body(message: &str) -> String {
     message.lines().skip(1).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// The subject, then a pale ↩ marker (a body exists) or `- body` in pale gray. The subject is laid
-/// out first and keeps its width; only the description is cut, with an ellipsis.
+/// Whether [`body`] is not empty, without joining it.
+fn has_body(message: &str) -> bool {
+    message.lines().skip(1).any(|line| !line.trim().is_empty())
+}
+
+/// The subject, then a pale ↩ marker (`message` has a body after its first line) or `- body` in
+/// pale gray. The subject is laid out first and keeps its width; only the description is cut,
+/// with an ellipsis.
 #[allow(clippy::too_many_arguments)]
-fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, font: FontId, fg: Color32, p: &Palette) {
+fn subject_line(ui: &Ui, rect: Rect, subject: &str, message: &str, inline: bool, font: FontId, fg: Color32, p: &Palette) {
     if rect.width() <= 0. {
         return;
     }
@@ -50,7 +56,7 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
     painter.galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.), galley, fg);
     let rest = rect.width() - used - 6.;
-    if body.is_empty() || rest < 12. {
+    if rest < 12. || !has_body(message) {
         return;
     }
     // High contrast has no in-between grays: the row's own text color, which also suits a highlight.
@@ -61,7 +67,7 @@ fn subject_line(ui: &Ui, rect: Rect, subject: &str, body: String, inline: bool, 
         crate::workspace_style::paint_icon(ui, center, crate::workspace_style::icon::ARROW_U_DOWN_LEFT, 12., pale);
         return;
     }
-    let (text, color) = (format!("- {body}"), pale);
+    let (text, color) = (format!("- {}", body(message)), pale);
     let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
     job.wrap.max_width = rest;
     job.wrap.max_rows = 1;
@@ -487,7 +493,7 @@ fn pending_row(ui: &mut Ui, commit: &crate::commit::pending::Pending, head: &Ent
         text(ui, column(author.left() + 25., author.width() - 25.), &commit.author, font.clone(), fg);
     }
     let subject_rect = column(rect.left() + graph_width + 6., author.left() - rect.left() - graph_width - 12.);
-    subject_line(ui, subject_rect, &subject, String::new(), style.inline_description, font, fg, p);
+    subject_line(ui, subject_rect, &subject, "", style.inline_description, font, fg, p);
     response.on_hover_text(state);
 }
 
@@ -518,12 +524,6 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), sense);
     let c = &entry.commit;
     let committed = crate::dates::local(ui.ctx(), &c.committed);
-    let refs = detached
-        .iter()
-        .map(String::as_str)
-        .chain(entry.references.iter().filter(|r| visible_ref(&r.name)).map(|r| r.name.as_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
     let empty_subject = c
         .subject()
         .is_empty()
@@ -534,6 +534,12 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
             "RustHistoryRowAccessible",
             &[subject_text, &c.author, &committed, &c.hash],
         );
+        let refs = detached
+            .iter()
+            .map(String::as_str)
+            .chain(entry.references.iter().filter(|r| visible_ref(&r.name)).map(|r| r.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
         if !refs.is_empty() {
             description = strings::format("RustHistoryRowWithRefs", &[&description, &refs]);
         }
@@ -738,9 +744,10 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
         let chip = Rect::from_min_size(egui::pos2(x, rect.top() + 3.), egui::vec2(width, 17.));
         ui.painter().rect_stroke(chip, f32::from(radius::SMALL), Stroke::new(1., secondary), egui::StrokeKind::Inside);
         label_text(ui, chip, &format!("+{hidden}"), font.clone(), fg);
-        let more = ui
-            .interact(chip, response.id.with("more-refs"), egui::Sense::click())
-            .on_hover_text(labels.iter().map(RefLabel::spoken).collect::<Vec<_>>().join("\n"));
+        let more = crate::workspace_style::lazy_hover_text(
+            ui.interact(chip, response.id.with("more-refs"), egui::Sense::click()),
+            || labels.iter().map(RefLabel::spoken).collect::<Vec<_>>().join("\n"),
+        );
         egui::Popup::from_toggle_button_response(&more).show(|ui| {
             for label in &labels {
                 ui.label(label.spoken());
@@ -752,7 +759,7 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
     } else {
         subject.min.x += used;
     }
-    subject_line(ui, subject, subject_text, body(&c.message), inline_description, body_font, fg, p);
+    subject_line(ui, subject, subject_text, &c.message, inline_description, body_font, fg, p);
     response.on_hover_ui(|ui| hover_card(ui, c, subject_text, incoming, worktree, p))
 }
 
@@ -876,7 +883,34 @@ const AVATAR_COLORS: [u32; 22] = [
     0x983b9c, 0xa73585, 0xaa3e65, 0xb4374d,
 ];
 
+/// How many identities [`avatar_color`] remembers before it starts over.
+const AVATAR_COLOR_CACHE: usize = 4096;
+
+thread_local! {
+    /// [`avatar_color`] by the email as written, or by the author when the email is blank:
+    /// History paints a row's avatar every frame, and a few people write most commits.
+    static AVATAR_COLOR_BY: std::cell::RefCell<[std::collections::HashMap<String, Color32>; 2]> = Default::default();
+}
+
 fn avatar_color(commit: &Commit) -> Color32 {
+    let blank = commit.email.trim().is_empty();
+    let key = if blank { &commit.author } else { &commit.email };
+    AVATAR_COLOR_BY.with_borrow_mut(|known| {
+        let known = &mut known[usize::from(blank)];
+        if let Some(color) = known.get(key.as_str()) {
+            return *color;
+        }
+        if known.len() >= AVATAR_COLOR_CACHE {
+            known.clear();
+        }
+        let color = identity_color(commit);
+        known.insert(key.clone(), color);
+        color
+    })
+}
+
+/// The color of the commit's normalized author identity: its email in lower case, else its name.
+fn identity_color(commit: &Commit) -> Color32 {
     let email = commit.email.trim().to_lowercase();
     let identity = if email.is_empty() {
         commit.author.trim()

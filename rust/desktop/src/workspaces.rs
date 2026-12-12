@@ -4,7 +4,8 @@
 use crate::strings::text;
 use crate::workspace_style::{self, Palette, icon, MenuIcon};
 use eframe::egui;
-use shovel_core::settings::{Settings, WorkspaceEntry, WorkspaceNameError, WORKSPACE_IN_TITLE};
+use shovel_core::settings::{ACTIVE_WORKSPACE, Settings, WORKSPACES, WorkspaceEntry, WorkspaceNameError, WORKSPACE_IN_TITLE};
+use std::{cell::RefCell, rc::Rc};
 
 /// A row of the Workspaces dialog's list.
 const ROW_HEIGHT: f32 = 24.;
@@ -17,6 +18,49 @@ const CAPTION_CHARS: usize = 16;
 pub enum Choice {
     Switch(String),
     Configure,
+}
+
+/// The workspaces as the toolbar, the caption and the window title show them every frame.
+struct Shown {
+    entries: Vec<WorkspaceEntry>,
+    active: String,
+    /// The active workspace's full name and its toolbar caption.
+    name: String,
+    caption: String,
+}
+
+/// The settings values [`Shown`] is read from: the list of workspaces and the active one.
+type ShownSource = (Option<serde_json::Value>, Option<serde_json::Value>);
+
+thread_local! {
+    /// [`Shown`] and the settings values it was read from.
+    static SHOWN: RefCell<Option<(ShownSource, Rc<Shown>)>> = const { RefCell::new(None) };
+}
+
+/// The workspaces in `settings`, read again only when their list or the active one changed.
+fn shown(settings: &Settings) -> Rc<Shown> {
+    SHOWN.with_borrow_mut(|cached| {
+        let source = (settings.get(WORKSPACES), settings.get(ACTIVE_WORKSPACE));
+        if let Some(((list, active), shown)) = cached.as_ref()
+            && (list.as_ref(), active.as_ref()) == source
+        {
+            return shown.clone();
+        }
+        let name = settings.active_workspace_name();
+        let shown = Rc::new(Shown {
+            entries: settings.workspaces(),
+            active: settings.active_workspace(),
+            caption: caption(&name),
+            name,
+        });
+        *cached = Some(((source.0.cloned(), source.1.cloned()), shown.clone()));
+        shown
+    })
+}
+
+/// The active workspace's name, as [`Settings::active_workspace_name`] reads it.
+pub fn active_name(settings: &Settings) -> String {
+    shown(settings).name.clone()
 }
 
 /// The toolbar caption: the active workspace's own name, without its folders.
@@ -32,10 +76,9 @@ fn caption(name: &str) -> String {
 /// The Workspaces button at the right end of the toolbar: the active workspace's name under
 /// the icon, and a dropdown with every workspace (folders as submenus) and Configure….
 pub fn toolbar(ui: &mut egui::Ui, settings: &Settings) -> Option<Choice> {
-    let name = settings.active_workspace_name();
-    let caption = caption(&name);
+    let workspaces = shown(settings);
     let font = egui::FontId::proportional(workspace_style::type_scale::SMALL);
-    let width = ui.painter().layout_no_wrap(caption.clone(), font.clone(), egui::Color32::WHITE).size().x;
+    let width = ui.painter().layout_no_wrap(workspaces.caption.clone(), font.clone(), egui::Color32::WHITE).size().x;
     let button = egui::Button::new("")
         .min_size(egui::vec2(
             (width + 14.).max(28.) + 2. * workspace_style::spacing::BUTTON_PADDING.x,
@@ -43,27 +86,27 @@ pub fn toolbar(ui: &mut egui::Ui, settings: &Settings) -> Option<Choice> {
         ))
         .frame_when_inactive(false);
     let response = ui.add(button);
-    let label = crate::strings::format("WorkspacesButton", &[&name]);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+    response.widget_info(|| {
+        let label = crate::strings::format("WorkspacesButton", &[&workspaces.name]);
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+    });
     let color = if ui.is_enabled() { ui.style().interact(&response).fg_stroke.color } else { Palette::current(ui).disabled };
     let top = egui::pos2(response.rect.center().x, response.rect.top() + 11.);
     workspace_style::paint_icon(ui, top, icon::COPY, 20., color);
     let shown = ui.painter().text(
         egui::pos2(response.rect.center().x - 5., response.rect.bottom() - 1.),
         egui::Align2::CENTER_BOTTOM,
-        caption,
+        &workspaces.caption,
         font,
         color,
     );
     workspace_style::paint_icon(ui, egui::pos2(shown.right() + 6., shown.center().y), icon::CARET_DOWN, 9., color);
     let response = response.on_hover_text(text("WorkspacesTip"));
-    let active = settings.active_workspace();
-    let entries = settings.workspaces();
     crate::context_menu::dropdown(&response, |ui| {
         crate::context_menu::with_icons(ui, |ui| {
             crate::context_menu::header(ui, text("WorkspacesTitle"));
-            let all: Vec<&WorkspaceEntry> = entries.iter().collect();
-            let mut chosen = menu_level(ui, &all, 0, &active).map(Choice::Switch);
+            let all: Vec<&WorkspaceEntry> = workspaces.entries.iter().collect();
+            let mut chosen = menu_level(ui, &all, 0, &workspaces.active).map(Choice::Switch);
             crate::context_menu::separator(ui);
             if crate::context_menu::icon_item(ui, None, text("WorkspacesConfigure"), None, true).clicked() {
                 chosen = Some(Choice::Configure);
@@ -490,7 +533,7 @@ fn list_button(ui: &mut egui::Ui, glyph: char, key: &str, enabled: bool) -> egui
 pub fn window_title(settings: &Settings) -> String {
     let app = text("AppTitle");
     if settings.workspace_in_title() {
-        format!("{} — {app}", settings.active_workspace_name())
+        format!("{} — {app}", shown(settings).name)
     } else {
         app
     }

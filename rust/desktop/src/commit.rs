@@ -458,6 +458,9 @@ impl Editor {
     pub fn set_watched(&mut self, watched: bool) {
         self.watched = watched;
     }
+    pub fn watched(&self) -> bool {
+        self.watched
+    }
     /// Whether a request's result that re-read only its own paths still needs a full read
     /// for the other rows: without a watch, or when a scan landed while it was pending.
     pub(super) fn needs_full_read(&self, partial: bool) -> bool {

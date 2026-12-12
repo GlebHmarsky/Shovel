@@ -552,7 +552,7 @@ fn branch_create_and_delete_show_at_once_and_a_failure_takes_its_entry_back() {
     let names = |references: &[shovel_core::git::Reference]| references.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&tab.history.as_ref().unwrap().snapshot.references), names(&snapshot.references), "the real state is untouched");
     let rows = &tab.rows.as_ref().unwrap().index;
-    let labels: Vec<_> = app.operations.refs.tab(tab).entries(rows.entries(0..1)).remove(0).references.into_iter().map(|r| r.name).collect();
+    let labels: Vec<_> = app.operations.refs.tab(tab).entries(&rows.entries(0..1))[0].references.iter().map(|r| r.name.clone()).collect();
     assert!(labels.contains(&"refs/heads/fresh".to_owned()) && !labels.contains(&"refs/heads/other".to_owned()), "{labels:?}");
 
     assert!(app.scheduler.remove_waiting(held));

@@ -184,7 +184,7 @@ impl Workspace {
                             egui::Popup::close_id(&ctx, egui::Popup::default_response_id(&title));
                         }
                     }
-                    let title = self.settings.workspace_in_title().then(|| self.settings.active_workspace_name());
+                    let title = self.settings.workspace_in_title().then(|| workspaces::active_name(&self.settings));
                     caption::controls(ui, title.as_deref());
                 });
                 // The row is as tall as the framed header block, so the actions before it and

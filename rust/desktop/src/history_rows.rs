@@ -202,9 +202,16 @@ impl Rows {
         self.index.width(range).max(previous)
     }
 
-    /// The drawn rows of `range` (clamped to the rows read so far). A HEAD row a pending
-    /// commit is drawn above carries [`crate::commit::pending::MARKER`] among its refs.
+    /// [`Self::prepare`], then [`Self::drawn`].
+    #[cfg(test)]
     pub fn entries(&mut self, range: Range<usize>) -> &[Entry] {
+        self.prepare(range);
+        self.drawn()
+    }
+    /// Builds the drawn rows of `range` (clamped to the rows read so far) unless they are
+    /// current; [`Self::drawn`] reads them while the rest of `self` is read too. A HEAD row
+    /// a pending commit is drawn above carries [`crate::commit::pending::MARKER`] among its refs.
+    pub fn prepare(&mut self, range: Range<usize>) {
         let range = range.start.min(self.len())..range.end.min(self.len());
         let (generation, pending) = crate::commit::pending::current();
         let current = self
@@ -218,7 +225,10 @@ impl Rows {
             self.mark_pending(&range, &mut entries, &pending);
             self.drawn = Some((range, self.len(), generation, entries));
         }
-        &self.drawn.as_ref().unwrap().3
+    }
+    /// The rows the last [`Self::prepare`] built.
+    pub fn drawn(&self) -> &[Entry] {
+        self.drawn.as_ref().map_or(&[], |drawn| &drawn.3)
     }
 
     /// Marks the rows of `range` a pending commit is drawn above: its parent, when that is

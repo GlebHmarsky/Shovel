@@ -11,7 +11,7 @@ pub use lfs_checks::{LFS_ALWAYS_SHOW, LfsCheckRecord, REPOSITORY_LFS_CHECKS};
 pub use network_buttons::REPOSITORY_NETWORK_BUTTONS;
 pub use repository::{AVATAR_SITE, OVERRIDABLE, REPOSITORY_SETTINGS};
 pub use sidebar_sections::SIDEBAR_SECTIONS;
-pub use workspaces::{NameError as WorkspaceNameError, WorkspaceEntry, clean_name as clean_workspace_name, HOME as HOME_WORKSPACE, WORK as WORK_WORKSPACE, WORKSPACE_IN_TITLE};
+pub use workspaces::{NameError as WorkspaceNameError, WorkspaceEntry, clean_name as clean_workspace_name, HOME as HOME_WORKSPACE, WORK as WORK_WORKSPACE, WORKSPACE_IN_TITLE, WORKSPACES, ACTIVE_WORKSPACE};
 use crate::updates::{Channel, PRODUCT};
 use serde_json::{Map, Value, json};
 use std::{

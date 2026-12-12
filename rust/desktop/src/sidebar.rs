@@ -21,6 +21,10 @@ struct Read {
 #[derive(Default)]
 pub struct Cache {
     pub value: Option<Sidebar>,
+    /// Each local branch's [`Tracking`] in `value`, by full ref name, parsed once per read.
+    tracking: std::collections::HashMap<String, Tracking>,
+    /// The sorted ref sections the sidebar draws.
+    pub(crate) lists: crate::sidebar_panel::Lists,
     pub error: Option<String>,
     pub submodule_name: Option<String>,
     known_superproject: bool,
@@ -121,6 +125,10 @@ impl Cache {
             }
             match result.sidebar {
                 Ok(value) => {
+                    self.tracking.clear();
+                    for branch in &value.branches {
+                        self.tracking.entry(branch.reference.clone()).or_insert_with(|| parse_tracking(&branch.tracking));
+                    }
                     self.value = Some(value);
                     self.error = None;
                     changed = true;
@@ -153,28 +161,29 @@ impl Cache {
         })
     }
     pub fn tracking(&self, reference: &shovel_core::git::Reference) -> Tracking {
-        let Some(branch) = self
-            .value
-            .as_ref()
-            .and_then(|v| v.branches.iter().find(|b| b.reference == reference.name))
-        else {
-            return Tracking { pending: reference.upstream.is_some(), ..Default::default() };
-        };
-        if branch.tracking == "gone" {
-            return Tracking { note: text("SidebarGone"), ..Default::default() };
+        match self.tracking.get(&reference.name) {
+            Some(tracking) => tracking.clone(),
+            None => Tracking { pending: reference.upstream.is_some(), ..Default::default() },
         }
-        let mut tracking = Tracking::default();
-        for part in branch.tracking.split(',') {
-            let Some((key, value)) = part.trim().split_once(' ') else { continue };
-            let Ok(count) = value.parse::<u64>() else { continue };
-            match key {
-                "ahead" => tracking.ahead = count,
-                "behind" => tracking.behind = count,
-                _ => {}
-            }
-        }
-        tracking
     }
+}
+
+/// A branch's tracking as `git for-each-ref` reports it ("ahead 2, behind 1", "gone").
+fn parse_tracking(reported: &str) -> Tracking {
+    if reported == "gone" {
+        return Tracking { note: text("SidebarGone"), ..Default::default() };
+    }
+    let mut tracking = Tracking::default();
+    for part in reported.split(',') {
+        let Some((key, value)) = part.trim().split_once(' ') else { continue };
+        let Ok(count) = value.parse::<u64>() else { continue };
+        match key {
+            "ahead" => tracking.ahead = count,
+            "behind" => tracking.behind = count,
+            _ => {}
+        }
+    }
+    tracking
 }
 
 #[cfg(test)]

@@ -230,17 +230,22 @@ impl Workspace {
                                 egui::Stroke::new(1., strip.border),
                             );
                         }
-                        let spoken_counts = [("SidebarBehind", behind), ("SidebarAhead", ahead)]
-                            .into_iter()
-                            .filter(|(_, count)| *count > 0)
-                            .map(|(key, count)| strings::format(key, &[&count.to_string()]))
-                            .collect::<Vec<_>>()
-                            .join(", ");
+                        // The spoken counts and the tooltip below are built only when asked for,
+                        // not for every tab every frame.
+                        let spoken_counts = || {
+                            [("SidebarBehind", behind), ("SidebarAhead", ahead)]
+                                .into_iter()
+                                .filter(|(_, count)| *count > 0)
+                                .map(|(key, count)| strings::format(key, &[&count.to_string()]))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
                         ctx.accesskit_node_builder(response.id, |node| {
                             if name.reordered() {
                                 node.set_label(name.spoken());
                             }
-                            let description = [Some(root.spoken().to_owned()), (!spoken_counts.is_empty()).then(|| spoken_counts.clone()), indicator_text.clone()];
+                            let spoken_counts = spoken_counts();
+                            let description = [Some(root.spoken().to_owned()), (!spoken_counts.is_empty()).then_some(spoken_counts), indicator_text.clone()];
                             node.set_description(description.into_iter().flatten().collect::<Vec<_>>().join(", "));
                         });
                         if response.drag_started() {
@@ -309,28 +314,31 @@ impl Workspace {
                         });
                         // Path; with counts on the branch, ahead/behind and Git's last fetch; then a
                         // marked tab's local changes.
-                        let mut tip = vec![root.visual().to_owned()];
-                        tip.extend(indicator_text);
-                        if counts_on {
-                            if let Some(branch) = &summary.branch {
-                                tip.push(strings::format("TabStatusBranch", &[branch]));
+                        workspace_style::lazy_hover_text(response, || {
+                            let mut tip = vec![root.visual().to_owned()];
+                            tip.extend(indicator_text.clone());
+                            if counts_on {
+                                if let Some(branch) = &summary.branch {
+                                    tip.push(strings::format("TabStatusBranch", &[branch]));
+                                }
+                                if let shovel_core::divergence::State::Available { .. } = summary.state {
+                                    let spoken_counts = spoken_counts();
+                                    tip.push(if spoken_counts.is_empty() { strings::text("TabStatusInSync") } else { spoken_counts });
+                                }
+                                match summary.fetched {
+                                    Some(Some(time)) => tip.push(strings::format(
+                                        "TabStatusLastFetch",
+                                        &[&dates::local(&ctx, &chrono::DateTime::<chrono::Utc>::from(time))],
+                                    )),
+                                    Some(None) => tip.push(strings::text("TabStatusNeverFetched")),
+                                    None => {}
+                                }
                             }
-                            if let shovel_core::divergence::State::Available { .. } = summary.state {
-                                tip.push(if spoken_counts.is_empty() { strings::text("TabStatusInSync") } else { spoken_counts.clone() });
+                            if marker.is_some() {
+                                tip.push(strings::text(status.label()));
                             }
-                            match summary.fetched {
-                                Some(Some(time)) => tip.push(strings::format(
-                                    "TabStatusLastFetch",
-                                    &[&dates::local(&ctx, &chrono::DateTime::<chrono::Utc>::from(time))],
-                                )),
-                                Some(None) => tip.push(strings::text("TabStatusNeverFetched")),
-                                None => {}
-                            }
-                        }
-                        if marker.is_some() {
-                            tip.push(strings::text(status.label()));
-                        }
-                        response.on_hover_text(tip.join("\n"));
+                            tip.join("\n")
+                        });
                     }
                 });
                 if let Some((drag, original)) = &self.tab_drag {

@@ -54,8 +54,15 @@ impl Workspace {
                         prime_comparison(tab, git, &self.settings, &self.read_workers, &ctx);
                     }
                     if let Some(pane) = &mut tab.comparison {
+                        // The file actions keep their own copy of the snapshot, taken again only
+                        // when a read replaced it: with thousands of refs, copying it each frame
+                        // costs time.
                         if let Some(history) = &tab.history {
-                            pane.actions.configure(history.snapshot.clone(), self.scheduler.clone(), Some(self.sender.clone()));
+                            let snapshot = (tab.view.history_revision, history.snapshot.references.as_ptr() as usize);
+                            if pane.configured != Some(snapshot) {
+                                pane.configured = Some(snapshot);
+                                pane.actions.configure(history.snapshot.clone(), self.scheduler.clone(), Some(self.sender.clone()));
+                            }
                         }
                         pane.view.font_size = self
                             .settings

@@ -152,7 +152,8 @@ impl Workspace {
                     let first = range.start;
                     let read = range.start.min(rows.len())..range.end.min(rows.len());
                     // Rows the stream has not reached yet hold their place until they arrive.
-                    let entries = ref_overlay.entries(rows.entries(read.clone()).to_vec());
+                    rows.prepare(read.clone());
+                    let entries = ref_overlay.entries(rows.drawn());
                     for (offset, entry) in entries.iter().enumerate() {
                         let index = first + offset;
                         let selected = selected_row == Some(index);

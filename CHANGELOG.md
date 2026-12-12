@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.94.7 - 2026-12-12
+
+- History, the sidebar and the details pane stay smooth with thousands of commits, branches, tags or changed files. Drawing a frame takes about 1–2 ms instead of 7–30 ms (measured: 22,000 commits 6.8 → 1.4 ms, 5,000 refs 9.5 → 1.1 ms, a commit of 10,000 files 25.5 → 0.6 ms).
+- An expanded file's diff on the Commit tab scrolls inside a box one pane high, so the file list below stays reachable.
+
 ## Rust 0.94.6 - 2026-12-12
 
 - Blame opens files of more than about 12,000 lines instead of showing an error.

@@ -10,6 +10,7 @@
 //! again with the error; a partial failure shows whatever the next read finds.
 use shovel_core::git::{Entry, Reference, Snapshot};
 use std::{
+    borrow::Cow,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -110,16 +111,25 @@ struct Pending {
 #[derive(Default)]
 pub(crate) struct Store {
     pending: Vec<Pending>,
+    /// Changes whenever `pending` does; see [`Self::revision`].
+    revision: u64,
 }
 
 impl Store {
     /// Draws `change` for `worktree` until request `sequence` ends.
     pub(crate) fn begin(&mut self, sequence: u64, worktree: &Path, change: Change) {
+        self.revision += 1;
         self.pending.push(Pending { sequence, worktree: worktree.to_path_buf(), change, succeeded: None });
+    }
+    /// A number that changes with every change begun or ended. A tab's [`Overlay`] stays the
+    /// same while this and its published History do, so what is drawn from it can be kept.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
     /// Request `sequence` ended. A failure drops its change now; a success keeps it until a
     /// read that started later is published.
     pub(crate) fn finish(&mut self, sequence: u64, succeeded: bool) {
+        self.revision += 1;
         let now = Instant::now();
         if succeeded {
             for pending in self.pending.iter_mut().filter(|p| p.sequence == sequence && p.succeeded.is_none()) {
@@ -225,11 +235,13 @@ impl Overlay {
         current.strip_prefix("refs/heads/").map(str::to_owned)
     }
     /// History rows with their labels as drawn: deleted and dropped ones gone, renamed ones
-    /// under their new name, and created ones on their commit.
-    pub(crate) fn entries(&self, mut entries: Vec<Entry>) -> Vec<Entry> {
+    /// under their new name, and created ones on their commit. Without pending changes the
+    /// rows are `entries` themselves, not a copy.
+    pub(crate) fn entries<'a>(&self, entries: &'a [Entry]) -> Cow<'a, [Entry]> {
         if self.is_empty() {
-            return entries;
+            return Cow::Borrowed(entries);
         }
+        let mut entries = entries.to_vec();
         for entry in &mut entries {
             let refs = &mut entry.references;
             for (_, change) in &self.changes {
@@ -255,7 +267,7 @@ impl Overlay {
                 }
             }
         }
-        entries
+        Cow::Owned(entries)
     }
 }
 

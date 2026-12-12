@@ -83,6 +83,10 @@ pub(super) struct State {
     /// When the read whose result is published now started: branch, tag and stash changes
     /// that succeeded before it are shown by it (see `ref_optimistic`).
     pub published_read: Option<Instant>,
+    /// Counts published History reads, each of which replaces the tab's snapshot; what views
+    /// derive from the snapshot (sorted sidebar lists, the file actions' copy) is rebuilt
+    /// only when this changes.
+    pub history_revision: u64,
     pub prewarm: bool,
     pub preview: Option<(shovel_core::git::Snapshot, chrono::DateTime<chrono::Utc>)>,
     pub initial_history: bool,
@@ -454,6 +458,7 @@ impl Tab {
 
     pub(super) fn publish_history(&mut self, read: Read, first: bool) {
         self.view.published_read = self.view.read_started.or_else(|| Some(Instant::now()));
+        self.view.history_revision = self.view.history_revision.wrapping_add(1);
         self.owner_snapshot = Some(history_cache::metadata(read.snapshot()));
         match read {
             Read::Unchanged(snapshot) => self.history.as_mut().unwrap().snapshot = *snapshot,

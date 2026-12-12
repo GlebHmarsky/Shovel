@@ -339,10 +339,11 @@ impl super::Workspace {
                 }
             }
             // Watched Local Changes may rely on notifications for rows its own requests did
-            // not read again; without a watch it reads in full after them.
+            // not read again; without a watch it reads in full after them. Only an editor whose
+            // state differs is matched to the tab, so paths are not compared every frame.
             let watched = tab.view.watch.as_ref().is_some_and(Watch::available);
             for editor in &mut self.editors {
-                if tab.owns_editor(editor) {
+                if editor.watched() != watched && tab.owns_editor(editor) {
                     editor.set_watched(watched);
                 }
             }

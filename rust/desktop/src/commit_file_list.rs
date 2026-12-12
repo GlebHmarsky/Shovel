@@ -288,8 +288,21 @@ impl Editor {
                     }
                     return;
                 }
+                // Each row's selection is read once, with the rows just outside for joining:
+                // a folder's means counting its selected files, and a selected row also
+                // looks at both neighbours. Rows record clicks in `picked`, so the selection
+                // stays as read until the list is drawn.
+                let read = range.start.saturating_sub(1)..(range.end + 1).min(model.rows.len());
+                let flags: Vec<bool> = read.clone().map(|index| self.row_selected((rows, model), model.rows[index])).collect();
+                let selected = |index: usize| index.checked_sub(read.start).and_then(|at| flags.get(at)).copied().unwrap_or(false);
                 for index in range {
-                    self.file_row(ui, scope, (rows, model), index, picked);
+                    let state = RowState {
+                        selected: selected(index),
+                        current: false,
+                        joined_above: selected(index) && index > 0 && selected(index - 1),
+                        joined_below: selected(index) && selected(index + 1),
+                    };
+                    self.file_row(ui, scope, (rows, model), (index, state), picked);
                 }
             });
             self.file_view.set_viewport(pane, output.state.clamped_offset().y, output.inner_rect.height());
@@ -338,20 +351,12 @@ impl Editor {
         }
     }
 
-    fn file_row(&mut self, ui: &mut egui::Ui, scope: egui::Id, (rows, model): (&file_filter::Rows, &PaneModel), index: usize, picked: &mut Picked) {
+    /// Row `index`, drawn as `state` says.
+    fn file_row(&mut self, ui: &mut egui::Ui, scope: egui::Id, (rows, model): (&file_filter::Rows, &PaneModel), (index, state): (usize, RowState), picked: &mut Picked) {
         let entries = rows.entries();
         let row = model.rows[index];
         let id = self.row_id(scope, (rows, model), row);
-        let selected = self.row_selected((rows, model), row);
-        let neighbour = |index: Option<usize>| {
-            index.and_then(|index| model.rows.get(index)).is_some_and(|&row| self.row_selected((rows, model), row))
-        };
-        let state = RowState {
-            selected,
-            current: false,
-            joined_above: selected && neighbour(index.checked_sub(1)),
-            joined_below: selected && neighbour(Some(index + 1)),
-        };
+        let selected = state.selected;
         let blocked = self.rows_blocked();
         let (response, look) = match row {
             Row::Heading(group, count) => {

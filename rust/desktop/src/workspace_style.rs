@@ -1315,6 +1315,8 @@ impl Tracking {
         counts.chain((!self.note.is_empty()).then(|| self.note.clone())).collect::<Vec<_>>().join(", ")
     }
 }
+/// Height of a [`reference_row`].
+pub const REFERENCE_ROW_HEIGHT: f32 = 24.;
 pub fn reference_row(ui: &mut egui::Ui, state: RowState, label: &str, kind: &str) -> egui::Response {
     tracked_reference_row(ui, state, label, kind, &Tracking::default())
 }
@@ -1330,7 +1332,7 @@ pub fn tracked_reference_row(
     let RowState { selected, current, joined_above, joined_below } = state;
     let p = Palette::current(ui);
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), REFERENCE_ROW_HEIGHT), egui::Sense::click());
     if selected {
         paint_row_selection(ui, rect, (joined_above, joined_below), p.selected);
     } else if response.hovered() {
@@ -1412,6 +1414,84 @@ pub fn tracked_reference_row(
 /// Room for one ahead or behind arrow before its count, and the gap between the counts.
 const TRACKING_ARROW: f32 = 10.;
 const TRACKING_GAP: f32 = 5.;
+
+/// Lays out rows `rows` of a list, each `height` points tall with no spacing between them,
+/// and draws with `row` (which returns the row's response) only those the clip rect shows,
+/// each under an id of its own index; the others only take their room. A long list in a
+/// scroll area then costs only what is on screen, wherever the list starts in it. The row
+/// with keyboard focus and its neighbours are drawn wherever they are, as every row was: a
+/// row scrolled away keeps its focus, and Tab and Shift+Tab still step through each row.
+pub fn visible_rows(ui: &mut egui::Ui, height: f32, rows: std::ops::Range<usize>, mut row: impl FnMut(&mut egui::Ui, usize) -> egui::Response) {
+    use std::ops::Range;
+    let count = rows.len();
+    let shown = visible_range(ui, height, count);
+    let key = ui.scope_id().with(("focused-row", rows.start));
+    let around = ui
+        .data(|data| data.get_temp::<usize>(key))
+        .filter(|&focused| focused < count)
+        .map_or(0..0, |focused| focused.saturating_sub(1)..(focused + 2).min(count));
+    let parts: [Range<usize>; 2] = if around.is_empty() {
+        [shown, 0..0]
+    } else if around.end < shown.start {
+        [around, shown]
+    } else if around.start > shown.end {
+        [shown, around]
+    } else {
+        [around.start.min(shown.start)..around.end.max(shown.end), 0..0]
+    };
+    let (mut laid, mut focused) = (0, None);
+    for part in parts.into_iter().filter(|part| !part.is_empty()) {
+        ui.add_space((part.start - laid) as f32 * height);
+        for index in part.clone() {
+            let at = rows.start + index;
+            if ui.push_id(("row", at), |ui| row(ui, at)).inner.has_focus() {
+                focused = Some(index);
+            }
+        }
+        laid = part.end;
+    }
+    ui.add_space((count - laid) as f32 * height);
+    ui.data_mut(|data| match focused {
+        Some(index) => {
+            data.insert_temp(key, index);
+        }
+        None => data.remove::<usize>(key),
+    });
+}
+
+/// Which of `count` rows `height` points tall, laid out from the cursor down, the clip rect
+/// shows: the rows [`visible_rows`] draws.
+pub fn visible_range(ui: &egui::Ui, height: f32, count: usize) -> std::ops::Range<usize> {
+    let (clip, top) = (ui.clip_rect(), ui.cursor().top());
+    let first = (((clip.top() - top) / height).floor().max(0.) as usize).min(count);
+    let end = (((clip.bottom() - top) / height).ceil().max(0.) as usize).clamp(first, count);
+    first..end
+}
+
+/// [`egui::Response::on_hover_text`] with a text built only when it is needed: while the
+/// tooltip shows, and for the accessibility tree when that is on.
+pub fn lazy_hover_text(response: egui::Response, text: impl Fn() -> String) -> egui::Response {
+    if response.ctx.has_accesskit_node(response.id) {
+        let text = text();
+        // As `on_hover_text` does: the accessible description, and the name of a widget
+        // that has none.
+        response.ctx.accesskit_node_builder(response.id, |node| {
+            if node.description().is_none() {
+                node.set_description(text.as_str());
+            }
+            if node.role() != egui::accesskit::Role::Label
+                && node.labelled_by().is_empty()
+                && node.label().is_none_or(str::is_empty)
+            {
+                node.set_label(text.as_str());
+            }
+        });
+    }
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.add(egui::Label::new(text()));
+    })
+}
 
 /// An empty pane paints nothing: the plain background already says there is nothing here.
 /// Screen readers still hear `description` from a label over the empty region, which is

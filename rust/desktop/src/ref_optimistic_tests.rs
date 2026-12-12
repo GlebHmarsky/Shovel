@@ -53,7 +53,7 @@ fn rename_and_stash_drop_show_at_once_until_a_later_read_or_a_failure() {
     .unwrap()
     .entries(0..1);
     rows[0].references.push(reference("stash@{0}", &s0));
-    let shown = overlay.entries(rows);
+    let shown = overlay.entries(&rows);
     let labels: Vec<_> = shown[0].references.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(labels, ["refs/heads/trunk"]);
 

@@ -96,6 +96,9 @@ pub struct Pane {
     parent_commits: Vec<Commit>,
     /// A parent link clicked in the Commit tab, for History to select.
     jump: Option<String>,
+    /// The History snapshot `actions` last took: the tab's History revision and where its
+    /// refs live, so a snapshot set any other way is taken too.
+    pub(super) configured: Option<(u64, usize)>,
 }
 impl Pane {
     pub fn with_read_workers(mut self, workers: crate::read_workers::Workers) -> Self {
@@ -137,6 +140,7 @@ impl Pane {
             parents_of: String::new(),
             parent_commits: vec![],
             jump: None,
+            configured: None,
         }
     }
     /// The parents of `commit` that History has listed, by `listed`; [`Self::load_files`]
@@ -744,11 +748,20 @@ impl Pane {
                         ui.disable();
                         ui.multiply_opacity(STALE_OPACITY);
                     }
-                    for entry in &comparison.entries {
+                    // A commit can list tens of thousands of files: only the rows on screen are
+                    // drawn, and the open file with its diff, whose height the rows after it need.
+                    let entries = &comparison.entries;
+                    let open = fresh
+                        .then_some(self.selected_file.as_deref())
+                        .flatten()
+                        .and_then(|path| entries.iter().position(|entry| entry.path == path));
+                    let split = open.unwrap_or(entries.len());
+                    let mut row = |ui: &mut egui::Ui, index: usize| {
+                        let entry = &entries[index];
                         let expanded = fresh && self.selected_file.as_deref() == Some(&entry.path);
                         let response = file_row(ui, entry, RowKind::Summary { expanded }, &self.path);
                         if !fresh {
-                            continue;
+                            return response;
                         }
                         if response.clicked() {
                             if expanded {
@@ -757,13 +770,22 @@ impl Pane {
                                 self.load_diff(&entry.path, ui.ctx());
                             }
                         }
-                        self.actions.menu_response(response, commit, entry, comparison.parent.as_deref(), false);
+                        self.actions.menu_response(response.clone(), commit, entry, comparison.parent.as_deref(), false);
                         if expanded && self.displayed_commit == commit.hash
                             && self.displayed_file == entry.path
                             && let Some(diff) = &self.diff
                         {
-                            self.view.show(ui, diff);
+                            // At most a pane's height, scrolling inside, so a long diff draws
+                            // only its visible lines too.
+                            let height = (ui.clip_rect().height() - SUMMARY_ROW_HEIGHT).max(SUMMARY_DIFF_MIN);
+                            ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.view.show(ui, diff));
                         }
+                        response
+                    };
+                    crate::workspace_style::visible_rows(ui, SUMMARY_ROW_HEIGHT, 0..split, &mut row);
+                    if open.is_some() {
+                        ui.push_id(("row", split), |ui| row(ui, split));
+                        crate::workspace_style::visible_rows(ui, SUMMARY_ROW_HEIGHT, split + 1..entries.len(), &mut row);
                     }
                 });
             });
@@ -840,6 +862,8 @@ pub(super) fn show_unverified(
 const FILE_ROW_HEIGHT: f32 = 22.;
 /// The Commit tab's file rows: its larger text and more room around it.
 const SUMMARY_ROW_HEIGHT: f32 = 26.;
+/// The least height of an open file's diff on the Commit tab, in a very short pane.
+const SUMMARY_DIFF_MIN: f32 = 120.;
 
 #[derive(Clone, Copy)]
 enum RowKind {
