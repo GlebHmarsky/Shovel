@@ -148,6 +148,18 @@ fn a_hovered_block_offers_its_commands_in_both_layouts_and_selects_exactly_its_l
     let unstage = p.buttons(&text("HunkUnstageName"))[0].rect.center();
     p.press(unstage, egui::PointerButton::Primary);
     assert_eq!(p.command.take(), Some(LineCommand::Unstage));
+
+    // Another diff of as many lines in the same view gets its own blocks.
+    p.diff = FileDiff::text(
+        "diff --git a/f.txt b/f.txt\nindex 1111111..3333333 100644\n--- a/f.txt\n+++ b/f.txt\n@@ -1,7 +1,7 @@\n-one\n+ONE\n two\n three\n four\n five\n six\n seven\n".into(),
+    )
+    .unwrap();
+    p.view.selection.clear();
+    p.hover("Line 1 added: ONE");
+    let unstage = p.buttons(&text("HunkUnstageName"))[0].rect.center();
+    p.press(unstage, egui::PointerButton::Primary);
+    assert_eq!(p.command.take(), Some(LineCommand::Unstage));
+    assert_eq!(p.selected(), selected(&["Line 1 removed: one", "Line 1 added: ONE"]));
 }
 
 #[test]
@@ -253,4 +265,6 @@ fn changed_lines_paint_one_solid_block_and_a_gutter_click_picks_one_whole_line()
     let at = gutter(&mut p, FOUR_NEW);
     p.press(at, egui::PointerButton::Primary);
     assert_eq!(p.selected(), selected(&[FOUR_NEW]));
+    let (stage, row) = (p.buttons(&text("LineStageOne")), p.row(FOUR_NEW));
+    assert!(stage.len() == 1 && (row.top()..row.bottom()).contains(&stage[0].rect.top()), "its buttons sit on its row: {:?}", stage.first().map(|node| node.rect));
 }

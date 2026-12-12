@@ -21,7 +21,7 @@ enum Event {
     Done(Result<String, Error>),
     Review(Result<Restore, Error>),
     Inspect(Box<Result<(Context, Change, bool), Error>>),
-    Tree(Target, Result<Vec<TreeEntry>, Error>),
+    Tree(Target, Result<Tree, Error>),
 }
 #[derive(Clone, Copy)]
 enum Command {
@@ -61,7 +61,7 @@ pub struct Actions {
     pub status: Option<String>,
     /// When the oldest action still being prepared was submitted.
     working_since: Option<std::time::Instant>,
-    tree: Option<(Target, Vec<TreeEntry>, bool)>,
+    tree: Option<TreeWindow>,
     workers: crate::read_workers::Workers,
 }
 impl Actions {
@@ -323,7 +323,7 @@ impl Actions {
             }
             Command::Tree => self.submit(ctx, &captured, Lane::Read, move || {
                 let source = if entry.code == 'D' { before } else { target };
-                let result = git.historical_tree(&source, &Cancellation::default());
+                let result = git.historical_tree(&source, &Cancellation::default()).map(Tree::new);
                 Event::Tree(source, result)
             }),
             Command::Save => {
@@ -493,8 +493,8 @@ impl Actions {
                     }
                     Err(e) => self.status = Some(crate::operations::error_log(&e)),
                 },
-                Event::Tree(target, Ok(entries)) => {
-                    self.tree = Some((target, entries, true));
+                Event::Tree(target, Ok(tree)) => {
+                    self.tree = Some(TreeWindow { target, tree, open: true, focus: None });
                     self.status = None;
                 }
                 Event::Done(Ok(message)) => self.status = Some(message),
@@ -522,13 +522,12 @@ impl Actions {
             inspector.show(ctx, owner, enabled && self.review.is_none());
         }
         self.windows.retain(|w| w.open);
-        if let Some((target, entries, open)) = &mut self.tree {
-            let target = target.clone();
+        if let Some(window) = &mut self.tree {
             let mut next = None;
             let id = egui::ViewportId::from_hash_of((
                 "historical_tree",
-                &target.repository.worktree,
-                &target.commit,
+                &window.target.repository.worktree,
+                &window.target.commit,
             ));
             crate::native_windows::show(
                 ctx,
@@ -540,24 +539,15 @@ impl Actions {
                 enabled,
                 |ui, _| {
                     if ui.ctx().input(|i| i.viewport().close_requested()) {
-                        *open = false;
+                        window.open = false;
                     }
-                    ui.label(target.commit.as_deref().unwrap_or_default());
-                    ui.label(&target.path);
-                    egui::ScrollArea::both().show(ui, |ui| {
-                        tree_rows(
-                            ui,
-                            &entries.iter().collect::<Vec<_>>(),
-                            "",
-                            &target.path,
-                            &mut next,
-                        );
-                    });
+                    ui.label(window.target.commit.as_deref().unwrap_or_default());
+                    ui.label(&window.target.path);
+                    egui::ScrollArea::both().show(ui, |ui| window.rows(ui, &mut next));
                 },
             );
             if let Some((path, open_file)) = next {
-                let mut source = target.clone();
-                source.path = path.clone();
+                let source = Target { path: path.clone(), ..window.target.clone() };
                 let entry = Change {
                     group: shovel_core::working::Group::Unstaged,
                     path,
@@ -583,7 +573,7 @@ impl Actions {
                 );
             }
         }
-        if self.tree.as_ref().is_some_and(|(_, _, open)| !open) {
+        if self.tree.as_ref().is_some_and(|window| !window.open) {
             self.tree = None;
         }
         if let Some(review) = self.review.clone() {
@@ -632,43 +622,158 @@ impl Actions {
     }
 }
 
-fn tree_rows(
-    ui: &mut egui::Ui,
-    entries: &[&TreeEntry],
-    prefix: &str,
-    selected: &str,
-    next: &mut Option<(String, bool)>,
-) {
-    let mut folders = std::collections::BTreeMap::<String, Vec<&TreeEntry>>::new();
-    for entry in entries {
-        let relative = entry.path.strip_prefix(prefix).unwrap_or(&entry.path);
-        if let Some((folder, _)) = relative.split_once('/') {
-            folders.entry(folder.into()).or_default().push(entry);
-        } else {
-            let response = ui
-                .selectable_label(entry.path == selected, relative)
-                .on_hover_text(&entry.path);
-            // Open is what a double click does, so it comes first.
-            crate::context_menu::show(&response, |ui| {
-                let file = matches!(entry.mode.as_str(), "100644" | "100755");
-                if crate::context_menu::item(ui, text("HistoricalOpen"), None, file).clicked() {
-                    *next = Some((entry.path.clone(), true));
+/// A commit's whole tree, grouped into folders once by the worker that read it: a tree can
+/// hold 100,000 entries, too many to group again on every frame.
+struct Tree {
+    entries: Vec<TreeEntry>,
+    root: Folder,
+}
+/// A folder of a [`Tree`]: its files as indices into the entries, in ls-tree order, then its
+/// subfolders by name.
+struct Folder {
+    name: String,
+    /// The folder's path with a trailing slash; "" for the root.
+    path: String,
+    files: Vec<usize>,
+    folders: Vec<Folder>,
+}
+impl Tree {
+    fn new(entries: Vec<TreeEntry>) -> Self {
+        #[derive(Default)]
+        struct Node {
+            files: Vec<usize>,
+            folders: std::collections::BTreeMap<String, Node>,
+        }
+        fn finish(node: Node, name: String, path: String) -> Folder {
+            let folders = node
+                .folders
+                .into_iter()
+                .map(|(child, node)| {
+                    let nested = format!("{path}{child}/");
+                    finish(node, child, nested)
+                })
+                .collect();
+            Folder { name, path, files: node.files, folders }
+        }
+        let mut root = Node::default();
+        for (index, entry) in entries.iter().enumerate() {
+            let (mut node, mut rest) = (&mut root, entry.path.as_str());
+            while let Some((folder, tail)) = rest.split_once('/') {
+                if !node.folders.contains_key(folder) {
+                    node.folders.insert(folder.to_owned(), Node::default());
                 }
-                if crate::context_menu::item(ui, text("FileHistoryMenu"), None, true).clicked() {
-                    *next = Some((entry.path.clone(), false));
-                }
-            });
-            if response.double_clicked() && matches!(entry.mode.as_str(), "100644" | "100755") {
-                *next = Some((entry.path.clone(), true));
+                node = node.folders.get_mut(folder).expect("inserted above");
+                rest = tail;
+            }
+            node.files.push(index);
+        }
+        Self { root: finish(root, String::new(), String::new()), entries }
+    }
+}
+
+/// The historical files window's state.
+struct TreeWindow {
+    target: Target,
+    tree: Tree,
+    open: bool,
+    /// The focused file row (its folder's path, index and widget), drawn with its neighbors
+    /// even out of view, so it keeps focus and Tab moves from it as when every row was drawn.
+    focus: Option<(String, usize, egui::Id)>,
+}
+impl TreeWindow {
+    /// The folders and files, the chosen file's folders open; `next` gets the file to open
+    /// (`true`) or to show the history of.
+    fn rows(&mut self, ui: &mut egui::Ui, next: &mut Option<(String, bool)>) {
+        if self.focus.as_ref().is_some_and(|(_, _, id)| ui.memory(|memory| memory.focused()) != Some(*id)) {
+            self.focus = None;
+        }
+        let mut rows = Rows {
+            entries: &self.tree.entries,
+            selected: &self.target.path,
+            focus: &mut self.focus,
+            next,
+        };
+        rows.folder(ui, &self.tree.root);
+    }
+}
+struct Rows<'a> {
+    entries: &'a [TreeEntry],
+    selected: &'a str,
+    focus: &'a mut Option<(String, usize, egui::Id)>,
+    next: &'a mut Option<(String, bool)>,
+}
+impl Rows<'_> {
+    fn folder(&mut self, ui: &mut egui::Ui, folder: &Folder) {
+        self.files(ui, folder);
+        for child in &folder.folders {
+            crate::workspace_style::collapsing_header(child.name.as_str())
+                .id_salt(&child.path)
+                .default_open(self.selected.starts_with(&child.path))
+                .show(ui, |ui| self.folder(ui, child));
+        }
+    }
+    /// The folder's files. Only the rows in view are drawn, as a folder can hold tens of
+    /// thousands: the others become empty space of their height, and their widget ids are
+    /// skipped so every row keeps the id it has when all are drawn. The first row is always
+    /// drawn, as every row is one line of the same font and shares its height.
+    fn files(&mut self, ui: &mut egui::Ui, folder: &Folder) {
+        let count = folder.files.len();
+        if count == 0 {
+            return;
+        }
+        let stride = self.file(ui, folder, 0).height() + ui.spacing().item_spacing.y;
+        let kept = self
+            .focus
+            .as_ref()
+            .filter(|(path, ..)| *path == folder.path)
+            .map(|(_, row, _)| row.saturating_sub(1)..row + 2);
+        let mut index = 1;
+        while index < count {
+            // The next row to draw: the first in view, or the focused one or a neighbor.
+            let (top, clip) = (ui.cursor().top(), ui.clip_rect());
+            // Rows from this one to `y`, whole or begun (the clip may be unbounded).
+            let rows = |y: f32, round: fn(f32) -> f32| index.saturating_add(round((y - top) / stride).max(0.) as usize).min(count);
+            let visible = rows(clip.top(), f32::floor)..rows(clip.bottom(), f32::ceil);
+            let from = |range: std::ops::Range<usize>| Some(range.start.max(index)).filter(|row| *row < range.end);
+            let shown = [Some(visible), kept.clone()].into_iter().flatten().filter_map(from).min().unwrap_or(count).min(count);
+            if shown > index {
+                let skipped = shown - index;
+                ui.skip_ahead_auto_ids(skipped - 1);
+                ui.allocate_space(egui::vec2(0., skipped as f32 * stride - ui.spacing().item_spacing.y));
+                index = shown;
+            }
+            if index < count {
+                self.file(ui, folder, index);
+                index += 1;
             }
         }
     }
-    for (folder, children) in folders {
-        let nested = format!("{prefix}{folder}/");
-        crate::workspace_style::collapsing_header(folder)
-            .id_salt(&nested)
-            .default_open(selected.starts_with(&nested))
-            .show(ui, |ui| tree_rows(ui, &children, &nested, selected, next));
+    /// One file row; a focused one is remembered so it is drawn while out of view.
+    fn file(&mut self, ui: &mut egui::Ui, folder: &Folder, index: usize) -> egui::Rect {
+        let response = self.file_row(ui, folder, index);
+        if response.has_focus() && self.focus.as_ref().is_none_or(|(_, _, id)| *id != response.id) {
+            *self.focus = Some((folder.path.clone(), index, response.id));
+        }
+        response.rect
+    }
+    fn file_row(&mut self, ui: &mut egui::Ui, folder: &Folder, index: usize) -> egui::Response {
+        let entry = &self.entries[folder.files[index]];
+        let relative = entry.path.strip_prefix(folder.path.as_str()).unwrap_or(&entry.path);
+        let response = ui.selectable_label(entry.path == self.selected, relative).on_hover_text(&entry.path);
+        let file = matches!(entry.mode.as_str(), "100644" | "100755");
+        // Open is what a double click does, so it comes first.
+        crate::context_menu::show(&response, |ui| {
+            if crate::context_menu::item(ui, text("HistoricalOpen"), None, file).clicked() {
+                *self.next = Some((entry.path.clone(), true));
+            }
+            if crate::context_menu::item(ui, text("FileHistoryMenu"), None, true).clicked() {
+                *self.next = Some((entry.path.clone(), false));
+            }
+        });
+        if response.double_clicked() && file {
+            *self.next = Some((entry.path.clone(), true));
+        }
+        response
     }
 }
 
@@ -677,20 +782,25 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// A target in a repository that is never read: `path` at a made-up commit.
+    fn fixture_target(path: &str) -> Target {
+        let root = "C:/fixture";
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "identity": {"root": root, "git": root, "common": root, "fingerprint": "fixture"},
+            "worktree": root, "git_directory": root, "common_directory": root,
+            "branch": null, "head": null, "upstream": null, "remotes": [], "operations": [],
+            "shallow": false, "fingerprint": "fixture", "references": [],
+        }))
+        .unwrap();
+        Target { repository: snapshot, commit: Some("a".repeat(40)), path: path.into() }
+    }
+
     /// Actions that open a window or a dialog usually do so at once: no
     /// "Preparing file action…" line comes and goes for them. One that lasts
     /// is named after the loading delay, and its result replaces the name.
     #[test]
     fn a_file_action_names_its_preparation_only_once_it_lasts() {
-        let path = "C:/fixture";
-        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
-            "identity": {"root": path, "git": path, "common": path, "fingerprint": "fixture"},
-            "worktree": path, "git_directory": path, "common_directory": path,
-            "branch": null, "head": null, "upstream": null, "remotes": [], "operations": [],
-            "shallow": false, "fingerprint": "fixture", "references": [],
-        }))
-        .unwrap();
-        let target = Target { repository: snapshot, commit: Some("a".repeat(40)), path: "a.txt".into() };
+        let target = fixture_target("a.txt");
         let mut actions = Actions::new(Arc::new(crate::history_view::tests::discovered_git()));
         let ctx = egui::Context::default();
         let workers = crate::read_workers::Workers::default();
@@ -712,5 +822,143 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!((actions.status.as_deref(), actions.working_since), (Some("Saved"), None));
+    }
+
+    /// A large folder draws only its rows in view, each in the place and with the widget id it
+    /// has when every row is drawn; a focused row keeps focus out of view, and Tab moves on to
+    /// the next file.
+    #[test]
+    fn a_large_folder_draws_only_its_rows_in_view_in_their_usual_places() {
+        let file = |path: String| TreeEntry { path, mode: "100644".into() };
+        let mut entries = (0..300).map(|n| file(format!("dir/f{n:03}.txt"))).collect::<Vec<_>>();
+        entries.extend((0..300).map(|n| file(format!("r{n:03}.txt"))));
+        entries.push(file("zz/last.txt".into()));
+        let mut window = TreeWindow { target: fixture_target("dir/f150.txt"), tree: Tree::new(entries), open: true, focus: None };
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        // The rows in the accessibility tree by label, with their widget ids and places, and the
+        // content height; `all` draws every row, as if each were in view.
+        let frame = |window: &mut TreeWindow, offset: f32, all: bool, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 300.))),
+                events,
+                focused: true,
+                ..Default::default()
+            };
+            let mut height = 0.;
+            let out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let scroll = egui::ScrollArea::both().vertical_scroll_offset(offset).show(ui, |ui| {
+                        if all {
+                            ui.set_clip_rect(egui::Rect::EVERYTHING);
+                        }
+                        window.rows(ui, &mut None);
+                    });
+                    height = scroll.content_size.y;
+                });
+            });
+            let rows = out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter().filter_map(|(id, node)| {
+                let bounds = node.bounds()?;
+                Some((node.label()?.to_owned(), (*id, [bounds.x0, bounds.y0, bounds.x1, bounds.y1])))
+            });
+            let rows = rows.collect::<std::collections::HashMap<_, _>>();
+            out.drop_without_applying_deltas();
+            (rows, height)
+        };
+        // Down in "dir", past the 300 files at the top and above the "zz" folder.
+        let offset = 7000.;
+        frame(&mut window, offset, false, vec![]);
+        let (every, full) = frame(&mut window, offset, true, vec![]);
+        let (shown, height) = frame(&mut window, offset, false, vec![]);
+        assert_eq!(height, full, "rows out of view keep their height");
+        assert!(every.len() > 600 && (5..40).contains(&shown.len()), "{} of {} rows drawn", shown.len(), every.len());
+        assert!(shown.keys().any(|label| label.starts_with('f')), "{shown:?}");
+        for (label, row) in &shown {
+            assert_eq!(Some(row), every.get(label), "{label} keeps its id and place");
+        }
+        // A screen reader focuses the first file in view (the folder's first file is drawn
+        // too, out of view, for its height).
+        let focused = || ctx.memory(|memory| memory.focused()).map(|id| id.accesskit_id());
+        let first = shown.keys().filter(|label| label.starts_with('f') && *label != "f000.txt").min().unwrap().clone();
+        let request = egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Focus,
+            target_node: shown[&first].0,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            data: None,
+        };
+        frame(&mut window, offset, false, vec![egui::Event::AccessKitActionRequest(request)]);
+        frame(&mut window, offset, false, vec![]);
+        assert_eq!(focused(), Some(shown[&first].0), "{first} has focus");
+        frame(&mut window, 0., false, vec![]);
+        frame(&mut window, 0., false, vec![]);
+        assert_eq!(focused(), Some(shown[&first].0), "focus stays on a row scrolled out of view");
+        let tab = |pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut window, 0., false, vec![tab(true)]);
+        frame(&mut window, 0., false, vec![tab(false)]);
+        let after = format!("f{:03}.txt", first[1..4].parse::<usize>().unwrap() + 1);
+        assert_eq!(focused(), Some(every[&after].0), "Tab moves on to {after}");
+    }
+
+    /// Times frames of the historical files window over about 100,000 entries while the
+    /// pointer moves over its rows, as hovering repaints them: once with the chosen file in a
+    /// folder of 20,000 files and once in a folder of 100. Prints the numbers (`--nocapture`);
+    /// compare them between releases on one machine.
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn frame_time_over_a_large_tree() {
+        let file = |path: String| TreeEntry { path, mode: "100644".into() };
+        let mut entries = (0..50).map(|n| file(format!("notes{n:02}.md"))).collect::<Vec<_>>();
+        entries.extend((0..20_000).map(|n| file(format!("assets/icons/icon{n:05}.png"))));
+        for module in 0..40 {
+            for part in 0..20 {
+                entries.extend((0..100).map(|item| file(format!("src/m{module:02}/s{part:02}/item{item:03}.rs"))));
+            }
+        }
+        // ls-tree lists paths in order.
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        let size = egui::vec2(1600., 1000.);
+        let workers = crate::read_workers::Workers::default();
+        let mut report = vec![];
+        for (folder, path) in [("20,000", "assets/icons/icon10000.png"), ("100", "src/m07/s12/item042.rs")] {
+            let ctx = egui::Context::default();
+            crate::workspace_style::install_windows_font(&ctx);
+            crate::workspace_style::apply(&ctx, false);
+            let mut actions = Actions::new(Arc::new(crate::history_view::tests::discovered_git()));
+            // The worker that reads the tree groups it.
+            let began = Instant::now();
+            let tree = Tree::new(entries.clone());
+            let grouped = began.elapsed();
+            actions.sender.send(Event::Tree(fixture_target(path), Ok(tree))).unwrap();
+            let mut frames = crate::frame_probe::FrameTimes::default();
+            let mut first = Duration::ZERO;
+            for frame in 0..260 {
+                let pointer = egui::pos2(120. + (frame % 5) as f32 * 40., 120. + (frame * 37 % 520) as f32);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    focused: true,
+                    ..Default::default()
+                };
+                let took = frames.run(&ctx, input, |ui| actions.show(ui.ctx(), true, &workers));
+                if frame == 0 {
+                    first = took;
+                }
+                if frame == 59 {
+                    frames.clear();
+                }
+            }
+            assert!(actions.tree.is_some(), "the window stayed open");
+            assert!(frames.shapes > 50, "the window was painted: {} shapes", frames.shapes);
+            report.push(format!(
+                "TREE-FRAME-TIME {} entries, chosen file in a folder of {folder}, 1600x1000 pt: grouped on the worker in {:.1} ms; first frame {:.1} ms; {}",
+                entries.len(),
+                grouped.as_secs_f64() * 1000.,
+                first.as_secs_f64() * 1000.,
+                frames.summary(),
+            ));
+        }
+        for line in report {
+            println!("{line}");
+        }
     }
 }

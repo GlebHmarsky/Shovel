@@ -79,6 +79,7 @@ pub struct FileDiff {
     /// For a binary PNG, JPEG, GIF, BMP or ICO change: where its old and new bytes come from.
     pub image: Option<Sources>,
     pub(crate) patch: String,
+    identity: u64,
 }
 #[derive(Clone, Debug)]
 pub struct CommitFiles {
@@ -87,7 +88,14 @@ pub struct CommitFiles {
     pub entries: Vec<Change>,
 }
 impl FileDiff {
+    /// A number no other diff built in this process has; a clone keeps it. Views key what
+    /// they work out from the lines on it, so they redo it only for another diff.
+    pub fn identity(&self) -> u64 {
+        self.identity
+    }
+
     fn empty(kind: Kind, old: Summary, new: Summary) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
             kind,
             lines: vec![],
@@ -101,6 +109,7 @@ impl FileDiff {
             hunks: None,
             image: None,
             patch: String::new(),
+            identity: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 

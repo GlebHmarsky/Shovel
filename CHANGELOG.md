@@ -1,5 +1,10 @@
 # Changelog
 
+## Rust 0.95.1 - 2026-12-12
+
+- Long diffs stay smooth while the pointer moves over them: a 20,000-line diff draws a frame in about 0.1 ms instead of 0.8–1.5 ms.
+- The historical files window opens and scrolls smoothly over very large trees: 100,000 files went from about 56 ms per frame (and 181 ms to open) to under 0.2 ms.
+
 ## Rust 0.95.0 - 2026-12-12
 
 - The interactive rebase editor asks before discarding commit messages you edited, whether you press Escape, × or Cancel.

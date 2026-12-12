@@ -13,6 +13,8 @@ pub struct View {
     pub lines_focus: Option<egui::Id>,
     /// Image previews for binary image changes; bound to Git by the owning pane.
     pub images: crate::image_diff::Previews,
+    /// The rows worked out for the last diff shown, kept while the same diff shows in the same layout.
+    prepared: Option<std::sync::Arc<Prepared>>,
 }
 impl Default for View {
     fn default() -> Self {
@@ -23,6 +25,7 @@ impl Default for View {
             selection: LineSelection::default(),
             lines_focus: None,
             images: Default::default(),
+            prepared: None,
         }
     }
 }
@@ -80,8 +83,8 @@ pub struct LineSelection {
     armed: bool,
     /// The keys moved the cursor last, so its outline shows; mouse work hides it.
     keyboard: bool,
-    /// The diff `text` belongs to: the address of its lines and a hash of their content.
-    source: (usize, u64),
+    /// The diff `text` belongs to: its [`FileDiff::identity`] and a hash of its lines.
+    source: (u64, u64),
 }
 impl LineSelection {
     pub fn clear(&mut self) {
@@ -93,11 +96,19 @@ impl LineSelection {
     pub fn contains(&self, line: usize) -> bool {
         self.lines.contains(&line)
     }
+    /// Whether any of `block` (sorted body line indices, `offset` before `FileDiff::lines`) is
+    /// selected; it walks the shorter of the two, as a created file is one block of every line.
+    fn holds(&self, block: &[usize], offset: usize) -> bool {
+        if self.lines.len() < block.len() {
+            self.lines.iter().any(|line| line.checked_sub(offset).is_some_and(|i| block.binary_search(&i).is_ok()))
+        } else {
+            block.iter().any(|line| self.lines.contains(&(line + offset)))
+        }
+    }
     /// Drops picked text when the diff's content changes under it.
-    fn track(&mut self, lines: &[Line]) {
+    fn track(&mut self, diff: u64, lines: &[Line]) {
         use std::hash::{Hash, Hasher};
-        let address = lines.as_ptr() as usize ^ lines.len();
-        if address == self.source.0 {
+        if diff == self.source.0 {
             return;
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -109,7 +120,7 @@ impl LineSelection {
             self.text = None;
             self.dragging = false;
         }
-        self.source = (address, hash);
+        self.source = (diff, hash);
     }
     /// The changed lines from `from` to `to` in patch order.
     fn range(changed: &[usize], from: usize, to: usize) -> impl Iterator<Item = usize> + '_ {
@@ -351,7 +362,95 @@ fn align(lines: &[Line]) -> Vec<Pair> {
     }
     pairs
 }
+/// What drawing a diff needs from all of its lines, worked out once per diff and layout instead
+/// of on every frame: a long diff has up to 20,000 lines and the pointer repaints it constantly.
+struct Prepared {
+    key: PreparedKey,
+    /// Side by side, the old and new line of each display row.
+    pairs: Option<Vec<Pair>>,
+    /// Side by side, the display row of each body line (each line sits in exactly one row).
+    rows_of_lines: Option<Vec<usize>>,
+    /// Display rows that start a hunk.
+    hunks: Vec<usize>,
+    /// Digits of the widest line number, at least 2.
+    digits: usize,
+    /// The longest line's text, in bytes.
+    longest: usize,
+    /// Whether any line is added or removed.
+    changes: bool,
+    /// What line staging needs, made the first time a Local Changes diff asks.
+    staging: std::sync::OnceLock<Staging>,
+}
+/// The diff and layout a [`Prepared`] was made for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreparedKey {
+    diff: u64,
+    /// Body lines (from the first hunk) and the header lines before them.
+    lines: usize,
+    offset: usize,
+    paired: bool,
+    /// A created or deleted file, whose changes are one block.
+    whole: bool,
+}
+struct Staging {
+    /// The changed lines as indices into `FileDiff::lines`, in patch order.
+    changed: Vec<usize>,
+    blocks: Vec<Block>,
+}
+impl Prepared {
+    fn new(key: PreparedKey, lines: &[Line]) -> Self {
+        let pairs = key.paired.then(|| align(lines));
+        let rows_of_lines = pairs.as_ref().map(|pairs| {
+            let mut rows = vec![0; lines.len()];
+            for (row, pair) in pairs.iter().enumerate() {
+                for line in [pair.old, pair.new].into_iter().flatten() {
+                    rows[line] = row;
+                }
+            }
+            rows
+        });
+        Self {
+            key,
+            hunks: hunk_rows(lines, pairs.as_deref()),
+            digits: lines.iter().filter_map(|line| line.old.max(line.new)).max().unwrap_or(0).to_string().len().max(2),
+            longest: lines.iter().map(|line| line.text.len()).max().unwrap_or(0),
+            changes: lines.iter().any(|line| changed_kind(line.kind)),
+            pairs,
+            rows_of_lines,
+            staging: std::sync::OnceLock::new(),
+        }
+    }
+    /// The display row of body line `line`.
+    fn row_of(&self, line: usize) -> Option<usize> {
+        match &self.rows_of_lines {
+            Some(rows) => rows.get(line).copied(),
+            None => Some(line),
+        }
+    }
+    /// The changed lines and blocks; `lines` are the body lines this was made for.
+    fn staging(&self, lines: &[Line]) -> &Staging {
+        self.staging.get_or_init(|| Staging {
+            changed: (0..lines.len()).filter(|i| changed_kind(lines[*i].kind)).map(|i| i + self.key.offset).collect(),
+            blocks: blocks(lines, self.pairs.as_deref(), self.key.whole),
+        })
+    }
+}
 impl View {
+    /// The rows of `diff` in the current layout, worked out again only for another diff or layout.
+    fn prepared(&mut self, diff: &FileDiff) -> std::sync::Arc<Prepared> {
+        let lines = body_lines(&diff.lines);
+        let key = PreparedKey {
+            diff: diff.identity(),
+            lines: lines.len(),
+            offset: diff.lines.len() - lines.len(),
+            paired: diff.kind == Kind::Text && self.side_by_side,
+            whole: diff.old.absent || diff.new.absent,
+        };
+        match &self.prepared {
+            Some(prepared) if prepared.key == key => prepared.clone(),
+            _ => self.prepared.insert(std::sync::Arc::new(Prepared::new(key, lines))).clone(),
+        }
+    }
     /// A diff under a bar with its summary and change navigation (callers that show the file name themselves).
     pub fn show(&mut self, ui: &mut egui::Ui, diff: &FileDiff) {
         if diff.kind == Kind::Text {
@@ -372,20 +471,18 @@ impl View {
         status: Option<egui::WidgetText>,
         actions: Option<LineActions>,
     ) -> Option<LineCommand> {
-        let actions = actions.filter(|_| {
-            diff.is_some_and(|diff| diff.kind == Kind::Text && diff.lines.iter().any(|line| changed_kind(line.kind)))
-        });
+        if diff.is_none() {
+            self.prepared = None;
+        }
+        let actions = actions.filter(|_| diff.is_some_and(|diff| diff.kind == Kind::Text && self.prepared(diff).changes));
         self.bar(ui, diff, Some(title), status);
         diff.and_then(|diff| self.body(ui, diff, actions))
     }
     fn bar(&mut self, ui: &mut egui::Ui, diff: Option<&FileDiff>, title: Option<&str>, status: Option<egui::WidgetText>) {
         let palette = crate::workspace_style::Palette::current(ui);
         let text_diff = diff.filter(|diff| diff.kind == Kind::Text);
-        let hunks = text_diff.map(|diff| {
-            let lines = body_lines(&diff.lines);
-            let pairs = self.side_by_side.then(|| align(lines));
-            hunk_rows(lines, pairs.as_deref())
-        }).unwrap_or_default();
+        let prepared = text_diff.map(|diff| self.prepared(diff));
+        let hunks = prepared.as_ref().map_or(&[][..], |prepared| &prepared.hunks[..]);
         let frame = egui::Frame::new().fill(palette.panel).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -397,7 +494,7 @@ impl View {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // One hunk needs no navigation; keep the bar simple for it.
                     if hunks.len() > 1 {
-                        self.navigation_buttons(ui, &hunks);
+                        self.navigation_buttons(ui, hunks);
                     }
                     if let Some(diff) = text_diff {
                         ui.label(RichText::new(strings::format(
@@ -458,23 +555,24 @@ impl View {
             ));
         }
         let lines = body_lines(&diff.lines);
-        let pairs = (diff.kind == Kind::Text && self.side_by_side).then(|| align(lines));
         if lines.is_empty() {
             if diff.kind == Kind::Text {
                 ui.label(text("DiffNoTextChanges"));
             }
             return None;
         }
+        let prepared = self.prepared(diff);
+        let pairs = prepared.pairs.as_deref();
         let font = self.font_size.clamp(9., 24.);
         // Rows touch: consecutive changed lines read as one solid block with no seams.
         let spacing = egui::vec2(ui.spacing().item_spacing.x, 0.);
         // Whole physical pixels, so every row boundary falls on the same pixel edge.
         let height = ((font + 6.) * ui.pixels_per_point()).round() / ui.pixels_per_point();
         let width = ui.available_width().max(250.);
-        let digits = lines.iter().filter_map(|line| line.old.max(line.new)).max().unwrap_or(0).to_string().len().max(2);
+        let digits = prepared.digits;
         let advance = ui.fonts_mut(|fonts| fonts.glyph_width(&egui::FontId::monospace(font), '0'));
         // Byte lengths: never shorter than the text, so every background reaches past the longest line.
-        let longest = lines.iter().map(|line| line.text.len()).max().unwrap_or(0);
+        let longest = prepared.longest;
         let half = if pairs.is_some() {
             ((width - spacing.x) / 2.).max((longest + digits + 6) as f32 * advance + 8.)
         } else {
@@ -486,24 +584,16 @@ impl View {
         } else {
             width.max((longest + 2 * digits + 4) as f32 * advance + TEXT_INSET + 8.)
         };
-        let rows = pairs.as_ref().map_or(lines.len(), Vec::len);
+        let rows = pairs.map_or(lines.len(), <[Pair]>::len);
         // Line staging addresses `diff.lines`; the body starts at the first hunk.
         let offset = diff.lines.len() - lines.len();
-        self.selection.track(lines);
-        let changed: Vec<usize> = if actions.is_some() {
-            (0..lines.len()).filter(|i| changed_kind(lines[*i].kind)).map(|i| i + offset).collect()
-        } else {
-            vec![]
-        };
+        self.selection.track(diff.identity(), lines);
         // A created or deleted file is one block: its buttons take the whole file.
-        let blocks = if actions.is_some() { blocks(lines, pairs.as_deref(), diff.old.absent || diff.new.absent) } else { vec![] };
-        let row_of = |line: usize| match &pairs {
-            Some(pairs) => pairs.iter().position(|pair| pair.old == Some(line) || pair.new == Some(line)),
-            None => Some(line),
-        };
+        let staging = actions.map(|_| prepared.staging(lines));
+        let (changed, blocks): (&[usize], &[Block]) = staging.map_or((&[], &[]), |staging| (&staging.changed, &staging.blocks));
         let focus = ui.scope_id().with("diff-lines");
         let (focused, key) = match actions {
-            Some(actions) => self.line_keys(ui, focus, &changed, actions, |line| row_of(line - offset)),
+            Some(actions) => self.line_keys(ui, focus, changed, actions, |line| prepared.row_of(line - offset)),
             None => (false, None),
         };
         let mut command = None;
@@ -531,7 +621,7 @@ impl View {
             let clip = ui.clip_rect();
             let grid = Grid {
                 lines,
-                pairs: pairs.as_deref(),
+                pairs,
                 digits,
                 font,
                 rows,
@@ -571,7 +661,7 @@ impl View {
                             .and_then(|text| text.columns(index, line.text.chars().count()));
                         row(ui, line, side, font, height, width, digits, mark, picked);
                     };
-                    let Some(pair) = pairs.as_ref().map(|pairs| &pairs[index]) else {
+                    let Some(pair) = pairs.map(|pairs| &pairs[index]) else {
                         line_row(ui, index, None, full);
                         return;
                     };
@@ -595,10 +685,9 @@ impl View {
             // The selection's buttons sit at its first row; they wait until a drag ends.
             let mut taken = None;
             if !self.selection.dragging && !self.selection.lines.is_empty() {
-                let selected = (0..rows).filter(|row| {
-                    [false, true].into_iter().any(|side| {
-                        line_at(pairs.as_deref(), *row, Some(side)).is_some_and(|i| self.selection.contains(i + offset))
-                    })
+                // The rows showing a selected line on either side.
+                let selected = self.selection.lines.iter().filter_map(|line| {
+                    line.checked_sub(offset).filter(|i| *i < lines.len()).and_then(|i| prepared.row_of(i))
                 });
                 let (first, last) = selected.fold((usize::MAX, 0), |(first, last), row| (first.min(row), last.max(row)));
                 if first <= last {
@@ -612,7 +701,7 @@ impl View {
                 // No outline: the block's own solid background shows what its buttons take.
                 let place = span(block.rows.clone());
                 // A block holding selected lines offers the selection's buttons instead.
-                let holds_selection = block.lines.iter().any(|line| self.selection.contains(line + offset));
+                let holds_selection = self.selection.holds(&block.lines, offset);
                 if !holds_selection
                     && taken != Some(block.rows.start)
                     && let Some(chosen) = block_buttons(ui, place, clip, height, actions, None)
@@ -647,7 +736,7 @@ impl View {
         if copy
             && self.selection.armed
             && ui.memory(|memory| memory.focused().is_none_or(|id| id == focus))
-            && let Some(copied) = self.copied(lines, pairs.as_deref(), offset)
+            && let Some(copied) = self.copied(lines, pairs, offset)
         {
             ui.ctx().copy_text(copied);
         }
@@ -1315,3 +1404,7 @@ mod long_diff_tests {
 #[cfg(test)]
 #[path = "diff_view_line_tests.rs"]
 mod line_tests;
+
+#[cfg(test)]
+#[path = "diff_view_frame_tests.rs"]
+mod frame_tests;

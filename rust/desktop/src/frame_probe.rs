@@ -476,12 +476,60 @@ impl Gesture {
 
 /// "median X ms, p95 Y ms, max Z ms" of `values`, or "none".
 fn spread(values: &mut [Duration]) -> String {
+    spread_to(values, 1)
+}
+
+/// [`spread`] with `decimals` digits after the point.
+fn spread_to(values: &mut [Duration], decimals: usize) -> String {
     if values.is_empty() {
         return "none".into();
     }
     values.sort_unstable();
     let at = |fraction: f64| values[((values.len() - 1) as f64 * fraction).round() as usize];
-    format!("median {:.1} ms, p95 {:.1} ms, max {:.1} ms", ms(at(0.5)), ms(at(0.95)), ms(values[values.len() - 1]))
+    let (median, p95, max) = (ms(at(0.5)), ms(at(0.95)), ms(values[values.len() - 1]));
+    format!("median {median:.decimals$} ms, p95 {p95:.decimals$} ms, max {max:.decimals$} ms")
+}
+
+/// Headless frame timing for the slow-tier measurement tests: each frame runs as eframe runs
+/// it, the update and then tessellation. Warm up, [`FrameTimes::clear`], then time the frames.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct FrameTimes {
+    ui: Vec<Duration>,
+    tessellate: Vec<Duration>,
+    /// Shapes painted by the last frame.
+    pub shapes: usize,
+}
+
+#[cfg(test)]
+impl FrameTimes {
+    /// Runs one frame of `contents` and records how long its update and tessellation took.
+    pub fn run(&mut self, ctx: &egui::Context, input: egui::RawInput, contents: impl FnMut(&mut egui::Ui)) -> Duration {
+        let began = Instant::now();
+        let mut output = ctx.run_ui(input, contents);
+        let ui = began.elapsed();
+        let shapes = std::mem::take(&mut output.shapes);
+        self.shapes = shapes.len();
+        let began = Instant::now();
+        // A window's first frame only measures it and may paint nothing.
+        let _primitives = ctx.tessellate(shapes, output.pixels_per_point);
+        self.tessellate.push(began.elapsed());
+        self.ui.push(ui);
+        output.textures_delta.clear();
+        output.drop_without_applying_deltas();
+        ui
+    }
+
+    /// Forgets the frames timed so far, such as the warm-up.
+    pub fn clear(&mut self) {
+        self.ui.clear();
+        self.tessellate.clear();
+    }
+
+    /// "ui median …; tessellate median …; N shapes" over the frames timed since the last clear.
+    pub fn summary(&mut self) -> String {
+        format!("ui {}; tessellate {}; {} shapes", spread_to(&mut self.ui, 2), spread_to(&mut self.tessellate, 2), self.shapes)
+    }
 }
 
 /// Each monitor's resolution, position, refresh rate and scale, read on the writer thread.
