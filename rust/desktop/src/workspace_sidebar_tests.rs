@@ -572,3 +572,37 @@ fn branch_create_and_delete_show_at_once_and_a_failure_takes_its_entry_back() {
     assert_eq!(row(&mut app, "other"), None);
     assert_eq!(f.command(&["branch", "--format=%(refname:short)"]), b"fresh\nmain\n");
 }
+
+#[test]
+fn the_sidebar_header_names_the_repository_and_its_buttons_search_and_open_settings() {
+    use crate::workspace_interaction_tests::{accessibility, button};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let click = |app: &mut Workspace, label: &str| {
+        let tree = accessibility(&ctx, app, vec![]);
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label) && n.role() == egui::accesskit::Role::Button)
+            .unwrap_or_else(|| panic!("{label} is shown"));
+        let r = node.bounds().unwrap();
+        let at = egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32);
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(at, true)], vec![button(at, false)]] {
+            frame(&ctx, app, events).drop_without_applying_deltas();
+        }
+    };
+    // Without the History row the search button sits in the header; with it, at its right end.
+    for inline in [false, true] {
+        let mut app = workspace();
+        app.settings.set("CommitInWorkspace", serde_json::json!(inline));
+        let tree = accessibility(&ctx, &mut app, vec![]);
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("Bravo")));
+        assert!(!app.tabs[app.selected].view.filter.is_open());
+        click(&mut app, "Search commits");
+        assert!(app.tabs[app.selected].view.filter.is_open(), "search opens the filter bar as Ctrl+F does");
+        let tree = accessibility(&ctx, &mut app, vec![]);
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("File name")), "the bar has a File name field");
+        click(&mut app, "Repository settings…");
+        assert!(app.repository_settings.is_some());
+    }
+}

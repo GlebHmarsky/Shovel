@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.94.2 - 2026-12-12
+
+- The sidebar starts with the repository's name and a gear button that opens its Repository settings, the same window as right-clicking its tab.
+- A search button at the right end of the History row (or beside the gear when History and Local Changes are not in the sidebar) opens the History filter, just like Ctrl+F.
+- The History filter has a File name field: type part of a file's name, such as "Player", to list the commits that changed any file whose name contains it, in any folder. With a path filled in too, only files under that path count.
+
 ## Rust 0.94.1 - 2026-12-12
 
 - Workspaces: the Workspaces button at the right end of the toolbar shows the open workspace and lists every workspace to switch to. Each workspace keeps its own open repository tabs, so switching closes this set and opens the other one (work already running in a closed tab still finishes).

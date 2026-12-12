@@ -1,4 +1,4 @@
-//! The History filter bar: branch, author, message and path, per tab and never
+//! The History filter bar: branch, author, message, path and file name, per tab and never
 //! saved. Typing waits [`DEBOUNCE`] before Git runs; a newer filter cancels
 //! the read of an older one. Reads run on workers like every History read;
 //! `shovel_core::history_filter` says how the graph is drawn for each filter.
@@ -23,6 +23,8 @@ pub(super) struct State {
     pub author: String,
     pub message: String,
     pub path: String,
+    /// Part of a file name, wherever the file is.
+    pub file: String,
     /// The filter of the presented rows; `None` is All Commits.
     applied: Option<Filter>,
     /// A read of the first rows for `requested` is running.
@@ -46,6 +48,7 @@ impl State {
             author: self.author.clone(),
             message: self.message.clone(),
             path: self.path.clone(),
+            file: self.file.clone(),
         }
     }
     /// The filter the fields ask for; `None` when they do not narrow.
@@ -55,6 +58,10 @@ impl State {
     /// The filter refreshes and searches of these rows must use.
     pub fn applied(&self) -> Option<&Filter> {
         self.applied.as_ref()
+    }
+    #[cfg(test)]
+    pub fn is_open(&self) -> bool {
+        self.open
     }
     pub fn filtered(&self) -> bool {
         self.applied.is_some()
@@ -74,6 +81,7 @@ impl State {
         self.author.clear();
         self.message.clear();
         self.path.clear();
+        self.file.clear();
         self.edited = None;
         self.failed = None;
     }
@@ -247,12 +255,13 @@ fn row(
         });
         let clear_width = 60.;
         let close_size = ui.spacing().interact_size.y;
-        let fields = (ui.available_width() - status_width - clear_width - close_size - 5. * ui.spacing().item_spacing.x).max(180.);
+        let fields = (ui.available_width() - status_width - clear_width - close_size - 6. * ui.spacing().item_spacing.x).max(220.);
         let mut changed = false;
         for (key, hint, value, share) in [
-            ("author", "HistoryFilterAuthor", &mut state.author, 0.25),
-            ("message", "HistoryFilterMessage", &mut state.message, 0.45),
-            ("path", "HistoryFilterPath", &mut state.path, 0.30),
+            ("author", "HistoryFilterAuthor", &mut state.author, 0.2),
+            ("message", "HistoryFilterMessage", &mut state.message, 0.35),
+            ("path", "HistoryFilterPath", &mut state.path, 0.25),
+            ("file", "HistoryFilterFile", &mut state.file, 0.2),
         ] {
             let output = egui::TextEdit::singleline(value)
                 .id(field_id(tab, key))

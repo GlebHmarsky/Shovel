@@ -1994,5 +1994,7 @@
   "WorkspacesNewName": "New workspace",
   "WorkspacesActive": "The workspace open now",
   "WorkspacesShowInTitle": "Show workspace name in title bar",
-  "WorkspacesShowInTitleTip": "Shows the workspace's name at the top of the window"
+  "WorkspacesShowInTitleTip": "Shows the workspace's name at the top of the window",
+  "HistoryFilterFile": "File name",
+  "SidebarSearchHistory": "Search commits"
 }

@@ -19,6 +19,28 @@ impl Workspace {
                 if modal_open {
                     ui.disable();
                 }
+                // The repository's name, its settings (as a right-click on its tab offers) and,
+                // without the History row below, History search.
+                let mut search = false;
+                if let Some(tab) = self.tabs.get(self.selected) {
+                    let (id, name) = (tab.id, tab.name().into_owned());
+                    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::hover());
+                    let gear = egui::Rect::from_center_size(egui::pos2(row.right() - 12., row.center().y), egui::Vec2::splat(22.));
+                    if icon_button(ui, gear, workspace_style::icon::GEAR, "RepoSettingsMenu").clicked() {
+                        self.open_repository_settings(id, &ctx);
+                    }
+                    let mut name_right = gear.left() - 2.;
+                    if !sidebar_commit {
+                        let find = gear.translate(egui::vec2(-24., 0.));
+                        search |= icon_button(ui, find, workspace_style::icon::MAGNIFYING_GLASS, "SidebarSearchHistory").clicked();
+                        name_right = find.left() - 2.;
+                    }
+                    let name_rect = egui::Rect::from_min_max(row.left_top() + egui::vec2(4., 0.), egui::pos2(name_right, row.bottom()));
+                    ui.scope_builder(
+                        egui::UiBuilder::new().max_rect(name_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        |ui| ui.add(egui::Label::new(RichText::new(name).strong()).truncate().selectable(false)),
+                    );
+                }
                 if sidebar_commit && self.tabs.get(self.selected).is_some() {
                     ui.spacing_mut().item_spacing.y = workspace_style::CONTROL_GAP;
                     let local = self.inline_editor().is_some();
@@ -28,7 +50,14 @@ impl Workspace {
                             .min_size(row_size)
                             .truncate()
                     };
-                    if ui.add(navigation(!local, strings::text("FileHistoryTab"))).clicked() {
+                    let history_row = ui.add(navigation(!local, strings::text("FileHistoryTab")));
+                    // Search sits at the History row's right end and does what Ctrl+F does.
+                    let find = egui::Rect::from_center_size(
+                        egui::pos2(history_row.rect.right() - 13., history_row.rect.center().y),
+                        egui::Vec2::splat(22.),
+                    );
+                    search |= icon_button(ui, find, workspace_style::icon::MAGNIFYING_GLASS, "SidebarSearchHistory").clicked();
+                    if history_row.clicked() && !search {
                         self.show_history(&ctx);
                     }
                     let tab = &self.tabs[self.selected];
@@ -54,6 +83,12 @@ impl Workspace {
                         self.open_commit();
                     }
                     ui.separator();
+                }
+                if search {
+                    if self.inline_editor().is_some() {
+                        self.show_history(&ctx);
+                    }
+                    self.open_history_filter();
                 }
                 if let Some(tab) = self.tabs.get_mut(self.selected)
                     && let Some(history) = &tab.history
@@ -717,6 +752,20 @@ fn local_default(snapshot: &shovel_core::git::Snapshot) -> Option<&str> {
         .find_map(local)
         .or_else(|| local("main"))
         .or_else(|| local("master"))
+}
+
+/// A small icon button at `rect` in the sidebar's header rows, with its name as tooltip.
+fn icon_button(ui: &mut egui::Ui, rect: egui::Rect, glyph: char, key: &str) -> egui::Response {
+    let label = strings::text(key);
+    let response = ui.put(rect, egui::Button::new("").frame_when_inactive(false));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+    let color = if ui.is_enabled() {
+        ui.style().interact(&response).fg_stroke.color
+    } else {
+        workspace_style::Palette::current(ui).disabled
+    };
+    workspace_style::paint_icon(ui, rect.center(), glyph, 15., color);
+    response.on_hover_text(label)
 }
 
 #[cfg(test)]

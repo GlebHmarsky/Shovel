@@ -28,6 +28,9 @@ pub struct Filter {
     pub message: String,
     /// A file or folder, relative to the worktree root or absolute inside it.
     pub path: String,
+    /// Part of a file's name (not its folders), ignoring case, anywhere in the tree or
+    /// under [`Self::path`].
+    pub file: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +57,8 @@ impl Filter {
             author: self.author.trim().to_owned(),
             message: self.message.trim().to_owned(),
             path: relative_path(&self.path, worktree),
+            // A name has no folders: only its last part counts.
+            file: self.file.trim().replace('\\', "/").rsplit('/').next().unwrap_or_default().trim().to_owned(),
         }
     }
 
@@ -62,12 +67,13 @@ impl Filter {
             && self.author.is_empty()
             && self.message.is_empty()
             && self.path.is_empty()
+            && self.file.is_empty()
     }
 
     pub(crate) fn graph(&self) -> Graph {
         if !self.author.is_empty() || !self.message.is_empty() {
             Graph::Simplified
-        } else if !self.path.is_empty() {
+        } else if !self.path.is_empty() || !self.file.is_empty() {
             Graph::Rewritten
         } else {
             Graph::Full
@@ -95,13 +101,32 @@ impl Filter {
 
     /// The pathspec after `--`: literal (no wildcards or magic), ignoring ASCII
     /// case like Windows paths. A folder matches everything below it.
+    /// A file name part is a glob instead: any file whose name contains it, below the
+    /// path when there is one, with the typed text escaped so it stays literal.
     pub(crate) fn pathspecs(&self) -> Vec<String> {
-        if self.path.is_empty() {
+        if !self.file.is_empty() {
+            let folder = if self.path.is_empty() { String::new() } else { format!("{}/", glob_literal(&self.path)) };
+            vec![format!(":(glob,icase){folder}**/*{}*", glob_literal(&self.file))]
+        } else if self.path.is_empty() {
             Vec::new()
         } else {
             vec![format!(":(literal,icase){}", self.path)]
         }
     }
+}
+
+/// `text` with Git's wildcard characters made literal, for a `glob` pathspec. Each goes
+/// in brackets (`[*]`): Git for Windows reads a backslash in a pathspec as a folder separator.
+fn glob_literal(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '*' | '?' | '[') {
+            escaped.extend(['[', c, ']']);
+        } else {
+            escaped.push(c);
+        }
+    }
+    escaped
 }
 
 fn relative_path(path: &str, worktree: &Path) -> String {
@@ -183,6 +208,10 @@ mod tests {
         assert_eq!(filter.pathspecs(), [":(literal,icase)a b"]);
         assert_eq!(filter.graph(), Graph::Rewritten);
         assert_eq!(filter.options(), ["--parents"]);
+        let file = |path: &str, file: &str| Filter { path: path.into(), file: file.into(), ..Filter::default() }.normalized(root);
+        assert_eq!(file("", r" src\Na*me ").pathspecs(), [":(glob,icase)**/*Na[*]me*"]);
+        assert_eq!(file(r"C:\Work\Repo\a[1]", "x").pathspecs(), [":(glob,icase)a[[]1]/**/*x*"]);
+        assert_eq!(file("", "x").graph(), Graph::Rewritten);
     }
 
     #[test]
@@ -192,6 +221,7 @@ mod tests {
             author: " -x ".into(),
             message: "a.b".into(),
             path: "src".into(),
+            file: String::new(),
         }
         .normalized(Path::new("C:/r"));
         assert_eq!(filter.reference, None);
@@ -296,6 +326,15 @@ mod tests {
             assert_eq!(rows[1].commit.parents, [hashes["Side work"].clone()]);
             assert!(rows[3].commit.parents.is_empty());
         }
+        // Part of a file name finds the commits that touched any file so named.
+        for file in ["LE B", r"x\file b.txt", "file b.txt"] {
+            let rows = read(Filter { file: file.into(), ..Filter::default() });
+            assert_eq!(subjects(&rows), ["Merge side", "Side spaced FIX", "Touch spaced file", "Commit 1"], "{file}");
+        }
+        let under = read(Filter { path: "dir ä".into(), file: "b.t".into(), ..Filter::default() });
+        assert_eq!(under.len(), 4);
+        assert!(read(Filter { path: "elsewhere".into(), file: "file".into(), ..Filter::default() }).is_empty());
+        assert!(read(Filter { file: "*".into(), ..Filter::default() }).is_empty(), "wildcards are literal");
         let both = Filter { author: "bob".into(), path: "other.txt".into(), ..Filter::default() };
         assert_eq!(subjects(&read(both)), ["Side work"]);
         let branch_message = Filter { reference: Some("refs/heads/side".into()), message: "SIDE".into(), ..Filter::default() };
