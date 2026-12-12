@@ -222,42 +222,58 @@ pub fn list(
     (messages, failed)
 }
 
-/// The newest [`KEEP`] commits on any local or remote-tracking branch whose author email
-/// is the repository's `user.email`, newest first. No email configured: none.
+/// How many of the newest commits on all branches [`own_commits`] looks through. Git applies
+/// `--max-count` after `--author`, so with fewer than [`KEEP`] commits of your own a plain
+/// `git log` walked the whole history, which on a large repository outlasted the read.
+const WINDOW: usize = 5000;
+
+/// The newest [`KEEP`] commits whose author email is the repository's `user.email`, newest
+/// first, among the newest [`WINDOW`] commits on any local or remote-tracking branch. No
+/// email configured: none.
 pub fn own_commits(git: &Git, root: &Path, cancel: &Cancellation) -> Result<Vec<Message>, git::Error> {
-    let config = process::run(
-        &git.request(root, ["config", "--get", "user.email"], Lifetime::Read, 4096),
-        cancel,
-        None,
-    )?;
+    own_commits_within(git, root, WINDOW, cancel)
+}
+
+fn own_commits_within(git: &Git, root: &Path, window: usize, cancel: &Cancellation) -> Result<Vec<Message>, git::Error> {
+    // The window is listed while the email is read: neither waits for the other.
+    let (config, newest) = process::side_by_side(
+        || process::run(&git.request(root, ["config", "--get", "user.email"], Lifetime::Read, 4096), cancel, None),
+        || {
+            let args = ["rev-list".to_owned(), "--branches".into(), "--remotes".into(), format!("--max-count={window}"), "--".into()];
+            // One SHA-256 name and its newline per commit at most.
+            git.read(root, args, cancel, window * 65)
+        },
+    );
+    let config = config.map_err(|_| std::io::Error::other("Git configuration read stopped"))??;
     // `git config --get` exits 1 when the key is not set.
     if config.outcome == process::Outcome::Exited && config.exit_code == 1 {
         return Ok(Vec::new());
     }
     let config = git::require(config)?;
     let email = String::from_utf8_lossy(&config.stdout).trim().to_owned();
-    if email.is_empty() {
+    let newest = newest?.stdout;
+    if email.is_empty() || newest.is_empty() {
         return Ok(Vec::new());
     }
-    let result = git.read(
-        root,
-        [
-            "log".to_owned(),
-            "--no-color".into(),
-            "--branches".into(),
-            "--remotes".into(),
-            "--fixed-strings".into(),
-            "--regexp-ignore-case".into(),
-            // The brackets match the whole address, not a longer one that ends with it.
-            format!("--author=<{email}>"),
-            format!("--max-count={KEEP}"),
-            "-z".into(),
-            "--format=%ct%n%B".into(),
-            "--".into(),
-        ],
-        cancel,
-        1 << 20,
-    )?;
+    // Exactly the window's commits, in the order `git log --branches --remotes` walks them.
+    let args = [
+        "log".to_owned(),
+        "--no-color".into(),
+        "--fixed-strings".into(),
+        "--regexp-ignore-case".into(),
+        // The brackets match the whole address, not a longer one that ends with it.
+        format!("--author=<{email}>"),
+        format!("--max-count={KEEP}"),
+        // After `--max-count`, which turns an earlier `--no-walk` off.
+        "--no-walk=unsorted".into(),
+        "--stdin".into(),
+        "-z".into(),
+        "--format=%ct%n%B".into(),
+        "--".into(),
+    ];
+    let mut request = git.request(root, args, Lifetime::Read, 1 << 20);
+    request.input = newest;
+    let result = git::require(process::run(&request, cancel, None)?)?;
     let stdout = String::from_utf8_lossy(&result.stdout);
     Ok(stdout.split('\0').filter_map(parse_commit).collect())
 }
@@ -351,5 +367,7 @@ mod tests {
         assert_eq!(wide.len(), 3, "{wide:?}");
         assert!(narrow_processes > 0);
         assert_eq!(wide_processes, narrow_processes, "the other repositories cost no Git process");
+        // Only the newest commits are looked through: the own one is the second newest.
+        assert!(own_commits_within(&git, &root, 1, &cancel).unwrap().is_empty());
     }
 }

@@ -389,6 +389,26 @@ pub fn path(root: &Path, relative: &str) -> Result<PathBuf, Error> {
 const MAX_ROWS: usize = 200_000;
 /// The most status output read: the largest capture a process may have.
 const MAX_STATUS: usize = 64 * 1024 * 1024;
+/// The longest commit message, in bytes, that Commit accepts and that HEAD's and MERGE_MSG's
+/// messages are read up to.
+const MESSAGE_LIMIT: usize = 65536;
+/// `bytes`, a message read up to [`MESSAGE_LIMIT`], as text: invalid UTF-8 is replaced as
+/// [`String::from_utf8_lossy`] does, and a character the limit cut in two is dropped.
+fn bounded_message(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    let mut chunks = bytes.utf8_chunks().peekable();
+    while let Some(chunk) = chunks.next() {
+        text.push_str(chunk.valid());
+        let invalid = chunk.invalid();
+        let cut = bytes.len() == MESSAGE_LIMIT
+            && chunks.peek().is_none()
+            && std::str::from_utf8(invalid).is_err_and(|error| error.error_len().is_none());
+        if !invalid.is_empty() && !cut {
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    text
+}
 pub fn parse_status(bytes: &[u8]) -> Result<Vec<Change>, Error> {
     parse_status_rows(bytes, MAX_ROWS)
 }
@@ -956,12 +976,10 @@ impl Git {
             let file = repository.git_directory.join("MERGE_MSG");
             match fs::File::open(file) {
                 Ok(file) => {
+                    // Like HEAD's message, never a reason for Local Changes to fail.
                     let mut bytes = Vec::new();
-                    file.take(65537).read_to_end(&mut bytes)?;
-                    if bytes.len() > 65536 {
-                        return Err(Error::Limit);
-                    }
-                    String::from_utf8(bytes).map_err(|_| Error::Invalid)?
+                    file.take(MESSAGE_LIMIT as u64).read_to_end(&mut bytes)?;
+                    bounded_message(&bytes)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
                 Err(e) => return Err(e.into()),
@@ -999,23 +1017,21 @@ impl Git {
         let Some(head) = &repository.head else {
             return Ok(String::new());
         };
-        let output = self.read(
+        let request = self.request(
             root,
-            [
-                "log",
-                "-1",
-                "--no-show-signature",
-                "--no-notes",
-                "--format=%B",
-                head,
-                "--",
-            ],
-            cancel,
-            65536,
-        )?;
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .trim_end_matches(['\r', '\n'])
-            .to_owned())
+            ["log", "-1", "--no-show-signature", "--no-notes", "--format=%B", head, "--"],
+            Lifetime::Read,
+            MESSAGE_LIMIT,
+        );
+        let output = process::run(&request, cancel, None)?;
+        // A longer message is cut: the limit is also the longest message Commit accepts, so
+        // Amend could never keep more of it.
+        let output = if output.outcome == process::Outcome::OutputLimit && output.stdout.len() == MESSAGE_LIMIT {
+            output
+        } else {
+            git::require(output)?
+        };
+        Ok(bounded_message(&output.stdout).trim_end_matches(['\r', '\n']).to_owned())
     }
     pub fn execute_working(
         &self,
@@ -1331,7 +1347,7 @@ impl Git {
                 args
             }
             Action::Commit { message, amend } => {
-                if message.trim().is_empty() || message.len() > 65536 || message.contains('\0') {
+                if message.trim().is_empty() || message.len() > MESSAGE_LIMIT || message.contains('\0') {
                     return Err(Error::Message);
                 }
                 if !reviewed.operations.is_empty() && reviewed.operations != ["merge"]

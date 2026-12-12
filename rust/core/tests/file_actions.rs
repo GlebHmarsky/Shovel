@@ -566,6 +566,8 @@ powershell.exe -NoProfile -NonInteractive -Command '$p="art.asset"; $t=[IO.File]
         .unwrap();
     assert!(!r.succeeded());
     assert!(!r.output.is_empty());
+    // The batch download failed first, and that is reported beside the result.
+    assert!(r.lfs_prefetch.is_some(), "{}", r.output);
     assert!(
         r.updated
             .unwrap()
@@ -602,6 +604,7 @@ powershell.exe -NoProfile -NonInteractive -Command '$p="art.asset"; $t=[IO.File]
         )
         .unwrap();
     assert!(r.succeeded(), "{}", r.output);
+    assert!(r.lfs_prefetch.is_none(), "{:?}", r.lfs_prefetch);
     assert!(fs::read(f.root.join("art.asset")).unwrap() == original);
     assert!(object.is_file());
     let seen = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();

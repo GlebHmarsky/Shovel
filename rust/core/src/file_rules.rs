@@ -475,6 +475,7 @@ impl Git {
             saved_stash: None,
             filesystem_changes: usize::from(changed),
             needs_full_scan: false,
+            lfs_prefetch: None,
             updated: self.working_copy(root, &cancel),
         })
     }

@@ -152,11 +152,13 @@ impl Git {
             if !oid(&source.hash) || !source.parents.iter().all(|parent| oid(parent)) {
                 return None;
             }
-            let before = self.working_copy(root, cancel).ok()?;
-            if !same_tip(&before.repository, expected) {
+            // The one read of the working copy: the simulation below uses only commits, which
+            // never change, so a later change shows when the cherry-pick itself validates.
+            let working = self.working_copy(root, cancel).ok()?;
+            if !same_tip(&working.repository, expected) {
                 return Some(Stale);
             }
-            if !before.entries.is_empty() {
+            if !working.entries.is_empty() {
                 return None;
             }
             // Custom drivers or renormalization can run configured external helpers.
@@ -235,7 +237,7 @@ impl Git {
                 65536,
             );
             let simulated = process::run(&request, cancel, None).ok()?;
-            let predicted = match (simulated.outcome, simulated.exit_code) {
+            match (simulated.outcome, simulated.exit_code) {
                 (Outcome::Exited, 0) => {
                     let output = std::str::from_utf8(&simulated.stdout).ok()?.trim();
                     if !oid(output) {
@@ -248,23 +250,11 @@ impl Git {
                             cancel,
                         )
                         .ok()?;
-                    if output == head_tree.trim() {
-                        NoChanges
-                    } else {
-                        Clean
-                    }
+                    Some(if output == head_tree.trim() { NoChanges } else { Clean })
                 }
-                (Outcome::Exited, 1) => Conflicts,
-                _ => return None,
-            };
-            let after = self.working_copy(root, cancel).ok()?;
-            if !same_tip(&after.repository, expected) {
-                return Some(Stale);
+                (Outcome::Exited, 1) => Some(Conflicts),
+                _ => None,
             }
-            (after.entries.is_empty()
-                && before.config_stamp == after.config_stamp
-                && before.index_stamp == after.index_stamp)
-                .then_some(predicted)
         };
         preview().unwrap_or(Unavailable)
     }
@@ -422,7 +412,36 @@ impl Git {
 mod start_tests {
     use super::*;
     use crate::process::started_on_this_thread;
-    use std::{path::Path, sync::{Arc, Mutex}};
+    use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
+
+    fn run(git: &Git, directory: &Path, args: &[&str], input: &str) -> String {
+        let mut request = git.request(directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
+        request.input = input.as_bytes().to_vec();
+        let result = process::run(&request, &Cancellation::default(), None).unwrap();
+        assert!(result.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap().trim_end().to_owned()
+    }
+
+    /// `main` with two commits that each write `file`, and `side`, one commit on the first
+    /// that adds `other`.
+    fn repository() -> (tempfile::TempDir, PathBuf, Git) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repository");
+        let config = temp.path().join("isolated.gitconfig");
+        std::fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n[core]\nautocrlf = false\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        run(&git, temp.path(), &["init", "--quiet", "--initial-branch=main", root.to_str().unwrap()], "");
+        let commit = |branch: &str, mark: u32, parent: Option<u32>, path: &str| {
+            let from = parent.map(|parent| format!("from :{parent}\n")).unwrap_or_default();
+            format!("commit refs/heads/{branch}\nmark :{mark}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata 1\n.\n{from}M 100644 inline {path}\ndata 2\n{mark}\n", 1_600_000_000 + mark)
+        };
+        let stream = commit("main", 1, None, "file") + &commit("main", 2, Some(1), "file") + &commit("side", 3, Some(1), "other") + "done\n";
+        run(&git, &root, &["fast-import", "--quiet", "--done"], &stream);
+        run(&git, &root, &["reset", "--hard", "--quiet"], "");
+        (temp, root, git)
+    }
 
     /// A reset starts eight Git processes before `git reset` (it took seventeen):
     /// preparation (`config`, `rev-parse`, then `config` beside `for-each-ref`), the
@@ -431,29 +450,9 @@ mod start_tests {
     #[test]
     #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
     fn reset_starts_eight_git_processes_before_resetting() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("repository");
-        let config = temp.path().join("isolated.gitconfig");
-        std::fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n[core]\nautocrlf = false\n").unwrap();
-        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
-        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
-        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
-        let run = |directory: &Path, args: &[&str], input: &str| {
-            let mut request = git.request(directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
-            request.input = input.as_bytes().to_vec();
-            let result = process::run(&request, &Cancellation::default(), None).unwrap();
-            assert!(result.success(), "{result:?}");
-            String::from_utf8(result.stdout).unwrap().trim_end().to_owned()
-        };
-        run(temp.path(), &["init", "--quiet", "--initial-branch=main", root.to_str().unwrap()], "");
-        let commit = |mark: u32, parent: Option<u32>| {
-            let from = parent.map(|parent| format!("from :{parent}\n")).unwrap_or_default();
-            format!("commit refs/heads/main\nmark :{mark}\ncommitter Fixture <fixture@example.invalid> {} +0000\ndata 1\n.\n{from}M 100644 inline file\ndata 2\n{mark}\n", 1_600_000_000 + mark)
-        };
-        run(&root, &["fast-import", "--quiet", "--done"], &(commit(1, None) + &commit(2, Some(1)) + "done\n"));
-        run(&root, &["reset", "--hard", "--quiet"], "");
-        run(&root, &["remote", "add", "origin", "https://example.invalid/repository.git"], "");
-        let base = run(&root, &["rev-parse", "HEAD~1"], "");
+        let (_temp, root, git) = repository();
+        run(&git, &root, &["remote", "add", "origin", "https://example.invalid/repository.git"], "");
+        let base = run(&git, &root, &["rev-parse", "HEAD~1"], "");
         let captured = git.inspect(&root, &Cancellation::default()).unwrap();
 
         let before = started_on_this_thread();
@@ -469,8 +468,24 @@ mod start_tests {
         let reset = git.execute_history(&context, &action, Some(progress)).unwrap();
         assert!(reset.succeeded(), "{}", reset.output);
         assert_eq!(at_reset.lock().unwrap().map(|started| started - before), Some(8));
-        assert_eq!(run(&root, &["rev-parse", "HEAD"], ""), base);
+        assert_eq!(run(&git, &root, &["rev-parse", "HEAD"], ""), base);
         let updated = reset.updated.unwrap();
         assert_eq!((updated.head.as_deref(), updated.remotes), (Some(base.as_str()), vec!["origin".to_owned()]));
+    }
+
+    /// A cherry-pick preview reads the working copy once (it read it again at the end): four
+    /// starts on this thread, two more on the read's helper thread, which are not counted
+    /// here. Then the merge driver settings, the object directory, `merge-tree` and HEAD's tree.
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn cherry_pick_preview_reads_the_working_copy_once() {
+        let (_temp, root, git) = repository();
+        let cancel = Cancellation::default();
+        let captured = git.inspect(&root, &cancel).unwrap();
+        let side = run(&git, &root, &["rev-parse", "side"], "");
+        let source = git.history_commit(&captured, &side, &cancel).unwrap();
+        let before = started_on_this_thread();
+        assert_eq!(git.preview_cherry_pick(&captured, &source, 0, &cancel), CherryPickPreview::Clean);
+        assert_eq!(started_on_this_thread() - before, 8);
     }
 }

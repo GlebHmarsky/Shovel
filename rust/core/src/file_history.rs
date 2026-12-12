@@ -226,7 +226,9 @@ impl Git {
                 "-c",
                 "core.fsmonitor=false",
                 "blame",
-                "--line-porcelain",
+                // Each commit's header once: `--line-porcelain` repeats it on every line and
+                // fills the read limit at about 12,000 lines.
+                "--porcelain",
                 "--no-textconv",
                 "--encoding=UTF-8",
                 "--root",
@@ -396,6 +398,9 @@ impl Parser {
         Ok(())
     }
 }
+/// Parses `git blame --porcelain`: Git prints a commit's author and summary lines only the
+/// first time the commit appears, so they are kept by hash for its later lines. Output that
+/// repeats them on every line (`--line-porcelain`) parses the same.
 pub fn parse_blame(bytes: &[u8]) -> Result<Vec<BlameLine>, Error> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::Code("GitErrorOutputLimit"));
@@ -409,6 +414,8 @@ pub fn parse_blame(bytes: &[u8]) -> Result<Vec<BlameLine>, Error> {
     }
     let mut lines = text.split_terminator('\n');
     let mut rows = vec![];
+    // Author, email, time and summary of each commit seen so far.
+    let mut commits = std::collections::HashMap::<&str, (&str, &str, i64, &str)>::new();
     while let Some(header) = lines.next() {
         let header = header.split(' ').collect::<Vec<_>>();
         if !(3..=4).contains(&header.len()) || !oid(header[0]) {
@@ -444,14 +451,22 @@ pub fn parse_blame(bytes: &[u8]) -> Result<Vec<BlameLine>, Error> {
         if rows.len() >= 20000 || content.encode_utf16().count() + 1 > 16384 {
             return Err(Error::Code("GitErrorOutputLimit"));
         }
+        let known = commits.get(header[0]);
+        let (author, email, seconds, summary) = (
+            author.or(known.map(|c| c.0)).ok_or_else(invalid)?,
+            email.or(known.map(|c| c.1)).ok_or_else(invalid)?,
+            seconds.or(known.map(|c| c.2)).ok_or_else(invalid)?,
+            summary.or(known.map(|c| c.3)).ok_or_else(invalid)?,
+        );
+        commits.entry(header[0]).or_insert((author, email, seconds, summary));
         rows.push(BlameLine {
             hash: header[0].into(),
-            author: author.ok_or_else(invalid)?.into(),
-            email: email.ok_or_else(invalid)?.into(),
-            date: DateTime::from_timestamp(seconds.ok_or_else(invalid)?, 0).ok_or_else(invalid)?,
+            author: author.into(),
+            email: email.into(),
+            date: DateTime::from_timestamp(seconds, 0).ok_or_else(invalid)?,
             number,
             text: content.into(),
-            summary: summary.ok_or_else(invalid)?.into(),
+            summary: summary.into(),
         });
     }
     Ok(rows)

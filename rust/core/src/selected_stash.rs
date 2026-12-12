@@ -219,6 +219,7 @@ impl Git {
             saved_stash: saved,
             filesystem_changes: 0,
             needs_full_scan: false,
+            lfs_prefetch: None,
             updated: self.working_copy(root, &cancel),
         })
     }

@@ -87,6 +87,9 @@ pub struct Completed {
     pub updated: Result<Context, working::Error>,
     /// `updated` re-read only the selected paths; a full read should follow for the rest.
     pub needs_full_scan: bool,
+    /// Discard's batch download of missing Git LFS objects failed or could not start. Discard
+    /// went on: `checkout-index` then downloaded each object itself, or failed.
+    pub lfs_prefetch: Option<Error>,
 }
 impl Completed {
     pub fn succeeded(&self) -> bool {
@@ -259,7 +262,7 @@ impl Git {
         context: &Context,
         paths: &[String],
         output: Option<OutputCallback>,
-    ) -> std::io::Result<()> {
+    ) -> Result<(), Error> {
         let repository = &context.repository;
         if self.environment.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("GIT_INDEX_FILE") && value.is_some()
@@ -300,8 +303,8 @@ impl Git {
                 "--pathspec-file-nul".into(),
             ],
         );
-        request.input = pathspec_input(paths).map_err(|_| std::io::ErrorKind::InvalidInput)?;
-        crate::process::run(&request, &Cancellation::default(), output)?;
+        request.input = pathspec_input(paths)?;
+        crate::git::require(crate::process::run(&request, &Cancellation::default(), output)?)?;
         Ok(())
     }
     pub fn discard_files(&self, context: &Context, entries: &[Change]) -> Result<Completed, Error> {
@@ -386,6 +389,7 @@ impl Git {
         let pathspecs = pathspec_input(&tracked)?;
         let mut log = Transcript::default();
         let mut filesystem_changes = 0;
+        let mut lfs_prefetch = None;
         let request = |args: &[&str], stdin: Vec<u8>| {
             let mut request = file_request(self, root, args.iter().copied());
             request.input = stdin;
@@ -412,12 +416,18 @@ impl Git {
             }
             if !restored.is_empty() {
                 // `checkout-index` has no delayed checkout; download missing LFS objects
-                // in one batch first. The index now holds the blobs it writes.
-                let missing = crate::lfs::missing_objects(self, context, entries, lfs.as_deref(), &attributes, &cancel)
-                    .unwrap_or_default();
-                if !missing.is_empty() {
-                    let _ = self.prefetch_lfs(context, &missing, output.clone());
-                }
+                // in one batch first. The index now holds the blobs it writes. A failure is
+                // reported beside the result, and the discard goes on.
+                lfs_prefetch = crate::lfs::missing_objects(self, context, entries, lfs.as_deref(), &attributes, &cancel)
+                    .map_err(Error::from)
+                    .and_then(|missing| {
+                        if missing.is_empty() {
+                            Ok(())
+                        } else {
+                            self.prefetch_lfs(context, &missing, output.clone())
+                        }
+                    })
+                    .err();
                 let write = request(&["checkout-index", "--index", "--force", "--stdin", "-z"], restore_input.clone());
                 if !log.run_observed(&write, output.clone())? {
                     return Ok(());
@@ -487,6 +497,7 @@ impl Git {
             filesystem_changes,
             updated,
             needs_full_scan,
+            lfs_prefetch,
         })
     }
 }

@@ -730,6 +730,29 @@ fn reading_named_paths_again_equals_a_full_read_or_asks_for_one() {
     assert!(git.refresh_paths(&full, &paths, &cancel).unwrap().is_none());
 }
 
+/// A HEAD message longer than Commit accepts is cut for Amend's prefill, on a character
+/// boundary, and a MERGE_MSG that is not UTF-8 is read lossily: neither fails Local Changes.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn an_overlong_head_message_and_a_non_utf8_merge_message_still_read() {
+    let (temp, git) = fixture();
+    let root = temp.path();
+    // The 65,536-byte cut lands inside a two-byte character.
+    let message = format!("Subject\n\n{}", "é".repeat(35_000));
+    fs::write(root.join(".git/long-message.txt"), &message).unwrap();
+    command(&git, root, &["commit", "--quiet", "--allow-empty", "--cleanup=verbatim", "-F", ".git/long-message.txt"]);
+    let cancel = Cancellation::default();
+    let context = git.working_copy(root, &cancel).unwrap();
+    assert_eq!(context.head_message.len(), 65_535);
+    assert!(message.starts_with(&context.head_message));
+    let head = command(&git, root, &["rev-parse", "HEAD"]);
+    fs::write(root.join(".git/MERGE_HEAD"), head).unwrap();
+    fs::write(root.join(".git/MERGE_MSG"), b"Merge \xff branch\n").unwrap();
+    let context = git.working_copy(root, &cancel).unwrap();
+    assert_eq!(context.repository.operations, ["merge"]);
+    assert_eq!(context.merge_message, "Merge \u{fffd} branch\n");
+}
+
 /// Amend's Staged rows: the index against HEAD's first parent (the empty tree for a root
 /// commit), so a file only in the last commit, a newly staged file and a file in both show
 /// once each; Unstage there takes a file back to the parent's version, keeping the worktree.

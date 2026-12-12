@@ -331,9 +331,6 @@ impl Git {
                 ]);
             }
             Action::Drop(_) => {
-                if self.stashes(expected, &cancel)?.stamp != current.stamp {
-                    return Err(Error::Code("StashChanged"));
-                }
                 args.extend(["drop".into(), selector.clone().unwrap_or_default()]);
             }
             Action::DropMany(_) => unreachable!(),
@@ -343,6 +340,7 @@ impl Git {
             Action::Apply { .. } => Stage::Reapplying,
             Action::Drop(_) | Action::DropMany(_) => Stage::DroppingStash,
         });
+        // The list is checked once more right before the drop.
         if matches!(action, Action::Drop(_))
             && self.stashes(expected, &cancel)?.stamp != current.stamp
         {
@@ -373,12 +371,6 @@ impl Git {
                 }
                 if *pop {
                     // Once applied, never retry. Any list drift retains all saved data.
-                    if !self
-                        .stashes(expected, &cancel)
-                        .is_ok_and(|after| after.stamp == current.stamp)
-                    {
-                        return Ok(Some("StashAppliedRetained"));
-                    }
                     stage(Stage::DroppingStash);
                     if !self
                         .stashes(expected, &cancel)
@@ -473,5 +465,61 @@ impl Git {
         let mut completed = log.finish(self, root, Some(fresh), result)?;
         completed.preserves_worktree = true;
         Ok(completed)
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+    use crate::process::{self, Lifetime, started_on_this_thread};
+    use std::sync::{Arc, Mutex};
+
+    /// Git starts before reconciling. Both list the stashes when they start and once more
+    /// right before `stash drop` (they listed them twice there); in between, Drop reads the
+    /// repository (four starts), and Pop also checks the index (three) and applies, then
+    /// looks for conflicts.
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+    fn drop_and_pop_list_the_stashes_once_before_dropping() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repository");
+        let config = temp.path().join("isolated.gitconfig");
+        std::fs::write(&config, "[user]\nname = Fixture\nemail = fixture@example.invalid\n[core]\nautocrlf = false\n").unwrap();
+        let mut git = Git::discover(None, &Cancellation::default()).unwrap();
+        git.environment.insert("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string()));
+        git.environment.insert("GIT_CONFIG_NOSYSTEM".into(), Some("1".into()));
+        let run = |directory: &std::path::Path, args: &[&str]| {
+            let request = git.request(directory, args.iter().copied(), Lifetime::AcceptedCommand, 1 << 20);
+            let result = process::run(&request, &Cancellation::default(), None).unwrap();
+            assert!(result.success(), "{result:?}");
+        };
+        run(temp.path(), &["init", "--quiet", "--initial-branch=main", root.to_str().unwrap()]);
+        std::fs::write(root.join("file"), "base\n").unwrap();
+        run(&root, &["add", "file"]);
+        run(&root, &["commit", "--quiet", "-m", "base"]);
+        for text in ["one\n", "two\n"] {
+            std::fs::write(root.join("file"), text).unwrap();
+            run(&root, &["stash", "push", "--quiet"]);
+        }
+        // Starts from validation until reconciling, which reads the result, for the newest stash.
+        let starts = |action: &dyn Fn(Target) -> Action| {
+            let snapshot = git.inspect(&root, &Cancellation::default()).unwrap();
+            let list = git.stashes(&snapshot, &Cancellation::default()).unwrap();
+            let action = action(Target::reviewed(&list, &list.entries[0]));
+            let marks = Arc::new(Mutex::new(Vec::new()));
+            let seen = marks.clone();
+            let progress: Progress = Arc::new(move |stage| {
+                if matches!(stage, Stage::Validating | Stage::Reconciling) {
+                    seen.lock().unwrap().push(started_on_this_thread());
+                }
+            });
+            let completed = git.execute_stash(&snapshot, &action, Some(progress)).unwrap();
+            assert!(completed.succeeded(), "{}", completed.output);
+            let marks = marks.lock().unwrap();
+            marks[1] - marks[0]
+        };
+        let pop = starts(&|target| Action::Apply { target, restore_index: false, pop: true });
+        let drop = starts(&Action::Drop);
+        assert_eq!((pop, drop), (12, 7));
     }
 }

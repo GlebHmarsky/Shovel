@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.94.6 - 2026-12-12
+
+- Blame opens files of more than about 12,000 lines instead of showing an error.
+- Local Changes opens when the last commit's message is over 64 KiB or a merge message is not UTF-8.
+- The recent-messages list looks through the newest 5,000 commits, so it stays fast in very large repositories.
+- When Git LFS cannot download a discard's files in one batch, Activity says why.
+- Cherry-pick previews start 6 fewer Git processes, and Stash Drop and Pop one fewer.
+
 ## Rust 0.94.5 - 2026-12-12
 
 - A remote with several URLs (or none) no longer blocks Fetch, Pull, Push and Sync for the repository's other remotes; only actions that use that remote are refused.

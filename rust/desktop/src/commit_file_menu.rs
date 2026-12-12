@@ -936,6 +936,18 @@ impl Editor {
                     result.message.as_deref().unwrap_or("ActionFailedShort")
                 }));
                 self.output = result.output;
+                if let Some(error) = &result.lfs_prefetch {
+                    let detail = match error {
+                        operation::Error::Git(shovel_core::git::Error::Command { code, output, .. }) => {
+                            crate::operations::git_error_message(&strings::format("ActivityExitCode", &[&code.to_string()]), output)
+                        }
+                        error => crate::operations::error_status(error),
+                    };
+                    if !self.output.is_empty() && !self.output.ends_with('\n') {
+                        self.output.push('\n');
+                    }
+                    self.output.push_str(&format!("{}\n{detail}\n", text("RustDiscardLfsPrefetchFailed")));
+                }
                 if let Some(warning) = result.warning {
                     self.status = Some(format!(
                         "{}\n{}",

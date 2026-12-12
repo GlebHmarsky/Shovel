@@ -246,4 +246,57 @@ fn blame_parser_rejects_binary_malformed_truncated_and_overlong_lines() {
             .code(),
         "GitErrorOutputLimit"
     );
+    // `--porcelain` names a commit once: its later lines, adjacent or not, carry only the hash.
+    let (a, b) = ("a".repeat(40), "b".repeat(40));
+    let porcelain = format!(
+        "{a} 1 1 2\nauthor First\nauthor-mail <first@example.invalid>\nauthor-time 1700000000\nauthor-tz +0000\nsummary first\nfilename f\n\tone\n{a} 2 2\n\ttwo\n\
+         {b} 2 3 1\nauthor Second\nauthor-mail <second@example.invalid>\nauthor-time 1700000100\nsummary second\nprevious {a} f\nfilename f\n\tthree\n\
+         {a} 3 4 1\nfilename f\n\tfour\n"
+    );
+    let rows = file_history::parse_blame(porcelain.as_bytes()).unwrap();
+    let shown = rows.iter().map(|r| (r.number, &*r.hash, &*r.author, &*r.email, r.date.timestamp(), &*r.summary, &*r.text)).collect::<Vec<_>>();
+    assert_eq!(
+        shown,
+        [
+            (1, &*a, "First", "first@example.invalid", 1700000000, "first", "one"),
+            (2, &*a, "First", "first@example.invalid", 1700000000, "first", "two"),
+            (3, &*b, "Second", "second@example.invalid", 1700000100, "second", "three"),
+            (4, &*a, "First", "first@example.invalid", 1700000000, "first", "four"),
+        ]
+    );
+    // A hash never named before has no author to take.
+    assert!(file_history::parse_blame(format!("{} 1 1 1\nfilename f\n\tone\n", "c".repeat(40)).as_bytes()).is_err());
+}
+
+/// A 13,000-line file blames: `--line-porcelain` repeated each commit's header, about 360
+/// bytes here, on every line and passed the 4 MiB read limit. The first commit's lines on
+/// both sides of the second's keep its author.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_long_file_blames_with_each_commit_named_once() {
+    let f = Fixture::new();
+    let commit = |args: &[&str]| {
+        let identity = ["-c", "user.name=Realistic Fixture Name", "-c", "user.email=realistic.fixture@example.invalid", "commit"];
+        f.cmd(&[&identity[..], args].concat(), &[]);
+        f.cmd(&["rev-parse", "HEAD"], &[])
+    };
+    let text = (1..=13_000).map(|n| format!("line {n}\n")).collect::<String>();
+    fs::write(f.root.join("long.txt"), &text).unwrap();
+    f.cmd(&["add", "long.txt"], &[]);
+    let first = commit(&["-m", "Add the generated long file"]);
+    fs::write(f.root.join("long.txt"), text.replacen("line 2\n", "second\n", 1)).unwrap();
+    let second = commit(&["-am", "Change its second line"]);
+    fs::write(f.root.join("long.txt"), "uncommitted\n").unwrap();
+    let c = f.context();
+    let lines = f.git.file_blame(&c, &selected(&c, "long.txt"), &Cancellation::default()).unwrap();
+    assert_eq!(lines.len(), 13_000);
+    assert!(lines.iter().enumerate().all(|(index, line)| line.number == index + 1));
+    assert_eq!((&*lines[1].hash, &*lines[1].summary, &*lines[1].text), (&*second, "Change its second line", "second"));
+    for line in [&lines[0], &lines[2], &lines[12_999]] {
+        assert_eq!(
+            (&*line.hash, &*line.summary, &*line.author, &*line.email),
+            (&*first, "Add the generated long file", "Realistic Fixture Name", "realistic.fixture@example.invalid")
+        );
+    }
+    assert_eq!(lines[12_999].text, "line 13000");
 }
