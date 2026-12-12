@@ -1996,5 +1996,13 @@
   "WorkspacesShowInTitle": "Show workspace name in title bar",
   "WorkspacesShowInTitleTip": "Shows the workspace's name at the top of the window",
   "HistoryFilterFile": "File name",
-  "SidebarSearchHistory": "Search commits"
+  "SidebarSearchHistory": "Search commits",
+  "WorkspacesRemoveLast": "The last workspace cannot be removed",
+  "WorkspacesRemoveTitle": "Remove Workspace",
+  "WorkspacesRemoveQuestion": "Remove the workspace {0}?",
+  "WorkspacesRemoveTabs.one": "Its {0} repository tab closes. The repository stays on disk and can be opened again.",
+  "WorkspacesRemoveTabs.other": "Its {0} repository tabs close. The repositories stay on disk and can be opened again.",
+  "WorkspacesRemoveNoTabs": "It has no open repository tabs.",
+  "WorkspacesRemoveSwitch": "It is open now, so Shovel switches to {0} first.",
+  "WorkspacesRemoveConfirm": "Remove Workspace"
 }

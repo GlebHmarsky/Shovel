@@ -74,54 +74,55 @@ pub fn toolbar(ui: &mut egui::Ui, settings: &Settings) -> Option<Choice> {
     .flatten()
 }
 
-/// One menu level: workspaces whose name has `depth + 1` parts are items, the others are
-/// grouped into a submenu per folder. `entries` is sorted, so a folder's members are adjacent.
+/// One menu level, in the user's order: workspaces whose name has `depth + 1` parts are
+/// items; the others make one submenu per folder, placed where its first member is.
 fn menu_level(ui: &mut egui::Ui, entries: &[&WorkspaceEntry], depth: usize, active: &str) -> Option<String> {
     let mut chosen = None;
-    let mut index = 0;
-    while index < entries.len() {
-        let parts: Vec<&str> = entries[index].name.split('/').collect();
-        if parts.len() <= depth + 1 {
-            let entry = entries[index];
+    let mut shown: Vec<String> = Vec::new();
+    let folder_at = |entry: &WorkspaceEntry| {
+        let parts: Vec<&str> = entry.name.split('/').collect();
+        (parts.len() > depth + 1).then(|| parts[depth].to_owned())
+    };
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(label) = folder_at(entry) else {
             let current = entry.id == active;
             let check = current.then(|| MenuIcon::glyph(icon::CHECK));
-            let leaf = parts.last().copied().unwrap_or_default();
+            let leaf = entry.name.rsplit('/').next().unwrap_or_default();
             if crate::context_menu::icon_choice(ui, check, leaf, current).clicked() {
                 chosen = Some(entry.id.clone());
             }
-            index += 1;
+            continue;
+        };
+        let key = label.to_lowercase();
+        if shown.contains(&key) {
             continue;
         }
-        let folder = parts[depth].to_lowercase();
-        let end = index
-            + entries[index..]
-                .iter()
-                .take_while(|entry| {
-                    let parts: Vec<&str> = entry.name.split('/').collect();
-                    parts.len() > depth + 1 && parts[depth].to_lowercase() == folder
-                })
-                .count();
-        let members = &entries[index..end];
-        let label = parts[depth].to_owned();
+        let members: Vec<&WorkspaceEntry> = entries[index..]
+            .iter()
+            .copied()
+            .filter(|entry| folder_at(entry).is_some_and(|folder| folder.to_lowercase() == key))
+            .collect();
+        shown.push(key);
         let holds_active = members.iter().any(|entry| entry.id == active);
         let glyph = if holds_active { icon::FOLDER_OPEN } else { icon::FOLDER };
         crate::context_menu::icon_submenu(ui, Some(MenuIcon::glyph(glyph)), label, true, |ui| {
-            if let Some(id) = menu_level(ui, members, depth + 1, active) {
+            if let Some(id) = menu_level(ui, &members, depth + 1, active) {
                 chosen = Some(id);
             }
         });
-        index = end;
     }
     chosen
 }
 
 /// What the dialog asks the workspace to do; switching closes and opens tabs.
 pub enum Request {
+    /// Confirmed: remove this workspace (switching away first when it is open).
     Remove(String),
 }
 
-/// The Workspaces dialog (Configure…): one list of every workspace by its full name,
-/// + to add, − to remove, double click or F2 to rename. Changes apply at once.
+/// The Workspaces dialog (Configure…): one list of every workspace by its full name in the
+/// user's order. + adds, − (or Delete) removes after a confirmation, double click or F2
+/// renames, dragging a row or Alt+Up/Down moves it. Changes apply at once.
 #[derive(Default)]
 pub struct Dialog {
     selected: Option<String>,
@@ -130,6 +131,10 @@ pub struct Dialog {
     /// Give the rename field focus on its first frame.
     focus_edit: bool,
     error: Option<WorkspaceNameError>,
+    /// The row being dragged to a new place.
+    drag: Option<String>,
+    /// The workspace waiting for the remove confirmation.
+    confirm: Option<String>,
 }
 
 impl Dialog {
@@ -169,13 +174,14 @@ impl Dialog {
         let mut changed = false;
         let mut request = None;
         let editing = self.editing.is_some();
+        let confirming = self.confirm.is_some();
         let (close, dismissed) = workspace_style::show_dialog(
             ctx,
             egui::Id::unique("workspaces-dialog"),
             &text("WorkspacesTitle"),
             360.,
-            true,
-            !editing,
+            !confirming,
+            !editing && !confirming,
             |ui| {
                 let p = Palette::current(ui);
                 // The hint's line also carries a refused name's reason, so nothing moves.
@@ -200,20 +206,29 @@ impl Dialog {
                             .min_scrolled_height(LIST_HEIGHT)
                             .show(ui, |ui| {
                                 ui.add_space(4.);
+                                let mut rows = Vec::with_capacity(entries.len());
                                 for entry in &entries {
-                                    changed |= self.row(ui, entry, entry.id == active, settings, &p);
+                                    let (row_changed, rect) = self.row(ui, entry, entry.id == active, settings, &p);
+                                    changed |= row_changed;
+                                    rows.push(rect);
                                 }
+                                changed |= self.drop_dragged(ui, &entries, &rows, settings, &p);
                             });
+                        changed |= self.move_with_keys(ui, &entries, settings);
                         ui.separator();
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.;
                             let add = list_button(ui, icon::PLUS, "WorkspacesAdd", true);
+                            // Any workspace can go, as long as one stays.
                             let removable = self
                                 .selected
                                 .as_ref()
                                 .and_then(|id| entries.iter().find(|e| &e.id == id))
-                                .filter(|entry| entry.removable());
-                            let remove = list_button(ui, icon::MINUS, "WorkspacesRemove", removable.is_some());
+                                .filter(|_| entries.len() > 1);
+                            let mut remove = list_button(ui, icon::MINUS, "WorkspacesRemove", removable.is_some());
+                            if entries.len() == 1 {
+                                remove = remove.on_disabled_hover_text(text("WorkspacesRemoveLast"));
+                            }
                             if add.clicked() && let Some(id) = settings.add_workspace(&text("WorkspacesNewName")) {
                                 if self.editing.is_some() {
                                     self.finish_rename(settings);
@@ -223,11 +238,12 @@ impl Dialog {
                                 }
                                 changed = true;
                             }
-                            let delete = ui.input(|i| i.key_pressed(egui::Key::Delete)) && self.editing.is_none();
+                            let delete = !confirming
+                                && self.editing.is_none()
+                                && ui.input(|i| i.key_pressed(egui::Key::Delete));
                             if (remove.clicked() || delete) && let Some(entry) = removable {
-                                request = Some(Request::Remove(entry.id.clone()));
-                                self.editing = None;
-                                self.selected = Some(active.clone());
+                                self.confirm = Some(entry.id.clone());
+                                self.drag = None;
                             }
                         });
                     });
@@ -246,6 +262,18 @@ impl Dialog {
                 })
             },
         );
+        if let Some(id) = self.confirm.clone() {
+            match confirm_remove(ctx, settings, &id) {
+                Some(true) => {
+                    self.selected = settings.workspace_after_removal(&id);
+                    self.confirm = None;
+                    request = Some(Request::Remove(id));
+                }
+                Some(false) => self.confirm = None,
+                None => {}
+            }
+            return (true, changed, request);
+        }
         if (close || dismissed) && self.editing.is_some() {
             changed |= self.finish_rename(settings);
             return (self.editing.is_some(), changed, request);
@@ -253,8 +281,9 @@ impl Dialog {
         (!(close || dismissed), changed, request)
     }
 
-    /// One list row: the full name, or the rename field.
-    fn row(&mut self, ui: &mut egui::Ui, entry: &WorkspaceEntry, active: bool, settings: &mut Settings, p: &Palette) -> bool {
+    /// One list row: the full name, or the rename field. Returns whether settings changed
+    /// and the row's rect (for dropping a dragged row).
+    fn row(&mut self, ui: &mut egui::Ui, entry: &WorkspaceEntry, active: bool, settings: &mut Settings, p: &Palette) -> (bool, egui::Rect) {
         let width = ui.available_width();
         if let Some((id, name)) = &mut self.editing
             && *id == entry.id
@@ -278,16 +307,19 @@ impl Dialog {
             if escape {
                 self.editing = None;
                 self.error = None;
-                return false;
+                return (false, field.rect);
             }
             if field.lost_focus() {
-                return self.finish_rename(settings);
+                return (self.finish_rename(settings), field.rect);
             }
-            return false;
+            return (false, field.rect);
         }
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click_and_drag());
         let selected = self.selected.as_deref() == Some(entry.id.as_str());
-        if selected {
+        let dragged = self.drag.as_deref() == Some(entry.id.as_str());
+        if dragged {
+            ui.painter().rect_filled(rect, 0., p.row_hover);
+        } else if selected {
             workspace_style::paint_row_selection(ui, rect, (false, false), p.active_selection);
         } else if response.hovered() {
             ui.painter().rect_filled(rect, 0., p.row_hover);
@@ -308,14 +340,138 @@ impl Dialog {
                 response.request_focus();
             }
         }
+        if response.drag_started() {
+            if self.editing.is_some() {
+                changed |= self.finish_rename(settings);
+            }
+            if self.editing.is_none() {
+                self.selected = Some(entry.id.clone());
+                self.drag = Some(entry.id.clone());
+            }
+        }
         let rename = response.double_clicked() || (selected && ui.input(|i| i.key_pressed(egui::Key::F2)));
         if rename && self.editing.is_none() {
             self.start_rename(entry);
         }
-        if active {
+        if active && self.drag.is_none() {
             response.on_hover_text(text("WorkspacesActive"));
         }
-        changed
+        (changed, rect)
+    }
+
+    /// While a row is dragged: a line marks the gap it would land in, the list scrolls near
+    /// its edges, and releasing moves it there. Returns whether the order changed.
+    fn drop_dragged(&mut self, ui: &egui::Ui, entries: &[WorkspaceEntry], rows: &[egui::Rect], settings: &mut Settings, p: &Palette) -> bool {
+        let Some(id) = self.drag.clone() else {
+            return false;
+        };
+        let Some(from) = entries.iter().position(|e| e.id == id) else {
+            self.drag = None;
+            return false;
+        };
+        let (pointer, released) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.any_released() || !i.pointer.any_down()));
+        let gap = pointer.map_or(from, |pos| drop_gap(rows, pos.y));
+        if released {
+            self.drag = None;
+            return settings.move_workspace(&id, if gap > from { gap - 1 } else { gap });
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if gap != from && gap != from + 1 {
+            let y = rows.get(gap).map_or_else(|| rows.last().map_or(0., |r| r.bottom()), |r| r.top());
+            let x = rows.first().map_or(ui.clip_rect().x_range(), |r| r.x_range());
+            ui.painter().hline(x, y, egui::Stroke::new(2., p.accent));
+        }
+        if let Some(pos) = pointer {
+            let clip = ui.clip_rect();
+            let step = if pos.y < clip.top() + ROW_HEIGHT {
+                6.
+            } else if pos.y > clip.bottom() - ROW_HEIGHT {
+                -6.
+            } else {
+                0.
+            };
+            if step != 0. {
+                ui.scroll_with_delta(egui::vec2(0., step));
+            }
+        }
+        ui.ctx().request_repaint();
+        false
+    }
+
+    /// Alt+Up and Alt+Down move the selected workspace one place.
+    fn move_with_keys(&mut self, ui: &egui::Ui, entries: &[WorkspaceEntry], settings: &mut Settings) -> bool {
+        if self.editing.is_some() || self.confirm.is_some() {
+            return false;
+        }
+        let Some(id) = self.selected.clone() else {
+            return false;
+        };
+        let Some(index) = entries.iter().position(|e| e.id == id) else {
+            return false;
+        };
+        let (up, down) = ui.input_mut(|i| {
+            (i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown))
+        });
+        if up && index > 0 {
+            return settings.move_workspace(&id, index - 1);
+        }
+        if down {
+            return settings.move_workspace(&id, index + 1);
+        }
+        false
+    }
+}
+
+/// The gap (0 = above the first row, `rows.len()` = below the last) nearest to `y`.
+fn drop_gap(rows: &[egui::Rect], y: f32) -> usize {
+    rows.iter().filter(|row| row.center().y < y).count()
+}
+
+/// Asks before removing workspace `id`: its name, how many tabs close, and which workspace
+/// opens instead when it is the open one. `Some(true)` removes, `Some(false)` cancels,
+/// `None` keeps asking.
+fn confirm_remove(ctx: &egui::Context, settings: &Settings, id: &str) -> Option<bool> {
+    let entries = settings.workspaces();
+    let name = entries.iter().find(|e| e.id == id).map(|e| e.name.clone())?;
+    let next = settings
+        .workspace_after_removal(id)
+        .and_then(|next| entries.iter().find(|e| e.id == next).map(|e| e.name.clone()));
+    let Some(next) = next else {
+        return Some(false);
+    };
+    let tabs = settings.workspace_tab_count(id);
+    let open = settings.active_workspace() == id;
+    let ((remove, cancel), dismissed) = workspace_style::show_dialog(
+        ctx,
+        egui::Id::unique("workspaces-remove"),
+        &text("WorkspacesRemoveTitle"),
+        420.,
+        true,
+        true,
+        |ui| {
+            ui.label(crate::strings::format("WorkspacesRemoveQuestion", &[&name]));
+            ui.label(if tabs == 0 {
+                text("WorkspacesRemoveNoTabs")
+            } else {
+                crate::strings::plural("WorkspacesRemoveTabs", tabs as u64, &[&tabs.to_string()])
+            });
+            if open {
+                ui.label(crate::strings::format("WorkspacesRemoveSwitch", &[&next]));
+            }
+            workspace_style::dialog_footer(ui, |ui| {
+                let remove = crate::commit::danger_button::show(ui, true, text("WorkspacesRemoveConfirm"));
+                let cancel = ui.add(egui::Button::new(text("ActionCancel")));
+                workspace_style::dialog_confirm_focus(ui, "workspaces-remove", &remove, &cancel);
+                (remove.clicked(), cancel.clicked())
+            })
+        },
+    );
+    if remove {
+        Some(true)
+    } else if cancel || dismissed {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -349,6 +505,16 @@ mod tests {
         assert_eq!(caption("Work"), "Work");
         assert_eq!(caption("Clients/Acme"), "Acme");
         assert_eq!(caption("An extremely long workspace"), "An extremely lo…");
+    }
+
+    #[test]
+    fn a_dragged_row_lands_in_the_nearest_gap() {
+        let rows: Vec<egui::Rect> =
+            (0..3).map(|i| egui::Rect::from_min_size(egui::pos2(0., i as f32 * 24.), egui::vec2(100., 24.))).collect();
+        assert_eq!(drop_gap(&rows, -5.), 0);
+        assert_eq!(drop_gap(&rows, 13.), 1);
+        assert_eq!(drop_gap(&rows, 40.), 2);
+        assert_eq!(drop_gap(&rows, 200.), 3);
     }
 
     #[test]

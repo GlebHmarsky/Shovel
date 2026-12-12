@@ -274,7 +274,8 @@ impl Workspace {
         }
     }
 
-    /// The Workspaces dialog, while open. Removing the active workspace first switches to Work.
+    /// The Workspaces dialog, while open. Removing the open workspace first switches to the
+    /// one after it in the list (or before it, for the last).
     pub(super) fn show_workspaces_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.workspaces_dialog.take() else {
             return;
@@ -282,8 +283,10 @@ impl Workspace {
         let (open, changed, request) = dialog.show(ctx, &mut self.settings);
         self.preferences_dirty |= changed;
         if let Some(crate::workspaces::Request::Remove(id)) = request {
-            if self.settings.active_workspace() == id {
-                self.switch_workspace(shovel_core::settings::WORK_WORKSPACE, ctx);
+            if self.settings.active_workspace() == id
+                && let Some(next) = self.settings.workspace_after_removal(&id)
+            {
+                self.switch_workspace(&next, ctx);
             }
             if self.settings.remove_workspace(&id) {
                 self.preferences_dirty = true;

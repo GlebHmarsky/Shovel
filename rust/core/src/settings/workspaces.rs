@@ -7,16 +7,18 @@ use crate::case::path_key;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
-/// `[{"Id": id, "Name": name}]`. [`WORK`] and [`HOME`] are always there.
+/// `[{"Id": id, "Name": name}]` in the user's order. A profile without the key gets
+/// [`WORK`] and [`HOME`] once; after that the list is the user's, never fewer than one.
 pub const WORKSPACES: &str = "Workspaces";
-/// The id of the active workspace; [`WORK`] by default.
+/// The id of the active workspace; [`WORK`] in a new profile.
 pub const ACTIVE_WORKSPACE: &str = "ActiveWorkspace";
 /// `{id: {"RepositoryPaths": [...], "SelectedRepositoryPath": path}}` for the workspaces
 /// that are not active.
 pub const WORKSPACE_TABS: &str = "WorkspaceTabs";
 /// Whether the title bar shows the active workspace's name; off by default.
 pub const WORKSPACE_IN_TITLE: &str = "WorkspaceInTitleBar";
-/// The two workspaces every profile has. They can be renamed but not removed.
+/// The ids of the two workspaces a new profile starts with. They are ordinary workspaces:
+/// renamed, moved and removed like any other.
 pub const WORK: &str = "work";
 pub const HOME: &str = "home";
 const LIMIT: usize = 50;
@@ -27,12 +29,6 @@ const TABS_LIMIT: usize = 20;
 pub struct WorkspaceEntry {
     pub id: String,
     pub name: String,
-}
-
-impl WorkspaceEntry {
-    pub fn removable(&self) -> bool {
-        self.id != WORK && self.id != HOME
-    }
 }
 
 /// Why a name was refused.
@@ -62,9 +58,9 @@ fn name_key(name: &str) -> String {
 }
 
 impl Settings {
-    /// Every workspace, sorted by name so folders group together.
+    /// Every workspace, in the user's order.
     pub fn workspaces(&self) -> Vec<WorkspaceEntry> {
-        let mut entries: Vec<WorkspaceEntry> = self
+        self
             .get(WORKSPACES)
             .and_then(Value::as_array)
             .into_iter()
@@ -75,13 +71,29 @@ impl Settings {
                     name: value.get("Name")?.as_str()?.to_owned(),
                 })
             })
-            .collect();
-        entries.sort_by(|a, b| name_key(&a.name).cmp(&name_key(&b.name)).then_with(|| a.name.cmp(&b.name)));
-        entries
+            .collect()
     }
 
     pub fn active_workspace(&self) -> String {
         self.get(ACTIVE_WORKSPACE).and_then(Value::as_str).unwrap_or(WORK).to_owned()
+    }
+
+    /// How many repository tabs workspace `id` keeps (its open tabs when it is active).
+    pub fn workspace_tab_count(&self, id: &str) -> usize {
+        let tabs = if self.active_workspace() == id {
+            self.get("RepositoryPaths")
+        } else {
+            self.get(WORKSPACE_TABS).and_then(|tabs| tabs.get(id)).and_then(|tabs| tabs.get("RepositoryPaths"))
+        };
+        tabs.and_then(Value::as_array).map_or(0, Vec::len)
+    }
+
+    /// The workspace that takes over when `id` is removed: the next one in the list, else
+    /// the previous. `None` when `id` is the only one (or unknown), so it cannot be removed.
+    pub fn workspace_after_removal(&self, id: &str) -> Option<String> {
+        let entries = self.workspaces();
+        let index = entries.iter().position(|e| e.id == id)?;
+        entries.get(index + 1).or_else(|| index.checked_sub(1).and_then(|i| entries.get(i))).map(|e| e.id.clone())
     }
 
     pub fn active_workspace_name(&self) -> String {
@@ -128,14 +140,32 @@ impl Settings {
         Ok(())
     }
 
-    /// Removes a workspace that is neither [`WORK`], [`HOME`] nor the active one, with its
-    /// saved tabs. Returns whether it was removed.
-    pub fn remove_workspace(&mut self, id: &str) -> bool {
+    /// Moves workspace `id` so it sits at `index` of the list (clamped). Returns whether
+    /// the order changed.
+    pub fn move_workspace(&mut self, id: &str, index: usize) -> bool {
         let mut entries = self.workspaces();
-        let Some(index) = entries.iter().position(|e| e.id == id && e.removable()) else {
+        let Some(from) = entries.iter().position(|e| e.id == id) else {
             return false;
         };
-        if self.active_workspace() == id {
+        let to = index.min(entries.len() - 1);
+        if from == to {
+            return false;
+        }
+        let entry = entries.remove(from);
+        entries.insert(to, entry);
+        self.store_workspaces(&entries);
+        true
+    }
+
+    /// Removes a workspace with its saved tabs. The last workspace and the active one are
+    /// refused: switch away first (to [`Settings::workspace_after_removal`]). Returns whether
+    /// it was removed.
+    pub fn remove_workspace(&mut self, id: &str) -> bool {
+        let mut entries = self.workspaces();
+        let Some(index) = entries.iter().position(|e| e.id == id) else {
+            return false;
+        };
+        if entries.len() < 2 || self.active_workspace() == id {
             return false;
         }
         entries.remove(index);
@@ -170,8 +200,10 @@ impl Settings {
         true
     }
 
-    /// Keeps the list valid: [`WORK`] and [`HOME`] present, unique ids and names, at most
-    /// [`LIMIT`] workspaces, an existing active one, and bounded saved tabs.
+    /// Keeps the list valid: unique ids and names, at most [`LIMIT`] workspaces in the
+    /// user's order, an existing active one, and bounded saved tabs. [`WORK`] and [`HOME`]
+    /// are added only to a profile that has no workspace yet (first run, or a list with
+    /// nothing usable left), never to the user's own list.
     pub(super) fn normalize_workspaces(&mut self) {
         let mut entries: Vec<WorkspaceEntry> = Vec::new();
         for entry in self.workspaces() {
@@ -183,28 +215,16 @@ impl Settings {
             }
             entries.push(WorkspaceEntry { id: entry.id, name });
         }
-        for (id, name) in [(WORK, "Work"), (HOME, "Home")] {
-            if entries.iter().any(|e| e.id == id) {
-                continue;
-            }
-            // A user workspace already called "Work" keeps its name; the default gets a free one.
-            let free = std::iter::once(name.to_owned())
-                .chain((2..).map(|n| format!("{name} {n}")))
-                .find(|candidate| entries.iter().all(|e| name_key(&e.name) != name_key(candidate)))
-                .unwrap_or_default();
-            entries.push(WorkspaceEntry { id: id.to_owned(), name: free });
+        entries.truncate(LIMIT);
+        if entries.is_empty() {
+            entries = [(WORK, "Work"), (HOME, "Home")]
+                .map(|(id, name)| WorkspaceEntry { id: id.to_owned(), name: name.to_owned() })
+                .into();
         }
-        // The defaults are never dropped by the limit.
-        let mut kept = 0;
-        entries.retain(|e| {
-            let keep = !e.removable() || kept < LIMIT - 2;
-            kept += usize::from(e.removable());
-            keep
-        });
         self.store_workspaces(&entries);
         let active = self.active_workspace();
         if !entries.iter().any(|e| e.id == active) {
-            self.set(ACTIVE_WORKSPACE, json!(WORK));
+            self.set(ACTIVE_WORKSPACE, json!(entries[0].id));
         }
         let active = self.active_workspace();
         let saved = self.get(WORKSPACE_TABS).and_then(Value::as_object).cloned().unwrap_or_default();
@@ -244,24 +264,50 @@ mod tests {
     }
 
     #[test]
-    fn a_new_profile_has_home_and_work_with_work_active() {
+    fn a_new_profile_has_work_then_home_with_work_active() {
         let settings = Settings::default();
-        assert_eq!(names(&settings), ["Home", "Work"]);
+        assert_eq!(names(&settings), ["Work", "Home"]);
         assert_eq!(settings.active_workspace(), WORK);
         assert_eq!(settings.active_workspace_name(), "Work");
         assert!(!settings.workspace_in_title());
     }
 
     #[test]
-    fn defaults_cannot_be_removed_but_can_be_renamed() {
+    fn any_workspace_can_go_but_the_last_one_stays_and_defaults_never_come_back() {
         let mut settings = Settings::default();
-        assert!(!settings.remove_workspace(WORK));
-        assert!(!settings.remove_workspace(HOME));
-        settings.rename_workspace(HOME, " Private / Evenings ").unwrap();
-        assert_eq!(names(&settings), ["Private/Evenings", "Work"]);
+        let side = settings.add_workspace("Side").unwrap();
+        assert!(settings.remove_workspace(HOME));
+        assert!(!settings.remove_workspace(WORK), "the active one needs a switch first");
+        assert_eq!(settings.workspace_after_removal(WORK).as_deref(), Some(side.as_str()));
+        assert!(settings.switch_workspace(&side));
+        assert!(settings.remove_workspace(WORK));
+        assert_eq!(names(&settings), ["Side"]);
+        assert_eq!(settings.workspace_after_removal(&side), None);
+        assert!(!settings.remove_workspace(&side), "one workspace always stays");
+        // A restart (or an update) keeps the user's list as it is.
         settings.normalize();
-        assert_eq!(names(&settings), ["Private/Evenings", "Work"]);
-        assert!(!settings.remove_workspace(HOME));
+        assert_eq!(names(&settings), ["Side"]);
+        assert_eq!(settings.active_workspace(), side);
+        settings.rename_workspace(&side, "Work").unwrap();
+        settings.add_workspace("Home").unwrap();
+        settings.normalize();
+        assert_eq!(names(&settings), ["Work", "Home"]);
+        assert_eq!(settings.active_workspace(), side);
+    }
+
+    #[test]
+    fn the_list_keeps_the_users_order() {
+        let mut settings = Settings::default();
+        let a = settings.add_workspace("Clients/Acme").unwrap();
+        settings.add_workspace("Alpha").unwrap();
+        assert_eq!(names(&settings), ["Work", "Home", "Clients/Acme", "Alpha"]);
+        assert!(settings.move_workspace(&a, 0));
+        assert!(!settings.move_workspace(&a, 0));
+        assert!(settings.move_workspace(WORK, 99));
+        assert_eq!(names(&settings), ["Clients/Acme", "Home", "Alpha", "Work"]);
+        settings.normalize();
+        assert_eq!(names(&settings), ["Clients/Acme", "Home", "Alpha", "Work"]);
+        assert_eq!(settings.workspace_after_removal(WORK).as_deref(), Some("w2"));
     }
 
     #[test]
@@ -269,15 +315,15 @@ mod tests {
         let mut settings = Settings::default();
         let id = settings.add_workspace("New workspace").unwrap();
         let second = settings.add_workspace("New workspace").unwrap();
-        assert_eq!(names(&settings), ["Home", "New workspace", "New workspace 2", "Work"]);
+        assert_eq!(names(&settings), ["Work", "Home", "New workspace", "New workspace 2"]);
         assert_eq!(settings.rename_workspace(&id, "work"), Err(NameError::Taken));
         assert_eq!(settings.rename_workspace(&id, "Clients//Acme"), Err(NameError::Empty));
         assert_eq!(settings.rename_workspace(&id, "/Acme"), Err(NameError::Empty));
         assert_eq!(settings.rename_workspace(&id, "  "), Err(NameError::Empty));
         assert_eq!(settings.rename_workspace(&id, &"a".repeat(101)), Err(NameError::TooLong));
-        settings.rename_workspace(&id, "Clients/Acme").unwrap();
+        settings.rename_workspace(&id, " Clients / Acme ").unwrap();
         assert!(settings.remove_workspace(&second));
-        assert_eq!(names(&settings), ["Clients/Acme", "Home", "Work"]);
+        assert_eq!(names(&settings), ["Work", "Home", "Clients/Acme"]);
     }
 
     #[test]
@@ -287,9 +333,12 @@ mod tests {
         settings.set("SelectedRepositoryPath", json!(r"C:\work\b"));
         assert!(settings.switch_workspace(HOME));
         assert_eq!(settings.repositories(), Vec::<std::path::PathBuf>::new());
+        assert_eq!(settings.workspace_tab_count(WORK), 2);
+        assert_eq!(settings.workspace_tab_count(HOME), 0);
         assert!(!settings.switch_workspace(HOME));
         settings.set("RepositoryPaths", json!([r"C:\home\c"]));
         settings.set("SelectedRepositoryPath", json!(r"C:\home\c"));
+        assert_eq!(settings.workspace_tab_count(HOME), 1);
         let extra = settings.add_workspace("Side").unwrap();
         assert!(settings.switch_workspace(&extra));
         assert!(!settings.remove_workspace(&extra));
@@ -305,17 +354,30 @@ mod tests {
     }
 
     #[test]
-    fn broken_lists_are_repaired() {
+    fn broken_lists_are_repaired_without_adding_defaults() {
         let mut settings = Settings::default();
         settings.set(
             WORKSPACES,
-            json!([{"Id": "w1", "Name": "Work"}, {"Id": "w1", "Name": "Zed"}, {"Id": "w2", "Name": "a//b"}, 7]),
+            json!([{"Id": "w1", "Name": "Zed"}, {"Id": "w1", "Name": "Other"}, {"Id": "w2", "Name": "a//b"}, {"Id": "w3", "Name": "zed"}, 7]),
         );
         settings.set(ACTIVE_WORKSPACE, json!("missing"));
         settings.set(WORKSPACE_TABS, json!({"w1": {"RepositoryPaths": ["relative", r"C:\x", r"c:\X"]}, "gone": {}}));
         settings.normalize();
-        assert_eq!(names(&settings), ["Home", "Work", "Work 2"]);
+        assert_eq!(names(&settings), ["Zed"]);
+        assert_eq!(settings.active_workspace(), "w1");
+        assert_eq!(settings.get(WORKSPACE_TABS), Some(&json!({})));
+        // Nothing usable left: the first-run pair comes back so there is always one.
+        settings.set(WORKSPACES, json!([{"Id": "", "Name": "x"}]));
+        settings.normalize();
+        assert_eq!(names(&settings), ["Work", "Home"]);
         assert_eq!(settings.active_workspace(), WORK);
-        assert_eq!(settings.get(WORKSPACE_TABS), Some(&json!({"w1": {"RepositoryPaths": [r"C:\x"], "SelectedRepositoryPath": null}})));
+    }
+
+    #[test]
+    fn saved_tabs_are_bounded() {
+        let mut settings = Settings::default();
+        settings.set(WORKSPACE_TABS, json!({"home": {"RepositoryPaths": ["relative", r"C:\x", r"c:\X"], "SelectedRepositoryPath": r"C:\y"}, "gone": {}}));
+        settings.normalize();
+        assert_eq!(settings.get(WORKSPACE_TABS), Some(&json!({"home": {"RepositoryPaths": [r"C:\x"], "SelectedRepositoryPath": null}})));
     }
 }

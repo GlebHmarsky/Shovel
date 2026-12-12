@@ -310,6 +310,7 @@ fn confirmations_start_on_their_action_through_one_helper() {
         ("remotes.rs", 2),          // delete remote branch, remove remote
         ("stashes.rs", 1),          // drop from the stash inspector
         ("workspace_ui.rs", 1),     // exit without saving settings
+        ("workspaces.rs", 1),       // remove a workspace
     ];
     // Not confirmations, so they start on a Cancel-like answer on purpose.
     let others = [

@@ -735,7 +735,7 @@ fn workspaces_keep_their_own_tabs_and_the_toolbar_menu_and_dialog_manage_them() 
     assert_eq!(app.selected, 1, "the selected tab comes back");
     app.switch_workspace(HOME_WORKSPACE, &ctx);
     assert_eq!(names(&app), ["Delta"]);
-    // Configure…: + adds a workspace and starts renaming it; Home and Work cannot be removed.
+    // Configure…: + adds a workspace at the end and starts renaming it.
     click(&mut app, "Workspace: Home");
     click(&mut app, "Configure…");
     assert!(app.workspaces_dialog.is_some());
@@ -744,19 +744,57 @@ fn workspaces_keep_their_own_tabs_and_the_toolbar_menu_and_dialog_manage_them() 
     // The rename field takes focus on the frame after +.
     frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
     frame(&ctx, &mut app, vec![egui::Event::Text("x".into())]).drop_without_applying_deltas();
-    let enter = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
-    frame(&ctx, &mut app, vec![enter(true), enter(false)]).drop_without_applying_deltas();
-    let added = app.settings.workspaces().into_iter().find(|e| e.removable()).unwrap();
+    let key = |key, pressed, modifiers| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+    let press = |app: &mut Workspace, k, modifiers| {
+        frame(&ctx, app, vec![key(k, true, modifiers), key(k, false, modifiers)]).drop_without_applying_deltas();
+    };
+    press(&mut app, egui::Key::Enter, Default::default());
+    let added = app.settings.workspaces().pop().unwrap();
     assert_ne!(added.name, "New workspace", "typing replaced the name");
-    app.switch_workspace(&added.id, &ctx);
-    assert!(app.tabs.is_empty());
+    let order = |app: &Workspace| app.settings.workspaces().into_iter().map(|e| e.name).collect::<Vec<_>>();
+    // Dragging a row moves it: the new one goes above Work.
+    let row = |app: &mut Workspace, label: &str| {
+        let tree = accessibility(&ctx, app, vec![]);
+        let r = tree.nodes.iter().find(|(_, n)| n.label() == Some(label)).unwrap().1.bounds().unwrap();
+        egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32)
+    };
+    let from = row(&mut app, &added.name);
+    let to = row(&mut app, "Work") - egui::vec2(0., 8.);
+    frame(&ctx, &mut app, vec![egui::Event::PointerMoved(from), button(from, true)]).drop_without_applying_deltas();
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.);
+        frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]).drop_without_applying_deltas();
+    }
+    frame(&ctx, &mut app, vec![button(to, false)]).drop_without_applying_deltas();
+    assert_eq!(order(&app), [added.name.as_str(), "Work", "Home"]);
+    // Alt+Down moves the selected one back a place.
+    press(&mut app, egui::Key::ArrowDown, egui::Modifiers::ALT);
+    assert_eq!(order(&app), ["Work", added.name.as_str(), "Home"]);
+    // Removing asks first; Cancel keeps it.
     click(&mut app, &added.name);
     click(&mut app, "Remove workspace");
-    assert_eq!(app.settings.workspaces().len(), 2);
-    assert_eq!(app.settings.active_workspace(), WORK_WORKSPACE, "removing the open workspace returns to Work");
-    assert_eq!(names(&app), ["Alpha", "Bravo", "Charlie"]);
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    press(&mut app, egui::Key::Escape, Default::default());
+    assert_eq!(app.settings.workspaces().len(), 3);
+    assert!(app.workspaces_dialog.is_some(), "Escape closed only the confirmation");
+    // Removing the open Home (a default) switches to the workspace before it, the last in the list.
+    click(&mut app, "Home");
+    click(&mut app, "Remove workspace");
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    press(&mut app, egui::Key::Enter, Default::default());
+    assert_eq!(order(&app), ["Work", added.name.as_str()]);
+    assert_eq!(app.settings.active_workspace(), added.id, "removing the open workspace switches to its neighbour");
+    assert!(app.tabs.is_empty());
+    // Work goes too; the last workspace cannot be removed.
     click(&mut app, "Work");
+    press(&mut app, egui::Key::Delete, Default::default());
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    press(&mut app, egui::Key::Enter, Default::default());
+    assert_eq!(order(&app), [added.name.as_str()]);
     let tree = accessibility(&ctx, &mut app, vec![]);
     let remove = tree.nodes.iter().find(|(_, n)| n.label() == Some("Remove workspace")).unwrap();
-    assert!(remove.1.is_disabled(), "Work cannot be removed");
+    assert!(remove.1.is_disabled(), "one workspace always stays");
+    // Nothing brings the defaults back.
+    app.settings.normalize();
+    assert_eq!(order(&app), [added.name.as_str()]);
 }

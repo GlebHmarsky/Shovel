@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.94.3 - 2026-12-12
+
+- Any workspace can be removed, Work and Home included, as long as one remains. Removing one asks first, says how many repository tabs close, and, if it is the open one, which workspace Shovel switches to.
+- Drag workspaces up and down in the Workspaces window (or press Alt+Up and Alt+Down) to set their order; the toolbar menu follows it.
+- Work and Home are created only the first time. Shovel never adds them back to a list you changed.
+
 ## Rust 0.94.2 - 2026-12-12
 
 - The sidebar starts with the repository's name and a gear button that opens its Repository settings, the same window as right-clicking its tab.
