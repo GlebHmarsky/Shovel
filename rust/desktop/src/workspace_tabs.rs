@@ -243,6 +243,66 @@ impl Workspace {
         self.prune_retained_tabs();
     }
 
+    /// Switches to workspace `id`: the open tabs are saved under the current workspace and
+    /// closed (accepted work in them still finishes), and `id`'s saved tabs open in their place.
+    pub(super) fn switch_workspace(&mut self, id: &str, ctx: &egui::Context) {
+        if self.settings.active_workspace() == id {
+            return;
+        }
+        self.remember_tabs();
+        if !self.settings.switch_workspace(id) {
+            return;
+        }
+        let paths = self.settings.repositories();
+        let selected = self
+            .settings
+            .get("SelectedRepositoryPath")
+            .and_then(serde_json::Value::as_str)
+            .map(PathBuf::from);
+        self.close_tabs(|_| true, ctx);
+        for path in paths {
+            self.ensure_tab(path);
+        }
+        let index = selected
+            .and_then(|selected| self.tabs.iter().position(|tab| Self::same_path(&tab.path, &selected)))
+            .unwrap_or(0);
+        if self.tabs.is_empty() {
+            self.remember_tabs();
+        } else {
+            self.select_tab(index, ctx);
+            self.remember_tabs();
+        }
+    }
+
+    /// The Workspaces dialog, while open. Removing the active workspace first switches to Work.
+    pub(super) fn show_workspaces_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.workspaces_dialog.take() else {
+            return;
+        };
+        let (open, changed, request) = dialog.show(ctx, &mut self.settings);
+        self.preferences_dirty |= changed;
+        if let Some(crate::workspaces::Request::Remove(id)) = request {
+            if self.settings.active_workspace() == id {
+                self.switch_workspace(shovel_core::settings::WORK_WORKSPACE, ctx);
+            }
+            if self.settings.remove_workspace(&id) {
+                self.preferences_dirty = true;
+            }
+        }
+        if open {
+            self.workspaces_dialog = Some(dialog);
+        }
+    }
+
+    /// Keeps the window's title ("Work — Shovel" with Show workspace name in title bar on).
+    pub(super) fn sync_window_title(&mut self, ctx: &egui::Context) {
+        let title = crate::workspaces::window_title(&self.settings);
+        if title != self.window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
+    }
+
     pub(super) fn tab_action(&mut self, action: workspace_tabs::TabAction, ctx: &egui::Context) {
         use workspace_tabs::TabAction;
         match action {

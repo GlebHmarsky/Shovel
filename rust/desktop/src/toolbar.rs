@@ -12,9 +12,9 @@ pub(super) const CONTEXT_MAX_WIDTH: f32 = 320.;
 /// right of center instead, and only a window without room for this shrinks it further.
 const CONTEXT_CENTERED_WIDTH: f32 = 246.;
 const CONTEXT_MIN_WIDTH: f32 = 105.;
-/// Room kept for the actions after the header block (Branch, Open In, Console) until a frame
+/// Room kept for the actions after the header block (Branch, Open In, Console, Workspaces) until a frame
 /// has measured them.
-const TRAILING_GUESS: f32 = 215.;
+const TRAILING_GUESS: f32 = 288.;
 
 impl Workspace {
     /// Fetch all open repositories: every tab, loaded or not, each with its saved Fetch
@@ -184,7 +184,8 @@ impl Workspace {
                             egui::Popup::close_id(&ctx, egui::Popup::default_response_id(&title));
                         }
                     }
-                    caption::controls(ui);
+                    let title = self.settings.workspace_in_title().then(|| self.settings.active_workspace_name());
+                    caption::controls(ui, title.as_deref());
                 });
                 // The row is as tall as the framed header block, so the actions before it and
                 // after it are centered on the same line and their captions share a baseline.
@@ -411,7 +412,9 @@ impl Workspace {
                         // Measure what follows the block, for the next frame's room.
                         let branch_end = ui.next_widget_position().x;
                         let tab = self.tabs.get(self.selected);
+                        let mut workspace_choice = None;
                         let tools = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            workspace_choice = workspaces::toolbar(ui, &self.settings);
                             repository_tools::toolbar(ui, tab.is_some())
                         });
                         let measured = (branch_end - rect.right())
@@ -426,6 +429,13 @@ impl Workspace {
                         {
                             let path = tab.path.clone();
                             self.open_tool(kind, path, &ctx);
+                        }
+                        match workspace_choice {
+                            Some(workspaces::Choice::Switch(id)) => self.switch_workspace(&id, &ctx),
+                            Some(workspaces::Choice::Configure) => {
+                                self.workspaces_dialog = Some(workspaces::Dialog::new(&self.settings));
+                            }
+                            None => {}
                         }
                     },
                 );

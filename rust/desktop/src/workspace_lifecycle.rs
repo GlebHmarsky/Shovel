@@ -292,7 +292,7 @@ impl Workspace {
 
     /// Whether Settings or Repository settings is open: either blocks the workspace.
     pub(super) fn settings_open(&self) -> bool {
-        self.settings_dialog.is_some() || self.repository_settings.is_some()
+        self.settings_dialog.is_some() || self.repository_settings.is_some() || self.workspaces_dialog.is_some()
     }
 
     pub(super) fn open_repository_settings(&mut self, id: u64, ctx: &egui::Context) {

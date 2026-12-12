@@ -134,7 +134,9 @@ unsafe extern "system" fn proc(
 pub fn drag_region() -> Option<[i32; 4]> {
     REGION.get()
 }
-pub fn controls(ui: &mut egui::Ui) {
+/// The caption buttons after the menu bar, with `title` (the workspace name, when Settings
+/// asks for it) centered in the drag strip before them.
+pub fn controls(ui: &mut egui::Ui, title: Option<&str>) {
     if !ACTIVE.get() && !cfg!(test) {
         return;
     }
@@ -142,6 +144,18 @@ pub fn controls(ui: &mut egui::Ui) {
     let height = 24.;
     let w = (ui.available_width() - 3. * 44. - 3. * ui.spacing().item_spacing.x).max(0.);
     let (drag, _) = ui.allocate_exact_size(egui::vec2(w, height), egui::Sense::hover());
+    if let Some(title) = title {
+        let color = crate::workspace_style::Palette::current(ui).muted;
+        let font = egui::FontId::proportional(crate::workspace_style::type_scale::BODY);
+        let galley = ui.painter().layout_no_wrap(title.to_owned(), font, color);
+        // Centered in the window where the strip allows, else at the strip's own center.
+        let x = ui.ctx().content_rect().center().x.clamp(
+            drag.left() + galley.size().x / 2.,
+            (drag.right() - galley.size().x / 2.).max(drag.left() + galley.size().x / 2.),
+        );
+        let pos = egui::pos2(x - galley.size().x / 2., drag.center().y - galley.size().y / 2.);
+        ui.painter().with_clip_rect(drag).galley(pos, galley, color);
+    }
     let scale = ctx.pixels_per_point();
     // While a menu (or any popup) is open, the strip is client area: Windows would otherwise
     // take a press there for a window drag, egui would never see it, and the menu stayed open.

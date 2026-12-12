@@ -67,6 +67,8 @@ pub(super) fn workspace() -> Workspace {
         auto_fetch: Default::default(),
         lfs: Default::default(),
         settings_dialog: None,
+        workspaces_dialog: None,
+        window_title: String::new(),
         repository_settings: None,
         updater: Default::default(),
         external_tools_opened: false,

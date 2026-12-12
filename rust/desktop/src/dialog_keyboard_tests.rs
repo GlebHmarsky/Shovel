@@ -317,6 +317,7 @@ fn confirmations_start_on_their_action_through_one_helper() {
         ("remotes.rs", "&[&cancel]"),         // Manage Remotes with no remote to edit
         ("repository_menu.rs", "&[&cancel]"), // a running bisect: four steps, no single action
         ("updater.rs", "&[&close]"),          // an update offer
+        ("workspaces.rs", "&[&close]"),       // Workspaces: Close is its only button
     ];
     let answers = ["&[&cancel", "&[&dismiss", "&[&canceled", "&[&decline", "&[&stay", "&[&close"];
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

@@ -100,6 +100,10 @@ pub(crate) struct Workspace {
     /// The rare Git LFS store checks behind the toolbar's LFS bar.
     pub(crate) lfs: lfs_status::Controller,
     pub(crate) settings_dialog: Option<settings_ui::Dialog>,
+    /// The Workspaces dialog (toolbar → Workspaces → Configure…), while open.
+    pub(crate) workspaces_dialog: Option<crate::workspaces::Dialog>,
+    /// The window title last sent to Windows.
+    pub(crate) window_title: String,
     /// Repository settings for one tab, while open.
     pub(crate) repository_settings: Option<crate::repository_settings::Dialog>,
     pub(crate) updater: updater::Controller,
@@ -225,6 +229,8 @@ impl Workspace {
             auto_fetch: Default::default(),
             lfs: Default::default(),
             settings_dialog: None,
+            workspaces_dialog: None,
+            window_title: String::new(),
             repository_settings: None,
             updater: Default::default(),
             external_tools_opened: false,

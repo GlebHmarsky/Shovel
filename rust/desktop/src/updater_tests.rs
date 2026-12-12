@@ -382,6 +382,8 @@ fn update_offer_keeps_the_repository_header_in_place() {
             find(&text("UpdateShovel")),
         )
     };
+    // The first frame guesses the room the actions after the block need; compare measured frames.
+    bounds(&mut app);
     let (before, none) = bounds(&mut app);
     assert!(none.is_none());
     app.updater.offer = Some(published_offer(

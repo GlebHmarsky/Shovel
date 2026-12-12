@@ -1980,5 +1980,19 @@
   "CommitStashRunning": "Wait for the stash to finish.",
   "CommitStashFailed": "The stash failed. These files were not stashed.",
   "CommitStashPartial": "The stash was saved, but some files could not be reset. The stash also holds the files still listed here.",
-  "CommitWaitingOther": "another action"
+  "CommitWaitingOther": "another action",
+  "WorkspacesTitle": "Workspaces",
+  "WorkspacesButton": "Workspace: {0}",
+  "WorkspacesTip": "Switch workspace or manage workspaces",
+  "WorkspacesConfigure": "Configure…",
+  "WorkspacesHint": "Use '/' as path separator to create folders",
+  "WorkspacesNameEmpty": "A name and each folder in it need at least one character",
+  "WorkspacesNameTaken": "Another workspace already has this name",
+  "WorkspacesNameTooLong": "Names can have at most 100 characters",
+  "WorkspacesAdd": "Add workspace",
+  "WorkspacesRemove": "Remove workspace",
+  "WorkspacesNewName": "New workspace",
+  "WorkspacesActive": "The workspace open now",
+  "WorkspacesShowInTitle": "Show workspace name in title bar",
+  "WorkspacesShowInTitleTip": "Shows the workspace's name at the top of the window"
 }

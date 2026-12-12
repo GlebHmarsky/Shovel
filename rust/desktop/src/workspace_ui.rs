@@ -319,6 +319,8 @@ impl eframe::App for Workspace {
             self.operations.start_requested_force_review(git, &self.scheduler, &ctx);
         }
         self.show_tool_error(&ctx);
+        self.show_workspaces_dialog(&ctx);
+        self.sync_window_title(&ctx);
         if self.operations.take_identity_request() {
             let dialog = self.settings_dialog.get_or_insert_with(|| settings_ui::Dialog::new(&self.settings));
             dialog.show_identity();

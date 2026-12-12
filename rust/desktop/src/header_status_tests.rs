@@ -430,5 +430,6 @@ fn header_block_is_wider_centered_and_clear_of_the_toolbar_at_every_width() {
     let narrow = row(&mut app, 900.);
     // The update card's slot stays reserved, so an offer never moves the block
     // (updater_tests::update_offer_keeps_the_repository_header_in_place).
-    assert!(narrow.width() >= 245., "the minimum window keeps at least the old width: {narrow:?}");
+    // The Workspaces button (0.94.1) takes about 40 px of it at the minimum window.
+    assert!(narrow.width() >= 200., "the minimum window keeps a usable width: {narrow:?}");
 }

@@ -700,3 +700,63 @@ fn distinct_unicode_repository_paths_keep_separate_tabs_and_pending_owners() {
     app.operations.poll(&ctx);
     assert!(!app.scheduler.has_accepted_work());
 }
+
+#[test]
+fn workspaces_keep_their_own_tabs_and_the_toolbar_menu_and_dialog_manage_them() {
+    use shovel_core::settings::{HOME_WORKSPACE, WORK_WORKSPACE};
+    let mut app = workspace();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    // Clicks the centre of the node labelled `label` in a fresh frame's tree.
+    let click = |app: &mut Workspace, label: &str| {
+        let tree = accessibility(&ctx, app, vec![]);
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .unwrap_or_else(|| panic!("{label} is shown"));
+        let r = node.bounds().unwrap();
+        let at = egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32);
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(at, true)], vec![button(at, false)]] {
+            frame(&ctx, app, events).drop_without_applying_deltas();
+        }
+    };
+    let names = |app: &Workspace| app.tabs.iter().map(|t| t.path.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    app.select_tab(1, &ctx);
+    assert_eq!(app.settings.active_workspace(), WORK_WORKSPACE);
+    // The toolbar button names the workspace; its menu switches to Home, which has no tabs.
+    click(&mut app, "Workspace: Work");
+    click(&mut app, "Home");
+    assert_eq!(app.settings.active_workspace(), HOME_WORKSPACE);
+    assert!(app.tabs.is_empty());
+    app.open(PathBuf::from("Delta"), &ctx);
+    app.switch_workspace(WORK_WORKSPACE, &ctx);
+    assert_eq!(names(&app), ["Alpha", "Bravo", "Charlie"]);
+    assert_eq!(app.selected, 1, "the selected tab comes back");
+    app.switch_workspace(HOME_WORKSPACE, &ctx);
+    assert_eq!(names(&app), ["Delta"]);
+    // Configure…: + adds a workspace and starts renaming it; Home and Work cannot be removed.
+    click(&mut app, "Workspace: Home");
+    click(&mut app, "Configure…");
+    assert!(app.workspaces_dialog.is_some());
+    click(&mut app, "Add workspace");
+    assert_eq!(app.settings.workspaces().len(), 3);
+    // The rename field takes focus on the frame after +.
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    frame(&ctx, &mut app, vec![egui::Event::Text("x".into())]).drop_without_applying_deltas();
+    let enter = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+    frame(&ctx, &mut app, vec![enter(true), enter(false)]).drop_without_applying_deltas();
+    let added = app.settings.workspaces().into_iter().find(|e| e.removable()).unwrap();
+    assert_ne!(added.name, "New workspace", "typing replaced the name");
+    app.switch_workspace(&added.id, &ctx);
+    assert!(app.tabs.is_empty());
+    click(&mut app, &added.name);
+    click(&mut app, "Remove workspace");
+    assert_eq!(app.settings.workspaces().len(), 2);
+    assert_eq!(app.settings.active_workspace(), WORK_WORKSPACE, "removing the open workspace returns to Work");
+    assert_eq!(names(&app), ["Alpha", "Bravo", "Charlie"]);
+    click(&mut app, "Work");
+    let tree = accessibility(&ctx, &mut app, vec![]);
+    let remove = tree.nodes.iter().find(|(_, n)| n.label() == Some("Remove workspace")).unwrap();
+    assert!(remove.1.is_disabled(), "Work cannot be removed");
+}

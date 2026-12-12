@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.94.1 - 2026-12-12
+
+- Workspaces: the Workspaces button at the right end of the toolbar shows the open workspace and lists every workspace to switch to. Each workspace keeps its own open repository tabs, so switching closes this set and opens the other one (work already running in a closed tab still finishes).
+- Configure… opens the Workspaces window: + adds a workspace, double-click or F2 renames it, − removes it. Put a "/" in a name to group workspaces in a folder ("Clients/Acme"); folders show as submenus.
+- Every profile has Work (open by default, holding the tabs you had) and Home. They can be renamed but not removed.
+- "Show workspace name in title bar" puts the open workspace's name at the top of the window and in the taskbar title.
+
 ## Rust 0.94.0 - 2026-12-12
 
 - When a stash comes back with conflicts (after Sync, Pull or Pop), an orange band above History says so, with a Resolve button that opens the conflicted file.

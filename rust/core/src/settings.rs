@@ -5,11 +5,13 @@ mod lfs_checks;
 mod network_buttons;
 mod repository;
 mod sidebar_sections;
+mod workspaces;
 pub use avatars::{AvatarPreferences, AvatarProvider, avatar_website};
 pub use lfs_checks::{LFS_ALWAYS_SHOW, LfsCheckRecord, REPOSITORY_LFS_CHECKS};
 pub use network_buttons::REPOSITORY_NETWORK_BUTTONS;
 pub use repository::{AVATAR_SITE, OVERRIDABLE, REPOSITORY_SETTINGS};
 pub use sidebar_sections::SIDEBAR_SECTIONS;
+pub use workspaces::{NameError as WorkspaceNameError, WorkspaceEntry, clean_name as clean_workspace_name, HOME as HOME_WORKSPACE, WORK as WORK_WORKSPACE, WORKSPACE_IN_TITLE};
 use crate::updates::{Channel, PRODUCT};
 use serde_json::{Map, Value, json};
 use std::{
@@ -258,6 +260,7 @@ impl Settings {
         self.normalize_repository_network_buttons();
         self.normalize_repository_settings();
         self.normalize_lfs_checks();
+        self.normalize_workspaces();
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, SettingsError> {

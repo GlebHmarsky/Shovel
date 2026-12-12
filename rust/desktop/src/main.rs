@@ -69,6 +69,7 @@ mod tab_memory;
 mod workspace_split;
 mod workspace_style;
 mod workspace_tabs;
+mod workspaces;
 
 #[cfg(test)]
 mod native_navigation_tests;
