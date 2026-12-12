@@ -757,7 +757,7 @@ impl Editor {
                     let primary = if stash {
                         ui.add_enabled(enabled, egui::Button::new(text("FileStashButton")))
                     } else {
-                        super::danger_button::show(ui, enabled, text("FileDiscardButton"))
+                        crate::workspace_style::danger_button(ui, enabled, text("FileDiscardButton"))
                     };
                     let dismiss = ui.button(text("ActionCancel"));
                     // A stash starts on its message. A discard starts on its red Discard,

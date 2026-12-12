@@ -126,7 +126,7 @@ impl Harness {
                 events,
                 ..Default::default()
             },
-            |_| self.editor.show(&ctx, true, |_| {}),
+            |_| self.editor.show(&ctx, true, None::<fn(&egui::Context)>),
         );
         output.textures_delta.clear();
         output

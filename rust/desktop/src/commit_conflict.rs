@@ -200,7 +200,7 @@ impl Editor {
                         }
                     });
                     crate::workspace_style::dialog_footer(ui, |ui| {
-                        let discard = ui.button(text("RustDiscardConflictText"));
+                        let discard = crate::workspace_style::danger_button(ui, true, text("RustDiscardConflictText"));
                         let cancel = ui.button(text("ActionCancel"));
                         crate::workspace_style::dialog_confirm_focus(ui, (), &discard, &cancel);
                         if discard.clicked() {

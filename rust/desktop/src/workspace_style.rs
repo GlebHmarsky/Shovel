@@ -493,6 +493,35 @@ pub fn show_light_dismiss_window(
     }
 }
 
+/// Per viewport, whether a text field had keyboard focus when that viewport's last pass
+/// ended. egui takes a field's focus away on Escape before the next pass runs, so
+/// [`escape_closes`] reads this instead of the focus it finds.
+#[derive(Default)]
+struct FieldFocus(std::collections::HashMap<egui::ViewportId, bool>);
+
+impl egui::Plugin for FieldFocus {
+    fn debug_name(&self) -> &'static str {
+        "field_focus"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
+        self.0.insert(ctx.viewport_id(), ctx.text_edit_focused());
+    }
+}
+
+/// Whether Escape pressed in this pass closes the inspector or Commit window drawn in `ctx`'s
+/// viewport. An open dropdown or context menu takes Escape first and closes, and a focused
+/// text field takes it to give up its focus; the next Escape closes the window. Call it in
+/// every pass the window shows, before its own widgets (the first call starts the focus
+/// record), then add the window's other conditions.
+pub fn escape_closes(ctx: &egui::Context) -> bool {
+    let field = ctx.plugin_or_default::<FieldFocus>().lock().0.get(&ctx.viewport_id()).copied();
+    ctx.input(|input| input.key_pressed(egui::Key::Escape))
+        && !field.unwrap_or(false)
+        && !egui::Popup::is_any_open(ctx)
+}
+
 /// Tells screen readers whether the tab, list row or tree row `id` is the selected one. Such
 /// items report selection, not a pressed toggle, so a reader says "selected" and moves its
 /// selection with them.
@@ -846,6 +875,14 @@ pub fn text_field(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response
     response
 }
 
+/// Whether Enter was pressed in the single-line text field `field` this pass (egui takes a
+/// single-line field's focus away on Enter). Enter in a form's last, or only, single-line
+/// field runs the form's primary action when that is enabled; a multi-line field keeps
+/// Enter as a new line.
+pub fn field_entered(ui: &egui::Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
+}
+
 /// Button borders (style guide, "Button focus"). A button shows keyboard focus by making its
 /// own border stronger in its own hue, never with a separate outline: a plain button's gray
 /// border turns a strong gray, a filled button's softer, lighter rim turns a vivid shade of
@@ -907,6 +944,46 @@ pub fn filled_button(ui: &mut egui::Ui, enabled: bool, button: egui::Button<'_>,
         let mut border = Palette::current(ui).button_border(Some(hue));
         border.width = border.width.max(ui.style().interact(&response).bg_stroke.width);
         ui.painter().rect_stroke(response.rect, f32::from(radius::SMALL), border, egui::StrokeKind::Inside);
+    }
+    response
+}
+
+/// The fill of [`danger_button`]: a Windows critical red that keeps white text readable
+/// (about 5.9:1) in both themes.
+const DANGER_FILL: Color32 = Color32::from_rgb(0xC4, 0x2B, 0x1C);
+
+/// The action of every destructive confirmation (Discard, Drop, Delete, Remove, Force push,
+/// Hard reset): a red filled button. Confirmations start on their action, so Enter runs it;
+/// the red says so before the key is pressed. Disabled, or in high contrast (which has no
+/// red), it is an ordinary button. Hover lightens it and a press darkens it; its border is a
+/// soft red at rest and a vivid red with keyboard focus ([`button_focus`]).
+pub fn danger_button(ui: &mut egui::Ui, enabled: bool, label: impl Into<String>) -> egui::Response {
+    danger_button_with(ui, enabled, label, |button| button)
+}
+
+/// [`danger_button`] whose button `shape` adjusts (a minimum size, truncation).
+pub fn danger_button_with(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    label: impl Into<String>,
+    shape: impl FnOnce(egui::Button<'static>) -> egui::Button<'static>,
+) -> egui::Response {
+    let label = label.into();
+    let red = enabled && !Palette::current(ui).high_contrast;
+    if !red {
+        return ui.add_enabled(enabled, shape(egui::Button::new(label)));
+    }
+    let button = shape(egui::Button::new(egui::RichText::new(label).color(Color32::WHITE)));
+    let response = filled_button(ui, enabled, button, DANGER_FILL);
+    if response.hovered() || response.is_pointer_button_down_on() {
+        let shade = if response.is_pointer_button_down_on() {
+            Color32::from_black_alpha(48)
+        } else {
+            Color32::from_white_alpha(28)
+        };
+        // Inside the border, so a focused button keeps its vivid edge.
+        let inset = if response.has_focus() { BUTTON_FOCUS_WIDTH } else { 1. };
+        ui.painter().rect_filled(response.rect.shrink(inset), f32::from(radius::SMALL), shade);
     }
     response
 }
@@ -2564,7 +2641,7 @@ mod contrast_tests {
                                         let (fill, text) = p.accent_control(!light);
                                         filled_button(ui, true, egui::Button::new(egui::RichText::new("Fetch").color(text)), fill)
                                     }
-                                    _ => crate::commit::danger_button::show(ui, true, "Discard".into()),
+                                    _ => danger_button(ui, true, "Discard"),
                                 });
                                 let response = response.inner;
                                 if focused {
@@ -3194,5 +3271,60 @@ mod icon_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect};
+
+    /// An inspector's Escape: an open dropdown closes first, a focused text field only loses
+    /// its focus, and only the Escape after either closes the window.
+    #[test]
+    fn escape_goes_to_an_open_dropdown_or_a_focused_field_before_the_window() {
+        let ctx = egui::Context::default();
+        let (mut choice, mut typed) = (0, String::new());
+        // One pass: whether Escape closes the window, the dropdown and the field.
+        let mut frame = |events: Vec<Event>| {
+            let mut seen = (false, Rect::NOTHING, Rect::NOTHING);
+            let output = ctx.run_ui(
+                RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 300.))), events, ..Default::default() },
+                |ui| {
+                    seen.0 = escape_closes(ui.ctx());
+                    let picker = egui::ComboBox::from_id_salt("escape-picker")
+                        .selected_text("Choice")
+                        .show_ui(ui, |ui| ui.selectable_value(&mut choice, 1, "One"));
+                    seen.1 = picker.response.rect;
+                    seen.2 = ui.text_edit_singleline(&mut typed).rect;
+                },
+            );
+            output.drop_without_applying_deltas();
+            seen
+        };
+        let (_, picker, field) = (0..2).map(|_| frame(vec![])).last().unwrap();
+        let click = |frame: &mut dyn FnMut(Vec<Event>) -> (bool, Rect, Rect), at: Rect| {
+            frame(vec![Event::PointerMoved(at.center())]);
+            for pressed in [true, false] {
+                frame(vec![Event::PointerButton { pos: at.center(), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+            }
+            frame(vec![]);
+        };
+        let escape = |frame: &mut dyn FnMut(Vec<Event>) -> (bool, Rect, Rect)| {
+            let key = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+            let closes = frame(vec![key(true)]).0;
+            frame(vec![key(false)]);
+            closes
+        };
+        click(&mut frame, picker);
+        assert!(egui::Popup::is_any_open(&ctx), "the dropdown opened");
+        assert!(!escape(&mut frame), "Escape closes the open dropdown, not the window");
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert!(escape(&mut frame), "the next Escape closes the window");
+        click(&mut frame, field);
+        assert!(ctx.text_edit_focused(), "the field took focus");
+        assert!(!escape(&mut frame), "Escape leaves the focused field, not the window");
+        assert!(!ctx.text_edit_focused());
+        assert!(escape(&mut frame), "the next Escape closes the window");
     }
 }

@@ -615,15 +615,17 @@ impl Dialog {
         let root = self.snapshot.worktree.clone();
         let filename = format!("{}.patch", self.target.chars().take(12).collect::<String>());
         let picker = crate::file_picker::owned(rfd::FileDialog::new().set_directory(root));
+        // Windows shows a filter's name as given, so it names the extensions it lists.
+        let (apply_filter, export_filter) = (strings::text("RustPatchDiffFilter"), strings::text("RustPatchFilter"));
         self.picker = Some(receiver);
         thread::spawn(move || {
             let _lease = lease;
             let result = match item {
                 Item::Patch => picker
-                    .add_filter("Git patch", &["patch", "diff"])
+                    .add_filter(apply_filter, &["patch", "diff"])
                     .pick_file(),
                 Item::ExportPatch => picker
-                    .add_filter("Git patch", &["patch"])
+                    .add_filter(export_filter, &["patch"])
                     .set_file_name(filename)
                     .save_file(),
                 _ => picker.pick_folder(),
@@ -687,6 +689,8 @@ impl Dialog {
         }
         let mut dismissed = false;
         let mut submission = None;
+        // Enter in the form's last field runs its command, as the button does.
+        let mut entered = false;
         let is_bisecting = self.snapshot.operations == ["bisect"];
         let title = strings::text(self.item.label());
         let (_, closed) = workspace_style::show_dialog(
@@ -705,43 +709,44 @@ impl Dialog {
                     }
                     match self.item {
                         Item::Stash => {
-                            field(ui, "StashMessage", &mut self.detail);
-                            ui.checkbox(
+                            field(ui, "StashMessage", &mut self.detail, &mut entered);
+                            workspace_style::dialog_checkbox(
+                                ui,
                                 &mut self.include_untracked,
                                 strings::text("RepositoryIncludeUntracked"),
                             );
                         }
                         Item::Branch => {
-                            field(ui, "RepositoryBranchName", &mut self.name);
+                            field(ui, "RepositoryBranchName", &mut self.name, &mut entered);
                         }
                         Item::Tag => {
-                            field(ui, "RepositoryTagName", &mut self.name);
+                            field(ui, "RepositoryTagName", &mut self.name, &mut entered);
                             if self.fixed_commit.is_none() {
-                                field(ui, "RepositoryRevision", &mut self.target);
+                                field(ui, "RepositoryRevision", &mut self.target, &mut entered);
                             }
-                            field(ui, "RepositoryTagMessage", &mut self.detail);
+                            field(ui, "RepositoryTagMessage", &mut self.detail, &mut entered);
                         }
                         Item::Worktree => {
-                            field(ui, "RepositoryBranchName", &mut self.name);
-                            field(ui, "RepositoryRevision", &mut self.target);
-                            field(ui, "RepositoryWorktreePath", &mut self.destination);
+                            field(ui, "RepositoryBranchName", &mut self.name, &mut entered);
+                            field(ui, "RepositoryRevision", &mut self.target, &mut entered);
+                            field(ui, "RepositoryWorktreePath", &mut self.destination, &mut entered);
                         }
-                        Item::Patch => field(ui, "RepositoryPatchPath", &mut self.destination),
+                        Item::Patch => field(ui, "RepositoryPatchPath", &mut self.destination, &mut entered),
                         Item::FlowInit => {
-                            field(ui, "RepositoryProductionBranch", &mut self.name);
-                            field(ui, "RepositoryDevelopmentBranch", &mut self.detail);
+                            field(ui, "RepositoryProductionBranch", &mut self.name, &mut entered);
+                            field(ui, "RepositoryDevelopmentBranch", &mut self.detail, &mut entered);
                         }
-                        Item::Feature(_) => field(ui, "RepositoryFeatureName", &mut self.name),
-                        Item::LfsPattern(_) => field(ui, "RepositoryLfsPattern", &mut self.name),
+                        Item::Feature(_) => field(ui, "RepositoryFeatureName", &mut self.name, &mut entered),
+                        Item::LfsPattern(_) => field(ui, "RepositoryLfsPattern", &mut self.name, &mut entered),
                         Item::AddSubmodule => {
-                            field(ui, "SubmoduleUrl", &mut self.name);
-                            field(ui, "SubmodulePath", &mut self.destination);
-                            field(ui, "SubmoduleBranch", &mut self.detail);
+                            field(ui, "SubmoduleUrl", &mut self.name, &mut entered);
+                            field(ui, "SubmodulePath", &mut self.destination, &mut entered);
+                            field(ui, "SubmoduleBranch", &mut self.detail, &mut entered);
                             ui.add(egui::Label::new(strings::text("SubmoduleAddExplanation")).wrap());
                         }
                         Item::Bisect if !is_bisecting => {
-                            field(ui, "RepositoryGoodRevision", &mut self.name);
-                            field(ui, "RepositoryBadRevision", &mut self.target);
+                            field(ui, "RepositoryGoodRevision", &mut self.name, &mut entered);
+                            field(ui, "RepositoryBadRevision", &mut self.target, &mut entered);
                         }
                         _ => {}
                     }
@@ -769,6 +774,7 @@ impl Dialog {
                             egui::Button::new(strings::text(self.submit_label())),
                         )
                         .clicked()
+                        || entered && self.submission_ready()
                     {
                         submission = self.submission();
                     }
@@ -866,8 +872,10 @@ impl Dialog {
     }
 }
 
-/// A labelled text field; the dialog's first field takes initial focus.
-fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
+/// A labelled text field; the dialog's first field takes initial focus. `entered` says
+/// whether Enter was pressed in it: each field overwrites it, so the last field's answer
+/// is the one left.
+fn field(ui: &mut egui::Ui, label: &str, value: &mut String, entered: &mut bool) {
     let label = ui.label(strings::text(label));
     let field = crate::workspace_style::text_field(
         ui,
@@ -877,6 +885,7 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
         )
         .labelled_by(label.id);
     workspace_style::dialog_initial_focus(ui, (), &[&field]);
+    *entered = workspace_style::field_entered(ui, &field);
 }
 
 pub(super) fn open_help(ctx: &egui::Context, key: &'static str) {

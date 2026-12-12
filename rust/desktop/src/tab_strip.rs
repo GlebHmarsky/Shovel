@@ -589,7 +589,7 @@ mod tests {
         assert!(!tab_markers::counts_shown(&app.settings, Path::new("Bravo")));
         // Thirteen tabs are too narrow for counts.
         for index in 4..=13 {
-            let index = app.ensure_tab(PathBuf::from(format!("Tab{index}")));
+            let index = app.ensure_tab(PathBuf::from(format!("Tab{index}"))).unwrap();
             let id = app.tabs[index].id;
             app.tab_markers.observe(id, tab_markers::Status::Clean);
         }

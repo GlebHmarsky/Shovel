@@ -112,6 +112,17 @@ pub(super) fn frame(
     output.textures_delta.clear();
     output
 }
+/// Closes the failed command's dialog with Escape, as the user does before going on: like any
+/// dialog it greys and blocks the workspace behind it.
+pub(super) fn dismiss_failure(ctx: &egui::Context, app: &mut Workspace) {
+    assert!(app.operations.failure_path().is_some(), "a failure dialog is waiting");
+    frame(ctx, app, vec![]).drop_without_applying_deltas();
+    for pressed in [true, false] {
+        let escape = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(ctx, app, vec![escape]).drop_without_applying_deltas();
+    }
+    assert!(app.operations.failure_path().is_none(), "Escape closes the failure dialog");
+}
 /// The accessibility tree of one frame, taken out and the frame released before the
 /// caller reads nodes or asserts on them.
 pub(super) fn accessibility(

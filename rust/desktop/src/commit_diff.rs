@@ -219,7 +219,7 @@ impl Editor {
                     }
                 });
                 crate::workspace_style::dialog_footer(ui, |ui| {
-                    let primary = super::danger_button::show(ui, enabled, text("LineDiscardButton"));
+                    let primary = crate::workspace_style::danger_button(ui, enabled, text("LineDiscardButton"));
                     let dismiss = ui.button(text("ActionCancel"));
                     // The review starts on its red Discard, so a fresh plain Enter discards (the
                     // window drops held and Ctrl+Enter presses); stale lines move focus to Cancel.

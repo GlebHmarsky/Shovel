@@ -456,6 +456,14 @@ fn a_push_that_ends_in_a_background_tab_spins_then_updates_its_counts_and_badge(
     app.select_tab(1, &ctx);
     drop(release);
     run(&mut app, &|app| !app.scheduler.has_accepted_work());
+    // The failure's dialog greys the workspace until Escape closes it; the badge outlasts it.
+    run(&mut app, &|app| app.operations.failure_path().is_some());
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    for pressed in [true, false] {
+        let escape = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&ctx, &mut app, vec![escape]).drop_without_applying_deltas();
+    }
+    assert!(app.operations.failure_path().is_none(), "Escape closes the failure dialog");
     let (description, badges) = watch(&mut app, &|_, _, badges| !badges.is_empty());
     assert_eq!(badges, [red]);
     let (outcome, lapses) = app.tab_markers.outcome(app.tabs[0].id).expect("a failure badge");

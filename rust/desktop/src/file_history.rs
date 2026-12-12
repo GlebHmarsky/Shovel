@@ -575,7 +575,9 @@ impl Inspector {
                 if close {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
-                if enabled && !had_review && !self.comparison.actions.modal() && self.comparison.actions.busy == 0 && (close || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+                // An open dropdown, context menu or focused field takes Escape first.
+                let escape = crate::workspace_style::escape_closes(&ctx);
+                if enabled && !had_review && !self.comparison.actions.modal() && self.comparison.actions.busy == 0 && (close || escape) {
                     self.close();
                     return;
                 }

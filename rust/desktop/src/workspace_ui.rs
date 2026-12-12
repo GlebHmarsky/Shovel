@@ -60,10 +60,14 @@ impl eframe::App for Workspace {
             || stash_confirmation;
         let file_review = self.tabs.iter().any(|tab| tab.comparison.as_ref().is_some_and(|pane| pane.actions.modal()));
         let workspace_modal = workspace_modal || file_review;
-        if !workspace_modal && !self.repository_form_open() {
+        let form_open = workspace_modal || self.repository_form_open();
+        // A failed command's dialog shows only over an otherwise idle workspace (drawn
+        // below) and then blocks it like any other dialog.
+        let failure_dialog = !form_open && self.operations.failure_path().is_some();
+        if !form_open && !failure_dialog {
             self.repository_shortcuts(&ctx);
         }
-        let modal_open = workspace_modal || self.repository_form_open();
+        let modal_open = form_open || failure_dialog;
         let shortcuts_blocked = modal_open;
         // A review still reading before it opens blocks input without greying the window.
         let review_waiting = !workspace_modal && workspace_style::review_waiting_to_open(&ctx);
@@ -210,11 +214,7 @@ impl eframe::App for Workspace {
             editor.show(
                 &ctx,
                 enabled,
-                |ctx| {
-                    if show_failure {
-                        self.operations.show_failure(ctx);
-                    }
-                },
+                show_failure.then_some(|ctx: &egui::Context| self.operations.show_failure(ctx)),
             );
             for inspector in editor.inspector.iter_mut().chain(editor.additional_inspectors.iter_mut()) {
                 self.file_windows.append(&mut inspector.take_windows());
@@ -312,7 +312,7 @@ impl eframe::App for Workspace {
                 self.branches.show(&ctx, self.git.as_ref(), &mut self.operations, &self.scheduler, true);
             }
         }
-        if !modal_open && failure_editor.is_none() {
+        if failure_dialog && failure_editor.is_none() {
             self.operations.show_failure(&ctx);
         }
         if let Some(git) = &self.git {

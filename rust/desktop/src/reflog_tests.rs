@@ -211,6 +211,11 @@ fn menu_opens_the_window_whose_rows_are_named_and_whose_reviews_start_on_their_a
     drop(render);
     assert!(h.labels().contains(&strings::format("ReflogBranchExists", &["MAIN"])));
     assert!(h.disabled(&text("ReflogCreateBranchSubmit")), "an existing name is refused");
+    // Enter in the name field creates only what Create would: a refused name stays.
+    let mut render = |events| h.render(events);
+    tap(&mut render, egui::Key::Enter, egui::Modifiers::NONE);
+    drop(render);
+    assert!(h.view.create.is_some() && !h.scheduler.has_accepted_work(), "Enter never creates a refused name");
     let mut render = |events| h.render(events);
     tap(&mut render, egui::Key::Escape, egui::Modifiers::NONE);
     drop(render);

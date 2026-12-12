@@ -18,7 +18,7 @@ fn restored_tab_warms_to_its_first_screen_and_an_idle_tab_reloads_where_it_was()
     let ctx = egui::Context::default();
     let mut app = first.app(&ctx);
     let active = app.tabs[app.selected].id;
-    let index = app.ensure_tab(second.root.clone());
+    let index = app.ensure_tab(second.root.clone()).unwrap();
     app.tabs[index].view.prewarm = true;
     let (started, release) = crate::history_cache::tests::hold_read(second.root.clone());
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -136,7 +136,7 @@ fn measure_repository_navigation() {
             assert!(app.tabs[0].error.is_none());
             record("unchanged_history_refresh", start);
 
-            let other = app.ensure_tab(fixtures.join("Repository-C"));
+            let other = app.ensure_tab(fixtures.join("Repository-C")).unwrap();
             app.select_tab(other, &ctx);
             wait(&mut app, &ctx);
             let start = now();
@@ -489,7 +489,7 @@ fn initial_history_preserves_selection_on_validation_and_clears_on_failure() {
     let ctx = egui::Context::default();
     let mut app = workspace();
     app.tabs.clear();
-    app.selected = app.ensure_tab(fixture.root.clone());
+    app.selected = app.ensure_tab(fixture.root.clone()).unwrap();
     let tab = &mut app.tabs[0];
     tab.loading = true;
     let id = tab.id;
@@ -856,7 +856,7 @@ fn returning_to_a_tab_or_choosing_a_commit_keeps_the_files_and_diff_drawn() {
     let ctx = egui::Context::default();
     let mut app = fixture.app(&ctx);
     let shown = app.selected;
-    let left = app.ensure_tab(other.root.clone());
+    let left = app.ensure_tab(other.root.clone()).unwrap();
     wait(&mut app, &ctx);
     settle_comparison(&mut app, &ctx, shown);
     let commit = app.tabs[shown].selected_commit().unwrap();

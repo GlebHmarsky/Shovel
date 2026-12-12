@@ -2,8 +2,10 @@
 use super::*;
 
 impl Workspace {
-    pub(super) fn open(&mut self, path: PathBuf, ctx: &egui::Context) {
-        let index = self.ensure_tab(path);
+    /// Opens `path` in its tab, or a new one, and selects it; `None` when a new tab would
+    /// pass the limit (see [`Self::ensure_tab`]).
+    pub(super) fn open(&mut self, path: PathBuf, ctx: &egui::Context) -> Option<usize> {
+        let index = self.ensure_tab(path)?;
         if self.tabs[index].view.identity_blocked {
             let path = self.tabs[index].path.clone();
             self.forget_identity(&path);
@@ -11,11 +13,19 @@ impl Workspace {
         }
         self.tabs[index].view.identity_blocked = false;
         self.select_tab(index, ctx);
+        Some(index)
     }
 
-    pub(super) fn ensure_tab(&mut self, path: PathBuf) -> usize {
+    /// The tab showing `path`, added when there is none. Every new tab comes through here:
+    /// past [`MAX_TABS`](shovel_core::settings::MAX_TABS) open tabs it is refused with a
+    /// notice and `None`.
+    pub(super) fn ensure_tab(&mut self, path: PathBuf) -> Option<usize> {
         if let Some(index) = self.tabs.iter().position(|t| t.matches_path(&path)) {
-            return index;
+            return Some(index);
+        }
+        if self.tabs.len() >= shovel_core::settings::MAX_TABS {
+            self.notice = Some(strings::text("TooManyRepositories"));
+            return None;
         }
         if let Some(index) = self
             .retained_tabs
@@ -31,7 +41,7 @@ impl Workspace {
             }
             self.tabs.push(owner);
             self.update_tab_names();
-            return self.tabs.len() - 1;
+            return Some(self.tabs.len() - 1);
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -56,7 +66,7 @@ impl Workspace {
             comparison: None,
         });
         self.update_tab_names();
-        self.tabs.len() - 1
+        Some(self.tabs.len() - 1)
     }
 
     pub(super) fn pick_repository(&mut self, ctx: &egui::Context) {
@@ -223,10 +233,6 @@ impl Workspace {
         {
             return;
         }
-        if self.tabs.len() >= 20 && !self.tabs.iter().any(|tab| tab.matches_path(&path)) {
-            self.notice = Some(strings::text("TooManyRepositories"));
-            return;
-        }
         if self.tabs.iter().chain(&self.retained_tabs).any(|tab| {
             tab.matches_path(&path)
                 && (tab.view.identity_blocked
@@ -237,7 +243,9 @@ impl Workspace {
             self.notice = Some(strings::text("FailedCommitOwnerUnavailable"));
             return;
         }
-        let index = self.ensure_tab(path);
+        let Some(index) = self.ensure_tab(path) else {
+            return;
+        };
         self.tabs[index].view.reopen_commit_owner = Some(owner);
         self.select_tab(index, ctx);
     }

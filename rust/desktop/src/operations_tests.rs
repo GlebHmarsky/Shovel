@@ -1011,6 +1011,14 @@ fn commit_refused_for_a_missing_identity_offers_the_identity_page() {
         output.drop_without_applying_deltas();
         let button = tree.nodes.iter().find(|(_, node)| node.label() == Some(text("CommitSetIdentity").as_str()));
         assert_eq!(button.is_some(), offered, "{log}");
+        // The dialog starts on the action it offers, else on Close, and Escape closes it.
+        let mut keys = |events| render(&mut controller, events);
+        let start = if offered { "CommitSetIdentity" } else { "OperationAttentionDismiss" };
+        assert_eq!(crate::dialog_keyboard_tests::focused(&mut keys).map(|c| c.name), Some(text(start)), "{log}");
+        if !offered {
+            crate::dialog_keyboard_tests::tap(&mut keys, egui::Key::Escape, egui::Modifiers::NONE);
+            assert!(!controller.runs[0].show_failure, "Escape closes the failure dialog");
+        }
         if let Some((target, _)) = button {
             render(&mut controller, vec![egui::Event::AccessKitActionRequest(ActionRequest {
                 action: Action::Click,
@@ -1020,7 +1028,7 @@ fn commit_refused_for_a_missing_identity_offers_the_identity_page() {
             })]).drop_without_applying_deltas();
             assert!(controller.take_identity_request());
             assert!(!controller.take_identity_request(), "the request is taken once");
-            assert!(!controller.runs[0].show_failure, "the failure window closes");
+            assert!(!controller.runs[0].show_failure, "the failure dialog closes");
         }
     }
 }

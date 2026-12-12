@@ -112,7 +112,7 @@ impl Harness {
                         self.activity.status(ui, None, &self.editor.scheduler)
                     });
                 }
-                self.editor.show(&ctx, true, |_| {});
+                self.editor.show(&ctx, true, None::<fn(&egui::Context)>);
             },
         );
         // Released at once: a failed assert while a frame is held must report,

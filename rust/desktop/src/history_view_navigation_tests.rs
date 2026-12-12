@@ -130,7 +130,7 @@ fn history_arrows_activate_commits_and_keep_focus_between_repositories() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut app = first.app(&ctx);
-    let second_tab = app.ensure_tab(second.root.clone());
+    let second_tab = app.ensure_tab(second.root.clone()).unwrap();
     let key = |key, pressed, repeat| egui::Event::Key {
         key,
         physical_key: Some(key),
@@ -250,7 +250,7 @@ fn streaming_tab(app: &mut Workspace) {
     index = index.first_screen(200);
     assert!(!index.complete());
     let id = app.next_id;
-    app.selected = app.ensure_tab(std::env::temp_dir().join("shovel-streaming-fixture"));
+    app.selected = app.ensure_tab(std::env::temp_dir().join("shovel-streaming-fixture")).unwrap();
     let tab = app.tabs.iter_mut().find(|tab| tab.id == id).unwrap();
     let mut rows = crate::history_rows::Rows::new(index, 7, Cancellation::default());
     rows.expected = Some(5000);

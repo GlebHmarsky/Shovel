@@ -159,9 +159,8 @@ impl Workspace {
                     }
                 }
                 Event::RevealFile(path, hash) => {
-                    self.open(path, ctx);
-                    if let Some(tab) = self.tabs.get_mut(self.selected) {
-                        tab.view.pending_file_reveal = Some(hash);
+                    if let Some(index) = self.open(path, ctx) {
+                        self.tabs[index].view.pending_file_reveal = Some(hash);
                     }
                 }
                 Event::RestoreHistorical(review) => {
@@ -206,32 +205,30 @@ impl Workspace {
                     if self.closing {
                         continue;
                     }
-                    match result {
-                        Ok(path)
-                            if self.tabs.len() < 20
-                                || self.tabs.iter().any(|t| Self::same_path(&t.path, &path)) =>
-                        {
-                            if self.tabs.get(self.selected).is_some_and(|t| t.id == owner) {
-                                self.open(path.clone(), ctx);
-                                self.tabs[self.selected].sidebar.set_superproject(&path, Some(&parent));
+                    let opened = match result {
+                        Ok(path) => {
+                            let selected = self.tabs.get(self.selected).is_some_and(|t| t.id == owner);
+                            let index = if selected {
+                                self.open(path.clone(), ctx)
                             } else {
-                                let index = self.ensure_tab(path.clone());
+                                self.ensure_tab(path.clone())
+                            };
+                            if let Some(index) = index {
                                 self.tabs[index].sidebar.set_superproject(&path, Some(&parent));
-                                self.remember_tabs();
+                                if !selected {
+                                    self.remember_tabs();
+                                }
                             }
+                            // Refused past the tab limit, with its notice.
+                            index.ok_or_else(|| strings::text("TooManyRepositories"))
                         }
-                        result => {
-                            let error = result
-                                .err()
-                                .unwrap_or_else(|| strings::text("TooManyRepositories"));
-                            self.operations.record_local(
-                                parent,
-                                error.clone(),
-                                String::new(),
-                                None,
-                            );
-                            self.notice = Some(error);
+                        Err(error) => {
+                            self.notice = Some(error.clone());
+                            Err(error)
                         }
+                    };
+                    if let Err(error) = opened {
+                        self.operations.record_local(parent, error, String::new(), None);
                     }
                 }
                 Event::Remotes(id, generation, remotes) => {
@@ -614,8 +611,7 @@ impl Workspace {
                     || self.tabs.get(self.selected).map(|t| t.id) == result.origin
                 {
                     self.open(path, ctx);
-                } else {
-                    self.ensure_tab(path);
+                } else if self.ensure_tab(path).is_some() {
                     self.remember_tabs();
                 }
             }

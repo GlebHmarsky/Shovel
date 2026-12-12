@@ -502,7 +502,7 @@ fn confirm_remove(ctx: &egui::Context, settings: &Settings, id: &str) -> Option<
                 ui.label(crate::strings::format("WorkspacesRemoveSwitch", &[&next]));
             }
             workspace_style::dialog_footer(ui, |ui| {
-                let remove = crate::commit::danger_button::show(ui, true, text("WorkspacesRemoveConfirm"));
+                let remove = workspace_style::danger_button(ui, true, text("WorkspacesRemoveConfirm"));
                 let cancel = ui.add(egui::Button::new(text("ActionCancel")));
                 workspace_style::dialog_confirm_focus(ui, "workspaces-remove", &remove, &cancel);
                 (remove.clicked(), cancel.clicked())

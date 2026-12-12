@@ -93,6 +93,10 @@ impl Review {
             "ActionTitleSwitchBranch"
         }
     }
+    /// The user chose to discard the tracked changes this checkout would overwrite.
+    fn discards(&self) -> bool {
+        self.changes == Changes::DiscardTracked && self.context.as_ref().is_some_and(|c| !c.entries.is_empty())
+    }
     fn target_text(&self) -> String {
         match &self.target {
             Checkout::Branch(reference) => format!(
@@ -567,6 +571,8 @@ impl Dialogs {
             enabled,
             true,
             |ui| {
+                // Enter in a form's only name field runs its action.
+                let mut entered = false;
                 let (label, request, initial) = crate::workspace_style::dialog_body(ui, |ui| {
                     ui.add(egui::Label::new(snapshot.worktree.to_string_lossy()).truncate());
                     match &mut dialog.form {
@@ -601,6 +607,7 @@ impl Dialogs {
                             let label = ui.label(text("RepositoryBranchName"));
                             let field = crate::workspace_style::text_field(ui, egui::TextEdit::singleline(name).desired_width(f32::INFINITY))
                                 .labelled_by(label.id);
+                            entered = crate::workspace_style::field_entered(ui, &field);
                             let valid = !name.trim().is_empty()
                                 && name.trim() != branch.name.trim_start_matches("refs/heads/");
                             (
@@ -703,6 +710,7 @@ impl Dialogs {
                                         .desired_width(f32::INFINITY),
                                 )
                                 .labelled_by(name_label.id);
+                            entered = crate::workspace_style::field_entered(ui, &field);
                             let start_label = ui.label(text("ActionStart"));
                             egui::ComboBox::from_id_salt("branch-start").icon(crate::workspace_style::combo_caret)
                                 .selected_text(start.as_str())
@@ -718,7 +726,7 @@ impl Dialogs {
                                 })
                                 .response
                                 .labelled_by(start_label.id);
-                            ui.checkbox(checkout, text("ActionCheckout"));
+                            crate::workspace_style::dialog_checkbox(ui, checkout, text("ActionCheckout"));
                             let reference = snapshot.references.iter().find(|r| &r.name == start);
                             let valid = !name.trim().is_empty() && reference.is_some();
                             if !valid {
@@ -883,11 +891,7 @@ impl Dialogs {
                                     ui.radio_value(&mut review.changes, changes, text(label));
                                 }
                             }
-                            let discard = review.changes == Changes::DiscardTracked
-                                && review
-                                    .context
-                                    .as_ref()
-                                    .is_some_and(|c| !c.entries.is_empty());
+                            let discard = review.discards();
                             if discard {
                                 // The final button is an explicit destructive confirmation
                                 // naming repository, checkout target and every reviewed tracked path.
@@ -957,8 +961,18 @@ impl Dialogs {
                         }
                     }
                 });
+                // Deleting a branch, dropping stashes and discarding changes lose data.
+                let destructive = match &dialog.form {
+                    Form::ConfirmDelete { .. } | Form::StashDrop { .. } | Form::StashesDrop(_) => true,
+                    Form::Checkout(review) => review.discards(),
+                    _ => false,
+                };
                 crate::workspace_style::dialog_footer(ui, |ui| {
-                    let confirm = ui.add_enabled(request.is_some(), egui::Button::new(label));
+                    let confirm = if destructive {
+                        crate::workspace_style::danger_button(ui, request.is_some(), label)
+                    } else {
+                        ui.add_enabled(request.is_some(), egui::Button::new(label))
+                    };
                     let cancel = ui.button(text("ActionCancel"));
                     // Focus is given once per form. A review that cannot run yet starts on
                     // Cancel and moves to its action once the action is enabled.
@@ -970,7 +984,7 @@ impl Dialogs {
                             crate::workspace_style::dialog_confirm_focus(ui, form_kind, &confirm, &cancel);
                         }
                     }
-                    (request.filter(|_| confirm.clicked()), cancel.clicked())
+                    (request.filter(|_| confirm.clicked() || entered), cancel.clicked())
                 })
 
             },
@@ -1597,5 +1611,19 @@ mod tests {
 
         assert!(h.scheduler.records().is_empty(), "Escape ran nothing");
         assert_eq!(command(&git, temp.path(), &["rev-parse", "target"]), target.hash);
+
+        // Enter in a new branch's name, its only text field, creates the branch.
+        h.dialogs.create(&snapshot);
+        if let Some(Dialog { form: Form::New { checkout, .. }, .. }) = &mut h.dialogs.active {
+            *checkout = false;
+        }
+        let mut render = |e| h.render(e);
+        assert_eq!(focused(&mut render).map(|c| c.name), Some(text("ActionBranchNameLabel")));
+        render(vec![egui::Event::Text("entered".into())]).drop_without_applying_deltas();
+        tap(&mut render, Key::Enter, Modifiers::NONE);
+        drop(render);
+        assert!(!h.dialogs.is_open(), "Enter submits the form");
+        h.settled();
+        assert_eq!(command(&git, temp.path(), &["rev-parse", "entered"]), *snapshot.head.as_ref().unwrap());
     }
 }

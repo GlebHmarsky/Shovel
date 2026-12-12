@@ -1,5 +1,16 @@
 # Changelog
 
+## Rust 0.95.0 - 2026-12-12
+
+- The interactive rebase editor asks before discarding commit messages you edited, whether you press Escape, × or Cancel.
+- Escape in Stashes, File History, Reflog and the Commit window first closes an open menu or leaves the text field you are typing in; the next Escape closes the window.
+- Every destructive confirmation uses the red button: drop stash, delete branch or tag, force push, Hard reset, remove remote, worktree or submodule, discard conflict edits and drop all commits.
+- Enter in a form's last text field runs its action: New branch, Add remote, Create branch from Reflog and the Repository menu forms.
+- "Shovel needs attention" is a standard dialog: it starts on its offered action (Force push, Set identity), Close is beside it, and Escape closes it.
+- New branch and the Stashes options use Shovel's own checkboxes; Manage Remotes keeps Remove remote apart on the left, with Save and Cancel on the right.
+- File → Open… is disabled at 20 tabs, and no other way of opening a repository goes past the limit.
+- View → Refresh history shows F5 and File → Close tab shows Ctrl+W, as the tab menu does. The patch file pickers name their file types.
+
 ## Rust 0.94.7 - 2026-12-12
 
 - History, the sidebar and the details pane stay smooth with thousands of commits, branches, tags or changed files. Drawing a frame takes about 1–2 ms instead of 7–30 ms (measured: 22,000 commits 6.8 → 1.4 ms, 5,000 refs 9.5 → 1.1 ms, a commit of 10,000 files 25.5 → 0.6 ms).

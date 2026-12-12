@@ -159,3 +159,83 @@ fn keyboard_reorders_and_sets_steps_and_validation_guards_apply() {
     let plan = plan.expect("the confirmed plan is submitted");
     assert!(plan.entries.iter().all(|entry| entry.step == Step::Drop) && !plan.autostash);
 }
+
+/// Escape (even typing in a message), the close button and Cancel ask "Discard your edited
+/// messages?" before an edited editor closes. The question starts on Discard; Keep editing
+/// and Escape return to the messages. An unedited editor closes at once.
+#[test]
+fn closing_with_edited_messages_asks_before_discarding_them() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let commits = vec![commit('a', &['0'], "alpha"), commit('b', &['a'], "beta")];
+    let closed = std::cell::Cell::new(false);
+    let mut editor = Editor::new(snapshot(Some("main"), 'b', &[]), commits.clone(), false);
+    let render = |editor: &mut Editor, events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 620.))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                // The workspace drops a closed editor; here it stays, so the first Close counts.
+                if matches!(editor.show(ui.ctx(), true), Decision::Close) {
+                    closed.set(true);
+                }
+            },
+        );
+        output.textures_delta.clear();
+        output
+    };
+    // Steps alone are not typed text: Escape closes.
+    editor.rows[0].step = Step::Squash;
+    let mut frame = |events| render(&mut editor, events);
+    for _ in 0..2 {
+        frame(vec![]).drop_without_applying_deltas();
+    }
+    tap(&mut frame, Key::Escape, Modifiers::NONE);
+    drop(frame);
+    assert!(closed.get(), "an unedited editor closes on Escape");
+
+    closed.set(false);
+    let mut editor = Editor::new(snapshot(Some("main"), 'b', &[]), commits, false);
+    editor.rows[1].step = Step::Reword;
+    let field = format("RebaseEditorNewMessage", &[short(&hash('b'))]);
+    let mut frame = |events| render(&mut editor, events);
+    for _ in 0..2 {
+        frame(vec![]).drop_without_applying_deltas();
+    }
+    let (all, _) = controls(frame(vec![]));
+    let message = all.iter().find(|control| control.name == field).unwrap_or_else(|| panic!("{all:?}")).rect.center();
+    for pressed in [true, false] {
+        frame(vec![Event::PointerMoved(message), crate::workspace_interaction_tests::button(message, pressed)])
+            .drop_without_applying_deltas();
+    }
+    frame(vec![Event::Text(" typed".into())]).drop_without_applying_deltas();
+    tap(&mut frame, Key::Escape, Modifiers::NONE);
+    let question = text("RebaseDiscardConfirm");
+    assert_eq!(crate::dialog_keyboard_tests::focused(&mut frame).map(|c| c.name), Some(question.clone()));
+    // Escape keeps editing; so does Keep editing after Cancel asks again.
+    tap(&mut frame, Key::Escape, Modifiers::NONE);
+    let (all, _) = controls(frame(vec![]));
+    assert!(!all.iter().any(|control| control.name == question), "Escape returned to the editor");
+    let click = |frame: &mut dyn FnMut(Vec<Event>) -> egui::FullOutput, name: &str| {
+        let (all, _) = controls(frame(vec![]));
+        let pos = all.iter().find(|control| control.name == name).unwrap_or_else(|| panic!("{name}: {all:?}")).rect.center();
+        for pressed in [true, false] {
+            frame(vec![Event::PointerMoved(pos), crate::workspace_interaction_tests::button(pos, pressed)])
+                .drop_without_applying_deltas();
+        }
+    };
+    click(&mut frame, &text("ActionCancel"));
+    click(&mut frame, &text("RebaseKeepEditing"));
+    drop(frame);
+    assert!(!closed.get() && editor.rows[1].reword.ends_with(" typed"), "the typed message is kept");
+    // Enter on Discard closes.
+    let mut frame = |events| render(&mut editor, events);
+    click(&mut frame, &text("WindowClose"));
+    assert_eq!(crate::dialog_keyboard_tests::focused(&mut frame).map(|c| c.name), Some(question));
+    tap(&mut frame, Key::Enter, Modifiers::NONE);
+    drop(frame);
+    assert!(closed.get(), "Discard closes the editor");
+}

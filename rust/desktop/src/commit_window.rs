@@ -63,11 +63,13 @@ impl Editor {
         egui::ViewportId::from_hash_of(("commit", &self.recovery_id))
     }
 
+    /// Draws the Commit window; `failure`, when given, draws a failed command's dialog
+    /// over it.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         enabled: bool,
-        mut show_failure: impl FnMut(&egui::Context),
+        mut failure: Option<impl FnMut(&egui::Context)>,
     ) {
         let id = self.viewport();
         let inspector_input = enabled && !self.has_prompt();
@@ -101,15 +103,20 @@ impl Editor {
             |ui, class| {
                 visible = ui.is_visible();
                 let ctx = ui.ctx().clone();
+                // A failed command's dialog over the window blocks it like the window's own
+                // reviews do.
+                let failing = failure.is_some();
                 if ctx.input(|i| i.viewport().close_requested()) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                    if enabled && !self.has_prompt() && !self.native_picker_open() {
+                    if enabled && !failing && !self.has_prompt() && !self.native_picker_open() {
                         self.request_leave(Leave::Close, &ctx);
                     }
                 }
                 self.observe_geometry(&ctx, class);
-                self.show_contents(ui, enabled);
-                show_failure(&ctx);
+                self.show_contents(ui, enabled && !failing);
+                if let Some(show) = &mut failure {
+                    show(&ctx);
+                }
             },
         );
         // An embedded viewport's first sizing pass is invisible; only a displayed
@@ -178,8 +185,12 @@ impl Editor {
         {
             self.open_file_search(&ctx);
         }
+        // An open dropdown (Stage, Commit, the filter's mode menu) or a focused field takes
+        // Escape before the window, though they are drawn after this.
+        let escape = crate::workspace_style::escape_closes(&ctx);
         if !self.inline
             && enabled
+            && escape
             && self.leave.is_none()
             && self.file_menu.is_none()
             && self.file_confirmation.is_none()

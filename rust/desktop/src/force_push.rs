@@ -263,7 +263,7 @@ impl Controller {
                 });
                 workspace_style::dialog_footer(ui, |ui| {
                     let size = egui::vec2(94., 29.);
-                    let primary = ui.add_enabled(git.is_some(), egui::Button::new(text("ForcePushButton")).min_size(size));
+                    let primary = workspace_style::danger_button_with(ui, git.is_some(), text("ForcePushButton"), |button| button.min_size(size));
                     let dismiss = ui.add(egui::Button::new(text("CancelOperation")).min_size(size));
                     workspace_style::dialog_confirm_focus(ui, "force-push", &primary, &dismiss);
                     confirm = primary.clicked();

@@ -94,6 +94,8 @@ fn exercise_retired_commit(replace: bool) {
     let foreign_index = replace.then(|| command(&git, &root, &["ls-files", "--stage", "-z"]));
     app.activity_open = true;
     app.activity_all = true;
+    // The commit's failure dialog blocks the Activity panel until closed.
+    crate::workspace_interaction_tests::dismiss_failure(&ctx, &mut app);
     let mut point = None;
     let mut copy_point = None;
     let mut saw_failure_log = false;

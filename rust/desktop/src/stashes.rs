@@ -358,9 +358,9 @@ impl View {
                 if requested {
                     child.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
-                close |= enabled
-                    && !confirming
-                    && (requested || child.input(|i| i.key_pressed(egui::Key::Escape)));
+                // An open menu or the focused message field takes Escape first.
+                let escape = crate::workspace_style::escape_closes(&child);
+                close |= enabled && !confirming && (requested || escape);
                 egui::Panel::top("stash-toolbar").show(ui, |ui| {
                     ui.heading(text("Stashes"));
                     ui.label(self.path.to_string_lossy());
@@ -375,7 +375,7 @@ impl View {
                         .labelled_by(label.id);
                     });
                     ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut self.include_untracked, text("StashIncludeUntracked"));
+                        crate::workspace_style::dialog_checkbox(ui, &mut self.include_untracked, text("StashIncludeUntracked"));
                         if ui
                             .add_enabled(
                                 self.snapshot.operations.is_empty() && self.snapshot.head.is_some(),
@@ -400,7 +400,7 @@ impl View {
                         if ui.button(text("CommitRefresh")).clicked() {
                             refresh = true;
                         }
-                        ui.checkbox(&mut self.restore_index, text("StashRestoreIndex"))
+                        crate::workspace_style::dialog_checkbox(ui, &mut self.restore_index, text("StashRestoreIndex"))
                             .on_hover_text(text("StashRestoreHelp"));
                         let selected = self.list.as_ref().and_then(|list| {
                             list.entries
@@ -559,7 +559,7 @@ impl View {
                                 ui.label(text("StashDropEffect"));
                             });
                             crate::workspace_style::dialog_footer(ui, |ui| {
-                                let remove = ui.button(text("RustConfirmStashDrop"));
+                                let remove = crate::workspace_style::danger_button(ui, true, text("RustConfirmStashDrop"));
                                 let cancel = ui.button(text("ActionCancel"));
                                 crate::workspace_style::dialog_confirm_focus(ui, (), &remove, &cancel);
                                 (remove.clicked(), cancel.clicked())

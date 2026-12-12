@@ -242,7 +242,7 @@ impl Options {
                     );
                     crate::workspace_style::text_field_focus(ui, &entry);
                     self.explicit |= entry.changed();
-                    if entry.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    if crate::workspace_style::field_entered(ui, &entry) {
                         ui.close();
                     }
                     let branches = cached_remote_branches(snapshot, &self.remote);
@@ -636,51 +636,45 @@ impl Controller {
             ctx, egui::Id::unique("network-options"), &title, 442., true, true, |ui| {
             use crate::workspace_style::Palette;
             let palette = Palette::current(ui);
-            egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 128.).max(80.))
-                .show(ui, |ui| {
-                    let path = snapshot.worktree.to_string_lossy();
-                    let repository = PathText::new(ctx, &path);
-                    ui.add(
-                        egui::Label::new(RichText::new(repository.visual()).strong()).truncate(),
-                    );
-                    ui.separator();
-                    let label_width = 97.;
-                    let gap = 12.;
-                    egui::Grid::new("network-destinations")
-                        .num_columns(2)
-                        .min_col_width(label_width)
-                        .spacing([gap, 7.])
-                        .show(ui, |ui| {
-                            options.show_destinations(ui, &snapshot, (ui.available_width() - label_width - gap).max(20.));
-                        });
-                    ui.add_space(4.);
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(label_width + gap - ui.spacing().item_spacing.x);
-                        ui.vertical(|ui| options.show_flags(ui));
-                    });
-                    ui.label(
-                        RichText::new(text(if options.explicit {
-                            "ActionCachedTargets"
-                        } else {
-                            "RustNetworkConfigured"
-                        }))
-                        .small()
-                        .color(palette.muted),
-                    );
-                    if options.remember
-                        && options.explicit
-                        && ui.button(text("RustNetworkUseConfigured")).clicked()
-                    {
-                        options.explicit = false;
-                    }
-                });
-            ui.separator();
-            ui.horizontal(|ui| {
-                let button_size = egui::vec2(85., 29.);
-                ui.add_space(
-                    ui.available_width() - button_size.x * 2. - ui.spacing().item_spacing.x,
+            crate::workspace_style::dialog_body(ui, |ui| {
+                let path = snapshot.worktree.to_string_lossy();
+                let repository = PathText::new(ctx, &path);
+                ui.add(
+                    egui::Label::new(RichText::new(repository.visual()).strong()).truncate(),
                 );
+                ui.separator();
+                let label_width = 97.;
+                let gap = 12.;
+                egui::Grid::new("network-destinations")
+                    .num_columns(2)
+                    .min_col_width(label_width)
+                    .spacing([gap, 7.])
+                    .show(ui, |ui| {
+                        options.show_destinations(ui, &snapshot, (ui.available_width() - label_width - gap).max(20.));
+                    });
+                ui.add_space(4.);
+                ui.horizontal_top(|ui| {
+                    ui.add_space(label_width + gap - ui.spacing().item_spacing.x);
+                    ui.vertical(|ui| options.show_flags(ui));
+                });
+                ui.label(
+                    RichText::new(text(if options.explicit {
+                        "ActionCachedTargets"
+                    } else {
+                        "RustNetworkConfigured"
+                    }))
+                    .small()
+                    .color(palette.muted),
+                );
+                if options.remember
+                    && options.explicit
+                    && ui.button(text("RustNetworkUseConfigured")).clicked()
+                {
+                    options.explicit = false;
+                }
+            });
+            let (primary, cancel) = crate::workspace_style::dialog_footer(ui, |ui| {
+                let button_size = egui::vec2(85., 29.);
                 // Any transfer already waiting or running here: this one would be refused.
                 let ready = git.is_some() && !busy;
                 let primary = if ready {
@@ -697,29 +691,23 @@ impl Controller {
                 };
                 let cancel =
                     ui.add(egui::Button::new(text("CancelOperation")).min_size(button_size));
-                if !self.options_opened && !ui.is_sizing_pass() {
-                    if primary.enabled() {
-                        primary.request_focus();
-                    } else {
-                        cancel.request_focus();
-                    }
-                    self.options_opened = true;
-                }
-                if primary.clicked()
-                    && let Some(git) = git
-                {
-                    let command =
-                        self.submit(options.clone(), &snapshot, git.clone(), scheduler, ctx);
-                    if let Some(lease) = &self.options_hold {
-                        lease.continue_with(scheduler, command);
-                    }
-                    // A matching command can already be queued for this worktree.
-                    submitted = true;
-                    close = true;
-                } else if cancel.clicked() {
-                    close = true;
-                }
+                (primary, cancel)
             });
+            crate::workspace_style::dialog_initial_focus(ui, "network-options", &[&primary, &cancel]);
+            if primary.clicked()
+                && let Some(git) = git
+            {
+                let command =
+                    self.submit(options.clone(), &snapshot, git.clone(), scheduler, ctx);
+                if let Some(lease) = &self.options_hold {
+                    lease.continue_with(scheduler, command);
+                }
+                // A matching command can already be queued for this worktree.
+                submitted = true;
+                close = true;
+            } else if cancel.clicked() {
+                close = true;
+            }
         });
         // Saved on every change, run or not, and with the run, for later one-click runs.
         let changed = options.remember && (options != before || submitted);
@@ -732,7 +720,6 @@ impl Controller {
             // Release the repository lane only after remembered choices are saved
             // and any explicit submission has entered the queue.
             self.options_hold.take();
-            self.options_opened = false;
         }
         changed
     }

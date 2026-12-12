@@ -1,6 +1,7 @@
 //! Toolbar with network, branch and stash actions, plus the Activity popup anchored to it.
 use super::*;
 use crate::workspace_style::{MenuIcon, icon};
+use shovel_core::settings::MAX_TABS;
 
 /// Horizontal padding of the header block: its text clears the corner menu on either side.
 const CONTEXT_MARGIN: f32 = 6. + workspace_style::CORNER_MENU_SIZE;
@@ -37,10 +38,11 @@ impl Workspace {
 
     /// The menu bar's File menu. Every top menu has the icon column (`context_menu::with_icons`).
     fn file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let creatable = self.git.is_some() && self.tabs.len() < 20 && !self.initialization.busy;
+        let room = self.tabs.len() < MAX_TABS;
+        let creatable = self.git.is_some() && room && !self.initialization.busy;
         let refusal = if self.git.is_none() {
             Some("GitErrorMissingGit")
-        } else if self.tabs.len() >= 20 {
+        } else if !room {
             Some("TooManyRepositories")
         } else if self.initialization.busy {
             Some("RustRepositoryCreationBusy")
@@ -66,14 +68,17 @@ impl Workspace {
             self.settings_dialog = Some(settings_ui::Dialog::new(&self.settings));
         }
         let open = MenuIcon::action("OpenRepository");
-        if context_menu::icon_item(ui, open, strings::text("OpenRepository"), None, true).clicked() {
+        if context_menu::icon_item(ui, open, strings::text("OpenRepository"), None, room)
+            .on_disabled_hover_text(strings::text("TooManyRepositories"))
+            .clicked()
+        {
             self.pick_repository(ctx);
         }
         let recent = self.recent_repositories();
         let history = MenuIcon::glyph(icon::CLOCK_COUNTER_CLOCKWISE);
         context_menu::icon_submenu(ui, Some(history), strings::text("RecentRepositories"), !recent.is_empty(), |ui| {
             for path in recent {
-                let allowed = self.tabs.len() < 20 || self.tabs.iter().any(|tab| tab.matches_path(&path));
+                let allowed = room || self.tabs.iter().any(|tab| tab.matches_path(&path));
                 let folder = MenuIcon::glyph(icon::FOLDER);
                 if context_menu::truncated_item(ui, Some(folder), path.to_string_lossy(), allowed)
                     .on_disabled_hover_text(strings::text("TooManyRepositories"))
@@ -84,7 +89,8 @@ impl Workspace {
             }
         });
         let close = MenuIcon::glyph(icon::X);
-        if context_menu::icon_item(ui, Some(close), strings::text("CloseTab"), None, !self.tabs.is_empty()).clicked() {
+        let keys = context_menu::keys(ctx, egui::Modifiers::CTRL, egui::Key::W);
+        if context_menu::icon_item(ui, Some(close), strings::text("CloseTab"), Some(&keys), !self.tabs.is_empty()).clicked() {
             self.close_tab(self.tabs[self.selected].id, ctx);
         }
     }
@@ -107,7 +113,8 @@ impl Workspace {
         });
         context_menu::separator(ui);
         let refresh = MenuIcon::glyph(icon::ARROW_CLOCKWISE);
-        if context_menu::icon_item(ui, Some(refresh), strings::text("RefreshRepository"), None, true).clicked() {
+        let keys = context_menu::keys(ctx, egui::Modifiers::NONE, egui::Key::F5);
+        if context_menu::icon_item(ui, Some(refresh), strings::text("RefreshRepository"), Some(&keys), true).clicked() {
             self.refresh(ctx);
         }
         if let Some(tab) = self.tabs.get(self.selected) {
@@ -195,7 +202,10 @@ impl Workspace {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = workspace_style::CONTROL_GAP;
-                        if workspace_style::action(ui, "OpenRepository", true).clicked() {
+                        if workspace_style::action(ui, "OpenRepository", self.tabs.len() < MAX_TABS)
+                            .on_disabled_hover_text(strings::text("TooManyRepositories"))
+                            .clicked()
+                        {
                             self.pick_repository(&ctx);
                         }
                         self.operations.divergence = self

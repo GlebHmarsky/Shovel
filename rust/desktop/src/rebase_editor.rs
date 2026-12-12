@@ -127,6 +127,8 @@ pub(super) struct Editor {
     local_changes: bool,
     autostash: bool,
     confirming_drop: bool,
+    /// Closing would lose typed messages: "Discard your edited messages?" is open.
+    confirming_discard: bool,
     drag: Option<usize>,
     reveal: bool,
     list_rect: egui::Rect,
@@ -153,6 +155,7 @@ impl Editor {
             local_changes,
             autostash: true,
             confirming_drop: false,
+            confirming_discard: false,
             drag: None,
             reveal: false,
             list_rect: egui::Rect::NOTHING,
@@ -174,6 +177,11 @@ impl Editor {
         {
             return message.clone();
         }
+        self.generated(chain, steps)
+    }
+
+    /// The combined message Shovel writes for `chain` until the user edits it.
+    fn generated(&self, chain: &rebase_plan::Chain, steps: &[Step]) -> String {
         rebase_plan::combined_message(chain.members.iter().map(|&index| {
             let row = &self.rows[index];
             let message = if steps[index] == Step::Reword {
@@ -199,6 +207,12 @@ impl Editor {
             }
         }
         messages
+    }
+
+    /// Whether closing would lose typed text: a reword message that differs from the
+    /// commit's own, or an edited combined message.
+    fn edited(&self) -> bool {
+        self.rows.iter().any(|row| row.reword != row.commit.message.trim_end() || row.combined.is_some())
     }
 
     /// The string key of the first reason Apply is disabled.
@@ -420,7 +434,9 @@ impl Editor {
                 let response = crate::workspace_style::text_field(ui, field);
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &label));
                 if response.changed() {
-                    self.rows[index].combined = Some((hashes, message));
+                    // Typed back to Shovel's text, the message is unedited again.
+                    let edited = message != self.generated(chain, &steps);
+                    self.rows[index].combined = edited.then_some((hashes, message));
                 }
             }
         }
@@ -514,13 +530,50 @@ impl Editor {
                 })
             },
         );
-        if closed {
-            return Decision::Close;
+        // Escape (also from a message field), the close button and Cancel ask before
+        // discarding typed messages; an unedited editor closes at once.
+        if (closed || matches!(decision, Decision::Close)) && !self.confirming_discard {
+            if !self.edited() {
+                return Decision::Close;
+            }
+            self.confirming_discard = true;
         }
         if self.confirming_drop {
             return self.confirm_drop(ctx, enabled, &branch);
         }
+        if self.confirming_discard {
+            return self.confirm_discard(ctx, enabled, &title);
+        }
         decision
+    }
+
+    /// "Discard your edited messages?" over the editor: Discard closes it, Keep editing,
+    /// Escape or the close button return to the messages.
+    fn confirm_discard(&mut self, ctx: &egui::Context, enabled: bool, title: &str) -> Decision {
+        let ((discard, keep), closed) = workspace_style::show_dialog(
+            ctx,
+            egui::Id::unique("rebase-discard-messages"),
+            title,
+            420.,
+            enabled,
+            true,
+            |ui| {
+                workspace_style::dialog_body(ui, |ui| ui.label(text("RebaseDiscardQuestion")));
+                workspace_style::dialog_footer(ui, |ui| {
+                    let discard = workspace_style::danger_button(ui, true, text("RebaseDiscardConfirm"));
+                    let keep = ui.button(text("RebaseKeepEditing"));
+                    workspace_style::dialog_confirm_focus(ui, "rebase-discard-messages", &discard, &keep);
+                    (discard.clicked(), keep.clicked())
+                })
+            },
+        );
+        if discard {
+            return Decision::Close;
+        }
+        if keep || closed {
+            self.confirming_discard = false;
+        }
+        Decision::Visible
     }
 
     /// Dropping every commit moves the branch back to the base: ask once more.
@@ -536,7 +589,7 @@ impl Editor {
             |ui| {
                 ui.label(plural("RebaseDropAllQuestion", self.rows.len() as u64, &[&self.rows.len().to_string(), branch, &base]));
                 workspace_style::dialog_footer(ui, |ui| {
-                    let drop = ui.add(egui::Button::new(text("RebaseDropAllConfirm")));
+                    let drop = workspace_style::danger_button(ui, true, text("RebaseDropAllConfirm"));
                     let cancel = ui.add(egui::Button::new(text("ActionCancel")));
                     workspace_style::dialog_confirm_focus(ui, "rebase-drop-all", &drop, &cancel);
                     (drop.clicked(), cancel.clicked())

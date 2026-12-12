@@ -380,8 +380,17 @@ impl Review {
                 }
             }
         });
+        // Deleting a tag, forcing a worktree's removal and removing a submodule lose data.
+        let destructive = matches!(
+            self,
+            Self::DeleteTag { .. } | Self::RemoveWorktree { force: true, .. } | Self::Submodule { remove: true, .. }
+        );
         workspace_style::dialog_footer(ui, |ui| {
-            let confirm = ui.add_enabled(request.is_some(), egui::Button::new(label));
+            let confirm = if destructive {
+                workspace_style::danger_button(ui, request.is_some(), label)
+            } else {
+                ui.add_enabled(request.is_some(), egui::Button::new(label))
+            };
             let cancel = ui.button(text("ActionCancel"));
             // A review still reading starts on Cancel and moves to its action when ready.
             workspace_style::dialog_confirm_focus(ui, (), &confirm, &cancel);
@@ -415,11 +424,7 @@ impl Workspace {
                 self.open_review(snapshot, review);
             }
             Request::OpenWorktree(path) => {
-                if self.tabs.len() >= 20 && !self.tabs.iter().any(|tab| tab.matches_path(&path)) {
-                    self.notice = Some(text("TooManyRepositories"));
-                } else {
-                    self.open(path, ctx);
-                }
+                self.open(path, ctx);
             }
             Request::RemoveWorktree { snapshot, worktree } => {
                 let open_tab = self

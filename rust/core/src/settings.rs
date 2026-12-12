@@ -25,6 +25,8 @@ use thiserror::Error;
 const MAX_BYTES: u64 = 512 * 1024;
 /// Saved Fetch, Pull and Push options kept, newest first: four actions for 100 repositories.
 pub const NETWORK_ACTIONS_LIMIT: usize = 400;
+/// The most repository tabs open at once; the saved tab list keeps no more.
+pub const MAX_TABS: usize = 20;
 pub const NETWORK_BUTTONS: &str = "NetworkButtons";
 pub const SYNC_BUTTON: &str = "Sync";
 pub const SEPARATE_BUTTONS: &str = "Separate";
@@ -225,17 +227,17 @@ impl Settings {
             }
             let key = crate::case::path_key(Path::new(path));
             let active = selected.as_ref() == Some(&key);
-            if (paths.len() == 20 && !active) || !retained.insert(key) {
+            if (paths.len() == MAX_TABS && !active) || !retained.insert(key) {
                 continue;
             }
             if active {
                 selected_path = Some(path.to_owned());
-                if paths.len() == 20 {
+                if paths.len() == MAX_TABS {
                     paths.pop();
                 }
             }
             paths.push(path.to_owned());
-            if paths.len() == 20 && (selected.is_none() || selected_path.is_some()) {
+            if paths.len() == MAX_TABS && (selected.is_none() || selected_path.is_some()) {
                 break;
             }
         }

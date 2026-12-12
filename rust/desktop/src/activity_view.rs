@@ -554,8 +554,7 @@ impl Controller {
                 output.state.store(ctx, output.response.id);
                 let response = output.response.response.labelled_by(label.id);
                 crate::workspace_style::text_field_focus(ui, &response);
-                entered = response.lost_focus()
-                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                entered = crate::workspace_style::field_entered(ui, &response);
             }
             });
             crate::workspace_style::dialog_footer(ui, |ui| {
@@ -634,65 +633,74 @@ impl Controller {
             }
             self.active_failure = Some(run.sequence);
         }
-        let mut open = true;
         let mut dismiss = false;
         let mut force = false;
         let offered = self
             .force_offers
             .iter()
             .any(|offer| offer.sequence == run.sequence);
-        let title = text("OperationAttentionTitle");
-        let window = egui::Window::new(&title)
-            .id(egui::Id::unique("operation-failure"))
-            .collapsible(false)
-            .order(egui::Order::Foreground)
-            .default_width(580.);
-        crate::workspace_style::show_closable_window(ctx, window, &title, &mut open, |ui| {
-                ui.heading(run.title());
-                let path = run.path.to_string_lossy();
-                let display = PathText::new(ctx, &path);
-                if display.reordered() {
-                    path_text::label(ui, display.visual().into(), Some(display.spoken().into()));
-                    if ui.button(text("FileMenuCopyFull")).clicked() {
-                        ctx.copy_text(path.into_owned());
+        // Git needs user.name and user.email; offer the page that sets them.
+        let identity = missing_identity(&run.output) || missing_identity(&run.status);
+        let (_, closed) = crate::workspace_style::show_dialog(
+            ctx,
+            egui::Id::unique("operation-failure"),
+            &text("OperationAttentionTitle"),
+            580.,
+            true,
+            true,
+            |ui| {
+                crate::workspace_style::dialog_body(ui, |ui| {
+                    ui.label(RichText::new(run.title()).strong());
+                    let path = run.path.to_string_lossy();
+                    let display = PathText::new(ctx, &path);
+                    if display.reordered() {
+                        path_text::label(ui, display.visual().into(), Some(display.spoken().into()));
+                        if ui.button(text("FileMenuCopyFull")).clicked() {
+                            ctx.copy_text(path.into_owned());
+                        }
+                    } else {
+                        ui.add(egui::Label::new(display.visual()).selectable(true));
                     }
-                } else {
-                    ui.add(egui::Label::new(display.visual()).selectable(true));
-                }
-                ui.add(egui::Label::new(&run.status).selectable(true));
-                let output = run.output.trim();
-                if !output.is_empty() && output != run.status.trim() {
-                    ui.label(text("OperationAttentionLogs"));
-                    egui::ScrollArea::both()
-                        .id_salt(run.sequence)
-                        .max_height(280.)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(output).monospace())
-                                    .selectable(true),
-                            );
-                        });
-                }
-                if offered {
-                    // Pulling first stays the way forward; forcing is the deliberate alternative.
-                    ui.label(text("ForcePushRejectedHint"));
-                }
-                ui.horizontal(|ui| {
-                    dismiss = ui.button(text("OperationAttentionDismiss")).clicked();
-                    if offered && ui.button(text("ForcePushOffer")).clicked() {
+                    ui.add(egui::Label::new(&run.status).selectable(true));
+                    let output = run.output.trim();
+                    if !output.is_empty() && output != run.status.trim() {
+                        ui.label(text("OperationAttentionLogs"));
+                        egui::ScrollArea::both()
+                            .id_salt(run.sequence)
+                            .max_height(280.)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(output).monospace())
+                                        .selectable(true),
+                                );
+                            });
+                    }
+                    if offered {
+                        // Pulling first stays the way forward; forcing is the deliberate alternative.
+                        ui.label(text("ForcePushRejectedHint"));
+                    }
+                });
+                crate::workspace_style::dialog_footer(ui, |ui| {
+                    let force_push = offered.then(|| ui.button(text("ForcePushOffer")));
+                    let set_identity = identity.then(|| ui.button(text("CommitSetIdentity")));
+                    let close = ui.button(text("OperationAttentionDismiss"));
+                    // The action the failure offers starts with focus, else Close; a new failure
+                    // gives it again.
+                    let primary = force_push.as_ref().or(set_identity.as_ref()).unwrap_or(&close);
+                    crate::workspace_style::dialog_initial_focus(ui, run.sequence, &[primary, &close]);
+                    if force_push.is_some_and(|button| button.clicked()) {
                         force = true;
                         dismiss = true;
                     }
-                    if missing_identity(&run.output) || missing_identity(&run.status) {
-                        // Git needs user.name and user.email; offer the page that sets them.
-                        if ui.button(text("CommitSetIdentity")).clicked() {
-                            self.identity_requested = true;
-                            dismiss = true;
-                        }
+                    if set_identity.is_some_and(|button| button.clicked()) {
+                        self.identity_requested = true;
+                        dismiss = true;
                     }
+                    dismiss |= close.clicked();
                 });
-        });
-        run.show_failure = open && !dismiss;
+            },
+        );
+        run.show_failure = !closed && !dismiss;
         let sequence = run.sequence;
         if force {
             self.request_force_review(sequence);

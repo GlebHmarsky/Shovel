@@ -75,13 +75,16 @@ fn centered_review(
 
 /// The action and Cancel. The action takes focus, so Enter continues and Escape cancels;
 /// a review whose read ends later starts on Cancel and moves to the action when it can run.
-fn footer(ui: &mut egui::Ui, title: &str, prepared: Option<Action>) -> Decision {
+/// A `destructive` action (a Hard reset) is the red danger button.
+fn footer(ui: &mut egui::Ui, title: &str, prepared: Option<Action>, destructive: bool) -> Decision {
     workspace_style::dialog_footer(ui, |ui| {
         let size = egui::vec2(94., 29.);
-        let submit = ui.add_enabled(
-            prepared.is_some(),
-            egui::Button::new(title).min_size(size).truncate(),
-        );
+        let shape = |button: egui::Button<'static>| button.min_size(size).truncate();
+        let submit = if destructive {
+            workspace_style::danger_button_with(ui, prepared.is_some(), title, shape)
+        } else {
+            ui.add_enabled(prepared.is_some(), shape(egui::Button::new(title)))
+        };
         let cancel = ui.add(egui::Button::new(text("CancelOperation")).min_size(size));
         workspace_style::dialog_confirm_focus(ui, "review", &submit, &cancel);
         let submit = submit.clicked();
@@ -216,6 +219,7 @@ impl ResetReview {
                         target: self.target.hash.clone(),
                         mode: self.mode,
                     }),
+                    self.mode == Reset::Hard,
                 )
             },
         )
@@ -383,6 +387,7 @@ impl CherryPick {
                     commit: self.commit,
                     append_origin: self.commit && self.append_origin,
                 }),
+                false,
             )
         })
     }
@@ -489,7 +494,7 @@ impl UndoLast {
                         }
                     }
                 });
-                footer(ui, &text("HistoryUndoSubmit"), target)
+                footer(ui, &text("HistoryUndoSubmit"), target, false)
             },
         )
     }

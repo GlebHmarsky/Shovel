@@ -2,7 +2,7 @@
 use crate::{
     operations,
     strings::{self, text},
-    workspace_style::{self, Palette},
+    workspace_style,
 };
 use eframe::egui;
 use shovel_core::{
@@ -150,7 +150,6 @@ struct Dialog {
     snapshot: Snapshot,
     form: Form,
     id: egui::Id,
-    focus: bool,
 }
 #[derive(Default)]
 pub struct Dialogs {
@@ -219,7 +218,6 @@ impl Dialogs {
             snapshot: crate::history_cache::metadata(snapshot),
             form,
             id: egui::Id::unique(("remote-options", uuid::Uuid::new_v4())),
-            focus: true,
         });
     }
     pub fn menu(
@@ -267,7 +265,6 @@ impl Dialogs {
         let mut close = false;
         let mut submitted = None;
         let mut deletion = None;
-        let mut visible = false;
         let title = match dialog.form {
             Form::Add { .. } => "RemoteAddTitle",
             Form::DeleteBranch { .. } => "RemoteBranchDeleteTitle",
@@ -276,7 +273,6 @@ impl Dialogs {
         };
         let (_, dismissed) =
             workspace_style::show_dialog(ctx, dialog.id, &text(title), 465., enabled, true, |ui| {
-                visible = ui.is_visible() && !ui.is_sizing_pass();
                 let path = dialog.snapshot.worktree.to_string_lossy();
                 ui.add(egui::Label::new(path.as_ref()).truncate());
                 match &mut dialog.form {
@@ -293,7 +289,7 @@ impl Dialogs {
                             ui.add(egui::Label::new(strings::format("RemoteBranchDeleteDetail", &[&short])).wrap());
                         });
                         workspace_style::dialog_footer(ui, |ui| {
-                            let delete = crate::commit::danger_button::show(ui, true, text("RemoteBranchDeleteConfirm"));
+                            let delete = workspace_style::danger_button(ui, true, text("RemoteBranchDeleteConfirm"));
                             let cancel = ui.button(text("Cancel"));
                             workspace_style::dialog_confirm_focus(ui, "delete-branch", &delete, &cancel);
                             close |= cancel.clicked();
@@ -314,12 +310,12 @@ impl Dialogs {
                         name,
                         location,
                     } => {
-                        let readiness = workspace_style::dialog_body(ui, |ui| {
+                        let (readiness, entered) = workspace_style::dialog_body(ui, |ui| {
                             remote_field(ui, "RemoteAddName", name);
                             let input = remote_field(ui, "RemoteAddLocation", location);
-                            if dialog.focus && visible {
-                                input.request_focus();
-                            }
+                            workspace_style::dialog_initial_focus(ui, "add", &[&input]);
+                            // Enter in the location, the last field, adds the remote.
+                            let entered = workspace_style::field_entered(ui, &input);
                             let readiness = if names.iter().any(|n| n == name.trim()) {
                                 "RemoteAddExists"
                             } else if !valid(name.trim(), location.trim()) {
@@ -330,7 +326,7 @@ impl Dialogs {
                             if readiness != "RemoteAddReady" {
                                 ui.weak(text(readiness));
                             }
-                            readiness
+                            (readiness, entered)
                         });
                         workspace_style::dialog_footer(ui, |ui| {
                             let add = ui.add_enabled(
@@ -338,7 +334,7 @@ impl Dialogs {
                                 egui::Button::new(text("RemoteAddSubmit")),
                             );
                             close |= ui.button(text("Cancel")).clicked();
-                            if add.clicked() {
+                            if add.clicked() || entered && add.enabled() {
                                 submitted = Some((
                                     "RemoteAddSubmit",
                                     Action::Add {
@@ -367,11 +363,7 @@ impl Dialogs {
                                 }
                             });
                             workspace_style::dialog_footer(ui, |ui| {
-                                let remove = egui::Button::new(
-                                    egui::RichText::new(text("ActionTitleRemoveRemote"))
-                                        .color(Palette::current(ui).diff_removed_text),
-                                );
-                                let remove = ui.add_enabled(remote.is_some(), remove);
+                                let remove = workspace_style::danger_button(ui, remote.is_some(), text("ActionTitleRemoveRemote"));
                                 let cancel = ui.button(text("Cancel"));
                                 workspace_style::dialog_confirm_focus(ui, "confirm", &remove, &cancel);
                                 if cancel.clicked() {
@@ -435,16 +427,21 @@ impl Dialogs {
                             }
                             (Some(remote), problem)
                         });
-                        workspace_style::dialog_footer(ui, |ui| {
+                        ui.separator();
+                        // Removing stands apart on the left; Save and Cancel finish the form
+                        // at the right.
+                        ui.horizontal(|ui| {
                             let remove = ui.add_enabled(
                                 remote.is_some(),
                                 egui::Button::new(text("ActionTitleRemoveRemote")),
                             );
-                            let save = ui.add_enabled(
-                                remote.is_some() && readiness.is_none(),
-                                egui::Button::new(text("RemoteSave")),
-                            );
-                            let cancel = ui.button(text("Cancel"));
+                            let (save, cancel) = workspace_style::trailing_row(ui, |ui| {
+                                let save = ui.add_enabled(
+                                    remote.is_some() && readiness.is_none(),
+                                    egui::Button::new(text("RemoteSave")),
+                                );
+                                (save, ui.button(text("Cancel")))
+                            });
                             // Without remotes there is no picker to start on.
                             workspace_style::dialog_initial_focus(ui, "manage", &[&cancel]);
                             close |= cancel.clicked();
@@ -473,9 +470,6 @@ impl Dialogs {
             *confirm = false;
         } else {
             close |= dismissed;
-        }
-        if visible {
-            dialog.focus = false;
         }
         if let Some((target, action)) = deletion {
             operations.submit_tag("RemoteBranchDeleteActivity", action, target, &dialog.snapshot, git.clone(), scheduler, ctx);

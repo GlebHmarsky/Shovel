@@ -88,7 +88,7 @@ impl Harness {
                 events,
                 ..Default::default()
             },
-            |_| self.editor.show(&ctx, true, |_| {}),
+            |_| self.editor.show(&ctx, true, None::<fn(&egui::Context)>),
         );
         out.textures_delta.clear();
         for command in &out.platform_output.commands {

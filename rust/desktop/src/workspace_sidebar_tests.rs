@@ -568,6 +568,7 @@ fn branch_create_and_delete_show_at_once_and_a_failure_takes_its_entry_back() {
             && tab.history.as_ref().unwrap().snapshot.references.iter().any(|r| r.name == "refs/heads/fresh")
             && app.operations.refs.tab(tab).is_empty()
     });
+    crate::workspace_interaction_tests::dismiss_failure(&ctx, &mut app);
     assert_eq!(row(&mut app, "fresh"), Some(false), "now a real branch");
     assert_eq!(row(&mut app, "other"), None);
     assert_eq!(f.command(&["branch", "--format=%(refname:short)"]), b"fresh\nmain\n");

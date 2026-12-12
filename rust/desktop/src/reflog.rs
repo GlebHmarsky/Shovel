@@ -373,9 +373,8 @@ impl View {
                 // An open picker or row menu takes Escape and the arrows first.
                 let popup = egui::Popup::is_any_open(&child);
                 let keys = enabled && !confirming && !popup && !child.text_edit_focused();
-                close |= enabled
-                    && !confirming
-                    && (requested || !popup && child.input(|i| i.key_pressed(egui::Key::Escape)));
+                let escape = workspace_style::escape_closes(&child);
+                close |= enabled && !confirming && (requested || escape);
                 if keys && let Some(current) = self.selected {
                     if child.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
                         select = Some(current + 1);
@@ -612,9 +611,9 @@ enum Request {
 }
 
 /// The name field, the commit it points at and Create/Cancel. Returns the name
-/// to create when Create is clicked, and whether Cancel was.
+/// to create when Create is clicked (or Enter pressed in the field), and whether Cancel was.
 fn create_form(ui: &mut egui::Ui, form: &mut CreateBranch, snapshot: &Snapshot) -> (Option<String>, bool) {
-    let problem = workspace_style::dialog_body(ui, |ui| {
+    let (problem, entered) = workspace_style::dialog_body(ui, |ui| {
         let path = snapshot.worktree.to_string_lossy();
         ui.add(egui::Label::new(path.as_ref()).truncate());
         ui.label(text("ReflogCreateBranchHelp"));
@@ -628,6 +627,7 @@ fn create_form(ui: &mut egui::Ui, form: &mut CreateBranch, snapshot: &Snapshot) 
             )
             .labelled_by(label.id);
         workspace_style::dialog_initial_focus(ui, (), &[&field]);
+        let entered = workspace_style::field_entered(ui, &field);
         let name = form.name.trim();
         // Windows refs are case-insensitive, so "Main" would collide with "main".
         let exists = snapshot.references.iter().any(|r| {
@@ -647,13 +647,14 @@ fn create_form(ui: &mut egui::Ui, form: &mut CreateBranch, snapshot: &Snapshot) 
             Some(problem) => ui.label(problem),
             None => ui.label(strings::format("ReflogBranchTarget", &[name, short(&form.commit.hash)])),
         };
-        problem
+        (problem, entered)
     });
     workspace_style::dialog_footer(ui, |ui| {
         let create = ui.add_enabled(problem.is_none(), egui::Button::new(text("ReflogCreateBranchSubmit")));
         let cancel = ui.button(text("ActionCancel"));
+        // Enter in the name field creates it too, once the name is valid.
         (
-            create.clicked().then(|| form.name.trim().to_owned()),
+            (create.clicked() || entered && problem.is_none()).then(|| form.name.trim().to_owned()),
             cancel.clicked(),
         )
     })

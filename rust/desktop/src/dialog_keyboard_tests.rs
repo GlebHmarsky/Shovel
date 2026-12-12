@@ -306,7 +306,7 @@ fn confirmations_start_on_their_action_through_one_helper() {
         ("historical_files.rs", 1), // restore a file from history
         ("history_review.rs", 1),   // cherry-pick, undo last commit, reset
         ("management.rs", 1),       // delete tag, remove or prune worktrees, remove or deinit submodule
-        ("rebase_editor.rs", 1),    // drop every commit
+        ("rebase_editor.rs", 2),    // drop every commit, discard edited messages
         ("remotes.rs", 2),          // delete remote branch, remove remote
         ("stashes.rs", 1),          // drop from the stash inspector
         ("workspace_ui.rs", 1),     // exit without saving settings

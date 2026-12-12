@@ -353,7 +353,6 @@ pub struct Controller {
     force_ready: Option<force_push::Review>,
     /// The open force push confirmation.
     force_review: Option<force_push::Review>,
-    options_opened: bool,
     ready_options: VecDeque<ReadyOptions>,
     options_hold: Option<DialogLease>,
     /// Fetch all open repositories was chosen; the workspace starts it with its tabs.
@@ -397,7 +396,6 @@ impl Default for Controller {
             force_request: None,
             force_ready: None,
             force_review: None,
-            options_opened: false,
             ready_options: VecDeque::new(),
             options_hold: None,
             fetch_all_requested: false,

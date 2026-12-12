@@ -86,8 +86,7 @@ mod tests {
     /// desktop sources must name a catalogue entry.
     #[test]
     fn every_literal_text_key_exists_in_the_catalogue() {
-        let catalogue: BTreeMap<String, String> =
-            serde_json::from_str(include_str!("../resources/strings.json")).unwrap();
+        let catalogue = catalogue();
         let mut missing = Vec::new();
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         for entry in std::fs::read_dir(src).unwrap() {
@@ -138,8 +137,21 @@ mod tests {
 
     const PLURAL_CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
 
+    /// The catalogue, once each key is known to appear only once: JSON keeps the last of
+    /// duplicate keys, so an earlier one would be dead text that looks live.
     fn catalogue() -> BTreeMap<String, String> {
-        serde_json::from_str(include_str!("../resources/strings.json")).unwrap()
+        let source = include_str!("../resources/strings.json");
+        let catalogue: BTreeMap<String, String> = serde_json::from_str(source).unwrap();
+        // One entry per line, each starting with its key.
+        let keys: Vec<&str> = source
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix('"')?.split_once('"').map(|(key, _)| key))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let duplicates: Vec<&str> = keys.iter().copied().filter(|key| !seen.insert(*key)).collect();
+        assert!(duplicates.is_empty(), "keys appear more than once in strings.json: {duplicates:?}");
+        assert_eq!(keys.len(), catalogue.len(), "strings.json keeps one entry per line");
+        catalogue
     }
 
     /// The placeholder indices of a template, in order, skipping `{{` and `}}`.
