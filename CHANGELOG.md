@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.94.5 - 2026-12-12
+
+- A remote with several URLs (or none) no longer blocks Fetch, Pull, Push and Sync for the repository's other remotes; only actions that use that remote are refused.
+- Pull with rebase no longer fails after downloading when the incoming commits add many thousands of files.
+- Fetch follows the remote's configured fetch refspec, so a single-branch clone keeps fetching only its branch. A refspec that writes anywhere else, such as a mirror's, still fetches every branch into the remote's own folder, so local branches are never overwritten.
+
 ## Rust 0.94.4 - 2026-12-12
 
 - No change in the app itself. After `Measure-Performance.ps1`, Git in the same terminal uses your own configuration again instead of a deleted test one.

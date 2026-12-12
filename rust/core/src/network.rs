@@ -15,11 +15,21 @@ use std::{
 };
 
 const LIMIT: usize = 1024 * 1024;
+/// The most bytes of added paths and their directories a rebase Pull holds while it looks
+/// for ignored files the rebase would overwrite: far past any real commit's additions.
+const ADDED_LIMIT: usize = 64 * 1024 * 1024;
+/// The most bytes of configured fetch refspecs a Fetch puts on its command line.
+const REFSPECS_LIMIT: usize = 16 * 1024;
 #[derive(Clone, Debug)]
 pub struct Remote {
     pub name: String,
     pub fetch_address: String,
     pub push_address: String,
+    /// No URL, or several fetch or push URLs: every action that uses this remote is
+    /// refused with `ActionUnsupportedRemote`, while the other remotes keep working.
+    pub unsupported: bool,
+    /// What Fetch downloads from this remote ([`fetch_refspecs`]).
+    pub(crate) refspecs: Vec<String>,
 }
 #[derive(Clone, Debug)]
 pub struct Context {
@@ -140,6 +150,39 @@ pub(crate) fn ref_format(name: &str) -> bool {
                     .bytes()
                     .any(|byte| byte < 0x20 || byte == 0x7f || FORBIDDEN.contains(&byte))
         })
+}
+
+/// What Fetch downloads from `remote`: its configured `remote.<name>.fetch` refspecs when
+/// every one writes only under `refs/remotes/<name>/` (forced `+`, a `*` pattern and negative
+/// `^` refspecs allowed), so a single-branch clone keeps fetching its one branch. Otherwise,
+/// with none configured or one writing elsewhere (a mirror's `+refs/*:refs/*`), every branch
+/// into `refs/remotes/<name>/*`, so a Fetch never overwrites a local branch or tag.
+fn fetch_refspecs(listing: &Listing, remote: &str) -> Vec<String> {
+    let tracking = format!("refs/remotes/{remote}/");
+    let tracked = |refspec: &&str| match refspec.strip_prefix('^') {
+        // A negative refspec only excludes; Git refuses one with a destination.
+        Some(excluded) => !excluded.is_empty() && !excluded.contains(':'),
+        // Git takes the destination after the last colon.
+        None => refspec
+            .strip_prefix('+')
+            .unwrap_or(refspec)
+            .rsplit_once(':')
+            .is_some_and(|(_, destination)| {
+                destination.starts_with(&tracking)
+                    && destination.matches('*').count() <= 1
+                    && ref_format(&destination.replacen('*', "x", 1))
+            }),
+    };
+    match listing.values(&format!("remote.{remote}.fetch")) {
+        Ok(configured)
+            if configured.iter().any(|refspec| !refspec.starts_with('^'))
+                && configured.iter().all(tracked)
+                && configured.iter().map(|refspec| refspec.len() + 1).sum::<usize>() <= REFSPECS_LIMIT =>
+        {
+            configured.into_iter().map(str::to_owned).collect()
+        }
+        _ => vec![format!("+refs/heads/*:refs/remotes/{remote}/*")],
+    }
 }
 
 /// A branch name for a network action: `refs/heads/<name>` is a valid ref name.
@@ -377,25 +420,47 @@ fn append(output: &mut String, value: &str, truncated: &mut bool) {
     output.push_str(&value[..available]);
     *truncated |= available < value.len();
 }
-fn overlap(existing: &[String], incoming: &[String]) -> bool {
-    let existing = existing
-        .iter()
-        .map(|p| p.trim_end_matches('/').to_uppercase())
-        .collect::<HashSet<_>>();
-    let mut directories = HashSet::new();
-    for path in &existing {
-        for (index, _) in path.match_indices('/') {
-            directories.insert(&path[..index]);
+/// The paths a rebase Pull adds and their directories, compared without case, to find an
+/// ignored file the rebase would overwrite. Holds at most [`ADDED_LIMIT`] bytes of names.
+#[derive(Default)]
+struct Added {
+    paths: HashSet<String>,
+    directories: HashSet<String>,
+    bytes: usize,
+}
+impl Added {
+    fn insert(&mut self, path: &str) -> Result<(), Error> {
+        let path = path.trim_end_matches('/').to_uppercase();
+        // Deepest first: a known directory's parents are known too.
+        for (index, _) in path.rmatch_indices('/') {
+            if self.directories.contains(&path[..index]) {
+                break;
+            }
+            self.bytes += index;
+            self.directories.insert(path[..index].to_owned());
         }
+        self.bytes += path.len();
+        if self.bytes > ADDED_LIMIT {
+            return Err(Error::Code("ActionReadFailed"));
+        }
+        self.paths.insert(path);
+        Ok(())
     }
-    incoming.iter().any(|path| {
-        let path = path.to_uppercase();
-        existing.contains(&path)
-            || directories.contains(path.as_str())
-            || path
-                .match_indices('/')
-                .any(|(index, _)| existing.contains(&path[..index]))
-    })
+    /// Whether `ignored` (a directory ends with `/`) is an added path, holds one, or lies
+    /// under one. Shallowest first, so a path outside every added directory costs one lookup.
+    fn collides(&self, ignored: &str) -> bool {
+        let path = ignored.trim_end_matches('/').to_uppercase();
+        for (index, _) in path.match_indices('/') {
+            let parent = &path[..index];
+            if self.paths.contains(parent) {
+                return true;
+            }
+            if !self.directories.contains(parent) {
+                return false;
+            }
+        }
+        self.paths.contains(&path) || self.directories.contains(&path)
+    }
 }
 
 impl Git {
@@ -406,6 +471,58 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<String, Error> {
         decode(&self.read(root, args.iter().copied(), cancel, LIMIT)?.stdout)
+    }
+    /// Each path of a `-z` listing handed to `each` as Git writes it, so memory holds what
+    /// `each` keeps rather than the listing, which has no size limit.
+    fn stream_paths<S: Send + 'static>(
+        &self,
+        root: &Path,
+        args: &[&str],
+        cancel: &Cancellation,
+        state: S,
+        each: impl Fn(&mut S, &str) -> Result<(), Error> + Send + Sync + 'static,
+    ) -> Result<S, Error> {
+        struct Paths<S> {
+            state: S,
+            partial: Vec<u8>,
+            failed: Option<Error>,
+        }
+        let deliver = move |paths: &mut Paths<S>, path: &[u8]| {
+            if paths.failed.is_none() && !path.is_empty() {
+                paths.failed = std::str::from_utf8(path)
+                    .map_err(|_| Error::Code("GitErrorInvalidOutput"))
+                    .and_then(|path| each(&mut paths.state, path))
+                    .err();
+            }
+        };
+        let deliver = Arc::new(deliver);
+        let consume = deliver.clone();
+        let paths = Paths { state, partial: Vec::new(), failed: None };
+        let mut paths = self.read_streamed(root, args.iter().copied(), cancel, paths, move |paths, bytes| {
+            // A piece's last path may continue in the next piece.
+            let mut pieces = bytes.split(|byte| *byte == 0);
+            let rest = pieces.next_back().unwrap_or_default();
+            for piece in pieces {
+                if paths.partial.is_empty() {
+                    consume(paths, piece);
+                } else {
+                    let mut path = std::mem::take(&mut paths.partial);
+                    path.extend_from_slice(piece);
+                    consume(paths, &path);
+                }
+            }
+            paths.partial.extend_from_slice(rest);
+            if paths.partial.len() > LIMIT {
+                paths.partial = Vec::new();
+                paths.failed.get_or_insert(Error::Code("GitErrorInvalidOutput"));
+            }
+        })?;
+        let rest = std::mem::take(&mut paths.partial);
+        deliver(&mut paths, &rest);
+        match paths.failed {
+            Some(error) => Err(error),
+            None => Ok(paths.state),
+        }
     }
     fn network_config_output(
         &self,
@@ -466,17 +583,17 @@ impl Git {
             let fetch = fetch.join("\n");
             let push = push.join("\n");
             let (fetch, push) = (trim(&fetch), trim(&push));
-            if fetch.is_empty()
+            // Only the actions that use this remote are refused ([`Self::require_remote`]).
+            let unsupported = fetch.is_empty()
                 || push.is_empty()
                 || fetch.contains(['\n', '\r'])
-                || push.contains(['\n', '\r'])
-            {
-                return Err(Error::Code("ActionUnsupportedRemote"));
-            }
+                || push.contains(['\n', '\r']);
             remotes.push(Remote {
                 name: name.clone(),
                 fetch_address: redact(fetch),
                 push_address: redact(push),
+                unsupported,
+                refspecs: fetch_refspecs(&listing, name),
             });
         }
         Ok(Context {
@@ -518,16 +635,18 @@ impl Git {
         }
         Ok(())
     }
-    fn require_remote(
+    /// The remote `name` of `context`: `code` when there is none, and
+    /// `ActionUnsupportedRemote` when its URLs cannot be used ([`Remote::unsupported`]).
+    fn require_remote<'a>(
         &self,
-        context: &Context,
+        context: &'a Context,
         name: &str,
         code: &'static str,
-    ) -> Result<(), Error> {
-        if context.remotes.iter().any(|r| r.name == name) {
-            Ok(())
-        } else {
-            Err(Error::Code(code))
+    ) -> Result<&'a Remote, Error> {
+        match context.remotes.iter().find(|r| r.name == name) {
+            Some(remote) if remote.unsupported => Err(Error::Code("ActionUnsupportedRemote")),
+            Some(remote) => Ok(remote),
+            None => Err(Error::Code(code)),
         }
     }
     /// The remote Fetch uses by default, from `context`'s configuration (no Git start).
@@ -906,8 +1025,9 @@ impl Git {
             commands.push(command);
             Ok(succeeded)
         };
-        let fetch = |remote: &str, reference: String| {
-            [
+        // `--refmap=`: only `refspecs` update refs, never the configured ones on their own.
+        let fetch = |remote: &str, refspecs: &[String]| {
+            let mut args = [
                 "fetch",
                 "--progress",
                 "--no-recurse-submodules",
@@ -917,10 +1037,11 @@ impl Git {
                 "--refmap=",
                 "--",
                 remote,
-                &reference,
             ]
             .map(str::to_owned)
-            .to_vec()
+            .to_vec();
+            args.extend_from_slice(refspecs);
+            args
         };
         let execution = (|| -> Result<(), Error> {
             match action {
@@ -930,17 +1051,18 @@ impl Git {
                         .map(Ok)
                         .unwrap_or_else(|| self.default_fetch(context, cancel))?;
                     self.require_remote(context, &selected, "ActionNoRemote")?;
-                    self.validate_network(context, true, cancel)?;
-                    stage(Stage::Fetching);
-                    for remote in context
+                    let remotes = context
                         .remotes
                         .iter()
                         .filter(|r| *all || r.name == selected)
-                    {
-                        if !write(fetch(
-                            &remote.name,
-                            format!("+refs/heads/*:refs/remotes/{}/*", remote.name),
-                        ))? {
+                        .collect::<Vec<_>>();
+                    if remotes.iter().any(|r| r.unsupported) {
+                        return Err(Error::Code("ActionUnsupportedRemote"));
+                    }
+                    self.validate_network(context, true, cancel)?;
+                    stage(Stage::Fetching);
+                    for remote in remotes {
+                        if !write(fetch(&remote.name, &remote.refspecs))? {
                             break;
                         }
                     }
@@ -1137,10 +1259,10 @@ impl Git {
                     stage(Stage::Fetching);
                     if !write(fetch(
                         &target.remote,
-                        format!(
+                        &[format!(
                             "+refs/heads/{}:refs/remotes/{}/{}",
                             target.branch, target.remote, target.branch
-                        ),
+                        )],
                     ))? {
                         return Ok(());
                     }
@@ -1174,7 +1296,8 @@ impl Git {
                         "--no-autostash"
                     };
                     let updated = if *strategy == Strategy::Rebase {
-                        let additions = self.network_read(
+                        // Both listings stream: incoming commits can add any number of paths.
+                        let added = self.stream_paths(
                             root,
                             &[
                                 "diff",
@@ -1189,14 +1312,11 @@ impl Git {
                                 "--",
                             ],
                             cancel,
+                            Added::default(),
+                            |added, path| added.insert(path),
                         )?;
-                        let additions = additions
-                            .split('\0')
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>();
-                        if !additions.is_empty() {
-                            let ignored = self.network_read(
+                        if !added.paths.is_empty() {
+                            let (_, collision) = self.stream_paths(
                                 root,
                                 &[
                                     "ls-files",
@@ -1208,13 +1328,13 @@ impl Git {
                                     "-z",
                                 ],
                                 cancel,
+                                (added, false),
+                                |(added, collision), path| {
+                                    *collision = *collision || added.collides(path);
+                                    Ok(())
+                                },
                             )?;
-                            let ignored = ignored
-                                .split('\0')
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned)
-                                .collect::<Vec<_>>();
-                            if overlap(&ignored, &additions) {
+                            if collision {
                                 return Err(Error::Code("ActionIgnoredCollision"));
                             }
                         }
@@ -1335,9 +1455,57 @@ mod tests {
             redact("fatal https://u:p@host/a?token=secret\nHTTP://u@other/x#secret\n"),
             "fatal https://[redacted]@host/a?[redacted]\nHTTP://[redacted]@other/x?[redacted]\n"
         );
-        assert!(overlap(&["Build/".into()], &["build/a".into()]));
-        assert!(overlap(&["build/a".into()], &["Build".into()]));
-        assert!(!overlap(&["builder/a".into()], &["Build".into()]));
+        let overlap = |ignored: &str, added: &[&str]| {
+            let mut paths = Added::default();
+            added.iter().for_each(|path| paths.insert(path).unwrap());
+            paths.collides(ignored)
+        };
+        assert!(overlap("Build/", &["build/a"]));
+        assert!(overlap("build/a", &["Build"]));
+        assert!(overlap("x/Q/r/", &["x/q", "y"]));
+        assert!(overlap("X/y", &["a/b", "x/y"]));
+        assert!(!overlap("builder/a", &["Build"]));
+        assert!(!overlap("x/y/z", &["x/q", "x/w/z"]));
+        assert!(!overlap("a", &["ab/c"]));
+    }
+
+    /// Fetch writes only under `refs/remotes/<name>/`: the configured refspecs when all of
+    /// them do (a single-branch clone's), otherwise every branch.
+    #[test]
+    fn fetch_uses_configured_refspecs_only_inside_the_remotes_own_tracking_refs() {
+        let refspecs = |values: &[&str]| {
+            let listing = values
+                .iter()
+                .map(|value| format!("local\0file:.git/config\0remote.Origin.fetch\n{value}\0"))
+                .collect::<String>();
+            fetch_refspecs(&Listing(Arc::new(listing.into_bytes())), "Origin")
+        };
+        let all = ["+refs/heads/*:refs/remotes/Origin/*"];
+        for configured in [
+            &["+refs/heads/main:refs/remotes/Origin/main"][..],
+            &["refs/heads/a:refs/remotes/Origin/a", "+refs/heads/b/*:refs/remotes/Origin/b/*"],
+            &["+refs/heads/*:refs/remotes/Origin/*", "^refs/heads/secret/*"],
+        ] {
+            assert_eq!(refspecs(configured), configured, "{configured:?}");
+        }
+        for configured in [
+            &[][..],
+            &["+refs/*:refs/*"],
+            &["+refs/heads/main:refs/remotes/Origin/main", "+refs/tags/*:refs/tags/*"],
+            &["+refs/heads/*:refs/remotes/other/*"],
+            &["+refs/heads/*:refs/remotes/origin/*"],
+            &["refs/heads/main"],
+            &["refs/heads/main:"],
+            &["^refs/heads/secret"],
+            &["^refs/heads/a:refs/remotes/Origin/a"],
+            &["+refs/heads/main:refs/remotes/Origin/../../heads/main"],
+            &["+refs/heads/*/*:refs/remotes/Origin/*/*"],
+            &["+refs/heads/main:refs/remotes/Origin/"],
+        ] {
+            assert_eq!(refspecs(configured), all, "{configured:?}");
+        }
+        let many = vec!["+refs/heads/main:refs/remotes/Origin/main"; REFSPECS_LIMIT / 40];
+        assert_eq!(refspecs(&many), all);
     }
 
     /// Ref names as `git check-ref-format` judged them (Git 2.5x), and configuration values

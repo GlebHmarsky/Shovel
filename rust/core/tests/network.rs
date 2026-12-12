@@ -740,3 +740,147 @@ exit 1
     assert_eq!(command(&f.git, &f.root, &["branch", "-r", "--list", "origin/topic"]), "");
     assert_eq!(command(&f.git, &f.remote, &["rev-parse", "main"]), f.base);
 }
+
+/// A remote with several push URLs refuses only the actions that use it, before Git
+/// starts; the repository's other remote still fetches, automatically too, and syncs.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_remote_with_several_urls_refuses_only_the_actions_that_use_it() {
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
+    let other = f._temp.path().join("other.git");
+    command(&f.git, &f.root, &["remote", "add", "a", f.remote.to_str().unwrap()]);
+    for url in [&f.remote, &other] {
+        command(&f.git, &f.root, &["config", "--add", "remote.a.pushurl", url.to_str().unwrap()]);
+    }
+    let incoming = f.incoming("incoming", "remote\n");
+    let review = f.git.prepare_network(&f.root, &cancel).unwrap();
+    let push = Action::Push {
+        target: Some(PushTarget {
+            source: "main".into(),
+            commit: None,
+            destination: Target { remote: "a".into(), branch: "main".into() },
+        }),
+        all_tags: false,
+        set_upstream: false,
+    };
+    for action in [push, Action::Fetch { remote: Some("a".into()), all: false }, Action::Fetch { remote: None, all: true }] {
+        let refused = f.git.execute_network(&review, &action, None, None).map(|completed| completed.output);
+        assert_eq!(refused.unwrap_err().code(), "ActionUnsupportedRemote", "{action:?}");
+    }
+    let fetched = f.git.automatic_fetch(&review, None, &cancel, None).unwrap();
+    assert!(fetched.succeeded(), "{} {:?}", fetched.output, fetched.message);
+    assert_eq!(command(&f.git, &f.root, &["rev-parse", "refs/remotes/origin/main"]), incoming);
+    let plan = shovel_core::sync::Plan {
+        fetch: Action::Fetch { remote: None, all: false },
+        pull: Action::Pull { target: None, strategy: Strategy::Rebase, auto_stash: false },
+        push: Action::Push { target: None, all_tags: false, set_upstream: false },
+    };
+    let review = f.git.prepare_network(&f.root, &cancel).unwrap();
+    let synced = f.git.execute_sync(&review, &plan, None, None, None).unwrap();
+    assert!(synced.completed.succeeded(), "{} {:?}", synced.completed.output, synced.completed.message);
+    assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), incoming);
+}
+
+/// A rebase Pull whose incoming commit adds more than 1 MiB of path names streams both
+/// listings: it still finds the ignored file the last added path would overwrite, and
+/// once that file is gone it succeeds.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn rebase_pull_checks_ignored_files_against_megabytes_of_added_paths() {
+    let f = Fixture::new();
+    // Paths of about 180 bytes stay within Windows' 260-character limit in a temp folder.
+    let name = "n".repeat(160);
+    let message = "many additions";
+    let mut stream = format!(
+        "blob\nmark :1\ndata 5\nfile\ncommit refs/heads/main\nmark :2\ncommitter Fixture <fixture@example.invalid> now\ndata {}\n{message}\nfrom refs/heads/main^0\n",
+        message.len() + 1
+    );
+    let mut bytes = 0;
+    for index in 0..6200 {
+        let path = format!("incoming/{name}-{index:05}");
+        bytes += path.len() + 1;
+        stream += &format!("M 100644 :1 {path}\n");
+    }
+    assert!(bytes > 1024 * 1024);
+    stream += "M 100644 :1 zz/last\nget-mark :2\ndone\n";
+    let mut request = f.git.request(
+        &f.remote,
+        ["fast-import", "--quiet", "--done", "--date-format=now"],
+        Lifetime::AcceptedCommand,
+        1024 * 1024,
+    );
+    request.input = stream.into_bytes();
+    let result = process::run(&request, &Cancellation::default(), None).unwrap();
+    assert!(result.success(), "{result:?}");
+    let tip = String::from_utf8(result.stdout).unwrap().trim_end().to_owned();
+
+    // `zz/` holds only the ignored file, so Git lists the directory, which only the
+    // last added path, past every earlier piece of the stream, lies under.
+    fs::write(f.root.join(".git/info/exclude"), "/zz/\n").unwrap();
+    fs::create_dir(f.root.join("zz")).unwrap();
+    fs::write(f.root.join("zz/last"), "keep ignored\n").unwrap();
+    let pull = || Action::Pull { target: None, strategy: Strategy::Rebase, auto_stash: false };
+    let refused = f.run(pull());
+    assert_eq!(refused.message.as_deref(), Some("ActionIgnoredCollision"), "{}", refused.output);
+    assert_eq!(fs::read_to_string(f.root.join("zz/last")).unwrap(), "keep ignored\n");
+    fs::remove_dir_all(f.root.join("zz")).unwrap();
+    let pulled = f.run(pull());
+    assert!(pulled.succeeded(), "{} {:?}", pulled.output, pulled.message);
+    assert_eq!(command(&f.git, &f.root, &["rev-parse", "HEAD"]), tip);
+    assert!(f.root.join(format!("incoming/{name}-06199")).is_file());
+}
+
+/// A single-branch clone's Fetch downloads only its branch, and Sync still pulls and
+/// pushes that branch. A mirror refspec (`+refs/*:refs/*`) gets every branch under
+/// `refs/remotes/<name>/` instead, never over a local branch.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn fetch_follows_a_single_branch_refspec_but_never_a_mirror_refspec() {
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
+    command(&f.git, &f.remote, &["branch", "topic", "main"]);
+    let single = f._temp.path().join("single");
+    command(
+        &f.git,
+        f._temp.path(),
+        &["clone", "--single-branch", "--branch", "main", f.remote.to_str().unwrap(), single.to_str().unwrap()],
+    );
+    let refs = |prefix: &str| {
+        let listed = command(&f.git, &single, &["for-each-ref", "--format=%(refname)", prefix]);
+        listed.lines().filter(|name| !name.ends_with("/HEAD")).collect::<Vec<_>>().join("\n")
+    };
+    let run = |action: Action| {
+        let review = f.git.prepare_network(&single, &cancel).unwrap();
+        let completed = f.git.execute_network(&review, &action, None, None).unwrap();
+        assert!(completed.succeeded(), "{} {:?}", completed.output, completed.message);
+    };
+    let incoming = f.incoming("incoming", "remote\n");
+    run(Action::Fetch { remote: None, all: false });
+    assert_eq!(refs("refs/remotes/"), "refs/remotes/origin/main");
+    assert_eq!(command(&f.git, &single, &["rev-parse", "refs/remotes/origin/main"]), incoming);
+
+    fs::write(single.join("local"), "local\n").unwrap();
+    command(&f.git, &single, &["add", "local"]);
+    command(&f.git, &single, &["commit", "-m", "local"]);
+    let more = f.incoming("more", "remote\n");
+    let plan = shovel_core::sync::Plan {
+        fetch: Action::Fetch { remote: None, all: false },
+        pull: Action::Pull { target: None, strategy: Strategy::Rebase, auto_stash: false },
+        push: Action::Push { target: None, all_tags: false, set_upstream: false },
+    };
+    let review = f.git.prepare_network(&single, &cancel).unwrap();
+    let synced = f.git.execute_sync(&review, &plan, None, None, None).unwrap();
+    assert!(synced.completed.succeeded(), "{} {:?}", synced.completed.output, synced.completed.message);
+    use shovel_core::sync::Step;
+    assert_eq!(synced.steps, [Step::Fetch, Step::Pull, Step::Push]);
+    assert_eq!(command(&f.git, &single, &["rev-parse", "HEAD^"]), more);
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "main"]), command(&f.git, &single, &["rev-parse", "HEAD"]));
+    assert_eq!(refs("refs/remotes/"), "refs/remotes/origin/main");
+
+    command(&f.git, &single, &["remote", "add", "mirror", f.remote.to_str().unwrap()]);
+    command(&f.git, &single, &["config", "remote.mirror.fetch", "+refs/*:refs/*"]);
+    run(Action::Fetch { remote: Some("mirror".into()), all: false });
+    assert_eq!(refs("refs/heads/"), "refs/heads/main");
+    assert_eq!(refs("refs/remotes/mirror/"), "refs/remotes/mirror/main\nrefs/remotes/mirror/topic");
+}
