@@ -1,5 +1,12 @@
 # Changelog
 
+## Rust 0.94.0 - 2026-12-12
+
+- When a stash comes back with conflicts (after Sync, Pull or Pop), an orange band above History says so, with a Resolve button that opens the conflicted file.
+- While any file is unresolved, the sidebar's Local Changes row and the toolbar's Commit button show an orange warning triangle.
+- The bar for a paused merge, rebase, cherry-pick or revert is easier to notice: taller, larger text, a warning sign and a colored background, orange while it needs you and green once conflicts are resolved. It now says whether files still need resolving or you can continue.
+- Resolve is orange and Continue is green, in the bar and in the Commit footer.
+
 ## Rust 0.93.0 - 2026-12-11
 
 - History rings the checked-out commit's dot, so you can see where you are on any branch.

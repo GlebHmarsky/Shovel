@@ -172,3 +172,28 @@ fn an_outside_rebase_shows_its_banner_after_two_seconds_until_it_continues() {
     assert!(!fixture.root.join(".git/rebase-merge").exists());
     assert!(sidebar_point(&ctx, &mut app, &strings::text("ActionTitleAbort")).is_none());
 }
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_stash_that_comes_back_with_conflicts_shows_a_band_that_leads_to_them() {
+    // A stashed change to `file` pops onto a commit that changed the same line.
+    let fixture = RepositoryFixture::from("workspace-stash-pop-conflict", |fixture, _| {
+        std::fs::write(fixture.root.join("file"), "stashed\n").unwrap();
+        fixture.command(&["stash", "push", "-m", "mine"]);
+        std::fs::write(fixture.root.join("file"), "committed\n").unwrap();
+        fixture.command(&["-c", "commit.gpgsign=false", "commit", "-am", "theirs"]);
+        let pop = fixture.git.request(&fixture.root, ["stash", "pop"], shovel_core::process::Lifetime::AcceptedCommand, 65536);
+        let popped = shovel_core::process::run(&pop, &Cancellation::default(), None).unwrap();
+        assert!(!popped.success(), "the pop conflicts");
+    });
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = fixture.workspace();
+    app.draft_store = Some(shovel_core::drafts::Store { directory: fixture._temp.path().join("drafts") });
+    app.open(fixture.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| settled(app) && app.tab_markers.verified_conflicts(&app.tabs[0]) == Some(true));
+    assert!(!paused(&app));
+    let (_, disabled) = sidebar_point(&ctx, &mut app, &strings::text("ConflictResolve")).expect("the band's Resolve");
+    assert!(!disabled);
+    sidebar_click(&ctx, &mut app, &strings::text("ConflictResolve"), egui::PointerButton::Primary);
+    assert!(app.editors.iter().any(|editor| editor.open));
+}

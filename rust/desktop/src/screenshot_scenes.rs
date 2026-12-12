@@ -79,6 +79,7 @@ pub(crate) const SCENES: &[Scene] = &[
     Scene { name: "local-changes-line-pick", size: WINDOW, build: local_changes_line_pick },
     Scene { name: "commit-window", size: WINDOW, build: commit_window },
     Scene { name: "conflict", size: WINDOW, build: conflict },
+    Scene { name: "stash-pop-conflict", size: WINDOW, build: stash_pop_conflict },
     Scene { name: "history-empty-repository", size: WINDOW, build: history_empty_repository },
     Scene { name: "local-changes-tree", size: WINDOW, build: local_changes_tree },
     Scene { name: "local-changes-multi-select", size: WINDOW, build: local_changes_multi_select },
@@ -915,6 +916,24 @@ pub(crate) fn conflict(shot: &mut Shot) {
     shot.app.open_commit();
     shot.until("the Local Changes read", |app| app.editors.first().is_some_and(|e| e.context.is_some()));
     shot.click("Conflicted · Unmerged · src/config.rs");
+    shot.settle();
+    shot.pointer_away();
+    shot.keep(repo);
+}
+
+/// History after a stash came back with conflicts: no sequence is paused, yet the band above
+/// History, the sidebar's Local Changes row and Commit mark the unresolved file.
+pub(crate) fn stash_pop_conflict(shot: &mut Shot) {
+    let repo = Repo::project();
+    std::fs::write(repo.root.join("src/config.rs"), b"pub struct Config;\npub const TIMEOUT: u32 = 10;\n").unwrap();
+    repo.git(&["stash", "push", "--quiet", "-m", "Lower the timeout"]);
+    repo.commit(ADA, "Raise the timeout", &[("src/config.rs", b"pub struct Config;\npub const TIMEOUT: u32 = 90;\n")]);
+    let pop = repo.git.request(&repo.root, ["stash", "pop"], Lifetime::AcceptedCommand, 1 << 16);
+    assert!(!process::run(&pop, &Cancellation::default(), None).unwrap().success(), "the pop conflicts");
+    shot.app.settings.set("CommitInWorkspace", serde_json::json!(true));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    shot.open(&repo.root.clone(), &repo.git.clone());
+    shot.until("the conflict read", |app| app.tab_markers.verified_conflicts(&app.tabs[0]) == Some(true));
     shot.settle();
     shot.pointer_away();
     shot.keep(repo);

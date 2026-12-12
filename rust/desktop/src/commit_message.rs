@@ -299,10 +299,19 @@ impl Editor {
             let checking = crate::recovery_ui::checking_waited(&mut self.continue_checking, waiting, ctx);
             if self.continue_shown {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(ready, egui::Button::new(crate::recovery_ui::continue_label(kind)))
-                        .on_hover_text(text("RecoveryContinueHelp"))
-                        .clicked()
+                    // Continue is the way out of the pause: green, like the banner's.
+                    let palette = crate::workspace_style::Palette::current(ui);
+                    let (fill, label) = crate::workspace_style::continue_control(&palette);
+                    if crate::workspace_style::filled_button(
+                        ui,
+                        ready,
+                        egui::Button::new(
+                            egui::RichText::new(crate::recovery_ui::continue_label(kind)).strong().color(label),
+                        ),
+                        fill,
+                    )
+                    .on_hover_text(text("RecoveryContinueHelp"))
+                    .clicked()
                     {
                         self.request_primary_action(false, ctx);
                     }

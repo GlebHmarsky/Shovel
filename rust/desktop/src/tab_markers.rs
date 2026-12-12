@@ -315,6 +315,14 @@ impl Controller {
                     .any(|row| row.group == shovel_core::working::Group::Conflicted)
             })
     }
+    /// Tab `tab`'s last known rows have an unresolved file, verified or not: the conflict
+    /// marks stay drawn while Local Changes is read again, so they never flash.
+    pub fn has_conflicts(&self, tab: &Tab) -> bool {
+        !tab.view.identity_blocked
+            && self.previews.get(&tab.id).is_some_and(|preview| {
+                preview.rows.iter().any(|row| row.group == shovel_core::working::Group::Conflicted)
+            })
+    }
     /// Estimated bytes tab `id`'s last known rows hold, counted in the tab memory budget.
     pub fn preview_bytes(&self, id: u64) -> usize {
         self.previews.get(&id).map_or(0, |preview| preview.bytes)

@@ -36,10 +36,21 @@ impl Workspace {
                         || strings::text("WorkspaceLocalChanges"),
                         |count| strings::format("WorkspaceLocalChangesCount", &[&count.to_string()]),
                     );
-                    if ui.add_enabled(
+                    let conflicts = self.tab_markers.has_conflicts(tab);
+                    let row = ui.add_enabled(
                         self.git.is_some() && self.draft_store.is_some(),
                         navigation(local, label),
-                    ).clicked() {
+                    );
+                    // Unresolved files (a paused merge, or a stash that came back with
+                    // conflicts) mark the way to them.
+                    let row = if conflicts {
+                        let center = egui::pos2(row.rect.right() - 14., row.rect.center().y);
+                        workspace_style::conflict_mark(ui, center);
+                        row.on_hover_text(strings::text("ConflictsNeedAttention"))
+                    } else {
+                        row
+                    };
+                    if row.clicked() {
                         self.open_commit();
                     }
                     ui.separator();

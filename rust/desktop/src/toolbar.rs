@@ -223,14 +223,28 @@ impl Workspace {
                                 .and_then(|tab| self.tab_markers.count(tab))
                                 .filter(|count| *count > 0)
                                 .map(|count| count.to_string());
-                            if workspace_style::action_with_count(
+                            let conflicts = self
+                                .tabs
+                                .get(self.selected)
+                                .is_some_and(|tab| self.tab_markers.has_conflicts(tab));
+                            let commit = workspace_style::action_with_count(
                                 ui,
                                 "Commit",
                                 self.git.is_some() && !self.tabs.is_empty(),
                                 count.as_deref().map(|count| (count, "WorkspaceLocalChanges")),
-                            )
-                            .clicked()
-                            {
+                            );
+                            // Unresolved files mark the button that leads to them.
+                            let commit = if conflicts {
+                                let size = workspace_style::BADGE_SIZE / 2.;
+                                workspace_style::conflict_mark(
+                                    ui,
+                                    egui::pos2(commit.rect.left() + size + 1., commit.rect.top() + size + 1.),
+                                );
+                                commit.on_hover_text(strings::text("ConflictsNeedAttention"))
+                            } else {
+                                commit
+                            };
+                            if commit.clicked() {
                                 self.open_commit();
                             }
                         }

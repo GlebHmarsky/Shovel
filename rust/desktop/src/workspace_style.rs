@@ -1949,6 +1949,44 @@ pub fn warning_color(ui: &egui::Ui) -> Color32 {
     }
 }
 
+/// The recovery banner's call-to-action hues, fixed like status colors: **Resolve** in
+/// conflict orange with dark text, **Continue** in green with white text. High contrast
+/// takes the selection colors for both.
+pub fn resolve_control(palette: &Palette) -> (Color32, Color32) {
+    if palette.high_contrast {
+        (palette.active_selection, palette.selection_text)
+    } else {
+        (Palette::CONFLICT, Color32::from_rgb(24, 16, 4))
+    }
+}
+pub fn continue_control(palette: &Palette) -> (Color32, Color32) {
+    if palette.high_contrast {
+        (palette.active_selection, palette.selection_text)
+    } else {
+        (Color32::from_rgb(0x23, 0x7F, 0x45), Color32::WHITE)
+    }
+}
+
+/// The recovery banner's background and edge: an orange tint while something needs the
+/// user (conflicts, a stop to edit, or not yet known), a green one once Continue is ready.
+pub fn attention_band(palette: &Palette, dark: bool, ready: bool) -> (Color32, Color32) {
+    if palette.high_contrast {
+        return (palette.chrome, palette.text);
+    }
+    match (ready, dark) {
+        (false, true) => (Color32::from_rgb(68, 48, 22), Palette::CONFLICT),
+        (false, false) => (Color32::from_rgb(255, 238, 209), Color32::from_rgb(0xC9, 0x6A, 0x00)),
+        (true, true) => (Color32::from_rgb(29, 60, 40), Color32::from_rgb(0x3C, 0xB3, 0x67)),
+        (true, false) => (Color32::from_rgb(222, 242, 228), Color32::from_rgb(0x23, 0x7F, 0x45)),
+    }
+}
+
+/// A conflict mark beside a control that leads to unresolved files (the sidebar's Local
+/// Changes row, the toolbar's Commit): the conflict badge, the same triangle as in file lists.
+pub fn conflict_mark(ui: &egui::Ui, center: egui::Pos2) {
+    status_badge(ui, center, 'U', true, ui.visuals().dark_mode);
+}
+
 /// Paints an icon centred on `center`. Fonts load off the UI thread, so until the icon font
 /// is installed this draws nothing rather than a placeholder box.
 pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, glyph: char, size: f32, color: Color32) {

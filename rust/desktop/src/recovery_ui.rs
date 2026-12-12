@@ -247,6 +247,7 @@ impl Workspace {
         let memory_id = egui::Id::unique(("recovery-banner", tab.id));
         if snapshot.operations.is_empty() || tab.view.identity_blocked {
             ui.data_mut(|data| data.remove::<BannerMemory>(memory_id));
+            self.show_conflict_banner(ui, enabled);
             return;
         }
         let palette = workspace_style::Palette::current(ui);
@@ -271,49 +272,71 @@ impl Workspace {
         ui.data_mut(|data| data.insert_temp(memory_id, memory));
         let current = fresh.is_some();
         let mut resolve = false;
+        let ready = snapshot
+            .recovery
+            .as_ref()
+            .is_some_and(|state| state.can_continue() && conflicts == Some(false));
         egui::Panel::top("repository-recovery")
-            .frame(workspace_style::pane(palette.chrome, 6, 3))
+            .frame(attention_frame(ui, &palette, ready))
             .show(ui, |ui| {
                 ui.add_enabled_ui(enabled, |ui| {
                     let Some(state) = &snapshot.recovery else {
-                        ui.label(strings::text(if snapshot.operations == ["bisect"] {
-                            "RepositoryBisectActive"
-                        } else {
-                            "RecoveryUnavailable"
-                        }));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.;
+                            attention_icon(ui);
+                            ui.label(attention_text(strings::text(if snapshot.operations == ["bisect"] {
+                                "RepositoryBisectActive"
+                            } else {
+                                "RecoveryUnavailable"
+                            })));
+                        });
                         return;
                     };
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(if state.unstarted {
+                        ui.spacing_mut().item_spacing.x = 8.;
+                        attention_icon(ui);
+                        ui.label(attention_text(if state.unstarted {
                             strings::text("RecoveryRebaseUnstarted")
                         } else if state.editing && !state.current.is_empty() {
                             strings::format("RecoveryRebaseEditing", &[&state.current[..8]])
+                        } else if conflicts == Some(true) && state.can_continue() {
+                            strings::format(
+                                "RecoverySequenceConflicts",
+                                &[&branches::recovery_name(state.kind)],
+                            )
+                        } else if ready {
+                            strings::format(
+                                "RecoverySequenceReady",
+                                &[&branches::recovery_name(state.kind)],
+                            )
                         } else {
                             strings::format(
                                 "RecoverySequencePaused",
                                 &[&branches::recovery_name(state.kind)],
                             )
-                        });
+                        }));
                         // A rebase that never began has nothing to resolve or continue.
                         match conflicts.filter(|_| state.can_continue()) {
                             Some(true) => {
-                                let (fill, text) = palette.accent_control(ui.visuals().dark_mode);
-                                resolve = crate::workspace_style::filled_button(
+                                let (fill, text) = workspace_style::resolve_control(&palette);
+                                resolve = workspace_style::filled_button(
                                     ui,
                                     current && self.git.is_some() && self.draft_store.is_some(),
-                                    egui::Button::new(RichText::new(strings::text("ConflictResolve")).strong().color(text)),
+                                    banner_button(strings::text("ConflictResolve"), Some(text)),
                                     fill,
                                 )
                                 .clicked();
                             }
                             Some(false) => {
-                                if ui
-                                    .add_enabled(
-                                        current && self.git.is_some(),
-                                        egui::Button::new(continue_label(state.kind)),
-                                    )
-                                    .on_hover_text(strings::text("RecoveryContinueHelp"))
-                                    .clicked()
+                                let (fill, text) = workspace_style::continue_control(&palette);
+                                if workspace_style::filled_button(
+                                    ui,
+                                    current && self.git.is_some(),
+                                    banner_button(continue_label(state.kind), Some(text)),
+                                    fill,
+                                )
+                                .on_hover_text(strings::text("RecoveryContinueHelp"))
+                                .clicked()
                                     && current
                                     && let Some(git) = &self.git
                                 {
@@ -335,7 +358,7 @@ impl Workspace {
                             && ui
                                 .add_enabled(
                                     !busy && self.git.is_some(),
-                                    egui::Button::new(strings::text("ActionTitleSkip")),
+                                    banner_button(strings::text("ActionTitleSkip"), None),
                                 )
                                 .on_hover_text(strings::text("RecoverySkipHelp"))
                                 .clicked()
@@ -346,7 +369,7 @@ impl Workspace {
                         if ui
                             .add_enabled(
                                 !busy && self.git.is_some(),
-                                egui::Button::new(strings::text("ActionTitleAbort")),
+                                banner_button(strings::text("ActionTitleAbort"), None),
                             )
                             .on_hover_text(strings::text("RecoveryAbortHelp"))
                             .clicked()
@@ -361,18 +384,100 @@ impl Workspace {
                 });
             });
         if resolve {
-            self.open_commit();
-            let tab = &self.tabs[self.selected];
-            if let Some(editor) = self
-                .editors
-                .iter_mut()
-                .find(|editor| editor.open && tab.owns_editor(editor))
-            {
-                editor.reveal_conflict();
-            }
-            ui.ctx().request_repaint();
+            self.reveal_conflicts(ui.ctx());
         }
     }
+
+    /// Opens Local Changes on the first unresolved file.
+    fn reveal_conflicts(&mut self, ctx: &egui::Context) {
+        self.open_commit();
+        let tab = &self.tabs[self.selected];
+        if let Some(editor) = self
+            .editors
+            .iter_mut()
+            .find(|editor| editor.open && tab.owns_editor(editor))
+        {
+            editor.reveal_conflict();
+        }
+        ctx.request_repaint();
+    }
+
+    /// Unresolved files with no paused sequence (a stash applied or popped with conflicts,
+    /// or a merge state Git already cleared): a band that leads to them. It follows the last
+    /// verified read and stays drawn while Local Changes is read again.
+    fn show_conflict_banner(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        let Some(tab) = self.tabs.get(self.selected) else { return };
+        let memory_id = egui::Id::unique(("conflict-banner", tab.id));
+        let busy = tab.history.as_ref().is_some_and(|history| sequence_busy(&history.snapshot, &self.scheduler));
+        let fresh = if tab.loading || tab.view.stale || busy || tab.view.identity_blocked {
+            None
+        } else {
+            self.tab_markers.verified_conflicts(tab)
+        };
+        let shown = fresh.unwrap_or_else(|| ui.data(|data| data.get_temp::<bool>(memory_id)).unwrap_or(false))
+            && !tab.view.identity_blocked;
+        ui.data_mut(|data| data.insert_temp(memory_id, shown));
+        if !shown {
+            return;
+        }
+        let palette = workspace_style::Palette::current(ui);
+        let mut resolve = false;
+        egui::Panel::top("repository-conflicts")
+            .frame(attention_frame(ui, &palette, false))
+            .show(ui, |ui| {
+                ui.add_enabled_ui(enabled, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.;
+                        attention_icon(ui);
+                        ui.label(attention_text(strings::text("ConflictsBanner")));
+                        let (fill, text) = workspace_style::resolve_control(&palette);
+                        resolve = workspace_style::filled_button(
+                            ui,
+                            fresh.is_some() && self.git.is_some() && self.draft_store.is_some(),
+                            banner_button(strings::text("ConflictResolve"), Some(text)),
+                            fill,
+                        )
+                        .clicked();
+                    });
+                });
+            });
+        if resolve {
+            self.reveal_conflicts(ui.ctx());
+        }
+    }
+}
+
+/// The banner's frame: a tinted band ([`workspace_style::attention_band`]) with room to
+/// read, and a 2 px edge in its hue along the bottom.
+fn attention_frame(ui: &egui::Ui, palette: &workspace_style::Palette, ready: bool) -> egui::Frame {
+    let (fill, edge) = workspace_style::attention_band(palette, ui.visuals().dark_mode, ready);
+    egui::Frame::new()
+        .fill(fill)
+        .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 8 })
+        .stroke(egui::Stroke::new(if palette.high_contrast { 1. } else { 2. }, edge))
+}
+
+/// The banner's warning sign, in the warning color, at the size of its text.
+fn attention_icon(ui: &mut egui::Ui) {
+    let size = workspace_style::type_scale::SECTION + 3.;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let color = workspace_style::warning_color(ui);
+    workspace_style::paint_icon(ui, rect.center(), workspace_style::icon::WARNING, size, color);
+}
+
+/// The banner's message, at section size so it reads first.
+fn attention_text(text: String) -> RichText {
+    RichText::new(text).size(workspace_style::type_scale::SECTION).strong()
+}
+
+/// A banner button: taller than a row button, with section-size text; `text` colors a
+/// filled one's label.
+fn banner_button(label: String, text: Option<egui::Color32>) -> egui::Button<'static> {
+    let mut label = RichText::new(label).size(workspace_style::type_scale::SECTION);
+    if let Some(color) = text {
+        label = label.strong().color(color);
+    }
+    egui::Button::new(label).min_size(egui::vec2(88., 30.))
 }
 
 #[cfg(test)]
