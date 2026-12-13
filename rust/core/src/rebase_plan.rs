@@ -4,6 +4,7 @@
 use crate::{
     branches::{Context, Progress, Stage},
     git::Git,
+    object_id,
     operation::{Completed, Error, Transcript},
     process::{Cancellation, Lifetime, Request},
     working::MutationGate,
@@ -160,10 +161,6 @@ pub fn combined_message<'a>(members: impl IntoIterator<Item = (Step, &'a str)>) 
         .join("\n\n")
 }
 
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 /// Forward slashes without a verbatim prefix: one spelling both Git's shell
 /// and Windows accept for any path, including spaces and non-ASCII names.
 fn shell_path(path: &Path) -> OsString {
@@ -260,9 +257,9 @@ impl Git {
             return Err(Error::Code(problem.code()));
         }
         if plan.entries.is_empty()
-            || !oid(&plan.head)
-            || plan.base.as_deref().is_some_and(|base| !oid(base))
-            || plan.entries.iter().any(|e| !oid(&e.commit))
+            || !object_id::is_full(&plan.head)
+            || plan.base.as_deref().is_some_and(|base| !object_id::is_full(base))
+            || plan.entries.iter().any(|e| !object_id::is_full(&e.commit))
         {
             return Err(Error::Code("RebasePlanChanged"));
         }

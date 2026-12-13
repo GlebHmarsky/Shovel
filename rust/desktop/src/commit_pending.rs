@@ -64,8 +64,8 @@ pub(crate) fn begin(pending: Pending) {
 pub(crate) fn set_author(worktree: &Path, request: u64, author: &str, email: &str) {
     edit(|entries| {
         for entry in entries.iter_mut().filter(|entry| entry.of(worktree) && entry.request == request) {
-            entry.author = author.to_owned();
-            entry.email = email.to_owned();
+            author.clone_into(&mut entry.author);
+            email.clone_into(&mut entry.email);
         }
     });
 }

@@ -6,6 +6,7 @@
 use crate::{
     git::Git,
     network::{Error, PushTarget},
+    object_id,
     process::Cancellation,
 };
 use std::path::Path;
@@ -58,10 +59,6 @@ pub fn lease_failed(output: &str, branch: &str) -> bool {
         .is_some_and(|summary| summary.starts_with("[rejected]") && summary.contains("(stale info)"))
 }
 
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 impl Git {
     /// Reads the review after the caller fetched `target`'s remote: the remote-tracking
     /// commit and the commits each side has that the other lacks. Runs on a worker.
@@ -78,7 +75,7 @@ impl Git {
                 .network_read(root, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{reference}^{{commit}}")], cancel)
                 .map_err(|_| Error::Code(missing))?;
             let hash = hash.trim_end().to_owned();
-            if oid(&hash) { Ok(hash) } else { Err(Error::Code(missing)) }
+            if object_id::is_full(&hash) { Ok(hash) } else { Err(Error::Code(missing)) }
         };
         let local = resolve(format!("refs/heads/{}", target.source), "ActionChanged")?;
         let expected = resolve(

@@ -127,8 +127,7 @@ pub(crate) fn normalize_known(
                 && e.original.is_none()
                 && matches!(e.index_mode.as_str(), "100644" | "100755")
                 && e.index_mode == e.worktree_mode
-                && matches!(e.index_object.len(), 40 | 64)
-                && e.index_object.bytes().all(|b| b.is_ascii_hexdigit())
+                && crate::object_id::is_full(&e.index_object)
         })
         .collect::<Vec<_>>();
     let mut clean = BTreeSet::new();
@@ -431,8 +430,7 @@ pub(crate) fn missing_objects(
                     _ => return None,
                 };
                 (matches!(mode.as_str(), "100644" | "100755")
-                    && matches!(object.len(), 40 | 64)
-                    && object.bytes().all(|b| b.is_ascii_hexdigit()))
+                    && crate::object_id::is_full(object))
                 .then_some((path, object))
             })
             .collect::<Vec<_>>();

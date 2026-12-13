@@ -2,6 +2,7 @@
 use crate::{
     branches::{Context, Progress, Stage},
     git::{Commit, Git, Snapshot, log_options, parse_commits},
+    object_id,
     operation::{Completed, Error, Transcript},
     process::{self, Cancellation, Lifetime, Outcome},
     working::MutationGate,
@@ -58,10 +59,6 @@ pub enum CherryPickPreview {
     Stale,
 }
 
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 fn same_tip(current: &Snapshot, expected: &Snapshot) -> bool {
     current.identity == expected.identity
         && current.head == expected.head
@@ -77,7 +74,7 @@ impl Git {
         hash: &str,
         cancel: &Cancellation,
     ) -> Option<Commit> {
-        if !oid(hash) {
+        if !object_id::is_full(hash) {
             return None;
         }
         let mut args = vec!["log".into(), "-1".into()];
@@ -95,7 +92,7 @@ impl Git {
     /// `hashes` as History lists them (a selected commit's parents, for the details pane),
     /// in one read on a worker. Commits Git cannot list are left out.
     pub fn commits(&self, root: &std::path::Path, hashes: &[String], cancel: &Cancellation) -> Vec<Commit> {
-        if hashes.is_empty() || !hashes.iter().all(|hash| oid(hash)) {
+        if hashes.is_empty() || !hashes.iter().all(object_id::is_full) {
             return vec![];
         }
         let mut args = vec!["log".into(), "--no-walk=unsorted".into()];
@@ -113,7 +110,7 @@ impl Git {
         expected: &Snapshot,
         cancel: &Cancellation,
     ) -> Result<String, Error> {
-        let Some(head) = expected.head.as_deref().filter(|head| oid(head)) else {
+        let Some(head) = expected.head.as_deref().filter(|head| object_id::is_full(head)) else {
             return Err(Error::Code("HistoryResetNeedsBranch"));
         };
         if expected.branch.is_none() {
@@ -130,7 +127,7 @@ impl Git {
             )
             .map_err(|_| Error::Code("HistoryUndoNoParent"))?;
         let parent = parent.trim();
-        if !oid(parent) {
+        if !object_id::is_full(parent) {
             return Err(Error::Code("HistoryUndoNoParent"));
         }
         // After the read: the repository is still the reviewed one, at the same HEAD.
@@ -148,8 +145,8 @@ impl Git {
         use CherryPickPreview::*;
         let preview = || {
             let root = &expected.worktree;
-            let head = expected.head.as_deref().filter(|head| oid(head))?;
-            if !oid(&source.hash) || !source.parents.iter().all(|parent| oid(parent)) {
+            let head = expected.head.as_deref().filter(|head| object_id::is_full(head))?;
+            if !object_id::is_full(&source.hash) || !source.parents.iter().all(object_id::is_full) {
                 return None;
             }
             // The one read of the working copy: the simulation below uses only commits, which
@@ -240,7 +237,7 @@ impl Git {
             match (simulated.outcome, simulated.exit_code) {
                 (Outcome::Exited, 0) => {
                     let output = std::str::from_utf8(&simulated.stdout).ok()?.trim();
-                    if !oid(output) {
+                    if !object_id::is_full(output) {
                         return None;
                     }
                     let head_tree = self
@@ -279,7 +276,7 @@ impl Git {
         let expected = &context.repository;
         let root = &expected.worktree;
         let target = action.target();
-        if !oid(target) {
+        if !object_id::is_full(target) {
             return Err(Error::Code("HistoryTargetUnavailable"));
         }
         // Parents as revert and cherry-pick see them, never graph-projected stash
@@ -293,7 +290,7 @@ impl Git {
             )
             .map_err(|_| Error::Code("HistoryTargetUnavailable"))?;
         let parents: Vec<&str> = parents.split_whitespace().collect();
-        if !parents.iter().all(|parent| oid(parent)) {
+        if !parents.iter().all(object_id::is_full) {
             return Err(Error::Code("HistoryTargetUnavailable"));
         }
         let parents = parents.len();

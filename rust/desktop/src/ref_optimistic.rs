@@ -81,7 +81,7 @@ fn resolve(snapshot: &Snapshot, target: &str) -> String {
     if let Some(reference) = by_name {
         return reference.hash.clone();
     }
-    let hex = target.len() >= 4 && target.bytes().all(|b| b.is_ascii_hexdigit());
+    let hex = shovel_core::object_id::is_hex_len(target, 4..);
     if !hex {
         return String::new();
     }
@@ -200,7 +200,7 @@ impl Overlay {
                     if !references.iter().any(|r| &r.name == to)
                         && let Some(reference) = references.iter_mut().find(|r| &r.name == from)
                     {
-                        reference.name = to.clone();
+                        reference.name.clone_from(to);
                         notes.retain(|(name, _)| name != from);
                         notes.push((to.clone(), "RefRenaming"));
                     }
@@ -229,7 +229,7 @@ impl Overlay {
             if let Change::Rename { from, to } = change
                 && *from == current
             {
-                current = to.clone();
+                current.clone_from(to);
             }
         }
         current.strip_prefix("refs/heads/").map(str::to_owned)
@@ -255,7 +255,7 @@ impl Overlay {
                         if !refs.iter().any(|r| &r.name == to)
                             && let Some(reference) = refs.iter_mut().find(|r| &r.name == from)
                         {
-                            reference.name = to.clone();
+                            reference.name.clone_from(to);
                             reference.date = DRAWN;
                         }
                     }

@@ -4,12 +4,6 @@ Shipped to master and green in CI: 0.94.4 through 0.95.1 (`3f4106d`).
 
 ## Still open from the pass
 - [ ] Failed-read loop item (never done by the repaint batch).
-- [ ] Cleanup:
-  - one shared `oid` helper (14 copies);
-  - a shared atomic save for settings.rs and drafts.rs;
-  - drop `comparison::file_row`'s unused `_root`;
-  - merge `frame_probe::FrameTimes` with the frame timer in frame_time_tests.rs.
-- [ ] Clippy lints `assigning_clones`, `implicit_clone`, `manual_let_else`.
 - [ ] Docs:
   - status.md;
   - testing.md counts;

@@ -113,7 +113,7 @@ impl Editor {
             (Some(previous), Some(origin)) if Arc::ptr_eq(previous, origin) => return,
             _ => {}
         }
-        self.stash_conflict = origin.clone();
+        self.stash_conflict.clone_from(&origin);
         if let Some(pane) = &mut self.conflict {
             pane.observe_stash_conflict(origin);
         }

@@ -377,7 +377,7 @@ impl Pane {
             let _ = self.begin();
             self.loading = false;
             self.diff = Some(diff);
-            self.displayed_commit = comparison.commit.clone();
+            self.displayed_commit.clone_from(&comparison.commit);
             self.displayed_file = entry.path;
             return;
         }
@@ -671,7 +671,7 @@ impl Pane {
                                             selected,
                                             enabled: ready,
                                         };
-                                        let response = file_row(ui, entry, kind, &self.path);
+                                        let response = file_row(ui, entry, kind);
                                         if response.clicked() {
                                             chosen = Some(entry.path.clone());
                                         }
@@ -759,7 +759,7 @@ impl Pane {
                     let mut row = |ui: &mut egui::Ui, index: usize| {
                         let entry = &entries[index];
                         let expanded = fresh && self.selected_file.as_deref() == Some(&entry.path);
-                        let response = file_row(ui, entry, RowKind::Summary { expanded }, &self.path);
+                        let response = file_row(ui, entry, RowKind::Summary { expanded });
                         if !fresh {
                             return response;
                         }
@@ -871,7 +871,7 @@ enum RowKind {
     Summary { expanded: bool },
 }
 
-fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind, _root: &std::path::Path) -> egui::Response {
+fn file_row(ui: &mut egui::Ui, entry: &working::Change, kind: RowKind) -> egui::Response {
     let palette = Palette::current(ui);
     let (selected, enabled) = match kind {
         RowKind::Diff { selected, enabled } => (selected, enabled && ui.is_enabled()),

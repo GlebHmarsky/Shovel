@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
-    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -51,7 +51,7 @@ impl Text {
             .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
             || owner.is_some_and(|owner| {
                 [&owner.git, &owner.common].iter().any(|root| {
-                    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+                    let root = root.canonicalize().unwrap_or_else(|_| (*root).clone());
                     let metadata = crate::case::path_key(&root);
                     selected == metadata
                         || selected
@@ -254,39 +254,10 @@ impl Store {
         bytes: &[u8],
         check: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let mut temporary = tempfile::NamedTempFile::new_in(&self.directory)?;
-        temporary.write_all(bytes)?;
-        temporary.as_file().sync_all()?;
-        check()?;
-        if destination.exists() {
-            let temporary = temporary.into_temp_path();
-            let wide = |p: &Path| {
-                p.as_os_str()
-                    .encode_wide()
-                    .chain(Some(0))
-                    .collect::<Vec<_>>()
-            };
-            let dest = wide(destination);
-            let source = wide(&temporary);
-            if unsafe {
-                windows_sys::Win32::Storage::FileSystem::ReplaceFileW(
-                    dest.as_ptr(),
-                    source.as_ptr(),
-                    std::ptr::null(),
-                    0,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                )
-            } == 0
-            {
-                return Err(std::io::Error::last_os_error().into());
-            }
-        } else {
-            temporary
-                .persist_noclobber(destination)
-                .map_err(|e| Error::Io(e.error))?;
-        }
-        Ok(())
+        crate::atomic_file::save(&self.directory, destination, bytes, None, || {
+            check()?;
+            Ok(destination.exists())
+        })
     }
 }
 fn validate_text(text: &Text) -> Result<(), Error> {

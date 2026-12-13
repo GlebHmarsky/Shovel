@@ -40,8 +40,7 @@ pub(crate) fn modules(bytes: &[u8]) -> Result<Vec<Submodule>, Error> {
         }
         if fields[0] == "160000" && fields[2] == "0" {
             if path.is_empty()
-                || !matches!(fields[1].len(), 40 | 64)
-                || !fields[1].bytes().all(|c| c.is_ascii_hexdigit())
+                || !crate::object_id::is_full(fields[1])
             {
                 return Err(Error::Code("GitErrorInvalidOutput"));
             }

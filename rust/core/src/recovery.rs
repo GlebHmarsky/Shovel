@@ -4,6 +4,7 @@ use crate::{
     branches::{Progress, Stage},
     git::{self, Git, Snapshot},
     identity,
+    object_id,
     operation::{Completed, Error, Transcript},
     process::{self, Cancellation, Lifetime},
     rebase_plan,
@@ -69,10 +70,6 @@ impl Action {
         }
     }
 }
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 pub(crate) fn read(directory: &Path, operations: &[String]) -> std::io::Result<Option<State>> {
     if operations.is_empty() || directory.join("rebase-apply/applying").exists() {
         return Ok(None);
@@ -161,7 +158,7 @@ pub(crate) fn read(directory: &Path, operations: &[String]) -> std::io::Result<O
             .map(String::as_str)
             .unwrap_or_default()
     };
-    let hash = |s: &str| if oid(s) { s.to_owned() } else { String::new() };
+    let hash = |s: &str| if object_id::is_full(s) { s.to_owned() } else { String::new() };
     let target = match kind {
         Kind::Rebase => either("rebase-merge/orig-head", "rebase-apply/orig-head"),
         Kind::Merge => value("ORIG_HEAD"),

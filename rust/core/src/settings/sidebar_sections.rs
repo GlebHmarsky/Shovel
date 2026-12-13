@@ -41,7 +41,7 @@ impl Settings {
         let mut sections = Map::new();
         entries.retain(|value| match entry(value) {
             Some((path, found)) if path_key(Path::new(path)) == key => {
-                sections = found.clone();
+                sections.clone_from(found);
                 false
             }
             _ => true,

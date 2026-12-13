@@ -74,7 +74,7 @@ fn frame_time_over_a_long_diff() {
                 diff.lines.len(),
                 if side_by_side { "side by side" } else { "unified" },
                 if selected { "15 lines selected" } else { "no selection" },
-                frames.summary(),
+                frames.summary(2),
             ));
         }
     }

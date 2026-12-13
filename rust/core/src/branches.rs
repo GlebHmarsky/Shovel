@@ -4,6 +4,7 @@ use crate::{
     authentication,
     git::{Git, Reference, Snapshot},
     identity,
+    object_id,
     operation::{Completed, Error, Transcript},
     process::{self, Cancellation, Lifetime},
     working::{self, MutationGate},
@@ -82,9 +83,6 @@ impl Action {
 }
 fn text(bytes: &[u8]) -> Result<String, Error> {
     String::from_utf8(bytes.to_vec()).map_err(|_| Error::Code("GitErrorInvalidOutput"))
-}
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn same_ref(a: &Reference, b: &Reference) -> bool {
     a.name == b.name && a.hash == b.hash
@@ -357,7 +355,7 @@ impl Git {
                 }
             }
             Checkout::Detached(commit) => {
-                if !oid(commit) {
+                if !object_id::is_full(commit) {
                     return Err(Error::Code("HistoryTargetUnavailable"));
                 }
                 self.local_read(root, &["cat-file", "commit", commit], cancel)?;
@@ -384,7 +382,7 @@ impl Git {
             return Ok(None);
         }
         let value = text(&result.stdout)?.trim().to_owned();
-        if !oid(&value) {
+        if !object_id::is_full(&value) {
             return Err(Error::Code("CheckoutStashUnavailable"));
         }
         Ok(Some(value))

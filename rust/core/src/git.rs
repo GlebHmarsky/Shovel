@@ -202,8 +202,9 @@ impl HistoryRead {
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
+/// Looser than `object_id::is_full`: any 4 to 128 hex digits.
 fn oid(value: &str) -> bool {
-    (4..=128).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit())
+    crate::object_id::is_hex_len(value, 4..=128)
 }
 fn lines(bytes: &[u8]) -> Vec<String> {
     text(bytes).lines().map(str::to_owned).collect()

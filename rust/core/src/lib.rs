@@ -1,4 +1,5 @@
 //! Application contracts shared by the Rust desktop UI, helper and verifier.
+mod atomic_file;
 #[cfg(windows)]
 pub mod authentication;
 #[cfg(windows)]
@@ -60,6 +61,7 @@ pub mod lfs_prune;
 mod line_staging;
 #[cfg(windows)]
 pub mod network;
+pub mod object_id;
 #[cfg(windows)]
 pub mod operation;
 #[cfg(windows)]

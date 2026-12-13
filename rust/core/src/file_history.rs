@@ -7,6 +7,7 @@
 use crate::{
     git::{self, Commit, Git},
     identity,
+    object_id,
     operation::Error,
     process::{self, Cancellation, Lifetime},
     working::{self, Change, Context},
@@ -63,9 +64,6 @@ pub struct BlameLine {
 }
 fn invalid() -> Error {
     Error::Code("GitErrorInvalidOutput")
-}
-fn oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn scope(entry: &Change) -> &str {
     if entry.code == 'R' {
@@ -323,7 +321,7 @@ impl Parser {
     fn parse(&mut self) -> Result<(), Error> {
         while !self.capped && self.scan(1) > 0 {
             let first = self.field(0)?;
-            if self.current.is_none() || oid(first) {
+            if self.current.is_none() || object_id::is_full(first) {
                 if self.scan(9) < 9 {
                     return Ok(());
                 }
@@ -418,7 +416,7 @@ pub fn parse_blame(bytes: &[u8]) -> Result<Vec<BlameLine>, Error> {
     let mut commits = std::collections::HashMap::<&str, (&str, &str, i64, &str)>::new();
     while let Some(header) = lines.next() {
         let header = header.split(' ').collect::<Vec<_>>();
-        if !(3..=4).contains(&header.len()) || !oid(header[0]) {
+        if !(3..=4).contains(&header.len()) || !object_id::is_full(header[0]) {
             return Err(invalid());
         }
         let number = header[2].parse::<usize>().map_err(|_| invalid())?;

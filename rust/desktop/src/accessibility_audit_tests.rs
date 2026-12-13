@@ -44,7 +44,7 @@ fn interactive(node: &Node) -> bool {
 /// A name a screen reader can say: some letters or digits, and more than a commit hash.
 fn meaningless(name: &str) -> bool {
     let name = name.trim();
-    let hash = name.len() >= 7 && name.chars().all(|c| c.is_ascii_hexdigit());
+    let hash = shovel_core::object_id::is_hex_len(name, 7..);
     hash || !name.chars().any(char::is_alphanumeric)
 }
 

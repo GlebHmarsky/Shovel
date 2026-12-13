@@ -1,8 +1,9 @@
 //! Bytes of image files for diff previews: blobs by object id, working files, and LFS objects
 //! already in the local store. Reads never run filters, hydrate LFS assets or use the network.
 use crate::{
-    diff::{file_stamp, has_reparse, object_id},
+    diff::{file_stamp, has_reparse},
     git::{self, Git},
+    object_id,
     process::{self, Cancellation, Lifetime},
     working::{Change, Error, path},
 };
@@ -74,7 +75,7 @@ impl Git {
         let data = match side {
             Side::Absent => return Err(Error::Invalid),
             Side::Blob(id) => {
-                if !object_id(id) {
+                if !object_id::is_full(id) {
                     return Err(Error::Invalid);
                 }
                 let request = self.request(root, ["cat-file", "blob", id], Lifetime::Read, MAX_BYTES as usize + 1);

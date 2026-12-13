@@ -1,5 +1,6 @@
 //! Signed, product-bound update metadata. Feeds are read from fixed channel tags,
 //! and a validly signed feed for another product or channel is rejected.
+use crate::object_id;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -264,8 +265,7 @@ pub(crate) fn verify_with_keys(
         || feed.product != PRODUCT
         || feed.channel != channel
         || feed.architecture != "win-x64"
-        || !matches!(feed.source_commit.len(), 40 | 64)
-        || !is_hex(&feed.source_commit)
+        || !object_id::is_full(&feed.source_commit)
         || feed.assets.len() != 1
     {
         return Err(UpdateError::InvalidFeed);
@@ -282,12 +282,11 @@ pub(crate) fn verify_with_keys(
         || asset.file_name != channel.package_name(&asset.version)
         || asset.size == 0
         || asset.size > MAX_PACKAGE_BYTES
-        || asset.sha256.len() != 64
-        || !is_hex(&asset.sha256)
+        || !object_id::is_hex_len(&asset.sha256, 64..=64)
         || asset
             .sha1
             .as_ref()
-            .is_some_and(|s| s.len() != 40 || !is_hex(s))
+            .is_some_and(|s| !object_id::is_hex_len(s, 40..=40))
         || asset.notes_markdown.len() > 65536
         || asset.notes_html.len() > 65536
     {
@@ -305,10 +304,6 @@ pub(crate) fn verify_with_keys(
         digest,
         verified_by,
     })
-}
-
-fn is_hex(value: &str) -> bool {
-    value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[cfg(test)]

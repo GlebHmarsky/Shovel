@@ -3,15 +3,13 @@
 use crate::{
     files::{self, Completed, PrivateIndex, file_request as request},
     git::Git,
+    object_id,
     operation::{Error, Transcript},
     process::Cancellation,
     working::{Change, Context, Group, MutationGate},
 };
 use std::{fs, io::Write};
 
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
 impl Git {
     fn selected_stash_tip(
         &self,
@@ -29,7 +27,7 @@ impl Git {
             .trim();
         if value.is_empty() {
             Ok(None)
-        } else if oid(value) {
+        } else if object_id::is_full(value) {
             Ok(Some(value.into()))
         } else {
             Err(Error::Code("GitErrorInvalidOutput"))
@@ -108,7 +106,7 @@ impl Git {
             let tree = std::str::from_utf8(&tree.stdout)
                 .map_err(|_| Error::Code("GitErrorInvalidOutput"))?
                 .trim();
-            if !oid(tree)
+            if !object_id::is_full(tree)
                 || self.semantic_index(&context.repository, &cancel)? != context.index_stamp
             {
                 return Err(Error::Code("CommitStale"));
@@ -133,7 +131,7 @@ impl Git {
                         "--pathspec-file-nul".into(),
                     ],
                 );
-                r.input = tracked_input.clone();
+                r.input.clone_from(&tracked_input);
                 if !log.run(&r)? {
                     return Ok(());
                 }

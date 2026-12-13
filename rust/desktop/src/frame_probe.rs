@@ -499,6 +499,8 @@ pub(crate) struct FrameTimes {
     tessellate: Vec<Duration>,
     /// Shapes painted by the last frame.
     pub shapes: usize,
+    /// Primitives tessellated from the last frame's shapes.
+    pub primitives: usize,
 }
 
 #[cfg(test)]
@@ -512,8 +514,9 @@ impl FrameTimes {
         self.shapes = shapes.len();
         let began = Instant::now();
         // A window's first frame only measures it and may paint nothing.
-        let _primitives = ctx.tessellate(shapes, output.pixels_per_point);
+        let primitives = ctx.tessellate(shapes, output.pixels_per_point);
         self.tessellate.push(began.elapsed());
+        self.primitives = primitives.len();
         self.ui.push(ui);
         output.textures_delta.clear();
         output.drop_without_applying_deltas();
@@ -526,9 +529,11 @@ impl FrameTimes {
         self.tessellate.clear();
     }
 
-    /// "ui median …; tessellate median …; N shapes" over the frames timed since the last clear.
-    pub fn summary(&mut self) -> String {
-        format!("ui {}; tessellate {}; {} shapes", spread_to(&mut self.ui, 2), spread_to(&mut self.tessellate, 2), self.shapes)
+    /// "ui median …; tessellate median …; N shapes" over the frames timed since the last clear,
+    /// with `decimals` digits after the point.
+    pub fn summary(&mut self, decimals: usize) -> String {
+        let (ui, tessellate) = (spread_to(&mut self.ui, decimals), spread_to(&mut self.tessellate, decimals));
+        format!("ui {ui}; tessellate {tessellate}; {} shapes", self.shapes)
     }
 }
 

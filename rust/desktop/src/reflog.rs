@@ -276,7 +276,7 @@ impl View {
                     if !same_list {
                         self.scroll_to = Some(0.);
                     }
-                    self.reference = page.reference.clone();
+                    self.reference.clone_from(&page.reference);
                     self.status = Self::range(&page);
                     self.page = Some(page);
                     self.show_selected(ctx);
@@ -680,7 +680,7 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, palette: &Palette) -> e
     // What Git recorded, which the action column only abbreviates.
     let mut hover = entry.message.trim().to_owned();
     if !entry.reachable {
-        hover = format!("{hover}\n{}", text("ReflogLostHelp")).trim().to_owned();
+        format!("{hover}\n{}", text("ReflogLostHelp")).trim().clone_into(&mut hover);
     }
     let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
     if !ui.is_rect_visible(rect) {

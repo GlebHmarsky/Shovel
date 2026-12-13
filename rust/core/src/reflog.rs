@@ -5,6 +5,7 @@
 use crate::{
     git::{self, Commit, Git, Snapshot},
     identity,
+    object_id,
     operation::Error,
     process::Cancellation,
 };
@@ -49,10 +50,6 @@ pub struct Page {
     pub entries: Vec<Entry>,
     /// Older entries follow this page.
     pub more: bool,
-}
-
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Whether `reference` names a reflog this reader shows.
@@ -155,7 +152,7 @@ impl Git {
         hashes.sort_unstable();
         hashes.dedup();
         if !hashes.is_empty() {
-            if !hashes.iter().all(|hash| oid(hash)) {
+            if !hashes.iter().all(object_id::is_full) {
                 return Err(Error::Code("GitErrorInvalidOutput"));
             }
             // Prints each listed commit that no branch, remote branch or tag reaches,

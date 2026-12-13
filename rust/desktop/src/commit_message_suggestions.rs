@@ -249,7 +249,7 @@ impl Editor {
         }
         if shown != inner.shown {
             inner.selected = 0;
-            inner.shown = shown.clone();
+            inner.shown.clone_from(&shown);
         }
         for _ in 0..keys::presses(keys, egui::Key::ArrowDown) {
             inner.selected = (inner.selected + 1) % shown.len();

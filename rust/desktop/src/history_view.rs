@@ -434,7 +434,7 @@ impl Tab {
         if let Some((hash, Some(message))) = &self.view.message
             && *hash == commit.hash
         {
-            commit.message = message.clone();
+            commit.message.clone_from(message);
         }
         Some(commit)
     }

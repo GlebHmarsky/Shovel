@@ -376,7 +376,7 @@ impl Workspace {
         let state = &mut tab.view.filter;
         state.cancel = Cancellation::default();
         state.reading = true;
-        state.requested = wanted.clone();
+        state.requested.clone_from(&wanted);
         let cancel = state.cancel.clone();
         tab.locating = None;
         tab.loading = true;

@@ -3,6 +3,7 @@
 //! repository actions that check it again before Git runs.
 use crate::{
     git::Git,
+    object_id,
     operation::Error,
     process::Cancellation,
 };
@@ -41,10 +42,6 @@ impl Worktree {
     }
 }
 
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<Worktree>, Error> {
     let invalid = || Error::Code("GitErrorInvalidOutput");
     let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
@@ -77,7 +74,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Vec<Worktree>, Error> {
         let entry = current.as_mut().ok_or_else(invalid)?;
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
         match key {
-            "HEAD" if oid(value) => entry.head = Some(value.to_owned()),
+            "HEAD" if object_id::is_full(value) => entry.head = Some(value.to_owned()),
             "branch" if value.starts_with("refs/") => entry.branch = Some(value.to_owned()),
             "bare" => entry.bare = true,
             "detached" => entry.branch = None,

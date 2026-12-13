@@ -559,7 +559,7 @@ impl Controller {
         };
         let mut options = Options::load(&Settings::default(), snapshot, Kind::Push);
         if snapshot.branch.as_deref() != Some(branch) {
-            options.branch = branch.to_owned();
+            branch.clone_into(&mut options.branch);
             options.remote = snapshot
                 .remotes
                 .iter()
@@ -568,7 +568,7 @@ impl Controller {
                 .cloned()
                 .unwrap_or_default();
         }
-        options.source = branch.to_owned();
+        branch.clone_into(&mut options.source);
         if let Some(upstream) = reference
             .upstream
             .as_deref()
@@ -584,7 +584,7 @@ impl Controller {
                 .max_by_key(|(remote, _)| remote.len())
         {
             options.remote.clone_from(remote);
-            options.branch = destination.to_owned();
+            destination.clone_into(&mut options.branch);
         }
         options.explicit = true;
         options.remember = false;

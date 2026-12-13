@@ -204,8 +204,8 @@ impl Scheduler {
                 if work.run.is_none()
                     && let Some((_, key)) = bindings.iter().find(|(id, _)| *id == work.record.id)
                 {
-                    work.record.repository = repository.to_owned();
-                    work.record.common = common.to_owned();
+                    repository.clone_into(&mut work.record.repository);
+                    common.clone_into(&mut work.record.common);
                     work.record.key.clone_from(key);
                 }
             }

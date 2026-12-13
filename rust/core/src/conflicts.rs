@@ -5,6 +5,7 @@ use crate::{
     diff,
     git::{self, Commit, Git, Snapshot},
     identity,
+    object_id,
     operation::{self, Error, Transcript},
     process::{self, Cancellation, Lifetime},
     recovery::Kind,
@@ -115,9 +116,6 @@ pub struct Completed {
     pub operation: operation::Completed,
     pub resolved: bool,
     pub updated: Result<Context, working::Error>,
-}
-fn oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn regular(root: &Path, relative: &str) -> Result<PathBuf, Error> {
     let file = working::path(root, relative)?;
@@ -276,12 +274,12 @@ impl Git {
             match recovery.kind {
                 Kind::Rebase => (
                     (!recovery.branch.is_empty()).then(|| recovery.branch.clone()),
-                    oid(&recovery.current).then(|| recovery.current.clone()),
+                    object_id::is_full(&recovery.current).then(|| recovery.current.clone()),
                     false,
                 ),
                 Kind::CherryPick => (
                     None,
-                    oid(&recovery.current).then(|| recovery.current.clone()),
+                    object_id::is_full(&recovery.current).then(|| recovery.current.clone()),
                     true,
                 ),
                 Kind::Merge => {
@@ -294,7 +292,7 @@ impl Git {
                                 .then(|| text(&bytes).ok())
                                 .flatten()?
                                 .trim();
-                            oid(head).then(|| head.to_owned())
+                            object_id::is_full(head).then(|| head.to_owned())
                         });
                     (None, revision, true)
                 }
@@ -361,7 +359,7 @@ impl Git {
         for record in text(&listing)?.split_terminator('\0') {
             let (metadata, name) = record.split_once('\t').ok_or_else(stale)?;
             let fields = metadata.split(' ').collect::<Vec<_>>();
-            if fields.len() != 4 || name != path || !oid(fields[1]) {
+            if fields.len() != 4 || name != path || !object_id::is_full(fields[1]) {
                 return Err(stale());
             }
             let stage = fields[2]
@@ -628,13 +626,13 @@ impl Git {
                 if !valid_tool_name(value) || !preview.tools.contains(value) {
                     return Err(Error::Code("ConflictToolInvalid"));
                 }
-                name = value.clone();
+                name.clone_from(value);
             }
             Tool::Saved(settings) => {
                 settings.validate()?;
                 match settings.mode {
                     1 => {
-                        name = settings.tool_name.clone();
+                        name.clone_from(&settings.tool_name);
                         if !settings.executable_path.is_empty() {
                             if !Path::new(&settings.executable_path).is_file() {
                                 return Err(Error::Code("ConflictToolExecutableMissing"));

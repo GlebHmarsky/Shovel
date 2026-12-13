@@ -366,7 +366,7 @@ pub(crate) fn reconcile(
             if crate::identity::read(root)? != snapshot.identity {
                 return Err(git::Error::Changed);
             }
-            snapshot.remotes = verified.remotes.clone();
+            snapshot.remotes.clone_from(&verified.remotes);
             Ok(snapshot)
         }),
         None => git.inspect(root, cancel),

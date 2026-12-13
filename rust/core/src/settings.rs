@@ -16,7 +16,7 @@ use crate::updates::{Channel, PRODUCT};
 use serde_json::{Map, Value, json};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -364,22 +364,19 @@ impl SettingsStore {
         if read_bounded(&self.path())? != self.expected {
             return Err(SettingsError::Changed);
         }
-        let mut temporary = tempfile::NamedTempFile::new_in(&self.directory)?;
-        temporary.write_all(&bytes)?;
-        temporary.as_file().sync_all()?;
-        if read_bounded(&self.path())? != self.expected {
-            return Err(SettingsError::Changed);
-        }
-        if self.expected.is_none() {
-            temporary
-                .persist_noclobber(self.path())
-                .map_err(|e| SettingsError::Io(e.error))?;
-        } else {
-            // Close the temporary file handle before ReplaceFileW; its open
-            // sharing flags need not grant Windows rename/delete permission.
-            let temporary = temporary.into_temp_path();
-            replace_with_backup(&temporary, &self.path())?;
-        }
+        let path = self.path();
+        crate::atomic_file::save(
+            &self.directory,
+            &path,
+            &bytes,
+            Some(&path.with_extension("json.bak")),
+            || {
+                if read_bounded(&path)? != self.expected {
+                    return Err(SettingsError::Changed);
+                }
+                Ok(self.expected.is_some())
+            },
+        )?;
         self.expected = Some(bytes);
         Ok(())
     }
@@ -400,43 +397,6 @@ fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, SettingsError> {
         return Err(SettingsError::TooLarge);
     }
     Ok(Some(bytes))
-}
-
-#[cfg(windows)]
-fn replace_with_backup(source: &Path, destination: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let wide = |path: &Path| {
-        path.as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect::<Vec<u16>>()
-    };
-    let source = wide(source);
-    let backup = wide(&destination.with_extension("json.bak"));
-    let destination = wide(destination);
-    // SAFETY: each immutable UTF-16 input is NUL-terminated and lives through
-    // the call; no optional exclusion or reserved data pointers are supplied.
-    let result = unsafe {
-        windows_sys::Win32::Storage::FileSystem::ReplaceFileW(
-            destination.as_ptr(),
-            source.as_ptr(),
-            backup.as_ptr(),
-            0,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    if result == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(windows))]
-fn replace_with_backup(source: &Path, destination: &Path) -> std::io::Result<()> {
-    fs::copy(destination, destination.with_extension("json.bak"))?;
-    fs::rename(source, destination)
 }
 
 #[cfg(test)]

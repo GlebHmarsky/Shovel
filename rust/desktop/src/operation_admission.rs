@@ -132,7 +132,7 @@ impl Controller {
         // Exactly this remote: it neither inherits AllRemotes nor replaces the user's
         // remembered toolbar preferences.
         let mut options = Options::load(&Settings::default(), snapshot, Kind::Fetch);
-        options.remote = name.to_owned();
+        name.clone_into(&mut options.remote);
         options.explicit = true;
         options.all_remotes = false;
         let common = shovel_core::case::path_key(&snapshot.common_directory);

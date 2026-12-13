@@ -51,7 +51,7 @@ pub(super) fn overlay(real: &Context, pending: &[Pending]) -> Context {
             let mut row = template.clone();
             row.group = group;
             row.code = code;
-            row.path = path.to_owned();
+            path.clone_into(&mut row.path);
             row.original = None;
             entries.push(row);
         }

@@ -82,8 +82,7 @@ type Download = Result<Vec<u8>, ResponseError>;
 impl Request {
     fn urls(&self) -> Option<(Url, Option<Url>)> {
         if self.source != Source::Gravatar
-            && (!matches!(self.commit.len(), 40 | 64)
-                || !self.commit.bytes().all(|b| b.is_ascii_hexdigit()))
+            && !shovel_core::object_id::is_full(&self.commit)
         {
             return None;
         }

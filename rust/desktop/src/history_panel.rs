@@ -200,7 +200,7 @@ impl Workspace {
                             if let Some((hash, Some(message))) = &tab.view.message
                                 && *hash == commit.hash
                             {
-                                commit.message = message.clone();
+                                commit.message.clone_from(message);
                             }
                             self.history_menu = Some(HistoryMenu {
                                 owner: tab.id,

@@ -42,7 +42,7 @@ fn validate(target: &Target) -> Result<(), Error> {
     if target
         .commit
         .as_ref()
-        .is_some_and(|s| !matches!(s.len(), 40 | 64) || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .is_some_and(|s| !crate::object_id::is_full(s))
     {
         return Err(Error::Code("GitErrorInvalidOutput"));
     }

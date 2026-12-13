@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.96.1 - 2026-12-13
+
+- Internal cleanup with no visible change: Git object ids are checked by one shared rule, settings and drafts are saved by one shared all-or-nothing writer, and stricter code checks are on.
+
 ## Rust 0.96.0 - 2026-12-13
 
 - Errors and refusals (the tab limit, a paused operation, a chooser still open when closing, a Git selection failure and the like) open a dialog with OK instead of a red line under the toolbar. Several queue in order, Enter or Escape closes each, and their text can be copied.

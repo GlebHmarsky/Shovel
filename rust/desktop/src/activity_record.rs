@@ -338,7 +338,7 @@ pub(crate) fn news(git: &Git, before: &Snapshot, action: &Action, result: &Compl
     let cancel = Cancellation::default();
     let count = |range: &str| -> Option<u64> {
         let (old, new) = range.split_once("..")?;
-        if ![old, new].iter().all(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())) {
+        if ![old, new].iter().all(|hash| shovel_core::object_id::is_hex_len(hash, 1..)) {
             return None;
         }
         let read = git.read(root, ["rev-list", "--count", range, "--"], &cancel, 4096).ok()?;

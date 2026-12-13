@@ -2,6 +2,7 @@
 use crate::{
     git::{Error, Git, Snapshot},
     identity,
+    object_id,
     process::{self, Cancellation, Lifetime},
 };
 use std::collections::HashSet;
@@ -122,7 +123,7 @@ impl Git {
         };
         if [head, &upstream.hash]
             .iter()
-            .any(|h| !matches!(h.len(), 40 | 64) || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .any(|h| !object_id::is_full(h))
         {
             return Err(Error::Invalid);
         }
@@ -177,7 +178,7 @@ impl Git {
                     (hashes.len() as u64 <= behind
                         && hashes.iter().all(|hash| {
                             hash.len() == head.len()
-                                && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                                && object_id::is_hex(hash)
                         }))
                     .then_some(hashes)
                 })

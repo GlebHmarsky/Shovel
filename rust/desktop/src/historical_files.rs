@@ -954,7 +954,7 @@ mod tests {
                 entries.len(),
                 grouped.as_secs_f64() * 1000.,
                 first.as_secs_f64() * 1000.,
-                frames.summary(),
+                frames.summary(2),
             ));
         }
         for line in report {

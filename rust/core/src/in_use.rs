@@ -11,6 +11,7 @@
 //! matches it again.
 use crate::{
     git::Git,
+    object_id,
     operation::Error,
     process::{self, Cancellation, Lifetime},
 };
@@ -59,10 +60,6 @@ struct Versions {
     plain: bool,
 }
 
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 /// The abbreviated hash in Git's last "Created autostash: 1a2b3c4" line.
 fn created(output: &str) -> Option<&str> {
     output
@@ -70,7 +67,7 @@ fn created(output: &str) -> Option<&str> {
         .rev()
         .find_map(|line| line.trim().strip_prefix("Created autostash: "))
         .map(str::trim)
-        .filter(|hash| hash.len() >= 4 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|hash| object_id::is_hex_len(hash, 4..))
 }
 
 /// `diff-tree -r -z --no-renames` records: path, old blob, new blob, both regular or absent.
@@ -83,7 +80,7 @@ fn parse_changes(raw: &str) -> Vec<(String, Option<String>, Option<String>, bool
             break;
         }
         let side = |mode: &str, hash: &str| {
-            (mode != "000000" && oid(hash)).then(|| hash.to_owned())
+            (mode != "000000" && object_id::is_full(hash)).then(|| hash.to_owned())
         };
         let plain = [parts[0], parts[1]]
             .iter()
@@ -108,7 +105,7 @@ impl Git {
         self.put_back_read(root, &["rev-parse", "--verify", "--quiet", "--end-of-options", &name], Vec::new())
             .ok()
             .map(|hash| hash.trim().to_owned())
-            .filter(|hash| oid(hash))
+            .filter(|hash| object_id::is_full(hash))
     }
     /// Each path's blob as Git would store the file now (with its filters), `None` when it is
     /// absent; `Err` for a path that is neither a file nor absent.
@@ -129,7 +126,7 @@ impl Git {
             let input = files.iter().map(|&i| format!("{}\n", paths[i])).collect::<String>();
             let hashes = self.put_back_read(root, &["hash-object", "--stdin-paths"], input.into_bytes())?;
             let hashes = hashes.lines().map(str::trim).collect::<Vec<_>>();
-            if hashes.len() != files.len() || !hashes.iter().all(|hash| oid(hash)) {
+            if hashes.len() != files.len() || !hashes.iter().all(object_id::is_full) {
                 return Err(Error::Code("GitErrorInvalidOutput"));
             }
             for (&i, hash) in files.iter().zip(hashes) {
@@ -226,7 +223,7 @@ impl Git {
             }
             Ok(())
         };
-        if let Some(tip) = start.tip.filter(|tip| oid(tip)) {
+        if let Some(tip) = start.tip.filter(|tip| object_id::is_full(tip)) {
             changes(tip, true)?;
         }
         if let Some(stash) = &stash {

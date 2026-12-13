@@ -2,7 +2,7 @@
 //! eframe runs them (the update, then tessellation) while a window drag repaints them: no
 //! input, only the window position changes. Each prints its numbers (`--nocapture`, in a
 //! release build); compare them between releases on one machine.
-use super::spread;
+use super::FrameTimes;
 use crate::{
     Workspace,
     history_view::tests::{Fixture, run_git},
@@ -20,11 +20,12 @@ const FRAMES: usize = 200;
 struct Probe {
     ctx: egui::Context,
     size: egui::Vec2,
+    frames: FrameTimes,
 }
 
 impl Probe {
     fn new() -> Self {
-        Self { ctx: egui::Context::default(), size: egui::vec2(1600., 1000.) }
+        Self { ctx: egui::Context::default(), size: egui::vec2(1600., 1000.), frames: FrameTimes::default() }
     }
 
     /// The input of a focused window `shift` points right of where it started.
@@ -43,25 +44,15 @@ impl Probe {
         input
     }
 
-    /// One frame as eframe runs it: the update's time, tessellation's time and the shapes painted.
-    fn frame(&self, app: &mut Workspace, shift: f32) -> (Duration, Duration, usize) {
-        let began = Instant::now();
-        let mut output =
-            self.ctx.run_ui(self.input(shift), |ui| eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest()));
-        let ui = began.elapsed();
-        let shapes = std::mem::take(&mut output.shapes);
-        let painted = shapes.len();
-        let began = Instant::now();
-        let primitives = self.ctx.tessellate(shapes, output.pixels_per_point);
-        let tessellate = began.elapsed();
-        output.textures_delta.clear();
-        output.drop_without_applying_deltas();
-        assert!(!primitives.is_empty());
-        (ui, tessellate, painted)
+    /// One frame as eframe runs it, timed into `frames`.
+    fn frame(&mut self, app: &mut Workspace, shift: f32) {
+        let input = self.input(shift);
+        self.frames.run(&self.ctx, input, |ui| eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest()));
+        assert!(self.frames.primitives > 0);
     }
 
     /// Draws at least 60 frames, and more until `ready`, so reads, avatars and fonts settle.
-    fn settle(&self, app: &mut Workspace, ready: impl Fn(&Workspace) -> bool) {
+    fn settle(&mut self, app: &mut Workspace, ready: impl Fn(&Workspace) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(60);
         let mut shift = 0;
         while shift < 60 || !ready(app) {
@@ -75,29 +66,26 @@ impl Probe {
 
     /// Times [`FRAMES`] frames of `what` and returns their line: median, p95 and max of the
     /// update and of tessellation, and the shapes painted.
-    fn measure(&self, app: &mut Workspace, what: &str, accesskit: bool) -> String {
+    fn measure(&mut self, app: &mut Workspace, what: &str, accesskit: bool) -> String {
         if accesskit {
             self.ctx.enable_accesskit();
         } else {
             self.ctx.disable_accesskit();
         }
         self.frame(app, 0.);
-        let (mut ui, mut tessellate, mut shapes) = (vec![], vec![], 0);
+        self.frames.clear();
         for shift in 0..FRAMES {
             app.receive(&self.ctx);
-            let (u, t, s) = self.frame(app, shift as f32 * 4.);
-            ui.push(u);
-            tessellate.push(t);
-            shapes = s;
+            self.frame(app, shift as f32 * 4.);
         }
+        let shapes = self.frames.shapes;
         assert!(shapes > 300, "a full workspace was painted: {shapes} shapes");
         format!(
-            "FRAME-TIME {what}, {}x{} pt, AccessKit {}: ui {}; tessellate {}; {shapes} shapes",
+            "FRAME-TIME {what}, {}x{} pt, AccessKit {}: {}",
             self.size.x,
             self.size.y,
             if accesskit { "on" } else { "off" },
-            spread(&mut ui),
-            spread(&mut tessellate),
+            self.frames.summary(1),
         )
     }
 }
@@ -143,7 +131,7 @@ fn frame_time_over_a_large_history() {
         stream.push_str("done\n");
         run_git(git, root, &["fast-import", "--quiet", "--done"], stream.as_bytes());
     });
-    let probe = Probe::new();
+    let mut probe = Probe::new();
     let mut app = fixture.app(&probe.ctx);
     let rows = app.tabs[0].rows.as_ref().unwrap();
     let commits = rows.len();
@@ -176,7 +164,7 @@ fn frame_time_over_many_refs() {
         run_git(git, root, &["pack-refs", "--all"], &[]);
         run_git(git, root, &["remote", "add", "origin", "no-contact::fixture"], &[]);
     });
-    let probe = Probe::new();
+    let mut probe = Probe::new();
     let mut app = fixture.app(&probe.ctx);
     let path = app.tabs[0].path.clone();
     for section in ["Branches", "Remotes", "Remotes/origin", "Tags"] {
@@ -211,7 +199,7 @@ fn frame_time_over_a_large_commit() {
         stream.push_str("\ndone\n");
         run_git(git, root, &["fast-import", "--quiet", "--done"], stream.as_bytes());
     });
-    let probe = Probe::new();
+    let mut probe = Probe::new();
     let mut app = fixture.app(&probe.ctx);
     app.settings.set("RustDetailsTab", serde_json::json!(0));
     let shown = |app: &Workspace| {

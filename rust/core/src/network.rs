@@ -4,6 +4,7 @@ use crate::{
     authentication,
     git::{Git, Snapshot},
     identity,
+    object_id,
     process::{self, Cancellation, Lifetime},
     working::MutationGate,
 };
@@ -277,9 +278,6 @@ fn decode(bytes: &[u8]) -> Result<String, Error> {
 }
 fn trim(value: &str) -> &str {
     value.trim_end_matches(['\r', '\n'])
-}
-fn oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let start = text.get(..prefix.len())?;
@@ -870,7 +868,7 @@ impl Git {
             .as_ref()
             .ok_or(Error::Code("CommitNoUpstream"))?;
         let current = self.prepare_network(&repository.worktree, &Cancellation::default())?;
-        if !oid(commit)
+        if !object_id::is_full(commit)
             || repository.upstream_target.as_ref() != Some(destination)
             || current.repository.identity != repository.identity
             || current.repository.branch != repository.branch
@@ -1088,7 +1086,7 @@ impl Git {
                         .ok_or(Error::Code("ActionChanged"))?;
                     let source = match target.commit {
                         Some(commit)
-                            if oid(&commit)
+                            if object_id::is_full(&commit)
                                 && commit == source_ref.hash
                                 && !all_tags
                                 && !set_upstream =>
@@ -1138,7 +1136,7 @@ impl Git {
                         .commit
                         .as_ref()
                         .filter(|commit| {
-                            oid(commit)
+                            object_id::is_full(commit)
                                 && context
                                     .repository
                                     .references
@@ -1146,7 +1144,7 @@ impl Git {
                                     .any(|r| r.name == local_ref && r.hash == **commit)
                         })
                         .ok_or(Error::Code("ActionChanged"))?;
-                    if !oid(expected) {
+                    if !object_id::is_full(expected) {
                         return Err(Error::Code("ActionChanged"));
                     }
                     let destination = format!("refs/heads/{}", target.destination.branch);
@@ -1171,7 +1169,7 @@ impl Git {
                 Action::DeleteRemoteBranch { remote, branch, expected } => {
                     self.require_remote(context, remote, "ActionNoRemote")?;
                     branch_name(branch)?;
-                    if !oid(expected) {
+                    if !object_id::is_full(expected) {
                         return Err(Error::Code("ActionChanged"));
                     }
                     let destination = format!("refs/heads/{branch}");
@@ -1287,7 +1285,7 @@ impl Git {
                         ],
                         cancel,
                     )?;
-                    if !oid(tip) || tip != trim(&tracking) {
+                    if !object_id::is_full(tip) || tip != trim(&tracking) {
                         return Err(Error::Code("ActionChangedAfterFetch"));
                     }
                     let stash = if *auto_stash {

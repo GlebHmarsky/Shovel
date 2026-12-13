@@ -3,6 +3,7 @@
 use crate::{
     git::{self, Git},
     image_bytes::{Side, Sources, previewable},
+    object_id,
     process::{self, Cancellation, Lifetime},
     working::{Change, Context, Error, Group, path},
 };
@@ -204,9 +205,6 @@ pub(crate) fn candidate(entry: &Change) -> bool {
 fn hash(bytes: &[u8]) -> String {
     format!("{:X}", Sha256::digest(bytes))
 }
-pub(crate) fn object_id(id: &str) -> bool {
-    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
-}
 pub(crate) fn has_reparse(root: &Path, file: &Path) -> std::io::Result<bool> {
     let mut current = file;
     while current != root {
@@ -306,7 +304,7 @@ impl Git {
         parent: Option<&str>,
         cancel: &Cancellation,
     ) -> Result<CommitFiles, Error> {
-        if !object_id(commit) || parent.is_some_and(|p| !object_id(p)) {
+        if !object_id::is_full(commit) || parent.is_some_and(|p| !object_id::is_full(p)) {
             return Err(Error::Invalid);
         }
         if parent.is_none() {
@@ -362,7 +360,7 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<CommitFiles, Error> {
         let root = &snapshot.worktree;
-        if !object_id(commit) || crate::identity::read(root)? != snapshot.identity {
+        if !object_id::is_full(commit) || crate::identity::read(root)? != snapshot.identity {
             return Err(Error::Stale);
         }
         let mut args = vec!["diff".into()];
@@ -388,7 +386,7 @@ impl Git {
         cancel: &Cancellation,
     ) -> Result<FileDiff, Error> {
         let root = &snapshot.worktree;
-        if !object_id(&comparison.commit)
+        if !object_id::is_full(&comparison.commit)
             || !comparison.entries.contains(entry)
             || crate::identity::read(root)? != snapshot.identity
         {
@@ -450,8 +448,8 @@ impl Git {
         entry: &Change,
         cancel: &Cancellation,
     ) -> Result<FileDiff, Error> {
-        if !object_id(&comparison.commit)
-            || comparison.parent.as_deref().is_some_and(|p| !object_id(p))
+        if !object_id::is_full(&comparison.commit)
+            || comparison.parent.as_deref().is_some_and(|p| !object_id::is_full(p))
             || !comparison.entries.contains(entry)
         {
             return Err(Error::Invalid);
@@ -513,7 +511,7 @@ impl Git {
         if object.is_empty() {
             return Ok(Summary::default());
         }
-        if !object_id(object) {
+        if !object_id::is_full(object) {
             return Err(Error::Invalid);
         }
         if object.bytes().all(|b| b == b'0') {
@@ -557,7 +555,7 @@ impl Git {
             if object.is_empty() {
                 continue;
             }
-            if !object_id(object) {
+            if !object_id::is_full(object) {
                 return Err(Error::Invalid);
             }
             if object.bytes().all(|b| b == b'0') {
@@ -690,7 +688,7 @@ impl Git {
         base: &str,
         cancel: &Cancellation,
     ) -> Result<FileDiff, Error> {
-        if entry.group != Group::Staged || !object_id(base) {
+        if entry.group != Group::Staged || !object_id::is_full(base) {
             return Err(Error::Stale);
         }
         self.file_diff_inner(context, entry, Options::default(), false, Some(base), cancel)
@@ -984,8 +982,8 @@ pub(crate) fn raw_changes(bytes: &[u8]) -> Result<Vec<Change>, Error> {
             || !fields[0].starts_with(':')
             || fields[0].len() != 7
             || fields[1].len() != 6
-            || !object_id(fields[2])
-            || !object_id(fields[3])
+            || !object_id::is_full(fields[2])
+            || !object_id::is_full(fields[3])
         {
             return Err(Error::Invalid);
         }
@@ -1197,13 +1195,7 @@ fn parse_hunks(patch: &str) -> Option<Vec<Hunk>> {
         return None;
     }
     let (old, new) = fields[1].split_once("..")?;
-    if old.is_empty()
-        || new.is_empty()
-        || !old
-            .bytes()
-            .chain(new.bytes())
-            .all(|b| b.is_ascii_hexdigit())
-    {
+    if !object_id::is_hex_len(old, 1..) || !object_id::is_hex_len(new, 1..) {
         return None;
     }
     if !(lines[2].starts_with("--- a/") || lines[2].starts_with("--- \"a/"))

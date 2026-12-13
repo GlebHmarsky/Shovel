@@ -539,7 +539,7 @@ impl Dialog {
     /// that branch, a remote-tracking branch creates `branch` tracking it.
     pub(super) fn worktree_for(snapshot: Snapshot, branch: &str, target: &str) -> Self {
         let mut dialog = Self::new(Item::Worktree, snapshot, Some(target));
-        dialog.name = branch.to_owned();
+        branch.clone_into(&mut dialog.name);
         dialog
     }
     pub(super) fn review(snapshot: Snapshot, review: crate::management::Review) -> Self {

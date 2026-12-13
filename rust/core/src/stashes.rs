@@ -4,6 +4,7 @@ use crate::{
     branches::{Progress, Stage},
     git::{self, Commit, Git, Snapshot},
     identity,
+    object_id,
     operation::{Completed, Error, Transcript},
     process::Cancellation,
     working::MutationGate,
@@ -88,9 +89,6 @@ pub struct Inspection {
     pub index: Commit,
     pub untracked: Option<Commit>,
 }
-fn oid(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
 fn matches(list: &List, target: &Target) -> bool {
     target
         .list_stamp
@@ -152,7 +150,7 @@ impl Git {
                 if entries.len() == 1000 {
                     return Err(Error::Code("StashListLimit"));
                 }
-                if !oid(fields[0]) || fields[1] != format!("stash@{{{}}}", entries.len()) {
+                if !object_id::is_full(fields[0]) || fields[1] != format!("stash@{{{}}}", entries.len()) {
                     return Err(Error::Code("GitErrorInvalidOutput"));
                 }
                 let date = fields[3]
@@ -182,7 +180,7 @@ impl Git {
         hash: &str,
         cancel: &Cancellation,
     ) -> Result<Inspection, Error> {
-        if !oid(hash) {
+        if !object_id::is_full(hash) {
             return Err(Error::Code("StashInvalid"));
         }
         if identity::read(&expected.worktree)? != expected.identity {
@@ -351,11 +349,9 @@ impl Git {
         let result = (|| -> Result<Option<&'static str>, Error> {
             let succeeded = log.write(self, root, args)?;
             if let (Action::Apply { target, pop, .. }, Some(selector)) = (action, &selector) {
-                let unmerged =
-                    match self.local_read(root, &["ls-files", "--unmerged", "-z"], &cancel) {
-                        Ok(unmerged) => unmerged,
-                        Err(_) => return Err(Error::Code("StashInspectFailed")),
-                    };
+                let Ok(unmerged) = self.local_read(root, &["ls-files", "--unmerged", "-z"], &cancel) else {
+                    return Err(Error::Code("StashInspectFailed"));
+                };
                 if !succeeded || !unmerged.is_empty() {
                     if !unmerged.is_empty() && unmerged.ends_with('\0') {
                         conflict = Some(ConflictOrigin {

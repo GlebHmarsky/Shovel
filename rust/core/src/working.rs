@@ -278,7 +278,7 @@ fn created_commit(command: &process::Result) -> Option<String> {
         .split(|b| b.is_ascii_whitespace())
         .skip(1)
         .find_map(|word| word.strip_suffix(b"]"))?;
-    (matches!(object.len(), 40 | 64) && object.iter().all(u8::is_ascii_hexdigit))
+    crate::object_id::is_full(object)
         .then(|| String::from_utf8_lossy(object).into_owned())
 }
 /// A Windows mutex must be released by the thread that acquired it.
@@ -1160,7 +1160,7 @@ impl Git {
                 let mut check = args.clone();
                 check.extend(["--check", "--", "-"].map(OsString::from));
                 let mut request = self.request(root, check, Lifetime::Read, 1024 * 1024);
-                request.input = input.clone();
+                request.input.clone_from(&input);
                 let validation_elapsed = started.elapsed();
                 let checked = process::run(&request, &cancel, output.clone())?;
                 if !checked.success() {
@@ -1225,7 +1225,7 @@ impl Git {
                 let mut check = args.clone();
                 check.extend(["--check", "--", "-"].map(OsString::from));
                 let mut request = self.request(root, check, Lifetime::Read, 1024 * 1024);
-                request.input = input.clone();
+                request.input.clone_from(&input);
                 let validation_elapsed = started.elapsed();
                 let checked = process::run(&request, &cancel, output.clone())?;
                 if !checked.success() {
@@ -1318,7 +1318,7 @@ impl Git {
             Action::AmendUnstage { entries, head, base } => {
                 if reviewed.head.as_ref() != Some(head)
                     || !reviewed.operations.is_empty()
-                    || !crate::diff::object_id(base)
+                    || !crate::object_id::is_full(base)
                     || entries.is_empty()
                     || entries.iter().any(|entry| entry.group != Group::Staged)
                 {
