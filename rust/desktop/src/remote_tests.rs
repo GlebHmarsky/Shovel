@@ -444,7 +444,7 @@ fn cache_discards_late_generation_and_preserves_values_on_read_failure() {
                 .unwrap()))
             .is_err()
     );
-    cache.poll(&ctx);
+    cache.poll();
     assert!(cache.value.is_none());
     cache.value = Some(
         f.git
@@ -456,7 +456,7 @@ fn cache_discards_late_generation_and_preserves_values_on_read_failure() {
     cache.start(Arc::new(missing), &snapshot, &ctx, &Default::default());
     let deadline = Instant::now() + Duration::from_secs(60);
     while cache.receiver.is_some() {
-        cache.poll(&ctx);
+        cache.poll();
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(5));
     }

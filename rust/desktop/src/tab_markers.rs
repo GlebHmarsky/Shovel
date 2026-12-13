@@ -143,6 +143,8 @@ pub(super) fn picker(ui: &mut egui::Ui, current: Option<Color>) -> Option<Option
 struct Observation {
     read: Read,
     due: Option<Instant>,
+    /// When it was read.
+    at: Instant,
 }
 
 enum Read {
@@ -260,7 +262,14 @@ impl Controller {
     #[cfg(test)]
     pub(crate) fn observe(&mut self, id: u64, status: Status) {
         let due = Some(Instant::now() + Duration::from_secs(3600));
-        self.observations.insert(id, Observation { read: Read::Marker(status), due });
+        self.observations.insert(id, Observation { read: Read::Marker(status), due, at: Instant::now() });
+    }
+    /// Tab `id`'s last check, made `ago` earlier.
+    #[cfg(test)]
+    pub(crate) fn checked_ago(&mut self, id: u64, ago: Duration) {
+        if let Some(observation) = self.observations.get_mut(&id) {
+            observation.at -= ago;
+        }
     }
     /// The tab's own comparison is newer than the automatic fetch's.
     pub fn compared(&mut self, id: u64) {
@@ -367,6 +376,17 @@ impl Controller {
         }
     }
 
+    /// The window got the focus back. A tab whose repository Windows watches and that was
+    /// checked within `recent` needs no read: its watch reports every change. Any other tab
+    /// is checked again now, as History is.
+    pub fn focused(&mut self, tab: &Tab, recent: Duration) {
+        let watched = tab.view.watch.as_ref().is_some_and(repository_watch::Watch::available);
+        let old = self.observations.get(&tab.id).is_some_and(|observation| observation.at.elapsed() >= recent);
+        if !watched || old {
+            self.invalidate(tab.id);
+        }
+    }
+
     /// Tab `id`'s refs changed outside Shovel, as a fetch from another tool changes them: a
     /// counts-only tab rereads Git's last fetch time now rather than at its watched fallback.
     pub fn refs_changed(&mut self, id: u64) {
@@ -385,10 +405,19 @@ impl Controller {
         }
     }
 
-    pub fn forget(&mut self, id: u64) {
+    /// Tab `id` has no marker color any more: its checks and last known rows go. Its fetch
+    /// time and counts stay for the tab strip.
+    pub fn unmark(&mut self, id: u64) {
         self.observations.remove(&id);
         self.previews.remove(&id);
         self.invalidate(id);
+    }
+
+    /// Tab `id` closed, or another repository answers at its path: nothing it showed stays.
+    pub fn forget(&mut self, id: u64) {
+        self.unmark(id);
+        self.fetch_counts.remove(&id);
+        self.fetched.remove(&id);
     }
 }
 
@@ -410,7 +439,7 @@ impl Workspace {
             self.tab_markers.invalidate(id);
         } else {
             values.remove(&key);
-            self.tab_markers.forget(id);
+            self.tab_markers.unmark(id);
         }
         self.settings.set(KEY, serde_json::Value::Object(values));
         self.preferences_dirty = true;
@@ -507,7 +536,7 @@ impl Workspace {
                         } else {
                             counted(tab).then_some(FETCH_INTERVAL)
                         };
-                        markers.observations.insert(scan.id, Observation { read, due: due.map(|after| now + after) });
+                        markers.observations.insert(scan.id, Observation { read, due: due.map(|after| now + after), at: now });
                     }
                     markers.scan = None;
                 }

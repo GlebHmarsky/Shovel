@@ -115,7 +115,8 @@ impl Cache {
             ctx.request_repaint();
         });
     }
-    pub fn poll(&mut self, ctx: &egui::Context, path: &Path) -> bool {
+    /// Applies a finished read. A read in flight wakes the window itself when it answers.
+    pub fn poll(&mut self, path: &Path) -> bool {
         let mut changed = false;
         if let Some(result) = self.receiver.as_ref().and_then(|r| r.try_recv().ok()) {
             self.receiver = None;
@@ -135,9 +136,6 @@ impl Cache {
                 }
                 Err(error) => self.error = Some(error),
             }
-        }
-        if self.receiver.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         changed
     }
@@ -256,7 +254,7 @@ mod tests {
         cache.start(Arc::new(missing), &snapshot, &ctx, &Default::default());
         let end = Instant::now() + Duration::from_secs(60);
         while cache.pending() {
-            cache.poll(&ctx, &snapshot.worktree);
+            cache.poll(&snapshot.worktree);
             assert!(Instant::now() < end);
             thread::sleep(Duration::from_millis(5));
         }
@@ -277,7 +275,7 @@ mod tests {
                 })
                 .is_err()
         );
-        cache.poll(&ctx, &snapshot.worktree);
+        cache.poll(&snapshot.worktree);
         assert_eq!(cache.value.as_ref().unwrap().branches.len(), 4);
     }
 

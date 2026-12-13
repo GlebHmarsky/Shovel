@@ -329,12 +329,19 @@ fn shutdown_waits_for_tool_handoff_completion() {
         assert_eq!(quiet, (false, false));
     }
     assert_eq!(app.notice.as_deref(), Some(notice.as_str()));
-    // ...and says so once it outlasts the quiet wait.
-    thread::sleep(crate::workspace_lifecycle::QUIET_EXIT_WAIT);
-    app.receive(&ctx);
+    // ...and says so once it outlasts the quiet wait: one frame then, none polling meanwhile.
+    let main = crate::idle_tests::Loop::new(&ctx);
+    let quiet = crate::workspace_lifecycle::QUIET_EXIT_WAIT;
+    let waiting = main.run(&ctx, &mut app, std::time::Instant::now() + quiet + std::time::Duration::from_millis(300));
+    eprintln!("exit waiting {} ms: {} frames", (quiet + std::time::Duration::from_millis(300)).as_millis(), waiting.len());
+    // This frame and the one that shows the wait. The close and this loop's first frame both
+    // ask for that one; egui may deliver the second ask as one more frame. Polling would be
+    // dozens (a 25 ms poll is 24; a busy loop was 183).
+    assert!(waiting.len() <= 3, "frames while waiting: {waiting:?}");
     assert_eq!(shown(&mut app), (true, true));
+    // The handoff's worker ending wakes the window, which then exits.
     release_tx.send(()).unwrap();
-    until(&mut app, &ctx, |app| app.exit_ready);
+    main.until(&ctx, &mut app, |app| app.exit_ready);
     assert!(app.external_tools_opened);
     assert!(app.read_workers.cancel_and_drained());
 }

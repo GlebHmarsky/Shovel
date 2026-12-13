@@ -95,6 +95,10 @@ impl Controller {
         self.cancel();
         self.workers.cancel_and_drained()
     }
+    /// Repaints `ctx` once the check, download or restart preparation has ended.
+    pub fn wake_when_drained(&self, ctx: &egui::Context) {
+        self.workers.wake_when_drained(ctx);
+    }
     pub fn resume(&self) {
         self.workers.resume();
     }

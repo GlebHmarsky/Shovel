@@ -595,6 +595,12 @@ mod tests {
         }
         let (texts, _) = painted(&mut app);
         assert!(!texts.iter().any(|t| ["1", "2", "3"].contains(&t.as_str())), "{texts:?}");
+        // A closed tab forgets its last fetch's counts and time with the rest of its status.
+        app.tab_markers.record_fetch(1, None, Some(std::time::SystemTime::now()));
+        app.close_tab(1, &ctx);
+        let closed = app.retained_tabs.iter().find(|tab| tab.id == 1).unwrap();
+        let summary = app.tab_markers.summary(closed);
+        assert_eq!((summary.counts(), summary.fetched), ((0, 0), None));
     }
 
     /// A tab not shown spins while a command of its repository runs, but only once it has

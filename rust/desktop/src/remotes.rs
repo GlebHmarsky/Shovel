@@ -89,14 +89,12 @@ impl Cache {
             Err(error) => self.error = Some(error),
         }
     }
-    /// True once after a new configuration was published.
-    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+    /// True once after a new configuration was published. A read in flight wakes the window
+    /// itself when it answers.
+    pub fn poll(&mut self) -> bool {
         if let Some(result) = self.receiver.as_ref().and_then(|r| r.try_recv().ok()) {
             self.receiver = None;
             self.publish(result);
-        }
-        if self.receiver.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         std::mem::take(&mut self.published)
     }

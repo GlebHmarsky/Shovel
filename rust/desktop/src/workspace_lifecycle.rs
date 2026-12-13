@@ -11,14 +11,20 @@ fn exit_wait_id() -> egui::Id {
 }
 
 impl Workspace {
-    /// A close waits for background work and checks again shortly. `notice` (a string key)
-    /// says why; `exit_wait_visible` keeps it and the dimming hidden for `QUIET_EXIT_WAIT`.
+    /// A close waits for background work and checks again when the work it waits for wakes
+    /// the window by ending, never on a timer. `notice` (a string key) says why;
+    /// `exit_wait_visible` keeps it and the dimming hidden for `QUIET_EXIT_WAIT`, and one
+    /// repaint then shows them.
     fn wait_before_exit(&mut self, since: Option<Instant>, notice: &str, ctx: &egui::Context) {
         self.pending_exit = true;
         self.notice = Some(strings::text(notice));
         let since = since.unwrap_or_else(Instant::now);
         ctx.data_mut(|data| data.insert_temp(exit_wait_id(), since));
-        ctx.request_repaint_after(Duration::from_millis(25));
+        // A timer may wake a little early; the margin makes that one frame show the wait
+        // instead of asking again for the last microseconds.
+        if let Some(left) = QUIET_EXIT_WAIT.checked_sub(since.elapsed()).filter(|left| !left.is_zero()) {
+            ctx.request_repaint_after(left + Duration::from_millis(10));
+        }
     }
 
     /// Whether a pending exit shows: its notice, a dimmed and disabled window. False during
@@ -86,14 +92,20 @@ impl Workspace {
             return false;
         }
         if !self.auto_fetch.drained() || !work.is_empty() {
+            // Only automatic fetches are left: each sends its result with a repaint, then
+            // leaves the scheduler, which wakes the window once none is left.
+            let wake = ctx.clone();
+            self.scheduler.wake_when_idle(move || wake.request_repaint());
             self.wait_before_exit(waiting_since, "RustShutdownBackground", ctx);
             return false;
         }
         if !self.updater.stop_and_drained() {
+            self.updater.wake_when_drained(ctx);
             self.wait_before_exit(waiting_since, "RustShutdownUpdates", ctx);
             return false;
         }
         if !self.read_workers.cancel_and_drained() {
+            self.read_workers.wake_when_drained(ctx);
             self.wait_before_exit(waiting_since, "RustShutdownReads", ctx);
             return false;
         }
@@ -154,7 +166,11 @@ impl Workspace {
         if self.exit_ready {
             return;
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // Only a close Windows asked for this frame needs cancelling. A pending exit retries
+        // this every frame it is woken, and each viewport command asks for another frame.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         if self.closing || self.confirm_exit_without_save {
             return;
         }

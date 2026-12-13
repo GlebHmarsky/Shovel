@@ -1,5 +1,13 @@
 # Changelog
 
+## Rust 0.95.2 - 2026-12-13
+
+- Closing Shovel while work finishes no longer spins the processor: the window used to repaint back to back for as long as the wait lasted, and now draws about three frames.
+- Shovel no longer repaints 20 times a second while the sidebar, remotes or ahead/behind counts load, or after a Pull or Sync in a closed tab; each wait ends when its work does.
+- Switching back to Shovel no longer rechecks every tab: a tab whose repository is watched and was read in the last 30 seconds is left alone.
+- Git LFS checks of several open repositories no longer stop after the first one or two for an hour.
+- A closed tab forgets its last fetch time and counts.
+
 ## Rust 0.95.1 - 2026-12-12
 
 - Long diffs stay smooth while the pointer moves over them: a 20,000-line diff draws a frame in about 0.1 ms instead of 0.8–1.5 ms.

@@ -272,11 +272,16 @@ fn interrupted_restart_preflight_restores_the_verified_update_and_workspace() {
     assert!(!app.closing && !app.pending_exit && !app.exit_ready && !app.updater.exit_ready());
 }
 
+/// The restart waits for an accepted command without asking for frames meanwhile; the
+/// command ending, on its own thread, wakes the window to close.
 #[test]
 fn updater_handoff_waits_for_accepted_work_before_requesting_native_close() {
     use shovel_core::scheduler::Lane;
+    use std::time::{Duration, Instant};
     let ctx = egui::Context::default();
     let mut app = crate::workspace_interaction_tests::workspace();
+    let main = crate::idle_tests::Loop::new(&ctx);
+    main.settle(&ctx, &mut app, Duration::from_secs(5));
     app.closing = true;
     app.updater.restart_requested = true;
     let (request, _) = app.scheduler.reserve(
@@ -290,12 +295,16 @@ fn updater_handoff_waits_for_accepted_work_before_requesting_native_close() {
         .tx
         .send(Event::Applied(Ok(tempfile::tempfile().unwrap())))
         .unwrap();
-    app.receive(&ctx);
+    // The worker that sent it wakes the window.
+    main.input(vec![]);
+    let waiting = main.run(&ctx, &mut app, Instant::now() + Duration::from_millis(500));
+    eprintln!("restart waiting 500 ms: {} frames", waiting.len());
     assert!(app.updater.exit_ready());
     assert!(!app.exit_ready);
-    assert!(app.scheduler.remove_waiting(request));
-    app.receive(&ctx);
-    assert!(app.exit_ready);
+    assert_eq!(waiting.len(), 1, "frames while waiting: {waiting:?}");
+    let scheduler = app.scheduler.clone();
+    std::thread::spawn(move || assert!(scheduler.remove_waiting(request))).join().unwrap();
+    main.until(&ctx, &mut app, |app| app.exit_ready);
 }
 
 #[test]

@@ -120,13 +120,15 @@ impl eframe::App for Workspace {
             i.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(true)))
         });
         if focused {
+            // A watched repository read lately is current: its watch reports every change.
+            let recent = std::time::Duration::from_secs(30);
             for tab in &self.tabs {
-                self.tab_markers.invalidate(tab.id);
+                self.tab_markers.focused(tab, recent);
             }
             if self.tabs.get(self.selected).is_some_and(|tab| {
                 tab.view
                     .validated
-                    .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(30))
+                    .is_none_or(|at| at.elapsed() >= recent)
                     || tab.view.watch.as_ref().is_none_or(|watch| !watch.available())
             }) {
                 self.activate_history(self.selected, &ctx);

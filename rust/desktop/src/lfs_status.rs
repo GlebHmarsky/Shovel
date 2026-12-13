@@ -48,6 +48,8 @@ pub(crate) struct Controller {
     due: Vec<PathBuf>,
     /// When open repositories were last looked over.
     scanned: Option<Instant>,
+    /// A check ended: the next look over is owed even if nothing else repaints meanwhile.
+    rescan: bool,
     started: Instant,
     pub(crate) grace: Duration,
     /// Checks started since Shovel started.
@@ -64,6 +66,7 @@ impl Default for Controller {
             attempted: HashMap::new(),
             due: Vec::new(),
             scanned: None,
+            rescan: false,
             started: Instant::now(),
             grace: STARTUP_GRACE,
             checks: 0,
@@ -139,12 +142,16 @@ impl Controller {
         // Candidates are looked over about once a second, or at once when one is due. After
         // a check ends, the next repository's starts a second later even if nothing else
         // repaints meanwhile; otherwise nothing repaints for this.
+        self.rescan |= finished;
         if let Some(waited) = self.scanned.map(|at| at.elapsed()).filter(|waited| self.due.is_empty() && *waited < SCAN) {
-            if finished {
-                ctx.request_repaint_after(SCAN - waited);
+            // Asked again until the look over runs: a timer can wake a little early, and a
+            // single ask would then leave the next repository unchecked for an hour.
+            if self.rescan {
+                ctx.request_repaint_after(SCAN - waited + Duration::from_millis(10));
             }
             return changed;
         }
+        self.rescan = false;
         self.scanned = Some(Instant::now());
         let active = scheduler.active_records();
         let repositories: Vec<_> = repositories.into_iter().collect();

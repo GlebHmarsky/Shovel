@@ -250,11 +250,16 @@ impl Counter {
                 }
             }
         }
-        if self.busy {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        }
-        if let Some(since) = self.settling {
-            ctx.request_repaint_after(SETTLE_LIMIT.saturating_sub(since.elapsed()));
+        // A read in flight wakes the window itself when it answers (`start`, `refresh`).
+        // The Sync button's running look ends at `SETTLE_LIMIT` also when no comparison comes,
+        // as for a closed tab: one repaint then, none after.
+        if let Some(left) = self
+            .settling
+            .and_then(|since| SETTLE_LIMIT.checked_sub(since.elapsed()))
+            .filter(|left| !left.is_zero())
+        {
+            // A timer may wake a little early: the margin lets that one frame end the look.
+            ctx.request_repaint_after(left + Duration::from_millis(10));
         }
         fresh
     }
@@ -566,6 +571,31 @@ mod tests {
         }
         assert!(counter.display().ahead.is_none());
         assert!(!counter.is_incoming(&incoming));
+    }
+    /// A Pull, Push or Sync that ended in a tab whose comparison never comes (a closed tab)
+    /// keeps the running look for `SETTLE_LIMIT`, with one repaint to end it, and no frames after.
+    #[test]
+    fn a_settle_without_a_comparison_stops_asking_for_frames() {
+        let ctx = egui::Context::default();
+        let mut counter = Counter::default();
+        let delay = |counter: &mut Counter| {
+            let output = ctx.run_ui(Default::default(), |ui| {
+                counter.poll(ui.ctx());
+            });
+            let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            output.drop_without_applying_deltas();
+            delay
+        };
+        // A new context asks for a few frames of its own first.
+        let idle: Vec<_> = (0..4).map(|_| delay(&mut counter)).collect();
+        assert_eq!(idle.last(), Some(&Duration::MAX), "an idle counter asks for no frames: {idle:?}");
+        counter.settle();
+        assert!(counter.display().settling);
+        let settling = delay(&mut counter);
+        assert!((Duration::from_secs(2)..=SETTLE_LIMIT + Duration::from_millis(10)).contains(&settling), "{settling:?}");
+        counter.settling = Some(Instant::now() - SETTLE_LIMIT);
+        assert!(!counter.display().settling);
+        assert_eq!(delay(&mut counter), Duration::MAX);
     }
     #[test]
     fn stale_values_remain_labeled_and_obsolete_completions_cannot_replace_new_counts() {

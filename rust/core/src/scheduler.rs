@@ -76,8 +76,13 @@ struct State {
     waiting: VecDeque<Work>,
     running: BTreeMap<u64, Record>,
     completed: VecDeque<Record>,
+    /// Called once when no accepted work is left ([`Scheduler::wake_when_idle`]).
+    idle: Option<Worker>,
 }
 impl State {
+    fn is_idle(&self) -> bool {
+        self.waiting.is_empty() && self.running.is_empty()
+    }
     fn active(&self) -> impl Iterator<Item = &Record> {
         self.running
             .values()
@@ -103,6 +108,7 @@ impl Default for Scheduler {
                 waiting: VecDeque::new(),
                 running: BTreeMap::new(),
                 completed: VecDeque::new(),
+                idle: None,
             })),
             handoffs: Handoffs::default(),
         }
@@ -305,8 +311,25 @@ impl Scheduler {
             .any(|record| !record.is_automatic_fetch())
     }
     pub fn has_accepted_work(&self) -> bool {
-        let state = self.state.lock().unwrap();
-        !state.waiting.is_empty() || !state.running.is_empty()
+        !self.state.lock().unwrap().is_idle()
+    }
+    /// Calls `wake` once no accepted work waits or runs: at once when none does, otherwise on
+    /// the thread that ends the last of it. A view waiting for that (an exit) needs no timer.
+    /// A later call replaces a `wake` not called yet.
+    pub fn wake_when_idle(&self, wake: impl FnOnce() + Send + 'static) {
+        let wake: Worker = Box::new(wake);
+        let now = {
+            let mut state = self.state.lock().unwrap();
+            if state.is_idle() {
+                Some(wake)
+            } else {
+                state.idle = Some(wake);
+                None
+            }
+        };
+        if let Some(wake) = now {
+            wake();
+        }
     }
     pub fn remove_waiting(&self, id: u64) -> bool {
         let work = {
@@ -359,6 +382,7 @@ impl Scheduler {
         self.dispatch_using(|worker| thread::Builder::new().spawn(worker).map(drop));
     }
 
+    /// Starts the work that may run; every change that ends work comes through here.
     fn dispatch_using(&self, mut start: impl FnMut(Worker) -> std::io::Result<()>) {
         loop {
             let mut rejected = false;
@@ -366,8 +390,16 @@ impl Scheduler {
                 rejected |= !self.start_worker(work, &mut start);
             }
             if !rejected {
-                return;
+                break;
             }
+        }
+        let wake = {
+            let mut state = self.state.lock().unwrap();
+            if state.is_idle() { state.idle.take() } else { None }
+        };
+        if let Some(wake) = wake {
+            // A waiting view's wake must not stop the scheduler's own worker.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(wake));
         }
     }
 

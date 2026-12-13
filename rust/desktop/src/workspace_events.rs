@@ -588,7 +588,9 @@ impl Workspace {
         if self.updater.exit_ready() {
             if self.scheduler.has_accepted_work() {
                 self.notice = Some(strings::text("AppCommandRunningClose"));
-                ctx.request_repaint_after(std::time::Duration::from_millis(25));
+                // The last accepted command to end wakes the window to restart.
+                let wake = ctx.clone();
+                self.scheduler.wake_when_idle(move || wake.request_repaint());
             } else {
                 self.exit_ready = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -684,9 +686,9 @@ impl Workspace {
             if Some(tab.id) == protected_owner {
                 continue;
             }
-            let remote_changed = tab.remotes.poll(ctx);
+            let remote_changed = tab.remotes.poll();
             avatar_sources_changed |= remote_changed;
-            let sidebar_changed = tab.sidebar.poll(ctx, &tab.path);
+            let sidebar_changed = tab.sidebar.poll(&tab.path);
             if remote_changed || sidebar_changed {
                 tab.estimate_cache();
             }

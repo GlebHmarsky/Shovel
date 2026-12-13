@@ -42,6 +42,40 @@ fn interrupted_initialization_finishes_queued_push_after_tab_closure_and_allows_
     assert!(command(&git, &snapshot.worktree.join("remote.git"), &["for-each-ref", "refs/heads"]).is_empty());
 }
 
+/// A first read that fails ends the request waiting on it, so nothing asks to read the
+/// repository again: the failure stays shown until something changes.
+#[test]
+fn a_failed_first_read_ends_its_waiting_request_and_reads_no_more() {
+    let (_temp, git, snapshot) = fixture();
+    let ctx = egui::Context::default();
+    let (started, fail) = crate::history_cache::tests::hold_failed_read(snapshot.worktree.clone());
+    let mut app = workspace();
+    app.tabs.clear();
+    app.selected = 0;
+    app.git = Some(git.clone());
+    app.settings.set("AutoFetchEnabled", serde_json::json!(false));
+    app.open(snapshot.worktree.clone(), &ctx);
+    started.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    app.operations.defer_network(Kind::Push, &snapshot.worktree, &app.settings, &app.scheduler, &ctx);
+    let request = app.operations.pending[0].request;
+    let reads = app.read_workers.started();
+    fail.send(()).unwrap();
+    wait(|| {
+        app.receive(&ctx);
+        !app.tabs[0].loading
+    });
+    for _ in 0..20 {
+        app.receive(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    eprintln!("reads after the failure: {}", app.read_workers.started() - reads);
+    assert_eq!(app.read_workers.started(), reads, "the waiting request read the repository again");
+    assert!(app.tabs[0].history.is_none() && app.tabs[0].error.is_some());
+    assert!(app.operations.pending.is_empty() && !app.scheduler.has_accepted_work());
+    let record = app.scheduler.records().into_iter().find(|record| record.id == request).unwrap();
+    assert_eq!(record.outcome, Some(Outcome::Failed));
+}
+
 #[test]
 #[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
 fn lost_worker_result_finishes_its_activity_and_requests_a_fresh_read() {
