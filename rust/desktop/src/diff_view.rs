@@ -277,7 +277,7 @@ impl Grid<'_> {
         }
         let i = line_at(self.pairs, row, side).filter(|i| changed_kind(self.lines[*i].kind))?;
         let cell = if side == Some(true) { self.left + self.half + self.gap } else { self.left };
-        // `line_style` puts "old new ± " (unified) or "number ± " (one side) before the text.
+        // `line_label` puts "old new ± " (unified) or "number ± " (one side) before the text.
         let chars = if side.is_some() { self.digits + 3 } else { 2 * self.digits + 4 };
         (pos.x >= cell && pos.x < cell + TEXT_INSET + chars as f32 * self.advance).then_some(i)
     }
@@ -286,8 +286,8 @@ impl Grid<'_> {
         let column = line_at(self.pairs, row, side).map_or(0, |i| {
             let line = &self.lines[i];
             let cell = if self.pairs.is_some_and(|pairs| pairs[row].shared) { None } else { side };
-            let (label, _, _) = line_style(ui, line, cell, self.digits);
-            let prefix = label.chars().count() - line.text.chars().count();
+            let label = line_label(line, cell, self.digits);
+            let prefix = label.len() - line.text.len();
             let galley = ui.painter().layout_no_wrap(label, egui::FontId::monospace(self.font), Color32::PLACEHOLDER);
             let left = if cell == Some(true) { self.left + self.half + self.gap } else { self.left } + TEXT_INSET;
             galley.cursor_from_pos(egui::vec2(x - left, 0.)).index.0.saturating_sub(prefix).min(line.text.chars().count())
@@ -616,6 +616,8 @@ impl View {
         let paired = pairs.is_some();
         // show_rows strides by the item spacing it finds here; it is restored after.
         let row_spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, spacing.y);
+        // Looked up once for every row of the frame.
+        let palette = crate::workspace_style::Palette::current(ui);
         scroll.show_rows(ui, height, rows, |ui, range| {
             self.navigation.visible = range.clone();
             let clip = ui.clip_rect();
@@ -659,7 +661,7 @@ impl View {
                         let picked = picks
                             .filter(|text| side.is_none() || text.side == side)
                             .and_then(|text| text.columns(index, line.text.chars().count()));
-                        row(ui, line, side, font, height, width, digits, mark, picked);
+                        row(ui, line, side, font, height, width, digits, mark, picked, &palette);
                     };
                     let Some(pair) = pairs.map(|pairs| &pairs[index]) else {
                         line_row(ui, index, None, full);
@@ -1170,9 +1172,10 @@ fn row(
     digits: usize,
     mark: Option<Mark>,
     picked: Option<(usize, usize, bool)>,
+    palette: &crate::workspace_style::Palette,
 ) -> egui::Response {
-    let (label, mut color, mut fill) = line_style(ui, line, side, digits);
-    let palette = crate::workspace_style::Palette::current(ui);
+    let (mut color, mut fill) = line_colors(palette, line.kind);
+    let label = line_label(line, side, digits);
     let selected = mark.is_some_and(|mark| mark.selected);
     if selected && palette.high_contrast {
         // The +/- marker stays, so the change kind never depends on color alone.
@@ -1181,7 +1184,7 @@ fn row(
         // A deeper shade of the line's own color and an accent bar: the change kind stays readable.
         fill = fill.lerp_to_gamma(color, 0.2);
     }
-    let prefix = label.chars().count() - line.text.chars().count();
+    let prefix = label.len() - line.text.len();
     let galley = ui.painter().layout_no_wrap(label, egui::FontId::monospace(font), color);
     let width = if side.is_none() { width.max(galley.size().x + 8.) } else { width };
     // The diff's surface takes presses and drags; the line cursor's holder takes keyboard focus.
@@ -1221,35 +1224,44 @@ fn row(
     response
 }
 
-fn line_style(
-    ui: &egui::Ui,
-    line: &Line,
-    side: Option<bool>,
-    digits: usize,
-) -> (String, Color32, Color32) {
-    let p = crate::workspace_style::Palette::current(ui);
-    let (color, fill) = match line.kind {
+/// The text and fill colors of a line of `kind`.
+fn line_colors(p: &crate::workspace_style::Palette, kind: LineKind) -> (Color32, Color32) {
+    match kind {
         LineKind::Added => (p.diff_added_text, p.diff_added_background),
         LineKind::Removed => (p.diff_removed_text, p.diff_removed_background),
         LineKind::Hunk => (p.muted, p.raised),
         _ => (p.text, Color32::TRANSPARENT),
-    };
-    let old = line.old.map(|n| n.to_string()).unwrap_or_default();
-    let new = line.new.map(|n| n.to_string()).unwrap_or_default();
+    }
+}
+
+/// A line as its row shows it: "old new ± text" (unified) or "number ± text" (one side), the
+/// numbers padded to `digits`. Every drawn row builds one each frame, in one allocation; the
+/// part before the text is ASCII, so its length in bytes is its length in characters.
+fn line_label(line: &Line, side: Option<bool>, digits: usize) -> String {
+    use std::fmt::Write as _;
     let marker = match line.kind {
         LineKind::Added => '+',
         LineKind::Removed => '-',
         _ => ' ',
     };
-    let label = match side {
-        None => format!("{old:<digits$} {new:<digits$} {marker} {}", line.text),
-        Some(new_side) => format!(
-            "{:<digits$} {marker} {}",
-            if new_side { new } else { old },
-            line.text
-        ),
+    let mut label = String::with_capacity(2 * digits + 6 + line.text.len());
+    let mut number = |number: Option<u32>| {
+        let _ = match number {
+            Some(number) => write!(label, "{number:<digits$} "),
+            None => write!(label, "{:digits$} ", ""),
+        };
     };
-    (label, color, fill)
+    match side {
+        None => {
+            number(line.old);
+            number(line.new);
+        }
+        Some(new_side) => number(if new_side { line.new } else { line.old }),
+    }
+    label.push(marker);
+    label.push(' ');
+    label.push_str(&line.text);
+    label
 }
 
 /// A local example painted with the same line numbers, markers and colors as a real patch.
@@ -1279,7 +1291,8 @@ pub(super) fn settings_preview(ui: &mut egui::Ui, paired: bool, font: f32) {
                     // Rows touch, as in a real diff.
                     ui.spacing_mut().item_spacing = egui::vec2(4., 0.);
                     let cell = |ui: &mut egui::Ui, line: &Line, side, width| {
-                        let (label, color, fill) = line_style(ui, line, side, 1);
+                        let (color, fill) = line_colors(&p, line.kind);
+                        let label = line_label(line, side, 1);
                         let label = RichText::new(label).monospace().size(font).color(color);
                         egui::Frame::new().fill(fill).show(ui, |ui| {
                             ui.set_min_width(width);
@@ -1321,6 +1334,16 @@ pub(super) fn settings_preview(ui: &mut egui::Ui, paired: bool, font: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn line_labels_pad_their_numbers_and_keep_an_ascii_prefix() {
+        let lines = shovel_core::diff::parse_lines("@@ -9,2 +9,3 @@\n context\n-old\n+néw\n").unwrap();
+        let labels: Vec<_> = lines.iter().map(|line| line_label(line, None, 3)).collect();
+        assert_eq!(labels[1..4], ["9   9     context", "10      - old", "    10  + néw"]);
+        assert_eq!(line_label(&lines[3], Some(true), 2), "10 + néw");
+        assert_eq!(line_label(&lines[3], Some(false), 2), "   + néw");
+        let label = line_label(&lines[3], None, 3);
+        assert_eq!(label.len() - lines[3].text.len(), label.chars().count() - lines[3].text.chars().count());
+    }
     #[test]
     fn navigation_starts_from_the_visible_rows_and_stops_at_the_ends() {
         let hunks = [4, 40, 90];

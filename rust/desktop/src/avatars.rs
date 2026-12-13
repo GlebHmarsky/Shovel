@@ -10,7 +10,9 @@ use shovel_core::{
     settings::{AvatarPreferences, AvatarProvider, avatar_website},
 };
 use std::{
+    borrow::{Borrow, Cow},
     collections::HashMap,
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -21,6 +23,54 @@ use url::Url;
 struct Key {
     source: Source,
     author: String,
+}
+
+/// A [`Key`] by reference, so History can look a row's picture up every frame without
+/// copying its source or author. Hashes and compares as the derived [`Key`] does.
+trait KeyView {
+    fn parts(&self) -> (&Source, &str);
+}
+impl KeyView for Key {
+    fn parts(&self) -> (&Source, &str) {
+        (&self.source, &self.author)
+    }
+}
+impl KeyView for (&Source, &str) {
+    fn parts(&self) -> (&Source, &str) {
+        (self.0, self.1)
+    }
+}
+impl<'a> Borrow<dyn KeyView + 'a> for Key {
+    fn borrow(&self) -> &(dyn KeyView + 'a) {
+        self
+    }
+}
+impl Hash for dyn KeyView + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let (source, author) = self.parts();
+        source.hash(state);
+        author.hash(state);
+    }
+}
+impl PartialEq for dyn KeyView + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+impl Eq for dyn KeyView + '_ {}
+
+static GRAVATAR: Source = Source::Gravatar;
+
+/// The author part of a picture's key: the email in lower case, else the commit. Most
+/// emails are already lower-case ASCII and are borrowed as written.
+fn author_key<'a>(email: &'a str, hash: &'a str) -> Cow<'a, str> {
+    if email.is_empty() {
+        Cow::Borrowed(hash)
+    } else if email.is_ascii() && !email.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Borrowed(email)
+    } else {
+        Cow::Owned(email.to_lowercase())
+    }
 }
 
 struct Cached {
@@ -169,25 +219,24 @@ impl Session {
         load: impl FnOnce(&Request, &Cancellation) -> Option<ColorImage> + Send + 'static,
     ) -> Option<TextureHandle> {
         let mut state = self.state.lock().unwrap();
+        // Every History row asks every frame: a cached answer is found by reference.
+        let email = commit.email.trim();
+        let author = author_key(email, &commit.hash);
         let source = match state.prefs.provider {
-            AvatarProvider::Repository => state.sources.get(worktree)?.clone(),
-            AvatarProvider::Gravatar if !commit.email.trim().is_empty() => Source::Gravatar,
+            AvatarProvider::Repository => state.sources.get(worktree)?,
+            AvatarProvider::Gravatar if !email.is_empty() => &GRAVATAR,
             _ => return None,
         };
-        let email = commit.email.trim();
-        let key = Key {
-            source: source.clone(),
-            author: if email.is_empty() {
-                commit.hash.clone()
-            } else {
-                email.to_lowercase()
-            },
-        };
-        if let Some(item) = state.cache.get(&key)
+        if let Some(item) = state.cache.get(&(source, author.as_ref()) as &dyn KeyView)
             && item.created.elapsed() < Duration::from_secs(3600)
         {
             return item.image.clone();
         }
+        let key = Key {
+            source: source.clone(),
+            author: author.into_owned(),
+        };
+        let source = key.source.clone();
         let id = (state.generation, key);
         let viewport = ctx.viewport_id();
         let seen = (

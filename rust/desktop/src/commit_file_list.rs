@@ -2,6 +2,44 @@ use super::*;
 use file_rows::{Look, ROW_HEIGHT, Staging};
 use file_tree::{Pane, PaneModel, Row, ViewMode};
 use crate::workspace_style::RowState;
+use std::{borrow::Borrow, cmp::Ordering, ops::Bound};
+
+/// A Local Changes selection key, `(group, path)`, by reference: rows look themselves up in
+/// the selection every frame without copying their path. Orders as the owned tuple does.
+pub(super) trait SelectionKey {
+    fn parts(&self) -> (Group, &str);
+}
+impl SelectionKey for (Group, String) {
+    fn parts(&self) -> (Group, &str) {
+        (self.0, &self.1)
+    }
+}
+impl SelectionKey for (Group, &str) {
+    fn parts(&self) -> (Group, &str) {
+        *self
+    }
+}
+impl<'a> Borrow<dyn SelectionKey + 'a> for (Group, String) {
+    fn borrow(&self) -> &(dyn SelectionKey + 'a) {
+        self
+    }
+}
+impl PartialEq for dyn SelectionKey + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+impl Eq for dyn SelectionKey + '_ {}
+impl PartialOrd for dyn SelectionKey + '_ {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for dyn SelectionKey + '_ {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.parts().cmp(&other.parts())
+    }
+}
 
 /// A pane's files straight from the snapshot, for Stage All and Unstage All. Conflicts and
 /// unstaged files share the Unstaged pane; untracked files sort into it by path.
@@ -326,11 +364,12 @@ impl Editor {
     /// Whether a row is selected: a file when its key is, a folder when all its files are.
     fn row_selected(&self, (rows, model): (&file_filter::Rows, &PaneModel), row: Row) -> bool {
         let entries = rows.entries();
-        let key = |entry: usize| (entries[entry].group, entries[entry].path.clone());
+        // Every drawn row asks every frame: its key is borrowed, never copied.
+        let selected = |entry: usize| {
+            self.selection.contains(&(entries[entry].group, entries[entry].path.as_str()) as &dyn SelectionKey)
+        };
         match row {
-            Row::File { entry, partner, .. } => {
-                self.selection.contains(&key(entry)) || partner.is_some_and(|p| self.selection.contains(&key(p)))
-            }
+            Row::File { entry, partner, .. } => selected(entry) || partner.is_some_and(selected),
             Row::Folder { folder, .. } => {
                 let members = model.members(folder);
                 let prefix = format!("{}/", model.folders[folder].path);
@@ -340,8 +379,9 @@ impl Editor {
                     _ => &[Group::Unstaged, Group::Untracked][..],
                 };
                 let selected = groups.iter().map(|&group| {
+                    let start: &dyn SelectionKey = &(group, prefix.as_str());
                     self.selection
-                        .range((group, prefix.clone())..)
+                        .range::<dyn SelectionKey, _>((Bound::Included(start), Bound::Unbounded))
                         .take_while(|(g, path)| *g == group && path.starts_with(&prefix))
                         .count()
                 }).sum::<usize>();
@@ -544,5 +584,32 @@ impl Editor {
             move_anchor,
             stage: false,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_selection_keys_find_and_range_as_owned_keys_do() {
+        let owned = |group, path: &str| (group, path.to_owned());
+        let selection = BTreeSet::from([
+            owned(Group::Unstaged, "dir/a.txt"),
+            owned(Group::Unstaged, "dir/sub/b.txt"),
+            owned(Group::Unstaged, "dir-x.txt"),
+            owned(Group::Untracked, "dir/c.txt"),
+        ]);
+        let key = |group, path| (group, path);
+        for (group, path) in [(Group::Unstaged, "dir/a.txt"), (Group::Untracked, "dir/c.txt"), (Group::Untracked, "dir/a.txt"), (Group::Unstaged, "dir")] {
+            assert_eq!(selection.contains(&key(group, path) as &dyn SelectionKey), selection.contains(&owned(group, path)), "{path}");
+        }
+        let start: &dyn SelectionKey = &(Group::Unstaged, "dir/");
+        let under: Vec<_> = selection
+            .range::<dyn SelectionKey, _>((Bound::Included(start), Bound::Unbounded))
+            .take_while(|(group, path)| *group == Group::Unstaged && path.starts_with("dir/"))
+            .map(|(_, path)| path.as_str())
+            .collect();
+        assert_eq!(under, ["dir/a.txt", "dir/sub/b.txt"]);
     }
 }

@@ -245,3 +245,49 @@ fn a_background_read_in_flight_paints_nothing_until_it_answers() {
     assert!(tab.sidebar.value.is_some() && tab.sidebar.error.is_none());
     assert!(tab.remotes.value.is_some() && tab.remotes.error.is_none());
 }
+
+/// Git processes the workspace starts to open a repository, select a commit and fetch from a
+/// local remote, each counted until it settles (nothing due within 5 s, so the LFS look 20 s
+/// later is left out). Prints `GIT-STARTS` lines; compare them between releases.
+#[test]
+#[ignore = "measurement: counts every Git process the process starts; run alone with --nocapture"]
+fn measure_git_starts_per_action() {
+    let fixture = RepositoryFixture::from("git-starts", |fixture, dir| {
+        for subject in ["second", "third"] {
+            std::fs::write(fixture.root.join("file"), subject).unwrap();
+            fixture.command(&["-c", "commit.gpgsign=false", "commit", "-am", subject]);
+        }
+        let remote = dir.join("remote.git");
+        fixture.command(&["clone", "--bare", ".", remote.to_str().unwrap()]);
+        fixture.command(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        fixture.command(&["fetch", "origin"]);
+    });
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = fixture.workspace();
+    app.settings.set("CheckUpdatesPeriodically", serde_json::json!(false));
+    let main = Loop::new(&ctx);
+    let far = Duration::from_secs(5);
+    let mut lines = vec![];
+    let before = shovel_core::process::started();
+    app.open(fixture.root.clone(), &ctx);
+    until(&mut app, &ctx, |app| app.tabs[app.selected].history.is_some());
+    main.settle(&ctx, &mut app, far);
+    lines.push(format!("GIT-STARTS open repository: {}", shovel_core::process::started() - before));
+    let before = shovel_core::process::started();
+    let second = app.tabs[0].rows.as_ref().unwrap().hash(1);
+    assert!(second.is_some() && app.tabs[0].selected != second);
+    app.tabs[0].selected = second;
+    main.wake.request(Instant::now());
+    main.settle(&ctx, &mut app, far);
+    lines.push(format!("GIT-STARTS select commit: {}", shovel_core::process::started() - before));
+    let before = shovel_core::process::started();
+    let snapshot = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
+    let git = app.git.clone().unwrap();
+    assert!(app.operations.fetch_remote("origin", &snapshot, git, &app.scheduler, &ctx).is_some());
+    main.wake.request(Instant::now());
+    until(&mut app, &ctx, |app| !app.scheduler.has_accepted_work());
+    main.settle(&ctx, &mut app, far);
+    lines.push(format!("GIT-STARTS fetch: {}", shovel_core::process::started() - before));
+    println!("{}", lines.join("\n"));
+}

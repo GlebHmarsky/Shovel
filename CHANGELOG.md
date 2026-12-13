@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 0.96.3 - 2026-12-13
+
+- History, the sidebar, Local Changes and long diffs do less work per frame: author pictures, branch and tag labels, sidebar sections and diff colours are no longer recomputed for every row on every frame (a 22,000-commit History frame takes about 1.4 ms instead of 1.5 ms).
+
 ## Rust 0.96.2 - 2026-12-13
 
 - An interactive rebase plan refused before Git starts (the branch moved, local changes appeared) reopens the editor with your typed messages and the reason, instead of losing them.

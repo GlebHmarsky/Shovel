@@ -344,3 +344,21 @@ fn history_settings_apply_author_pictures_only_after_a_successful_save() {
         AvatarProvider::Gravatar
     );
 }
+
+#[test]
+fn picture_keys_borrow_lower_case_emails_and_find_the_same_entry_as_an_owned_key() {
+    use std::hash::BuildHasher;
+    let hash = "c".repeat(40);
+    assert!(matches!(author_key("dev@example.test", &hash), Cow::Borrowed("dev@example.test")));
+    assert_eq!(author_key("Dev@Example.TEST", &hash), "dev@example.test");
+    assert_eq!(author_key("ÄDA@example.test", &hash), "äda@example.test");
+    assert!(matches!(author_key("", &hash), Cow::Borrowed(h) if h == hash));
+    let source = Source::GitHub("team/repository".into());
+    let key = Key { source: source.clone(), author: "dev@example.test".into() };
+    let view: &dyn KeyView = &(&source, "dev@example.test");
+    let hasher = std::collections::hash_map::RandomState::new();
+    assert_eq!(hasher.hash_one(&key), hasher.hash_one(view));
+    let cache = HashMap::from([(key, 1)]);
+    assert_eq!(cache.get(view), Some(&1));
+    assert_eq!(cache.get(&(&GRAVATAR, "dev@example.test") as &dyn KeyView), None);
+}

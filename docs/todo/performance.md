@@ -10,6 +10,17 @@ Reference: Fork shows first history rows in about 0.4 s. Measure with `scripts/M
 - [ ] **P2** (owner, later) Compare the LFS stash timing with a pre-0.83.1 build, built from its tag in a throwaway folder and never installed. The owner wants this done later in a planned way, not ad hoc.
 - [ ] (owner: real repository) **P2** Test on the owner's real asset repository (read-only, with the owner's agreement).
 
+## Frame costs
+
+Measured with the slow-tier frame-time tests (release, `--features slow-tests -- --nocapture`), ui median/p95. Git starts per action: the ignored `measure_git_starts_per_action` and `measure_git_starts_to_stage_and_commit` tests.
+
+- [x] (0.96.3) Per-row allocations: author picture lookup, ref chips laid out twice, sidebar section paths normalised per section, Local Changes selection lookups, diff palette and labels, avatar font family and initials. 22,210 commits 1.5/1.7 → 1.4/1.6 ms; 20k-line diff 0.08–0.10 → 0.06–0.09 ms; refs and the 10,000-file commit unchanged (1.1, 0.5 ms).
+- Git starts (0.96.3, local fixture): open repository 14, select commit 4, fetch 8; open Local Changes 10, select and stage one file 14, commit 13.
+- [ ] **P2** Toolbar: about 0.38 ms of every workspace frame (profiled, 22k-commit fixture), the largest single part. Find what it rebuilds each frame; done when under 0.1 ms.
+- [ ] **P2** Sidebar: 0.75 ms over the 22k-commit fixture (100 branches, Branches open), 0.3 ms over 5,000 refs. Done when under 0.2 ms.
+- [ ] **P3** History rows: about 11 µs each (30 rows, 0.33 ms): avatar 2.4 µs (picture session clone and lock, `ctx.fonts` per avatar), hash, author and subject layouts. Cache per-row galleys by commit and width.
+- [ ] **P3** Staging one file starts 14 Git processes (row click, stage, follow-up reads); look for reads that repeat.
+
 ## Continuous History
 
 Shipped 0.70.0; jump-ahead reads and whole-hash lanes in 0.73.0. A jump far past the stream reads up to 256 rows ahead (`git log --skip`) when that beats the stream: about 0.5 s instead of 9 s to the end of a 1M-commit repository with a commit-graph file; without one, Git walks everything first, so a jump to the middle gains little.

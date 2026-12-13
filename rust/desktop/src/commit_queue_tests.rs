@@ -307,6 +307,39 @@ fn hold_index(h: &Harness) -> HookRelease {
     HookRelease(h.editor.path.join(".git/queue-release"))
 }
 
+/// Git processes Local Changes starts to open, stage a file and commit it, each counted until
+/// nothing runs for 300 ms. Prints `GIT-STARTS` lines; compare them between releases.
+#[test]
+#[ignore = "measurement: counts every Git process the process starts; run alone with --nocapture"]
+fn measure_git_starts_to_stage_and_commit() {
+    let settle = |h: &mut Harness| {
+        let mut quiet = Instant::now();
+        let started = Instant::now();
+        while quiet.elapsed() < Duration::from_millis(300) {
+            assert!(started.elapsed() < Duration::from_secs(60), "never settled: {:?}", h.editor.status);
+            h.render(vec![]).drop_without_applying_deltas();
+            if h.editor.busy || h.editor.loading || h.editor.blocks_exit() || !h.editor.scheduler.active_records().is_empty() {
+                quiet = Instant::now();
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let before = process::started();
+    let mut h = Harness::new();
+    settle(&mut h);
+    let mut lines = vec![format!("GIT-STARTS open Local Changes: {}", process::started() - before)];
+    let before = process::started();
+    h.stage("one.txt");
+    settle(&mut h);
+    lines.push(format!("GIT-STARTS stage one file: {}", process::started() - before));
+    let before = process::started();
+    h.submit_commit("measured commit");
+    settle(&mut h);
+    lines.push(format!("GIT-STARTS commit: {}", process::started() - before));
+    assert_eq!(h.git(&["log", "-1", "--format=%s"]), "measured commit");
+    println!("{}", lines.join("\n"));
+}
+
 #[path = "commit_queue_view_tests.rs"]
 mod view_tests;
 #[path = "commit_message_tests.rs"]

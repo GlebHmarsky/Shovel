@@ -2144,10 +2144,17 @@ pub fn conflict_mark(ui: &egui::Ui, center: egui::Pos2) {
     status_badge(ui, center, 'U', true, ui.visuals().dark_mode);
 }
 
+/// The icon font's family, named once: History rows and the sidebar paint icons every frame.
+fn icon_family() -> egui::FontFamily {
+    static FAMILY: std::sync::LazyLock<egui::FontFamily> =
+        std::sync::LazyLock::new(|| egui::FontFamily::Name(ICON_FAMILY.into()));
+    FAMILY.clone()
+}
+
 /// Paints an icon centred on `center`. Fonts load off the UI thread, so until the icon font
 /// is installed this draws nothing rather than a placeholder box.
 pub fn paint_icon(ui: &egui::Ui, center: egui::Pos2, glyph: char, size: f32, color: Color32) {
-    let family = egui::FontFamily::Name(ICON_FAMILY.into());
+    let family = icon_family();
     if !ui.ctx().fonts(|fonts| fonts.definitions().families.contains_key(&family)) {
         return;
     }
@@ -2454,7 +2461,10 @@ pub fn bold_font(ctx: &egui::Context, size: f32) -> egui::FontId {
 }
 
 pub fn avatar_bold_font(ctx: &egui::Context, size: f32) -> Option<egui::FontId> {
-    let family = egui::FontFamily::Name("author-avatar-bold".into());
+    // Named once: every History row paints an avatar every frame.
+    static FAMILY: std::sync::LazyLock<egui::FontFamily> =
+        std::sync::LazyLock::new(|| egui::FontFamily::Name("author-avatar-bold".into()));
+    let family = FAMILY.clone();
     ctx.fonts(|fonts| fonts.definitions().families.contains_key(&family))
         .then_some(egui::FontId::new(size, family))
 }

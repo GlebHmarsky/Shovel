@@ -12,6 +12,13 @@ const LEGACY: &str = "CollapsedSidebarGroups";
 const REPOSITORIES: usize = 20;
 const SECTIONS: usize = 16;
 
+/// Whether `section` is open given a repository's [`Settings::sidebar_section_choices`].
+pub fn sidebar_section_open_in(choices: Option<&Map<String, Value>>, section: &str) -> bool {
+    choices
+        .and_then(|sections| sections.get(section)?.as_bool())
+        .unwrap_or(matches!(section, "Branches" | "Stashes") || section.starts_with("Remotes/"))
+}
+
 fn entry(value: &Value) -> Option<(&str, &Map<String, Value>)> {
     Some((value.get("Repository")?.as_str()?, value.get("Sections")?.as_object()?))
 }
@@ -20,6 +27,11 @@ impl Settings {
     /// Whether `section` of `repository`'s sidebar is open: the user's last choice there, else
     /// open only for Branches, Stashes and each remote's group (`Remotes/<name>`).
     pub fn sidebar_section_open(&self, repository: &Path, section: &str) -> bool {
+        sidebar_section_open_in(self.sidebar_section_choices(repository), section)
+    }
+
+    /// The sections the user opened or closed in `repository`'s sidebar, by name.
+    pub fn sidebar_section_choices(&self, repository: &Path) -> Option<&Map<String, Value>> {
         let key = path_key(repository);
         self.get(SIDEBAR_SECTIONS)
             .and_then(Value::as_array)
@@ -27,8 +39,7 @@ impl Settings {
             .flatten()
             .filter_map(entry)
             .find(|(path, _)| path_key(Path::new(path)) == key)
-            .and_then(|(_, sections)| sections.get(section)?.as_bool())
-            .unwrap_or(matches!(section, "Branches" | "Stashes") || section.starts_with("Remotes/"))
+            .map(|(_, sections)| sections)
     }
 
     pub fn set_sidebar_section_open(&mut self, repository: &Path, section: &str, open: bool) {

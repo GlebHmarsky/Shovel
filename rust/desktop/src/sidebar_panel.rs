@@ -4,6 +4,7 @@ use operations::ref_optimistic::{Drawn, Overlay};
 use shovel_core::git::{Reference, Snapshot};
 use workspace_split::Divider;
 use workspace_style::{REFERENCE_ROW_HEIGHT, RowState};
+use std::rc::Rc;
 
 /// The sections in order, with the start of the names of the refs each lists.
 const SECTIONS: [(&str, &str); 6] = [
@@ -14,6 +15,31 @@ const SECTIONS: [(&str, &str); 6] = [
     ("Submodules", ""),
     ("Worktrees", ""),
 ];
+
+/// A repository's sidebar section choices and the settings value and path they were read from.
+type Choices = (Option<serde_json::Value>, PathBuf, Rc<Option<serde_json::Map<String, serde_json::Value>>>);
+
+thread_local! {
+    /// The last [`section_choices`]: every frame asks for each section and remote group.
+    static CHOICES: std::cell::RefCell<Option<Choices>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The sections the user opened or closed in `path`'s sidebar, read again (with each listed
+/// repository's path normalised) only when the setting or the repository changed.
+fn section_choices(settings: &Settings, path: &std::path::Path) -> Rc<Option<serde_json::Map<String, serde_json::Value>>> {
+    CHOICES.with_borrow_mut(|cached| {
+        let source = settings.get(shovel_core::settings::SIDEBAR_SECTIONS);
+        if let Some((value, cached_path, choices)) = cached.as_ref()
+            && value.as_ref() == source
+            && cached_path == path
+        {
+            return choices.clone();
+        }
+        let choices = Rc::new(settings.sidebar_section_choices(path).cloned());
+        *cached = Some((source.cloned(), path.to_owned(), choices.clone()));
+        choices
+    })
+}
 
 impl Workspace {
     pub(super) fn show_sidebar(&mut self, ui: &mut egui::Ui, ctx: egui::Context, flags: FrameFlags, width: f32) {
@@ -119,6 +145,7 @@ impl Workspace {
         let Some(history) = &tab.history else { return };
         tab.sidebar.lists.refresh(&history.snapshot, &history.stashes, tab.view.history_revision, (&overlay, self.operations.refs.revision()));
         let mut sections = Sections {
+            choices: section_choices(&self.settings, &tab.path),
             ctx,
             palette,
             tab_id: tab.id,
@@ -200,6 +227,8 @@ struct Requests {
 /// One frame of the selected tab's sections: the parts of the tab they read and change, the
 /// workspace's dialogs and queue, and the requests they make.
 struct Sections<'a> {
+    /// The sections the user opened or closed here, as the frame began.
+    choices: Rc<Option<serde_json::Map<String, serde_json::Value>>>,
     ctx: &'a egui::Context,
     palette: &'a workspace_style::Palette,
     tab_id: u64,
@@ -221,6 +250,11 @@ struct Sections<'a> {
 }
 
 impl<'a> Sections<'a> {
+    /// Whether section `key` is open, as [`Settings::sidebar_section_open`] says.
+    fn open(&self, key: &str) -> bool {
+        shovel_core::settings::sidebar_section_open_in(self.choices.as_ref().as_ref(), key)
+    }
+
     /// The section `key` (listing refs named from `prefix`) under its header, its rows in a
     /// scroll area of their own.
     fn section(&mut self, ui: &mut egui::Ui, key: &'static str, prefix: &'static str) {
@@ -236,7 +270,7 @@ impl<'a> Sections<'a> {
         } else {
             None
         };
-        let open = self.settings.sidebar_section_open(self.path, key);
+        let open = self.open(key);
         let count = match key {
             "Submodules" => cache.value.as_ref().map_or(0, |v| v.submodules.len()),
             "Worktrees" => cache.value.as_ref().map_or(0, |v| v.worktrees.len()),
@@ -489,7 +523,7 @@ impl<'a> Sections<'a> {
         let (snapshot, cache, palette) = (self.snapshot, self.cache, self.palette);
         for remote in &cache.lists.remotes {
             let name = remote.name.as_str();
-            let remote_open = self.settings.sidebar_section_open(self.path, &remote.section);
+            let remote_open = self.open(&remote.section);
             let remote_title = workspace_style::header_title(ui, RichText::new(name));
             let group = workspace_style::collapsing_header(remote_title)
                 .open(Some(remote_open))

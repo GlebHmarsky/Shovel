@@ -113,16 +113,15 @@ impl RefLabel<'_> {
 /// A commit's labels in priority order: current branch, local branches, remote branches,
 /// tags. A local branch and its upstream on the same commit become one label.
 fn ref_labels<'a>(refs: &'a [shovel_core::git::Reference], current: Option<&str>) -> Vec<RefLabel<'a>> {
-    let visible: Vec<_> = refs.iter().filter(|r| visible_ref(&r.name)).collect();
-    let merged: Vec<&str> = visible
-        .iter()
-        .filter(|r| r.name.starts_with("refs/heads/"))
-        .filter_map(|r| r.upstream.as_deref())
-        .filter(|upstream| visible.iter().any(|r| r.name == *upstream))
-        .collect();
-    let mut labels: Vec<_> = visible
-        .iter()
-        .filter(|r| !merged.contains(&r.name.as_str()))
+    // Every History row asks every frame, and most have no refs or a few: no lists in between.
+    let visible = || refs.iter().filter(|r| visible_ref(&r.name));
+    // An upstream on this commit that one of its local branches tracks joins that label.
+    let merged = |name: &str| {
+        visible().any(|r| r.name.starts_with("refs/heads/") && r.upstream.as_deref() == Some(name))
+            && visible().any(|r| r.name == name)
+    };
+    let mut labels: Vec<_> = visible()
+        .filter(|r| !merged(&r.name))
         .map(|r| {
             let (kind, name) = if let Some(name) = r.name.strip_prefix("refs/heads/") {
                 (if current == Some(r.name.as_str()) { RefKind::Current } else { RefKind::Local }, name)
@@ -136,7 +135,7 @@ fn ref_labels<'a>(refs: &'a [shovel_core::git::Reference], current: Option<&str>
             let remote = r
                 .upstream
                 .as_deref()
-                .filter(|upstream| merged.contains(upstream))
+                .filter(|upstream| merged(upstream))
                 .and_then(|upstream| upstream.strip_prefix("refs/remotes/"));
             RefLabel { kind, name, remote, drawn: r.date == crate::operations::ref_optimistic::DRAWN }
         })
@@ -208,20 +207,30 @@ pub(crate) fn paint_pointed_label(painter: &egui::Painter, badge: Rect, fill: Op
     painter.add(egui::Shape::convex_polygon(points, fill.unwrap_or(Color32::TRANSPARENT), Stroke::new(1., stroke)));
 }
 
-/// Ref label text centred in its chip: across by width, down by the capital height, so
-/// labels with and without descenders sit on one line and never touch the border.
-fn label_text(ui: &Ui, chip: Rect, label: &str, font: FontId, color: Color32) {
+/// How far a label's text is lifted to centre its capitals: [`label_text`] needs it for
+/// every chip, and it depends only on the font.
+fn capital_lift(ui: &Ui, font: &FontId) -> f32 {
+    let capital = ui.painter().layout_no_wrap("H".to_owned(), font.clone(), Color32::PLACEHOLDER);
+    capital.mesh_bounds.center().y - capital.size().y / 2.
+}
+
+/// Ref label text centred in its chip: across by width, down by the capital height
+/// (`lift`, from [`capital_lift`]), so labels with and without descenders sit on one line
+/// and never touch the border. `galley` is the label laid out whole, as measured for the
+/// chip's width; a label cut to fit is laid out again.
+#[allow(clippy::too_many_arguments)]
+fn label_text(ui: &Ui, chip: Rect, label: &str, font: FontId, color: Color32, lift: f32, galley: Option<std::sync::Arc<egui::Galley>>) {
     let inner = chip.shrink2(egui::vec2(4., 0.));
     if inner.width() <= 0. {
         return;
     }
-    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font.clone(), color);
-    job.wrap.max_width = inner.width();
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let galley = ui.painter().layout_job(job);
-    let capital = ui.painter().layout_no_wrap("H".to_owned(), font, color);
-    let lift = capital.mesh_bounds.center().y - capital.size().y / 2.;
+    let galley = galley.filter(|galley| galley.size().x <= inner.width()).unwrap_or_else(|| {
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, Color32::PLACEHOLDER);
+        job.wrap.max_width = inner.width();
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        ui.painter().layout_job(job)
+    });
     let left = (chip.center().x - galley.size().x / 2.).max(inner.left());
     let top = chip.center().y - galley.size().y / 2. - lift;
     ui.painter()
@@ -648,31 +657,35 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
     }
     let body_font = font;
     let font = FontId::proportional(type_scale::SMALL);
+    // Each label is laid out once: its width sizes the chip, then the same galley is painted
+    // in the chip's color.
     let chip_width = |label: &RefLabel| {
-        let text = ui.painter().layout_no_wrap(label.name.to_owned(), font.clone(), fg).size().x;
-        text + 12.
+        let galley = ui.painter().layout_no_wrap(label.name.to_owned(), font.clone(), Color32::PLACEHOLDER);
+        let width = galley.size().x
+            + 12.
             + if matches!(label.kind, RefKind::Current | RefKind::Local) { BRANCH_MARK } else { 0. }
             + if label.kind == RefKind::Tag { TAG_ICON } else { 0. }
-            + if label.kind == RefKind::Detached { DETACHED_POINT } else { 0. }
+            + if label.kind == RefKind::Detached { DETACHED_POINT } else { 0. };
+        (width, galley)
     };
     let more_width = |hidden: usize| {
-        ui.painter().layout_no_wrap(format!("+{hidden}"), font.clone(), fg).size().x + 12.
+        ui.painter().layout_no_wrap(format!("+{hidden}"), font.clone(), Color32::PLACEHOLDER).size().x + 12.
     };
-    let mut shown: Vec<(&RefLabel, f32)> = Vec::new();
+    let mut shown = Vec::with_capacity(labels.len());
     let mut used = 0.;
     for (index, label) in labels.iter().enumerate() {
-        let width = chip_width(label);
+        let (width, galley) = chip_width(label);
         let rest = labels.len() - index - 1;
         let more = if rest > 0 { more_width(rest) + 4. } else { 0. };
         if used + width + more > budget {
             if shown.is_empty() {
                 // One very long name: show it cut rather than nothing.
-                shown.push((label, (budget - more).max(24.)));
+                shown.push((label, (budget - more).max(24.), None));
                 used += (budget - more).max(24.) + 4.;
             }
             break;
         }
-        shown.push((label, width));
+        shown.push((label, width, Some(galley)));
         used += width + 4.;
     }
     let hidden = labels.len() - shown.len();
@@ -680,12 +693,13 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
     if let Some(width) = overflow {
         used += width + 4.;
     }
+    let lift = if labels.is_empty() { 0. } else { capital_lift(ui, &font) };
     let mut x = if refs_right {
         subject.right() - used
     } else {
         subject.left()
     };
-    for (label, width) in shown {
+    for (label, width, galley) in shown {
         // Incoming commits keep their label colors; only their text and graph are muted.
         let (badge_fg, badge_bg) = if label.drawn {
             (secondary, None)
@@ -737,13 +751,13 @@ fn row(ui: &mut Ui, entry: &Entry, lanes: usize, style: Style<'_>, p: &Palette, 
                 Icon::Branch.paint(ui, center, 12., badge_fg);
             }
         }
-        label_text(ui, text_rect, label.name, font.clone(), badge_fg);
+        label_text(ui, text_rect, label.name, font.clone(), badge_fg, lift, galley);
         x += width + 4.;
     }
     if let Some(width) = overflow {
         let chip = Rect::from_min_size(egui::pos2(x, rect.top() + 3.), egui::vec2(width, 17.));
         ui.painter().rect_stroke(chip, f32::from(radius::SMALL), Stroke::new(1., secondary), egui::StrokeKind::Inside);
-        label_text(ui, chip, &format!("+{hidden}"), font.clone(), fg);
+        label_text(ui, chip, &format!("+{hidden}"), font.clone(), fg, lift, None);
         let more = crate::workspace_style::lazy_hover_text(
             ui.interact(chip, response.id.with("more-refs"), egui::Sense::click()),
             || labels.iter().map(RefLabel::spoken).collect::<Vec<_>>().join("\n"),
@@ -858,7 +872,7 @@ pub fn paint_avatar(
         );
     }
     let font = crate::workspace_style::avatar_bold_font(ui.ctx(), avatar.height() * 0.52);
-    let label = initials(&c.author);
+    let label = remembered_initials(&c.author);
     if let Some(font) = font {
         painter.text(
             avatar.center(),
@@ -922,6 +936,26 @@ fn identity_color(commit: &Commit) -> Color32 {
     Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
 }
 
+thread_local! {
+    /// [`initials`] by author: History paints a row's avatar every frame.
+    static INITIALS: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+}
+
+/// [`initials`], worked out once per author name (at most [`AVATAR_COLOR_CACHE`] remembered).
+fn remembered_initials(author: &str) -> String {
+    INITIALS.with_borrow_mut(|known| {
+        if let Some(initials) = known.get(author) {
+            return initials.clone();
+        }
+        if known.len() >= AVATAR_COLOR_CACHE {
+            known.clear();
+        }
+        let label = initials(author);
+        known.insert(author.to_owned(), label.clone());
+        label
+    })
+}
+
 fn initials(author: &str) -> String {
     let mut initials = String::new();
     for word in author.split_whitespace().take(2) {
@@ -950,12 +984,16 @@ fn paint_avatar_gradient(ui: &Ui, rect: Rect, top: Color32, bottom: Color32) {
         (rect.right_bottom() - egui::vec2(radius, radius), 0.),
         (rect.left_bottom() + egui::vec2(radius, -radius), FRAC_PI_2),
     ];
+    // Every History row paints one every frame: the mesh is sized once, and the corner
+    // directions are the same each time.
     let mut mesh = egui::epaint::Mesh::default();
+    mesh.reserve_vertices(17);
+    mesh.reserve_triangles(16);
     mesh.colored_vertex(rect.center(), top.lerp_to_gamma(bottom, 0.5));
     for (center, start) in corners {
         for step in 0..=3 {
             let angle = start + FRAC_PI_2 * step as f32 / 3.;
-            let point = center + egui::vec2(angle.cos(), angle.sin()) * radius;
+            let point = center + egui::Vec2::angled(angle) * radius;
             let tint = (point.y - rect.top()) / rect.height();
             mesh.colored_vertex(point, top.lerp_to_gamma(bottom, tint));
         }
@@ -1275,6 +1313,8 @@ mod tests {
         assert_eq!(initials("  alice  bob  charlie "), "AB");
         assert_eq!(initials("éva 研究"), "É研");
         assert_eq!(initials(" "), "?");
+        assert_eq!(remembered_initials("éva 研究"), "É研");
+        assert_eq!(remembered_initials("éva 研究"), "É研");
         let mut entry = entry();
         entry.commit.author = "Alice Bob Charlie".into();
         let ctx = egui::Context::default();
