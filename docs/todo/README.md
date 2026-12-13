@@ -31,7 +31,7 @@ When a row is done, delete it (the CHANGELOG records what shipped). Add new rows
 | [testing.md](testing.md) | Test speed and suite size | — |
 | [performance.md](performance.md) | Startup and history speed, idle cost, Continuous History, tab memory | P2: opening speed |
 | [updates.md](updates.md) | Update lifecycle, Stable tooling, signing, keys | P0: back up the update key |
-| [batch-2026-12/](batch-2026-12/README.md) | The last open task of the owner's 2026-12-04 requests | P1: 17 follow-ups |
+| [batch-2026-12/](batch-2026-12/README.md) | The last open task of the owner's 2026-12-04 requests | P2: 17 follow-ups |
 | [optimistic-ui.md](optimistic-ui.md) | Instant display for stash, branches, tags and Commit: design and owner decisions | P1: A, queue hand-off |
 | [audit-2026-12-07.md](audit-2026-12-07.md) | Open findings of the 2026-12-07 whole-project audit (A08–A42) | P1: A08 external diff holds the repository |
 | [flash-audit-low.md](flash-audit-low.md) | Remaining one-frame flashes from the 2026-12 audit | P2 |

@@ -2,8 +2,8 @@
 
 There are two test tiers and one desktop run:
 
-- **Smoke** (every change and every Beta): every test not marked slow, in parallel. About 225 tests in under 60 s on the owner's computer, under 75 s with the build.
-- **Slow tier** (before Stable): about 330 long end-to-end Git scenarios behind the `slow-tests` feature. `Test-Slow.ps1` runs it with smoke, about 630 tests, in about 6 minutes (6.5 with the build).
+- **Smoke** (every change and every Beta): every test not marked slow, in parallel. About 420 tests in about 50 s on the owner's computer once built (0.96.3).
+- **Slow tier** (before Stable): about 400 long end-to-end Git scenarios behind the `slow-tests` feature. `Test-Slow.ps1` runs it with smoke, about 820 tests, in roughly 9 minutes at 6 jobs.
 - **Stable acceptance run** (level 3 below): the desktop checks by hand.
 
 ## Time budget
@@ -12,7 +12,7 @@ Testing time is a cost the owner pays on every change, so it is capped. Do not a
 
 - Smoke stays under 90 s (`Test-Smoke.ps1` fails above it). A test that takes 2 s or more goes in the slow tier: put `#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]` under its `#[test]`.
 - A new behavior gets one test, two at most. Extend an existing test when it already sets up the same fixture. Delete a test when a newer one covers the same behavior.
-- Smoke runs four threads because tests share Shovel's process-wide Git limits (2 reads, 4 commands). Polling deadlines are hang guards, not speed checks: 60 s for scenarios that start many Git processes, 20 s at least anywhere.
+- Smoke runs four threads because tests share Shovel's process-wide Git limits (2 reads, 4 commands). Polling deadlines are hang guards, not speed checks: 60 s for scenarios that start many Git processes, 20 s at least anywhere. Agents run every `cargo test` under a hard timeout (Git Bash `timeout 900 cargo test …`) and never wait on a test's output file: a test without a guard once hung for 10 hours.
 - Release the egui frame (`drop_without_applying_deltas`) before asserting on what it painted. A failed assert with the frame alive panics again in its destructor and aborts the whole run with no result.
 
 ## 1. Every change and every Beta (automated, no desktop)

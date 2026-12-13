@@ -4,4 +4,4 @@ Source: the owner's [Shovel TODO doc](https://claude.ai/artifact/CuPk2hfMxaVzGoK
 
 | Task | Priority | Size | Depends on |
 | --- | --- | --- | --- |
-| [17 fast file operations](17-fast-file-operations.md) | P1; steps 1 and 2 shipped (0.83.0) | L | follow-ups only |
+| [17 fast file operations](17-fast-file-operations.md) | P2 follow-ups; steps 1 and 2 shipped (0.83.0) | L | follow-ups only |
