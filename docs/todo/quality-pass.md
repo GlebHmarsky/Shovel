@@ -4,8 +4,8 @@ Shipped to master and green in CI: 0.94.4 through 0.95.1 (`3f4106d`).
 
 ## Not shipped: repaint batch, broken
 
-Branch `worktree-agent-aa875b29c02ddd107`, commit `4999042`, worktree
-`.claude/worktrees/agent-aa875b29c02ddd107`, based on 0.94.3 (`9bf0af9`). It merges into
+Branch `worktree-agent-aa875b29c02ddd107`, commit `4999042` (worktree removed; check the
+branch out again to work on it), based on 0.94.3 (`9bf0af9`). It merges into
 master without conflicts. What it does:
 - removes the 50 ms polls in sidebar, remotes and divergence;
 - replaces the 25 ms exit polls with wake-on-completion (`Scheduler::wake_when_idle`,
