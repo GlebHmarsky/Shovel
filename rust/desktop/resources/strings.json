@@ -1675,6 +1675,7 @@
   "SettingsIdentityNoGit": "Open a repository first so Shovel can use the selected Git installation.",
   "SettingsIdentityLoadHelp": "Choose Load global identity to read the existing values.",
   "SettingsIdentityWorking": "Updating Git identity…",
+  "SettingsIdentityWorkingClose": "Wait for the Git identity update to finish before closing Shovel.",
   "SettingsIdentitySaved": "Global Git identity saved. Repository-specific overrides remain in effect.",
   "SettingsIdentityLoaded": "Global identity loaded.",
   "SettingsIdentitySaveFailed": "Git could not save the complete identity. A partial change may remain. Load the current values before trying again.",

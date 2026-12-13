@@ -57,6 +57,7 @@ impl eframe::App for Workspace {
             || inline_prompt
             || self.updater.open
             || self.tool_error.is_some()
+            || self.errors.is_open()
             || stash_confirmation;
         let file_review = self.tabs.iter().any(|tab| tab.comparison.as_ref().is_some_and(|pane| pane.actions.modal()));
         let workspace_modal = workspace_modal || file_review;
@@ -321,6 +322,7 @@ impl eframe::App for Workspace {
             self.operations.start_requested_force_review(git, &self.scheduler, &ctx);
         }
         self.show_tool_error(&ctx);
+        self.errors.show(&ctx, !authenticating);
         self.show_workspaces_dialog(&ctx);
         self.sync_window_title(&ctx);
         if self.operations.take_identity_request() {

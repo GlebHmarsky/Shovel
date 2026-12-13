@@ -82,7 +82,10 @@ pub(crate) struct Workspace {
     pub(crate) next_id: u64,
     pub(crate) sender: Sender<Event>,
     pub(crate) receiver: Receiver<Event>,
+    /// A close's waiting text, a line in a fixed place (`notice_dialog::show_wait_line`).
     pub(crate) notice: Option<String>,
+    /// Errors and refusals, shown one at a time in a modal with OK.
+    pub(crate) errors: notice_dialog::Queue,
     /// An Open In tool failed to start; shown in a modal, never as header text.
     pub(crate) tool_error: Option<String>,
     pub(crate) initialized: bool,
@@ -214,6 +217,7 @@ impl Workspace {
             sender,
             receiver,
             notice: None,
+            errors: Default::default(),
             tool_error: None,
             initialized: false,
             saving: false,

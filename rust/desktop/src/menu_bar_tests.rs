@@ -113,5 +113,5 @@ fn open_is_refused_at_the_tab_limit_and_menus_show_their_shortcuts() {
     }
     assert_eq!(app.tabs.len(), MAX_TABS);
     assert!(!app.tabs.iter().any(|tab| tab.path.ends_with("Beyond")));
-    assert_eq!(app.notice, Some(text("TooManyRepositories")));
+    assert_eq!(app.errors.current(), Some(text("TooManyRepositories").as_str()));
 }

@@ -135,7 +135,7 @@ impl Workspace {
             remotes: &mut self.remotes,
             branches: &mut self.branches,
             reference_menu: &mut self.reference_menu,
-            notice: &mut self.notice,
+            errors: &mut self.errors,
             requests,
         };
         egui::ScrollArea::vertical().id_salt(("repository-sidebar", tab.id)).show(ui, |ui| {
@@ -216,7 +216,7 @@ struct Sections<'a> {
     remotes: &'a mut remotes::Dialogs,
     branches: &'a mut branches::Dialogs,
     reference_menu: &'a mut Option<ReferenceMenu>,
-    notice: &'a mut Option<String>,
+    errors: &'a mut notice_dialog::Queue,
     requests: &'a mut Requests,
 }
 
@@ -656,7 +656,7 @@ impl<'a> Sections<'a> {
             if snapshot.operations.is_empty() {
                 self.branches.checkout(snapshot, shovel_core::branches::Checkout::Branch(reference.clone()));
             } else {
-                *self.notice = Some(strings::text("ActionSequence"));
+                self.errors.push(strings::text("ActionSequence"));
             }
         } else if !multiselect && (response.clicked() || activated) {
             if stash {

@@ -88,15 +88,16 @@ fn sidebar_submodule_open_update_and_sync_use_actual_child_and_reconcile_both_ta
         egui::PointerButton::Primary,
     );
     let end = Instant::now() + Duration::from_secs(60);
-    while app.notice.is_none() {
+    while !app.errors.is_open() {
         app.receive(&ctx);
         assert!(Instant::now() < end);
         thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(
-        app.notice.as_deref(),
+        app.errors.current(),
         Some(strings::text("SidebarSubmoduleUnavailable").as_str())
     );
+    crate::workspace_interaction_tests::dismiss_error(&ctx, &mut app);
     assert_eq!(app.tabs.len(), 1);
     let config = fs::read(f.root.join(".git/config")).unwrap();
     sidebar_click(

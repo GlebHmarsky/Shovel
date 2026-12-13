@@ -647,6 +647,7 @@ fn app_exit_waits_for_unsaved_conflict_choice_and_resumes_settings_save() {
         sender,
         receiver,
         notice: None,
+        errors: Default::default(),
         tool_error: None,
         initialized: true,
         saving: false,
@@ -754,7 +755,7 @@ fn shutdown_waits_for_removed_conflict_preview_without_resolving_files() {
     let deadline = Instant::now() + Duration::from_secs(60);
     while !app.exit_ready {
         app.receive(&h.ctx);
-        assert!(Instant::now() < deadline, "{:?}", app.notice);
+        assert!(Instant::now() < deadline, "{:?} {:?}", app.notice, app.errors.current());
         thread::sleep(Duration::from_millis(3));
     }
     let editor = &app.editors[0];

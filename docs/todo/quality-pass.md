@@ -4,7 +4,6 @@ Shipped to master and green in CI: 0.94.4 through 0.95.1 (`3f4106d`).
 
 ## Still open from the pass
 - [ ] Failed-read loop item (never done by the repaint batch).
-- [ ] Notices: errors become an OK dialog; only the close-wait line stays.
 - [ ] Cleanup:
   - one shared `oid` helper (14 copies);
   - a shared atomic save for settings.rs and drafts.rs;

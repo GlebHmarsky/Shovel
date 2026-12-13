@@ -489,7 +489,7 @@ fn shutdown_refuses_open_repository_picker_and_keeps_single_picker() {
     app.begin_repository_picker(&ctx, || panic!("duplicate picker"));
     app.close(&ctx);
     assert!(!app.pending_exit && !app.closing && !app.exit_ready);
-    assert_eq!(app.notice, Some(strings::text("RustRepositoryChooserOpen")));
+    assert_eq!(app.errors.current(), Some(strings::text("RustRepositoryChooserOpen").as_str()));
     release_tx.send(()).unwrap();
     until(&mut app, &ctx, |app| app.repository_picker.is_none());
     app.close(&ctx);

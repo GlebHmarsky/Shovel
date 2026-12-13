@@ -454,8 +454,16 @@ impl Workspace {
                 {
                     ui.label(summary);
                 }
+                // A close's waiting text, only while it still waits (errors go to `errors`).
+                if self.notice.is_some()
+                    && !self.pending_exit
+                    && !self.git_selection.busy()
+                    && !self.scheduler.has_accepted_work()
+                {
+                    self.notice = None;
+                }
                 if let Some(notice) = &self.notice {
-                    ui.colored_label(palette.diff_removed_text, notice);
+                    notice_dialog::show_wait_line(ui, notice);
                 }
             });
         if self.activity_open {

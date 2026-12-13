@@ -83,8 +83,9 @@ impl Harness {
             }
             assert!(
                 start.elapsed() < Duration::from_secs(20),
-                "{:?}",
-                self.app.notice
+                "{:?} {:?}",
+                self.app.notice,
+                self.app.errors.current()
             );
             thread::sleep(Duration::from_millis(10));
         }
@@ -122,7 +123,7 @@ fn options_and_cancel_perform_no_git_or_destination_preparation() {
     assert!(h.app.scheduler.records().is_empty());
     assert!(h.app.tabs.is_empty());
     assert!(!target.exists());
-    assert!(h.app.notice.is_none());
+    assert!(h.app.notice.is_none() && !h.app.errors.is_open());
 }
 
 #[test]
@@ -273,7 +274,9 @@ fn failed_init_retains_files_and_picker_ownership_blocks_exit() {
     h.click(&text("InitCreate"));
     h.until(|a| !a.initialization.busy);
     assert!(h.app.tabs.is_empty());
-    assert_eq!(h.app.notice, Some(text("InitInvalidDirectory")));
+    // Said once, by the failure dialog.
+    assert!(!h.app.errors.is_open());
+    assert!(h.app.operations.summary(&target).unwrap().contains(&text("InitInvalidDirectory")));
     assert_eq!(fs::read(&target).unwrap(), b"keep");
     assert_eq!(h.app.operations.failure_path(), Some(target.as_path()));
     h.click(&text("OperationAttentionDismiss"));
@@ -290,7 +293,9 @@ fn failed_init_retains_files_and_picker_ownership_blocks_exit() {
     assert!(h.app.initialization.picking);
     h.app.close(&h.ctx);
     assert!(!h.app.closing);
-    assert_eq!(h.app.notice, Some(text("RustRepositoryChooserOpen")));
+    assert_eq!(h.app.errors.current(), Some(text("RustRepositoryChooserOpen").as_str()));
+    h.click(&text("OK"));
+    assert!(!h.app.errors.is_open());
     drop(tx);
     h.until(|a| !a.initialization.picking);
     assert_eq!(
@@ -338,7 +343,8 @@ fn failed_native_initialization_opens_inspectable_partial_result_and_retains_err
     h.click(&text("InitCreate"));
     h.until(|a| !a.initialization.busy && a.tabs.first().is_some_and(|t| !t.loading));
     assert_eq!(h.app.tabs[h.app.selected].path, target);
-    assert_eq!(h.app.notice, Some(text("InitIncomplete")));
+    assert!(!h.app.errors.is_open());
+    assert!(h.app.operations.summary(&target).unwrap().contains(&text("InitIncomplete")));
     assert!(
         h.app
             .operations

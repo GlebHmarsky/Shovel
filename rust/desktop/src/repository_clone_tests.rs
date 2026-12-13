@@ -146,8 +146,8 @@ fn bare_clone_opens_no_tab_and_explains_the_missing_working_tree() {
     h.until(|a| !a.initialization.busy);
     assert!(h.app.tabs.is_empty(), "a bare clone is never opened as a tab");
     assert_eq!(
-        h.app.notice,
-        Some(format!("{}\n\n{}", text("CloneBareSucceeded"), text("IdentityBareRepository")))
+        h.app.errors.current(),
+        Some(format!("{}\n\n{}", text("CloneBareSucceeded"), text("IdentityBareRepository")).as_str())
     );
     assert!(shovel_core::identity::bare_repository(&target));
     assert!(h.app.operations.failure_path().is_none(), "a bare clone is a successful run");
@@ -222,7 +222,8 @@ fn clone_native_failure_opens_partial_repository_and_retains_actual_error() {
     h.click(&text("CloneSubmit"));
     h.until(|a| !a.initialization.busy && a.tabs.first().is_some_and(|t| !t.loading));
     assert_eq!(h.app.tabs[h.app.selected].path, target);
-    assert_eq!(h.app.notice, Some(text("CloneIncomplete")));
+    // Said once, by the failure dialog.
+    assert!(!h.app.errors.is_open());
     assert_eq!(h.app.operations.failure_path(), Some(target.as_path()));
     assert!(
         h.app
@@ -342,7 +343,8 @@ fn native_clone_uses_rust_authentication_ui_and_decline_does_not_cancel_the_proc
         }
         h.until(|a| !a.initialization.busy && !a.operations.modal_open());
         assert!(h.app.tabs.is_empty());
-        assert_eq!(h.app.notice, Some(text("CloneIncomplete")));
+        assert!(!h.app.errors.is_open());
+        assert!(h.app.operations.summary(&target).unwrap().contains(&text("CloneIncomplete")));
         assert_eq!(
             server
                 .authenticated

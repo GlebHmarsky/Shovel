@@ -24,7 +24,7 @@ impl Workspace {
             return Some(index);
         }
         if self.tabs.len() >= shovel_core::settings::MAX_TABS {
-            self.notice = Some(strings::text("TooManyRepositories"));
+            self.errors.push(strings::text("TooManyRepositories"));
             return None;
         }
         if let Some(index) = self
@@ -240,7 +240,7 @@ impl Workspace {
                         !snapshot.identity.matches_recorded_fingerprint(&owner)
                     }))
         }) {
-            self.notice = Some(strings::text("FailedCommitOwnerUnavailable"));
+            self.errors.push(strings::text("FailedCommitOwnerUnavailable"));
             return;
         }
         let Some(index) = self.ensure_tab(path) else {
@@ -255,7 +255,9 @@ impl Workspace {
             return;
         };
         if tab.view.identity_blocked {
-            self.notice = tab.error.clone();
+            if let Some(error) = &tab.error {
+                self.errors.push(error.clone());
+            }
             return;
         }
         let expected = tab

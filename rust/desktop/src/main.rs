@@ -35,6 +35,7 @@ mod image_diff;
 mod historical_files;
 mod lfs_status;
 mod management;
+mod notice_dialog;
 mod numbers;
 mod operations;
 mod path_text;

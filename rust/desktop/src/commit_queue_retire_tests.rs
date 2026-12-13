@@ -167,7 +167,7 @@ fn exercise_retired_commit(replace: bool) {
     if replace {
         assert!(app.editors.is_empty());
         assert_eq!(
-            app.notice.as_deref(),
+            app.errors.current(),
             Some(text("FailedCommitOwnerUnavailable").as_str())
         );
         assert!(app.tabs[app.selected].view.identity_blocked);
@@ -277,7 +277,7 @@ fn retirement_keeps_failed_or_pending_draft_writes_and_unfinished_initialization
         !app.pending_exit && !app.closing && !app.exit_ready,
         "a failed draft write must leave the workspace usable for recovery"
     );
-    assert!(app.notice.is_some());
+    assert!(app.errors.is_open());
     assert!(app.editors[0].open && !app.editors[0].inline);
 }
 
@@ -396,7 +396,7 @@ fn shutdown_waits_for_required_draft_restore_and_saves_newer_typing_before_exit(
     let deadline = Instant::now() + Duration::from_secs(60);
     while !app.exit_ready {
         app.receive(&h.ctx);
-        assert!(Instant::now() < deadline, "{:?}", app.notice);
+        assert!(Instant::now() < deadline, "{:?} {:?}", app.notice, app.errors.current());
         thread::sleep(Duration::from_millis(3));
     }
     assert!(app.editors[0].draft_loaded);

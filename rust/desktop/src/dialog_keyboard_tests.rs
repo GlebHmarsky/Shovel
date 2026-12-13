@@ -185,6 +185,23 @@ fn workspace_notices_start_on_ok_and_the_exit_review_on_exit() {
     drop(render);
     assert!(app.tool_error.is_none() && app.settings_dialog.is_none());
 
+    // Errors and refusals: one at a time with OK, which Enter answers; the next starts on
+    // OK again and Escape answers it. A message still waiting is not repeated.
+    for message in ["First fixture error", "Second fixture error", "First fixture error"] {
+        app.errors.push(message);
+    }
+    let order = [close.clone(), text("OK")];
+    let mut render = |events| frame(&ctx, &mut app, events);
+    assert_keyboard_path(&mut render, &order[1], &order.each_ref().map(String::as_str));
+    tap(&mut render, Key::Enter, Modifiers::NONE);
+    drop(render);
+    assert_eq!(app.errors.current(), Some("Second fixture error"));
+    let mut render = |events| frame(&ctx, &mut app, events);
+    assert_eq!(focused(&mut render).map(|control| control.name), Some(text("OK")));
+    tap(&mut render, Key::Escape, Modifiers::NONE);
+    drop(render);
+    assert!(!app.errors.is_open());
+
     // A failed settings save on exit: the exit the user asked for answers Enter,
     // Escape stays open.
     app.confirm_exit_without_save = true;

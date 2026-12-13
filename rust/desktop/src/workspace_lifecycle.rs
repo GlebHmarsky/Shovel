@@ -63,12 +63,12 @@ impl Workspace {
         if self.initialization.picking || self.repository_picker.is_some()
             || self.repository_dialog.as_ref().is_some_and(repository_menu::Dialog::picking)
         {
-            self.notice = Some(strings::text("RustRepositoryChooserOpen"));
+            self.errors.push(strings::text("RustRepositoryChooserOpen"));
             return false;
         }
         if let Some(notice) = self.editors.iter().find_map(commit::Editor::picker_notice) {
             self.pending_exit = false;
-            self.notice = Some(notice);
+            self.errors.push(notice);
             return false;
         }
         self.auto_fetch.cancel();
@@ -77,7 +77,7 @@ impl Workspace {
             .as_ref()
             .is_some_and(|d| d.identity.busy)
         {
-            self.notice = Some(strings::text("SettingsIdentityWorking"));
+            self.errors.push(strings::text("SettingsIdentityWorkingClose"));
             return false;
         }
         let work = self.scheduler.active_records();
@@ -132,7 +132,9 @@ impl Workspace {
                 .find(|editor| editor.draft_problem().is_some())
             {
                 self.pending_exit = false;
-                self.notice = editor.draft_problem().map(str::to_owned);
+                if let Some(problem) = editor.draft_problem() {
+                    self.errors.push(problem.to_owned());
+                }
                 editor.inline = false;
                 editor.activate();
             } else {

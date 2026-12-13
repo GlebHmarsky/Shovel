@@ -79,7 +79,7 @@ impl Workspace {
     }
     pub(super) fn choose_git(&mut self, ctx: &egui::Context) {
         if !self.can_choose_git() {
-            self.notice = Some(text("RustGitSelectionBusy"));
+            self.errors.push(text("RustGitSelectionBusy"));
             return;
         }
         self.auto_fetch.cancel();
@@ -96,7 +96,10 @@ impl Workspace {
         };
         match result {
             Ok(None) => self.notice = None,
-            Err(error) => self.notice = Some(error),
+            Err(error) => {
+                self.notice = None;
+                self.errors.push(error);
+            }
             Ok(Some(mut git)) => {
                 // Keep the current process environment policy (including isolated
                 // test/config environments) when replacing the executable.
@@ -303,11 +306,12 @@ mod tests {
             "startup discovery must not race an explicit choice"
         );
         app.initialized = true;
+        crate::workspace_interaction_tests::dismiss_error(&ctx, &mut app);
         select(&mut app, &ctx, None);
         assert!(Arc::ptr_eq(app.git.as_ref().unwrap(), &old));
         select(&mut app, &ctx, Some(f.root.join("missing-git.exe")));
         assert!(Arc::ptr_eq(app.git.as_ref().unwrap(), &old));
-        assert!(app.notice.is_some());
+        assert!(app.errors.is_open());
         let snapshot = app.tabs[0].history.as_ref().unwrap().snapshot.clone();
         let (id, _) = app.scheduler.reserve(
             snapshot.identity.fingerprint.clone(),

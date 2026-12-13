@@ -18,13 +18,15 @@ impl Workspace {
         });
         self.store = Some(store);
         self.initialized = true;
-        self.notice = notice;
+        if let Some(notice) = notice {
+            self.errors.push(notice);
+        }
         ui_scale::set(ctx, self.settings.ui_scale() as f32);
         self.restore_window_layout = true;
         theme(ctx, &self.settings);
         match git {
             Ok(git) => self.git = Some(Arc::new(git)),
-            Err(error) => self.notice = Some(error),
+            Err(error) => self.errors.push(error),
         }
         let paths = self.settings.repositories();
         for path in paths {
@@ -223,7 +225,7 @@ impl Workspace {
                             index.ok_or_else(|| strings::text("TooManyRepositories"))
                         }
                         Err(error) => {
-                            self.notice = Some(error.clone());
+                            self.errors.push(error.clone());
                             Err(error)
                         }
                     };
@@ -302,7 +304,7 @@ impl Workspace {
                                 snapshot.identity.matches_recorded_fingerprint(&expected);
                             if !reopen_failed {
                                 reopen_inline = false;
-                                self.notice = Some(strings::text("FailedCommitOwnerUnavailable"));
+                                self.errors.push(strings::text("FailedCommitOwnerUnavailable"));
                             }
                         }
                         let watch_mismatch = tab.view.watch.as_ref().is_some_and(|watch| {
@@ -471,7 +473,7 @@ impl Workspace {
                         tab.view.checking_identity = false;
                         tab.discard_initial_history();
                         if tab.view.reopen_commit_owner.take().is_some() {
-                            self.notice = Some(if failure.identity {
+                            self.errors.push(if failure.identity {
                                 strings::text("FailedCommitOwnerUnavailable")
                             } else {
                                 failure.message.clone()
@@ -555,7 +557,10 @@ impl Workspace {
                             if self.closing && self.updater.restart_requested {
                                 self.updater.profile_save_failed();
                             } else {
-                                self.notice = Some(error);
+                                // Closing, the exit review that follows says it.
+                                if !self.closing {
+                                    self.errors.push(error);
+                                }
                                 self.confirm_exit_without_save = self.closing;
                             }
                             self.closing = false;
@@ -606,7 +611,7 @@ impl Workspace {
         }
         if let Some(result) = self.initialization.poll(ctx) {
             if let Some(notice) = result.notice {
-                self.notice = Some(notice);
+                self.errors.push(notice);
             }
             if let Some(path) = result.path {
                 if self.tabs.is_empty()

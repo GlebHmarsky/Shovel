@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.96.0 - 2026-12-13
+
+- Errors and refusals (the tab limit, a paused operation, a chooser still open when closing, a Git selection failure and the like) open a dialog with OK instead of a red line under the toolbar. Several queue in order, Enter or Escape closes each, and their text can be copied.
+- While Shovel waits to close, its message sits over the bottom of the window and no longer moves the layout, and it goes away once nothing waits.
+- A failed repository init or clone is reported once, in its failure dialog.
+
 ## Rust 0.95.2 - 2026-12-13
 
 - Closing Shovel while work finishes no longer spins the processor: the window used to repaint back to back for as long as the wait lasted, and now draws about three frames.

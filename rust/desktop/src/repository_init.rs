@@ -196,6 +196,8 @@ pub struct Controller {
 pub struct Completion {
     pub path: Option<PathBuf>,
     pub origin: Option<u64>,
+    /// Something to tell that is not a failure (a bare clone gets no tab); failures show in
+    /// Activity's failure dialog.
     pub notice: Option<String>,
 }
 impl Default for Controller {
@@ -287,15 +289,13 @@ impl Controller {
                                 );
                                 (None, status, result.output, Some(notice), false)
                             } else {
-                                let notice = (!result.succeeded
-                                    || result.repository.is_none())
-                                .then(|| status.clone());
-                                let failed = notice.is_some();
+                                // A failure says so in Activity's failure dialog, not twice.
+                                let failed = !result.succeeded || result.repository.is_none();
                                 (
                                     result.repository.map(|r| r.worktree),
                                     status,
                                     result.output,
-                                    notice,
+                                    None,
                                     failed,
                                 )
                             }
@@ -311,7 +311,7 @@ impl Controller {
                                 String::new()
                             };
                             let status = text(&error.code());
-                            (None, status.clone(), output, Some(status), true)
+                            (None, status, output, None, true)
                         }
                     };
                     // Streaming fallback contains only complete, redacted lines.

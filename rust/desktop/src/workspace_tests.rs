@@ -22,6 +22,7 @@ fn option_saves_coalesce_without_closing_or_losing_later_edits() {
         sender,
         receiver,
         notice: None,
+        errors: Default::default(),
         tool_error: None,
         initialized: true,
         saving: false,
@@ -133,6 +134,7 @@ fn pointer_activation_opens_the_real_commit_view_without_waiting_for_history() {
         sender,
         receiver,
         notice: None,
+        errors: Default::default(),
         tool_error: None,
         initialized: true,
         saving: false,
@@ -247,4 +249,52 @@ fn tool_launch_errors_open_a_modal_with_a_way_to_tools_settings() {
     crate::history_view::tests::click_label(&mut app, &ctx, &strings::text("ToolErrorOpenSettings"));
     assert!(app.tool_error.is_none());
     assert!(app.settings_dialog.as_ref().is_some_and(|dialog| dialog.on_tools_page()));
+}
+
+#[test]
+fn errors_open_a_blocking_ok_dialog_and_a_close_wait_stays_a_line() {
+    use crate::workspace_interaction_tests::{accessibility, button, frame, released, workspace};
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = workspace();
+    let node = |tree: &egui::accesskit::TreeUpdate, label: &str| {
+        tree.nodes.iter().find(|(_, n)| n.label().or(n.value()) == Some(label)).and_then(|(_, n)| n.bounds())
+    };
+    let center = |r: egui::accesskit::Rect| egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32);
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    let tab = node(&accessibility(&ctx, &mut app, vec![]), "Charlie").expect("the tab strip");
+
+    // A refusal from a background result opens the OK dialog, not a line of text.
+    let error = "Fixture submodule could not be opened".to_owned();
+    app.sender.send(Event::SubmoduleOpened(1, PathBuf::from("Alpha"), Err(error.clone()))).unwrap();
+    app.receive(&ctx);
+    assert!(app.notice.is_none());
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    let tree = accessibility(&ctx, &mut app, vec![]);
+    for expected in [strings::text("OperationAttentionTitle"), error, strings::text("OK")] {
+        assert!(node(&tree, &expected).is_some(), "{expected} missing from the dialog");
+    }
+    // It blocks the workspace like any modal: neither a click on a tab nor Ctrl+Tab switches.
+    for events in [vec![egui::Event::PointerMoved(center(tab))], vec![button(center(tab), true)], vec![button(center(tab), false)]] {
+        frame(&ctx, &mut app, events).drop_without_applying_deltas();
+    }
+    crate::dialog_keyboard_tests::tap(&mut |events: Vec<egui::Event>| frame(&ctx, &mut app, events), egui::Key::Tab, egui::Modifiers::CTRL);
+    assert_eq!(app.selected, 1);
+    crate::history_view::tests::click_label(&mut app, &ctx, &strings::text("OK"));
+    assert!(!app.errors.is_open());
+
+    // A close's waiting text stays a line, drawn over the window: the layout does not move.
+    let held = app.scheduler.reserve("fixture".into(), "fixture".into(), "held".into(), shovel_core::scheduler::Lane::Exclusive, |_| {});
+    app.notice = Some(strings::text("AppCommandRunningClose"));
+    let shown = released(frame(&ctx, &mut app, vec![]));
+    let tree = shown.platform_output.accesskit_update.as_ref().unwrap();
+    assert!(node(tree, &strings::text("OK")).is_none(), "no dialog for the wait");
+    assert_eq!(node(tree, "Charlie"), Some(tab), "the wait line moves nothing");
+    assert!(shown.shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == strings::text("AppCommandRunningClose"))
+    }));
+    // ...and goes once nothing waits.
+    assert!(app.scheduler.remove_waiting(held.0));
+    frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+    assert!(app.notice.is_none());
 }

@@ -52,6 +52,7 @@ pub(super) fn workspace() -> Workspace {
         sender,
         receiver,
         notice: None,
+        errors: Default::default(),
         tool_error: None,
         initialized: true,
         saving: false,
@@ -122,6 +123,19 @@ pub(super) fn dismiss_failure(ctx: &egui::Context, app: &mut Workspace) {
         frame(ctx, app, vec![escape]).drop_without_applying_deltas();
     }
     assert!(app.operations.failure_path().is_none(), "Escape closes the failure dialog");
+}
+/// Answers the error dialog with Enter on its OK, as the user does before going on: like any
+/// dialog it blocks the workspace behind it.
+pub(super) fn dismiss_error(ctx: &egui::Context, app: &mut Workspace) {
+    assert!(app.errors.is_open(), "an error dialog is waiting");
+    for _ in 0..2 {
+        frame(ctx, app, vec![]).drop_without_applying_deltas();
+    }
+    for pressed in [true, false] {
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(ctx, app, vec![enter]).drop_without_applying_deltas();
+    }
+    assert!(!app.errors.is_open(), "Enter answers the error dialog");
 }
 /// The accessibility tree of one frame, taken out and the frame released before the
 /// caller reads nodes or asserts on them.
