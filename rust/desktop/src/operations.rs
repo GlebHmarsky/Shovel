@@ -164,6 +164,9 @@ impl NetworkBusy {
     }
 }
 
+/// The Activity label of an interactive rebase plan.
+pub(crate) const REBASE_PLAN: &str = "ActionTitleRebaseInteractive";
+
 enum Event {
     Stage(u64, network::Stage),
     BranchStage(u64, shovel_core::branches::Stage),
@@ -337,6 +340,9 @@ pub struct Controller {
     push_rejected: Vec<PathBuf>,
     /// Worktrees removed since the workspace last asked.
     removed_worktrees: Vec<PathBuf>,
+    /// Interactive rebases that ended since the workspace last asked, by scheduler request:
+    /// the reason when the plan was refused before Git rewrote anything.
+    rebase_outcomes: Vec<(u64, Option<String>)>,
     /// Where a Pull, Push or Sync ended since the workspace last asked.
     network_ended: Vec<PathBuf>,
     /// User commands that ended since the workspace last asked, for tab badges.
@@ -388,6 +394,7 @@ impl Default for Controller {
             sync_options: None,
             push_rejected: vec![],
             removed_worktrees: vec![],
+            rebase_outcomes: vec![],
             network_ended: vec![],
             finished: vec![],
             lfs_pruned: vec![],
@@ -616,6 +623,15 @@ impl Controller {
                 Event::Completed(id, result, line) => {
                     if let Some(run) = self.runs.iter_mut().find(|r| r.sequence == id) {
                         run.done = true;
+                        // A refused plan goes back to its editor, which shows why: no failure window.
+                        let rebase_plan = run.label == REBASE_PLAN;
+                        let refusal = match result.as_ref() {
+                            Ok(result) => (!result.commands.iter().all(network::Command::succeeded)
+                                && !result.has_conflicts
+                                && !result.updated.as_ref().is_ok_and(|s| !s.operations.is_empty()))
+                            .then(|| line.clone()),
+                            Err(error) => Some(error.lines().next().unwrap_or_default().trim().to_owned()),
+                        };
                         run.result = Some(line);
                         self.refresh_paths.push(run.path.clone());
                         match *result {
@@ -664,6 +680,10 @@ impl Controller {
                                 run.status = text("ActionFailedShort");
                                 run.output = error;
                             }
+                        }
+                        if rebase_plan {
+                            run.show_failure &= refusal.is_none();
+                            self.rebase_outcomes.push((run.request, refusal));
                         }
                     }
                 }
@@ -720,6 +740,13 @@ impl Controller {
                         if outcome == Outcome::Removed {
                             run.result = Some(text("ActivityCancelled"));
                         }
+                        // Stopped behind a failure without running: its editor comes back.
+                        if run.label == REBASE_PLAN {
+                            let failed = matches!(outcome, Outcome::Failed | Outcome::WorkerFailed);
+                            let reason = failed.then(|| text(reason.unwrap_or("ActionStoppedShort")));
+                            run.show_failure &= reason.is_none();
+                            self.rebase_outcomes.push((run.request, reason));
+                        }
                         run.status = text(match outcome {
                             Outcome::Removed => "QueuedRequestCancelled",
                             Outcome::Coalesced => "RustRequestCoalesced",
@@ -739,6 +766,12 @@ impl Controller {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         std::mem::take(&mut self.refresh_paths)
+    }
+
+    /// Interactive rebases that ended since the last call, by scheduler request, with the
+    /// reason when the plan was refused and its editor should come back.
+    pub(crate) fn take_rebase_outcomes(&mut self) -> Vec<(u64, Option<String>)> {
+        std::mem::take(&mut self.rebase_outcomes)
     }
 
     /// Linked worktrees Git removed since the last call, for their tabs to close.

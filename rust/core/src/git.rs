@@ -84,6 +84,12 @@ pub struct Snapshot {
     pub upstream: Option<String>,
     #[serde(default)]
     pub upstream_target: Option<crate::network::Target>,
+    /// The upstream comes from `branch.<branch>.remote` and `.merge` alone: the remote's
+    /// fetch refspecs leave that branch out (a single-branch clone), so Git derives none.
+    /// `upstream` is then `refs/remotes/<remote>/<branch>`, which Fetch, Pull and Sync
+    /// fetch by name ([`configured_upstream`]).
+    #[serde(default)]
+    pub upstream_by_name: bool,
     pub remotes: Vec<String>,
     pub operations: Vec<String>,
     #[serde(default)]
@@ -115,6 +121,7 @@ impl Snapshot {
             head: None,
             upstream: None,
             upstream_target: None,
+            upstream_by_name: false,
             remotes: vec![],
             operations: vec![],
             recovery: None,
@@ -923,6 +930,17 @@ impl Git {
                 });
             }
         }
+        // Git derives no upstream for a branch its remote's fetch refspecs leave out; the
+        // branch's own configuration still names one.
+        let mut by_name = None;
+        if let Some(name) = target.as_deref().and_then(|t| t.strip_prefix("refs/heads/"))
+            && let Some(index) = references.iter().position(|r| Some(&r.name) == target.as_ref() && r.upstream.is_none())
+            && let Some(configured) = self.configured_upstream(snapshot, name, cancel)?
+        {
+            references[index].upstream =
+                Some(format!("refs/remotes/{}/{}", configured.remote, configured.branch));
+            by_name = Some(configured);
+        }
         if head.is_none() {
             branch = Some(
                 text(
@@ -942,6 +960,10 @@ impl Git {
         let operations = operation_markers(&snapshot.git_directory);
         let shallow = bounded_file(&snapshot.common_directory.join("shallow"), MAX_HISTORY)?;
         let grafts = bounded_file(&snapshot.common_directory.join("info/grafts"), MAX_HISTORY)?;
+        let configured = by_name
+            .as_ref()
+            .map(|t| format!("{}\0{}", t.remote, t.branch))
+            .unwrap_or_default();
         let mut digest = Sha256::new();
         for part in [
             refs.as_bytes(),
@@ -953,12 +975,18 @@ impl Git {
             digest.update((part.len() as u64).to_le_bytes());
             digest.update(part);
         }
+        // Only then, so every other repository keeps the fingerprints saved caches hold.
+        if !configured.is_empty() {
+            digest.update((configured.len() as u64).to_le_bytes());
+            digest.update(configured.as_bytes());
+        }
         snapshot.fingerprint = format!("{:x}", digest.finalize());
         snapshot.shallow = !shallow.is_empty();
         remember_partial_clone(&snapshot.worktree, partial_clone(&snapshot.common_directory));
         snapshot.head = head;
         snapshot.branch = branch;
-        snapshot.upstream_target = upstream_target;
+        snapshot.upstream_by_name = by_name.is_some();
+        snapshot.upstream_target = upstream_target.or(by_name);
         snapshot.remote_defaults = remote_defaults;
         snapshot.upstream = references
             .iter()
@@ -968,6 +996,78 @@ impl Git {
         snapshot.recovery = crate::recovery::read(&snapshot.git_directory, &operations)?;
         snapshot.operations = operations;
         Ok(())
+    }
+    /// The upstream `branch.<branch>.remote` and `branch.<branch>.merge` name when Git
+    /// derives none from them: a remote other than `.` that has a URL, and a merge ref under
+    /// `refs/heads/` whose tracking ref `refs/remotes/<remote>/<name>` is a valid ref.
+    /// Branch configuration lives in the repository's own files (Git and Shovel write it
+    /// there), so a repository whose files neither name the branch nor include others
+    /// starts no Git for it.
+    fn configured_upstream(
+        &self,
+        snapshot: &Snapshot,
+        branch: &str,
+        cancel: &Cancellation,
+    ) -> Result<Option<crate::network::Target>, Error> {
+        let mentions = |path: PathBuf| -> Result<bool, Error> {
+            let bytes = bounded_file(&path, MAX_HISTORY)?;
+            let text = String::from_utf8_lossy(&bytes);
+            Ok(text.contains(branch) || text.to_ascii_lowercase().contains("[include"))
+        };
+        if !mentions(snapshot.common_directory.join("config"))?
+            && !mentions(snapshot.git_directory.join("config.worktree"))?
+        {
+            return Ok(None);
+        }
+        let result = process::run(
+            &self.request(
+                &snapshot.worktree,
+                [
+                    "config",
+                    "--null",
+                    "--get-regexp",
+                    r"^(branch\..*\.(remote|merge)|remote\..*\.url)$",
+                ],
+                Lifetime::Read,
+                MAX_HISTORY,
+            ),
+            cancel,
+            None,
+        )?;
+        // Nothing matched (exit 1), or an unreadable configuration: Git's own answer, none,
+        // stands rather than failing the whole read.
+        if !result.success() {
+            return Ok(None);
+        }
+        let output = result.stdout;
+        let (remote_key, merge_key) = (format!("branch.{branch}.remote"), format!("branch.{branch}.merge"));
+        let (mut remote, mut merge, mut urls) = (None, None, HashSet::new());
+        for record in output.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
+            let record = String::from_utf8_lossy(record);
+            let (key, value) = record.split_once('\n').unwrap_or((&record, ""));
+            if key == remote_key {
+                // The last value wins, as for Git.
+                remote = Some(value.to_owned());
+            } else if key == merge_key {
+                // Git's upstream is the first merge ref.
+                merge.get_or_insert_with(|| value.to_owned());
+            } else if let Some(name) = key.strip_prefix("remote.").and_then(|k| k.strip_suffix(".url")) {
+                urls.insert(name.to_owned());
+            }
+        }
+        let (Some(remote), Some(merge)) = (remote, merge) else {
+            return Ok(None);
+        };
+        let Some(name) = merge.strip_prefix("refs/heads/") else {
+            return Ok(None);
+        };
+        let valid = remote != "."
+            && urls.contains(&remote)
+            && !remote.starts_with('-')
+            && crate::network::ref_format(&format!("refs/remotes/{remote}/check"))
+            && crate::network::branch_name(name).is_ok()
+            && crate::network::ref_format(&format!("refs/remotes/{remote}/{name}"));
+        Ok(valid.then(|| crate::network::Target { remote, branch: name.to_owned() }))
     }
     pub fn history(&self, snapshot: Snapshot, cancel: &Cancellation) -> Result<History, Error> {
         let tips = snapshot

@@ -82,6 +82,7 @@ pub(super) fn workspace() -> Workspace {
         branches: Default::default(),
         repository_dialog: None,
         rebase_editor: None,
+        parked_rebase_editors: vec![],
         remotes: Default::default(),
         initialization: Default::default(),
         stash_views: vec![],

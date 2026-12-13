@@ -120,6 +120,8 @@ pub(crate) struct Workspace {
     pub(crate) branches: branches::Dialogs,
     pub(crate) repository_dialog: Option<repository_menu::Dialog>,
     pub(crate) rebase_editor: Option<Box<rebase_editor::Editor>>,
+    /// Closed editors whose plans wait or run, kept until Git rewrites the branch.
+    pub(crate) parked_rebase_editors: Vec<rebase_editor::Parked>,
     pub(crate) remotes: remotes::Dialogs,
     pub(crate) initialization: repository_init::Controller,
     pub(crate) stash_views: Vec<stashes::View>,
@@ -247,6 +249,7 @@ impl Workspace {
             branches: Default::default(),
             repository_dialog: None,
             rebase_editor: None,
+            parked_rebase_editors: vec![],
             remotes: Default::default(),
             initialization: Default::default(),
             stash_views: vec![],

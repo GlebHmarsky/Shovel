@@ -178,6 +178,9 @@ pub struct Dialog {
     drag: Option<String>,
     /// The workspace waiting for the remove confirmation.
     confirm: Option<String>,
+    /// Escape cancelled a rename and is still held: it must not also close the dialog, in a
+    /// later pass of the same frame or while the key repeats.
+    escape_held: bool,
 }
 
 impl Dialog {
@@ -218,13 +221,14 @@ impl Dialog {
         let mut request = None;
         let editing = self.editing.is_some();
         let confirming = self.confirm.is_some();
+        self.escape_held &= ctx.input(|i| i.key_down(egui::Key::Escape));
         let (close, dismissed) = workspace_style::show_dialog(
             ctx,
             egui::Id::unique("workspaces-dialog"),
             &text("WorkspacesTitle"),
             360.,
             !confirming,
-            !editing && !confirming,
+            !editing && !confirming && !self.escape_held,
             |ui| {
                 let p = Palette::current(ui);
                 // The hint's line also carries a refused name's reason, so nothing moves.
@@ -346,10 +350,14 @@ impl Dialog {
             if field.changed() {
                 self.error = None;
             }
-            let escape = field.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            // egui drops a field's focus on Escape before the pass runs, so the field has
+            // just lost it: cancel instead of saving on that lost focus.
+            let escape = (field.has_focus() || field.lost_focus())
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             if escape {
                 self.editing = None;
                 self.error = None;
+                self.escape_held = true;
                 return (false, field.rect);
             }
             if field.lost_focus() {
@@ -558,6 +566,54 @@ mod tests {
         assert_eq!(drop_gap(&rows, 13.), 1);
         assert_eq!(drop_gap(&rows, 40.), 2);
         assert_eq!(drop_gap(&rows, 200.), 3);
+    }
+
+    /// With the dialog settled, starts renaming the first workspace, types " typed", taps
+    /// `key` and returns whether the dialog stays open.
+    fn rename_then(dialog: &mut Dialog, settings: &mut Settings, key: egui::Key) -> bool {
+        use egui::{Event, Modifiers};
+        let ctx = egui::Context::default();
+        let mut open = true;
+        let mut render = |dialog: &mut Dialog, settings: &mut Settings, events: Vec<Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 620.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| open &= dialog.show(ui.ctx(), settings).0,
+            );
+            output.textures_delta.clear();
+            output.drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            render(dialog, settings, vec![]);
+        }
+        let entry = settings.workspaces().remove(0);
+        dialog.start_rename(&entry);
+        render(dialog, settings, vec![]);
+        render(dialog, settings, vec![Event::Text(" typed".into())]);
+        for pressed in [true, false] {
+            let event = Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: Modifiers::NONE };
+            render(dialog, settings, vec![event]);
+        }
+        render(dialog, settings, vec![]);
+        open
+    }
+
+    /// Escape in the rename field keeps the old name and the dialog; Enter saves the typed one.
+    #[test]
+    fn escape_cancels_a_rename_and_enter_saves_it() {
+        let mut settings = Settings::default();
+        let mut dialog = Dialog::new(&settings);
+        let name = settings.workspaces()[0].name.clone();
+        let open = rename_then(&mut dialog, &mut settings, egui::Key::Escape);
+        assert!(open, "Escape leaves the dialog open");
+        assert!(dialog.editing.is_none(), "Escape ends the rename");
+        assert_eq!(settings.workspaces()[0].name, name, "Escape keeps the old name");
+        let open = rename_then(&mut dialog, &mut settings, egui::Key::Enter);
+        assert!(open && dialog.editing.is_none());
+        assert_eq!(settings.workspaces()[0].name, format!("{name} typed"), "Enter saves");
     }
 
     #[test]

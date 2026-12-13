@@ -1,5 +1,11 @@
 # Changelog
 
+## Rust 0.96.2 - 2026-12-13
+
+- An interactive rebase plan refused before Git starts (the branch moved, local changes appeared) reopens the editor with your typed messages and the reason, instead of losing them.
+- Escape while renaming a workspace cancels the rename and keeps the old name; it used to save the typed name.
+- In a single-branch clone, a branch whose upstream lies outside the fetch refspec now shows ahead/behind counts, and Fetch, Pull, Push and Sync work against it.
+
 ## Rust 0.96.1 - 2026-12-13
 
 - Internal cleanup with no visible change: Git object ids are checked by one shared rule, settings and drafts are saved by one shared all-or-nothing writer, and stricter code checks are on.

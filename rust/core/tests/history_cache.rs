@@ -44,6 +44,7 @@ fn preview(root: &std::path::Path) -> Preview {
             head: Some("b".repeat(40)),
             upstream: None,
             upstream_target: None,
+            upstream_by_name: false,
             remotes: vec![],
             operations: vec![],
             recovery: None,

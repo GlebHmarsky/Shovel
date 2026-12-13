@@ -884,3 +884,94 @@ fn fetch_follows_a_single_branch_refspec_but_never_a_mirror_refspec() {
     assert_eq!(refs("refs/heads/"), "refs/heads/main");
     assert_eq!(refs("refs/remotes/mirror/"), "refs/remotes/mirror/main\nrefs/remotes/mirror/topic");
 }
+
+/// In a single-branch clone, another branch whose `branch.<name>.remote` and `.merge` name
+/// a remote branch outside the refspec still has that upstream: Fetch gets it by name into
+/// `refs/remotes/origin/<name>` (and nothing else), the counts show, Sync and Pull update the
+/// branch, Push targets it, and the force push review leases its fresh remote tip.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_branch_outside_a_narrowed_refspec_syncs_with_its_configured_upstream() {
+    use shovel_core::divergence::State;
+    let f = Fixture::new();
+    let cancel = Cancellation::default();
+    command(&f.git, &f.remote, &["branch", "topic", "main"]);
+    let single = f._temp.path().join("single");
+    command(
+        &f.git,
+        f._temp.path(),
+        &["clone", "--single-branch", "--branch", "main", f.remote.to_str().unwrap(), single.to_str().unwrap()],
+    );
+    command(&f.git, &single, &["switch", "--quiet", "-c", "topic"]);
+    command(&f.git, &single, &["config", "branch.topic.remote", "origin"]);
+    command(&f.git, &single, &["config", "branch.topic.merge", "refs/heads/topic"]);
+    // Git itself derives no upstream from that configuration.
+    assert_eq!(command(&f.git, &single, &["for-each-ref", "--format=%(upstream)", "refs/heads/topic"]), "");
+    // Moves the remote's topic to a new child commit (written through its main) and returns it.
+    let remote_topic = |name: &str| {
+        command(&f.git, &f.remote, &["update-ref", "refs/heads/main", "refs/heads/topic"]);
+        let commit = f.incoming(name, "remote\n");
+        command(&f.git, &f.remote, &["update-ref", "refs/heads/topic", &commit]);
+        commit
+    };
+    let review = || f.git.prepare_network(&single, &cancel).unwrap();
+    let run = |action: Action| {
+        let completed = f.git.execute_network(&review(), &action, None, None).unwrap();
+        assert!(completed.succeeded(), "{} {:?}", completed.output, completed.message);
+        completed
+    };
+    let counts = || f.git.divergence(&review().repository, &cancel).unwrap();
+
+    let snapshot = review().repository;
+    assert_eq!(snapshot.upstream.as_deref(), Some("refs/remotes/origin/topic"));
+    assert_eq!(snapshot.upstream_target, Some(Target { remote: "origin".into(), branch: "topic".into() }));
+    assert!(snapshot.upstream_by_name);
+    assert_eq!(counts(), State::MissingUpstream);
+
+    let incoming = remote_topic("incoming");
+    run(Action::Fetch { remote: None, all: false });
+    let tracking = command(&f.git, &single, &["for-each-ref", "--format=%(refname)", "refs/remotes/"]);
+    assert_eq!(tracking, "refs/remotes/origin/main\nrefs/remotes/origin/topic");
+    assert_eq!(command(&f.git, &single, &["rev-parse", "refs/remotes/origin/topic"]), incoming);
+    assert_eq!(counts(), State::Available { ahead: 0, behind: 1 });
+
+    fs::write(single.join("local"), "local\n").unwrap();
+    command(&f.git, &single, &["add", "local"]);
+    command(&f.git, &single, &["commit", "-m", "local"]);
+    let more = remote_topic("more");
+    let plan = shovel_core::sync::Plan {
+        fetch: Action::Fetch { remote: None, all: false },
+        pull: Action::Pull { target: None, strategy: Strategy::Rebase, auto_stash: false },
+        push: Action::Push { target: None, all_tags: false, set_upstream: false },
+    };
+    let synced = f.git.execute_sync(&review(), &plan, None, None, None).unwrap();
+    assert!(synced.completed.succeeded(), "{} {:?}", synced.completed.output, synced.completed.message);
+    assert_eq!(synced.steps, [shovel_core::sync::Step::Fetch, shovel_core::sync::Step::Pull, shovel_core::sync::Step::Push]);
+    assert_eq!((synced.incoming, synced.outgoing), (2, 1));
+    assert_eq!(command(&f.git, &single, &["rev-parse", "HEAD^"]), more);
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "topic"]), command(&f.git, &single, &["rev-parse", "HEAD"]));
+    assert_eq!(counts(), State::Available { ahead: 0, behind: 0 });
+
+    let pulled = remote_topic("pulled");
+    run(Action::Pull { target: None, strategy: Strategy::Merge, auto_stash: false });
+    assert_eq!(command(&f.git, &single, &["rev-parse", "HEAD"]), pulled);
+
+    // A rewritten local branch: the review fetches the remote's new tip and leases it.
+    command(&f.git, &single, &["commit", "--amend", "-m", "rewritten"]);
+    let theirs = remote_topic("theirs");
+    run(Action::Fetch { remote: Some("origin".into()), all: false });
+    let target = PushTarget {
+        source: "topic".into(),
+        commit: None,
+        destination: Target { remote: "origin".into(), branch: "topic".into() },
+    };
+    let preview = f.git.force_push_preview(&single, &target, &cancel).unwrap();
+    assert_eq!(preview.expected, theirs);
+    let lease = Action::ForcePush { target: preview.target.clone(), expected: preview.expected.clone() };
+    run(lease);
+    let rewritten = command(&f.git, &single, &["rev-parse", "HEAD"]);
+    assert_eq!(command(&f.git, &f.remote, &["rev-parse", "topic"]), rewritten);
+    assert_eq!(counts(), State::Available { ahead: 0, behind: 0 });
+    let tracking = command(&f.git, &single, &["for-each-ref", "--format=%(refname)", "refs/remotes/"]);
+    assert_eq!(tracking, "refs/remotes/origin/main\nrefs/remotes/origin/topic");
+}

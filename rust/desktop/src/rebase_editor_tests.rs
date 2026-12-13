@@ -239,3 +239,70 @@ fn closing_with_edited_messages_asks_before_discarding_them() {
     drop(frame);
     assert!(closed.get(), "Discard closes the editor");
 }
+
+/// Apply closes the editor at once, but a plan the job refuses (here HEAD moved after the
+/// editor opened) brings it back with the typed message and the reason, and no failure
+/// window. A plan Git runs drops the waiting editor.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow tier: cargo test --features slow-tests")]
+fn a_refused_plan_reopens_the_editor_with_the_typed_messages_and_the_reason() {
+    use crate::workspace_interaction_tests::{RepositoryFixture, sidebar_click, until};
+    let fixture = RepositoryFixture::from("workspace-rebase-two", |fixture, _| {
+        for subject in ["one", "two"] {
+            fixture.command(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", subject]);
+        }
+    });
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = fixture.workspace();
+    app.open(fixture.root.clone(), &ctx);
+    crate::history_view::tests::wait(&mut app, &ctx);
+    let open = |app: &mut Workspace| {
+        let tab = &app.tabs[app.selected];
+        let snapshot = tab.history.as_ref().unwrap().snapshot.clone();
+        let rows = &tab.rows.as_ref().unwrap().index;
+        let entries = rows.entries(0..rows.len());
+        let one = entries.iter().find(|entry| entry.commit.subject() == "one").unwrap().commit.hash.clone();
+        let commits = range(&snapshot, &entries, &one, false).unwrap();
+        app.open_rebase_editor(snapshot, commits);
+        let editor = app.rebase_editor.as_mut().unwrap();
+        editor.local_changes = false;
+        editor.rows[1].step = Step::Reword;
+        editor.rows[1].reword = "two, reworded".into();
+    };
+    let apply = |app: &mut Workspace| {
+        sidebar_click(&ctx, app, &text("RebaseEditorApply"), egui::PointerButton::Primary);
+        assert!(app.rebase_editor.is_none(), "Apply closes the editor");
+        until(app, &ctx, |app| !app.scheduler.has_accepted_work() && !app.operations.has_pending(&fixture.root));
+        app.receive(&ctx);
+        crate::workspace_interaction_tests::frame(&ctx, app, vec![]).drop_without_applying_deltas();
+    };
+
+    open(&mut app);
+    fixture.command(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "three"]);
+    apply(&mut app);
+    let editor = app.rebase_editor.as_ref().expect("the refused plan's editor came back");
+    assert_eq!(editor.rows[1].reword, "two, reworded");
+    assert!(editor.refusal.as_ref().is_some_and(|reason| !reason.is_empty()), "{:?}", editor.refusal);
+    assert!(app.operations.failure_path().is_none(), "the editor shows why, not a failure window");
+    assert!(app.parked_rebase_editors.is_empty());
+
+    // From the refreshed History, the same edit runs and nothing waits any more.
+    app.rebase_editor = None;
+    let head = String::from_utf8(fixture.command(&["rev-parse", "HEAD"])).unwrap().trim().to_owned();
+    let start = std::time::Instant::now();
+    while !app.tabs[app.selected].history.as_ref().is_some_and(|history| history.snapshot.head.as_ref() == Some(&head))
+        || app.tabs[app.selected].loading
+    {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "hang guard: History did not refresh");
+        crate::workspace_interaction_tests::frame(&ctx, &mut app, vec![]).drop_without_applying_deltas();
+        app.receive(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    crate::history_view::tests::wait(&mut app, &ctx);
+    open(&mut app);
+    apply(&mut app);
+    assert!(app.rebase_editor.is_none() && app.parked_rebase_editors.is_empty());
+    let subjects = String::from_utf8(fixture.command(&["log", "--format=%s"])).unwrap();
+    assert_eq!(subjects.lines().collect::<Vec<_>>(), ["three", "two, reworded", "one", "base"]);
+}

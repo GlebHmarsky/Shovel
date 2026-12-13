@@ -186,6 +186,40 @@ fn fetch_refspecs(listing: &Listing, remote: &str) -> Vec<String> {
     }
 }
 
+/// The refspec that fetches `repository`'s upstream from `remote` into its tracking ref
+/// `refs/remotes/<remote>/<branch>` when it comes from the branch configuration alone
+/// ([`Snapshot::upstream_by_name`]) and `remote`'s refspecs do not already map it there.
+fn upstream_by_name(repository: &Snapshot, remote: &Remote) -> Option<String> {
+    let target = repository.upstream_target.as_ref().filter(|_| repository.upstream_by_name)?;
+    let source = format!("refs/heads/{}", target.branch);
+    let destination = format!("refs/remotes/{}/{}", target.remote, target.branch);
+    let mapped = remote.refspecs.iter().any(|refspec| {
+        let refspec = refspec.strip_prefix('+').unwrap_or(refspec);
+        let Some((from, to)) = refspec.rsplit_once(':') else {
+            return false;
+        };
+        match (from.split_once('*'), to.split_once('*')) {
+            (None, None) => from == source && to == destination,
+            (Some((prefix, suffix)), Some((to_prefix, to_suffix))) => source
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(suffix))
+                .is_some_and(|matched| format!("{to_prefix}{matched}{to_suffix}") == destination),
+            _ => false,
+        }
+    });
+    (target.remote == remote.name && branch_name(&target.branch).is_ok() && ref_format(&destination) && !mapped)
+        .then(|| format!("+{source}:{destination}"))
+}
+
+/// The tracking ref a push to `destination` leaves stale: Git updates only the ones the
+/// fetch refspecs map, so after pushing the by-name upstream ([`upstream_by_name`]) Shovel
+/// moves `refs/remotes/<remote>/<branch>` itself, as a fetch would.
+fn pushed_by_name(repository: &Snapshot, remote: &Remote, destination: &Target) -> Option<String> {
+    upstream_by_name(repository, remote)
+        .filter(|_| repository.upstream_target.as_ref() == Some(destination))
+        .map(|_| format!("refs/remotes/{}/{}", destination.remote, destination.branch))
+}
+
 /// A branch name for a network action: `refs/heads/<name>` is a valid ref name.
 pub(crate) fn branch_name(name: &str) -> Result<(), Error> {
     if name.trim().is_empty()
@@ -693,13 +727,21 @@ impl Git {
             .ok_or(Error::Code("DefaultPushNeedsTarget"))?;
         let local = format!("refs/heads/{branch}");
         let output = self.network_read(root, &["for-each-ref", "--count=1", "--format=%(refname)%00%(push:remotename)%00%(upstream:remotename)%00%(upstream:remoteref)", "--", &local], cancel)?;
-        let fields = trim(&output).split('\0').collect::<Vec<_>>();
+        let mut fields = trim(&output).split('\0').map(str::to_owned).collect::<Vec<_>>();
         if fields.len() != 4 || fields[0] != local {
             return Err(Error::Code("DefaultPushNeedsTarget"));
         }
+        // Git pushes to `branch.<name>.merge` even when no fetch refspec tracks it.
+        if fields[2].is_empty()
+            && context.repository.upstream_by_name
+            && let Some(target) = &context.repository.upstream_target
+        {
+            fields[2].clone_from(&target.remote);
+            fields[3] = format!("refs/heads/{}", target.branch);
+        }
         // Configuration values come from `context`'s listing, which validations confirm.
         let config = &context.listing;
-        let mut remote = fields[1].to_owned();
+        let mut remote = fields[1].clone();
         if remote.is_empty() {
             for key in [
                 format!("branch.{branch}.pushRemote"),
@@ -722,7 +764,7 @@ impl Git {
         let mode = config.get_all("push.default")?.unwrap_or("simple".into());
         let destination = match mode.as_str() {
             "current" => &local,
-            "upstream" | "tracking" if remote == fields[2] => fields[3],
+            "upstream" | "tracking" if remote == fields[2] => &fields[3],
             "simple" if !fields[2].is_empty() && remote != fields[2] => &local,
             "simple" if remote == fields[2] && fields[3] == local => &local,
             _ => "",
@@ -1060,7 +1102,15 @@ impl Git {
                     self.validate_network(context, true, cancel)?;
                     stage(Stage::Fetching);
                     for remote in remotes {
-                        if !write(fetch(&remote.name, &remote.refspecs))? {
+                        let mut refspecs = remote.refspecs.clone();
+                        // The branch's upstream outside the refspecs, by name. Not for the
+                        // automatic fetch: a remote that deleted that branch fails the fetch.
+                        if lifetime != Lifetime::AutomaticFetch
+                            && let Some(refspec) = upstream_by_name(&context.repository, remote)
+                        {
+                            refspecs.push(refspec);
+                        }
+                        if !write(fetch(&remote.name, &refspecs))? {
                             break;
                         }
                     }
@@ -1074,7 +1124,8 @@ impl Git {
                         .clone()
                         .map(Ok)
                         .unwrap_or_else(|| self.default_push(context, cancel))?;
-                    self.require_remote(context, &target.destination.remote, "ActionNoRemote")?;
+                    let remote = self.require_remote(context, &target.destination.remote, "ActionNoRemote")?;
+                    let tracking = pushed_by_name(&context.repository, remote, &target.destination);
                     branch_name(&target.source)?;
                     branch_name(&target.destination.branch)?;
                     let local_ref = format!("refs/heads/{}", target.source);
@@ -1122,12 +1173,17 @@ impl Git {
                         target.destination.remote,
                         format!("{source}:refs/heads/{}", target.destination.branch),
                     ]);
+                    // The validation confirms every ref, so the branch still holds this commit.
+                    let pushed = source_ref.hash.clone();
                     self.validate_network(context, true, cancel)?;
                     stage(Stage::Pushing);
-                    write(args)?;
+                    if write(args)? && let Some(tracking) = tracking {
+                        write(vec!["update-ref".into(), tracking, pushed])?;
+                    }
                 }
                 Action::ForcePush { target, expected } => {
-                    self.require_remote(context, &target.destination.remote, "ActionNoRemote")?;
+                    let remote = self.require_remote(context, &target.destination.remote, "ActionNoRemote")?;
+                    let tracking = pushed_by_name(&context.repository, remote, &target.destination);
                     branch_name(&target.source)?;
                     branch_name(&target.destination.branch)?;
                     let local_ref = format!("refs/heads/{}", target.source);
@@ -1164,7 +1220,9 @@ impl Git {
                     ];
                     self.validate_network(context, true, cancel)?;
                     stage(Stage::Pushing);
-                    write(args)?;
+                    if write(args)? && let Some(tracking) = tracking {
+                        write(vec!["update-ref".into(), tracking, commit.clone()])?;
+                    }
                 }
                 Action::DeleteRemoteBranch { remote, branch, expected } => {
                     self.require_remote(context, remote, "ActionNoRemote")?;

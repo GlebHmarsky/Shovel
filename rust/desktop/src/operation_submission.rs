@@ -435,12 +435,13 @@ impl Controller {
             ctx,
         );
     }
+    /// The scheduler request when accepted; [`Self::take_rebase_outcomes`] reports how it ended.
     pub(crate) fn submit_rebase_plan(
         &mut self, plan: shovel_core::rebase_plan::Plan, snapshot: &Snapshot, git: Arc<Git>,
         scheduler: &Scheduler, ctx: &egui::Context,
-    ) {
+    ) -> Option<u64> {
         let action = LocalAction::RebasePlan(Box::new(plan));
-        self.submit_local("ActionTitleRebaseInteractive", action, snapshot, git, scheduler, ctx);
+        self.submit_local(super::REBASE_PLAN, action, snapshot, git, scheduler, ctx)
     }
     /// Adds a submodule or updates all of them recursively, as an accepted command.
     pub fn submit_submodule_change(

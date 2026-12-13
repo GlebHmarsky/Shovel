@@ -1,7 +1,9 @@
 //! The interactive rebase editor: the commits from a History row to HEAD,
 //! oldest first, each with a step. Rows move by dragging or Alt+Up/Down; with
 //! the list focused, P, R, E, S, F and D set the selected row's step. Apply
-//! hands a `rebase_plan::Plan` to the Activity queue; Git does the rest.
+//! hands a `rebase_plan::Plan` to the Activity queue; Git does the rest. The closed
+//! editor waits beside the request: when the job refuses the plan before Git rewrites
+//! anything, it comes back with the typed messages and the reason.
 use super::*;
 use crate::strings::{format, plural, text};
 use shovel_core::{
@@ -132,6 +134,17 @@ pub(super) struct Editor {
     drag: Option<usize>,
     reveal: bool,
     list_rect: egui::Rect,
+    /// Why the last Apply was refused, until the next Apply.
+    refusal: Option<String>,
+}
+
+/// A closed editor whose plan waits or runs as `request` in `worktree`.
+pub(crate) struct Parked {
+    request: u64,
+    worktree: std::path::PathBuf,
+    editor: Box<Editor>,
+    /// Set when the plan was refused: the editor reopens in its repository's tab.
+    refusal: Option<String>,
 }
 
 impl Editor {
@@ -159,6 +172,7 @@ impl Editor {
             drag: None,
             reveal: false,
             list_rect: egui::Rect::NOTHING,
+            refusal: None,
         }
     }
 
@@ -462,8 +476,9 @@ impl Editor {
         list
     }
 
-    /// "5 commits → 3", with an arrow icon, then why Apply is disabled.
+    /// "5 commits → 3", with an arrow icon, then why Apply is disabled or was refused.
     fn status(&self, ui: &mut egui::Ui, problem: Option<&'static str>) {
+        let problem = problem.map(text).or_else(|| self.refusal.clone());
         let palette = workspace_style::Palette::current(ui);
         let before = self.rows.len();
         let after = rebase_plan::chains(&self.steps()).len();
@@ -477,9 +492,10 @@ impl Editor {
             if let Some(problem) = problem {
                 ui.add_space(8.);
                 ui.add(
-                    egui::Label::new(RichText::new(text(problem)).color(palette.diff_removed_text))
+                    egui::Label::new(RichText::new(&problem).color(palette.diff_removed_text))
                         .truncate(),
-                );
+                )
+                .on_hover_text(&problem);
             }
         });
     }
@@ -522,6 +538,7 @@ impl Editor {
                             self.confirming_drop = true;
                             Decision::Visible
                         } else {
+                            self.refusal = None;
                             Decision::Submit(self.plan())
                         }
                     } else {
@@ -598,6 +615,7 @@ impl Editor {
         );
         if drop {
             self.confirming_drop = false;
+            self.refusal = None;
             return Decision::Submit(self.plan());
         }
         if cancel || closed {
@@ -609,16 +627,59 @@ impl Editor {
 
 impl Workspace {
     pub(super) fn open_rebase_editor(&mut self, snapshot: Snapshot, commits: Vec<Commit>) {
-        let local_changes = self
-            .tabs
-            .get(self.selected)
-            .is_none_or(|tab| self.tab_markers.status(tab) != tab_markers::Status::Clean);
+        let local_changes = self.rebase_local_changes();
         if !self.repository_form_open() {
             self.rebase_editor = Some(Box::new(Editor::new(snapshot, commits, local_changes)));
         }
     }
 
+    /// Whether the selected tab has local changes as far as its marker knows.
+    fn rebase_local_changes(&self) -> bool {
+        self.tabs
+            .get(self.selected)
+            .is_none_or(|tab| self.tab_markers.status(tab) != tab_markers::Status::Clean)
+    }
+
+    /// Interactive rebases that ended: one that ran drops its parked editor; a refused one
+    /// marks it to reopen.
+    pub(super) fn receive_rebase_outcomes(&mut self) {
+        for (request, refusal) in self.operations.take_rebase_outcomes() {
+            let Some(index) = self.parked_rebase_editors.iter().position(|parked| parked.request == request) else {
+                continue;
+            };
+            match refusal {
+                Some(reason) => self.parked_rebase_editors[index].refusal = Some(reason),
+                None => drop(self.parked_rebase_editors.remove(index)),
+            }
+        }
+    }
+
+    /// A refused plan's editor, back in its repository's tab when no other form is open.
+    fn reopen_refused_rebase(&mut self) {
+        if self.rebase_editor.is_some() || self.closing || self.repository_form_open() {
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.selected) else {
+            return;
+        };
+        let Some(index) = self
+            .parked_rebase_editors
+            .iter()
+            .position(|parked| parked.refusal.is_some() && tab.matches_path(&parked.worktree))
+        else {
+            return;
+        };
+        let local_changes = self.rebase_local_changes();
+        let parked = self.parked_rebase_editors.remove(index);
+        let mut editor = parked.editor;
+        // Changes the plan did not expect may be why it was refused: offer Stash and Rebase.
+        editor.local_changes |= local_changes;
+        editor.refusal = parked.refusal;
+        self.rebase_editor = Some(editor);
+    }
+
     pub(super) fn show_rebase_editor(&mut self, ctx: &egui::Context) {
+        self.reopen_refused_rebase();
         let Some(editor) = &mut self.rebase_editor else {
             return;
         };
@@ -628,9 +689,18 @@ impl Workspace {
             Decision::Close => self.rebase_editor = None,
             Decision::Submit(plan) => {
                 let snapshot = editor.snapshot.clone();
-                self.rebase_editor = None;
-                if let Some(git) = self.git.clone() {
-                    self.operations.submit_rebase_plan(plan, &snapshot, git, &self.scheduler, ctx);
+                let Some(editor) = self.rebase_editor.take() else {
+                    return;
+                };
+                if let Some(git) = self.git.clone()
+                    && let Some(request) = self.operations.submit_rebase_plan(plan, &snapshot, git, &self.scheduler, ctx)
+                {
+                    self.parked_rebase_editors.push(Parked {
+                        request,
+                        worktree: snapshot.worktree,
+                        editor,
+                        refusal: None,
+                    });
                 }
             }
         }

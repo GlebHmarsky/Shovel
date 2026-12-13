@@ -776,6 +776,7 @@ impl Workspace {
                 }
             }
         }
+        self.receive_rebase_outcomes();
         // A command that ended in a tab not shown badges it until it is opened; the shown
         // tab's header already said how it ended.
         for finished in self.operations.take_finished() {
