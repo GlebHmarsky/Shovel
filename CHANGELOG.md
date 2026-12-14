@@ -1,5 +1,9 @@
 # Changelog
 
+## Rust 1.0.0 - 2026-12-14
+
+- Shovel 1.0: the first release numbered 1.0, with everything from 0.96.3 and no change in behavior. It is the next Shovel Stable.
+
 ## Rust 0.96.3 - 2026-12-13
 
 - History, the sidebar, Local Changes and long diffs do less work per frame: author pictures, branch and tag labels, sidebar sections and diff colours are no longer recomputed for every row on every frame (a 22,000-commit History frame takes about 1.4 ms instead of 1.5 ms).

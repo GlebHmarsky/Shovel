@@ -446,7 +446,10 @@ mod tests {
                     output.shapes.iter().any(|shape| {
                     matches!(&shape.shape, egui::Shape::Text(text)
                         if text.galley.text() == label
-                            && text.galley.job.sections.iter().any(|section| section.format.color == color))
+                            // Ref chips lay out once with a placeholder color and paint it
+                            // with the chip's color as the fallback.
+                            && text.galley.job.sections.iter().any(|section| section.format.color == color
+                                || (section.format.color == egui::Color32::PLACEHOLDER && text.fallback_color == color)))
                 })
                 };
                 // Collect first and release the frame before asserting: a failed assert with
