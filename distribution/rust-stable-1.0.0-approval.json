@@ -1,0 +1,8 @@
+{
+  "Version": "1.0.0",
+  "SourceCommit": "0b75b3d79104167129ca0ac3d8af83edea537bda",
+  "BetaPackageSHA256": "239593713B976BF874462E0164C6A7C3BB26F5F776BA7F55BA3A44B1B3BBAD36",
+  "OwnerApproval": "2026-12-14: Make a current build as a stable one, publish it, do the tests. and update version to 1.0.0. / Scripted only",
+  "ParityVerified": false,
+  "Scope": "Promotion of the exact public 1.0.0 Beta binaries to Stable and GitHub Latest; the desktop acceptance run was waived by the owner in favour of scripted checks"
+}
